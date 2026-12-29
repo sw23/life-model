@@ -27,6 +27,7 @@ export const ACCOUNT_NAMES: Record<string, string> = {
   fixed_income: "Fixed income",
   cash_reserve: "Cash reserve",
   inherited_pretax: "Inherited IRA",
+  inherited_roth: "Inherited Roth IRA",
 };
 
 interface Props {

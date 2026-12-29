@@ -153,6 +153,13 @@ class RothIRA(TaxAdvantagedAccount):
         self.balance += amount
         self.conversions.add(amount, self.model.year, taxable)
 
+    def empty(self) -> float:
+        """Take everything out for the owner's heir (no withdrawal: nothing is taxed). Returns the balance taken."""
+        taken = self.balance
+        self.balance = self.contribution_basis = 0.0
+        self.conversions = Conversions()
+        return taken
+
     def _qualified(self) -> bool:
         """Whether earnings come out qualified now (the U.S. treatment's test: exact age 59.5)."""
         return self.treatment().withdrawal.qualified(self.person, self.model.year)

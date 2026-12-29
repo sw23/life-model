@@ -313,18 +313,32 @@ class USFilingUnit:
     def _prospective_withdrawal_allocation(self, amount: float) -> dict[int, float]:
         """Predict how ``withdraw_from_pretax_accounts`` would split ``amount`` across members.
 
-        Mirrors the withdrawal order exactly (members in sequence, each up to their combined
-        pre-tax 401k + Traditional IRA balance) without moving any money, so income-dependent
+        Mirrors the withdrawal order exactly (the members' inherited accounts, then members in sequence, each up to
+        their combined pre-tax 401k + Traditional IRA balance) without moving any money, so income-dependent
         deductions and early-withdrawal penalties can be evaluated during sizing against the same
         per-member amounts settlement will see.
         """
-        allocation: dict[int, float] = {}
-        remaining = amount
+        allocation = self.prospective_inherited_allocation(amount)
+        remaining = amount - sum(allocation.values())
         for member in self._members_for("pretax"):
             # ``amount`` is taxable income: walk each member's taxable capacity (the balance less any
             # basis), which is the balance itself unless a source holds basis.
+            inherited = allocation[member.unique_id]
             available = person_rules.pretax_taxable_capacity(member)
+            if inherited:
+                available -= person_rules.inherited_taxable_capacity(member)
             take = min(remaining, available)
+            allocation[member.unique_id] = inherited + take
+            remaining -= take
+        return allocation
+
+    def prospective_inherited_allocation(self, amount: float) -> dict[int, float]:
+        """The part of a prospective pre-tax withdrawal of ``amount`` that comes from each member's inherited accounts,
+        which are drawn before anybody's own (``AccountKind.drawn_first``)."""
+        allocation: dict[int, float] = {}
+        remaining = amount
+        for member in self._members_for("pretax"):
+            take = min(remaining, person_rules.inherited_taxable_capacity(member))
             allocation[member.unique_id] = take
             remaining -= take
         return allocation
@@ -502,15 +516,18 @@ class USFilingUnit:
         totals[IncomeType.PRETAX_DISTRIBUTION] += additional_income
         return totals
 
-    def _state_member(self, member: "Person", year: int, draw: float, business: float) -> StateMember:
-        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` and their
-        ``business`` profit under self-employment tax."""
+    def _state_member(
+        self, member: "Person", year: int, draw: float, business: float, inherited: float = 0.0
+    ) -> StateMember:
+        """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` (``inherited`` of
+        it from inherited accounts, never an early distribution) and their ``business`` profit under self-employment
+        tax."""
         income = member.income.totals_by_type()
         early = early_distributions(member)
         if draw > 0:
             income[IncomeType.PRETAX_DISTRIBUTION] = income.get(IncomeType.PRETAX_DISTRIBUTION, 0.0) + draw
             if member.age_years_fractional < federal_retirement_age(member.model.config):
-                early["withdrawal"] = early.get("withdrawal", 0.0) + draw
+                early["withdrawal"] = early.get("withdrawal", 0.0) + draw - inherited
         deductions: dict[str, float] = {}
         for kinds in federal_deductions_by_month(member.income).values():
             for kind, amount in kinds.items():
@@ -592,13 +609,14 @@ class USFilingUnit:
         counts = dependent_counts(self)
         year = self.members[0].model.year
         draws = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else {}
+        inherited = self.prospective_inherited_allocation(additional_income) if additional_income > 0 else {}
         agi = self.agi(ordinary_bump + additional_preferential)
         household = StateHousehold(
             federal_agi=agi,
             children=counts["ctc"],
             other_dependents=counts["other"],
             members=tuple(
-                self._state_member(m, year, draws.get(m.unique_id, 0.0), business)
+                self._state_member(m, year, draws.get(m.unique_id, 0.0), business, inherited.get(m.unique_id, 0.0))
                 for m, business in zip(self.members, se_profits(self), strict=True)
             ),
             federal_senior_deduction=senior_deduction(self.members, self.filing_status, agi, year, self.config),

@@ -103,7 +103,17 @@ def _takes_cash(code: str) -> bool:
 
 
 #: Account kinds whose growth follows the economy when growth_pct is "economy".
-_INVESTMENT_KINDS = ("brokerage", "401k", "traditional_ira", "roth_ira", "hsa", "529", "trust")
+_INVESTMENT_KINDS = (
+    "brokerage",
+    "401k",
+    "traditional_ira",
+    "roth_ira",
+    "hsa",
+    "529",
+    "trust",
+    "inherited_pretax",
+    "inherited_roth",
+)
 
 
 @dataclass(frozen=True)
@@ -556,12 +566,12 @@ class _SpecChecker:
         for account in accounts:
             if account.kind == "brokerage":
                 present.add("brokerage")
-            elif account.kind in ("traditional_ira", "hsa"):
+            elif account.kind in ("traditional_ira", "hsa", "inherited_pretax"):
                 present.add("pretax")
             elif account.kind == "401k":
                 present.add("pretax")
                 present.add("roth")
-            elif account.kind == "roth_ira":
+            elif account.kind in ("roth_ira", "inherited_roth"):
                 present.add("roth")
             elif account.kind == "fixed_income":
                 present.add("reserve" if account.reserve else "fixed_income")
@@ -1897,6 +1907,8 @@ class _SpecChecker:
                     "a 401k without a job has no employer match.",
                     code="standalone_401k_contributions",
                 )
+        if isinstance(account, (s.InheritedPretaxAccount, s.InheritedRothAccount)):
+            self.check_inherited_account(account, path)
         allocation = getattr(account, "allocation_pct", None)
         if allocation is not None:
             total = sum(allocation.values())
@@ -1945,7 +1957,7 @@ class _SpecChecker:
                         f"{p.name} has no business of their own to contribute from (a job with kind: self_employed).",
                     )
                 continue  # the plans a business can have are its country's: a pack's check
-            if kind in ("pension", "annuity", "inherited_pretax", "trust", "daf", "cash_reserve"):
+            if kind in ("pension", "annuity", "inherited_pretax", "inherited_roth", "trust", "daf", "cash_reserve"):
                 self.error(f"{ppath}.account", f"recurring contributions to a {kind} account are not supported.")
             if kind == "401k":
                 if plan.source != "payroll":
@@ -1997,6 +2009,25 @@ class _SpecChecker:
     def check_person_ref(self, pid: str, path: str) -> None:
         if pid not in self.people:
             self.error(path, f"unknown person {pid!r}", code="unknown_reference")
+
+    def check_inherited_account(self, account, path: str) -> None:
+        """An inherited account's years end in the run or after it, and its after-tax money is part of its balance."""
+        if account.first_year is not None and account.first_year + account.years <= self.start:
+            self.error(
+                f"{path}.first_year",
+                f"the {account.years} years from {account.first_year} ended before {self.start}, so the account is empty.",
+                "remove the account, or correct first_year (the year after the death) or years.",
+                "inherited_years_over",
+            )
+        basis = getattr(account, "basis", None) or 0.0
+        if basis > account.balance:
+            self.warn(
+                f"{path}.basis",
+                f"the after-tax money {basis:,.0f} is more than the balance {account.balance:,.0f}, so nothing paid out "
+                "is taxed.",
+                "check it against the owner's last Form 8606 (it is right only after a loss).",
+                "inherited_basis_over_balance",
+            )
 
     def check_account_refs(self, account, path: str, job_ids: set, child_ids: set) -> None:
         if isinstance(account, s.Job401k) and account.job is not None and account.job not in job_ids:
@@ -2454,7 +2485,15 @@ class _SpecChecker:
                 target = item_ids.get(event.account)
                 if target is None or target[1] != "accounts":
                     self.error(f"{path}.account", f"unknown account {event.account!r}", code="unknown_reference")
-                elif target[2].kind in ("401k", "pension", "annuity", "inherited_pretax", "trust", "cash_reserve"):
+                elif target[2].kind in (
+                    "401k",
+                    "pension",
+                    "annuity",
+                    "inherited_pretax",
+                    "inherited_roth",
+                    "trust",
+                    "cash_reserve",
+                ):
                     self.error(
                         f"{path}.account",
                         f"one-time contributions to a {target[2].kind} account are not supported.",
@@ -2472,7 +2511,15 @@ class _SpecChecker:
                     kind = target[2].kind
                     if event.bucket is not None and kind != "401k":
                         self.error(f"{path}.bucket", "bucket is for 401k accounts.")
-                    if kind in ("pension", "annuity", "inherited_pretax", "trust", "daf", "cash_reserve"):
+                    if kind in (
+                        "pension",
+                        "annuity",
+                        "inherited_pretax",
+                        "inherited_roth",
+                        "trust",
+                        "daf",
+                        "cash_reserve",
+                    ):
                         self.error(f"{path}.account", f"recurring contributions to a {kind} account are not supported.")
                     if kind == "401k" and target[2].job is None and isinstance(event, s.ChangeContributionEvent):
                         self.error(f"{path}.account", "a 401k without a job takes no contributions.")

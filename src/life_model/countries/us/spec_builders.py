@@ -156,6 +156,27 @@ def build_inherited_pretax(context: Any) -> Any:
         balance=account.balance,
         decedent_name=account.decedent_name,
         years=account.years,
+        first_year=account.first_year,
+        basis=account.basis or 0.0,
+        growth_pct=context.growth(account.growth_pct),
+        **context.investment,
+        **context.situs(account),
+    )
+
+
+def build_inherited_roth(context: Any) -> Any:
+    """An inherited Roth account (``kind: inherited_roth``)."""
+    from .agents.inherited import InheritedRothAccount
+
+    account = context.account
+    return InheritedRothAccount(
+        beneficiary=context.person,
+        balance=account.balance,
+        decedent_name=account.decedent_name,
+        years=account.years,
+        first_year=account.first_year,
+        growth_pct=context.growth(account.growth_pct),
+        **context.investment,
         **context.situs(account),
     )
 
@@ -168,6 +189,7 @@ ACCOUNT_BUILDERS = {
     "hsa": build_hsa,
     "529": build_529,
     "inherited_pretax": build_inherited_pretax,
+    "inherited_roth": build_inherited_roth,
 }
 
 

@@ -806,6 +806,9 @@ class AccountTreatment:
     #: The exact age from which a withdrawal carries no penalty (``(person, year)``). None: the treatment's penalty, if
     #: it has one, ends at no age.
     penalty_free_age_rule: Callable[[Any, int], float] | None = None
+    #: The waterfall classes for a person now (``(person, year)``), where they change with something other than the
+    #: withdrawal's qualification. None: :attr:`treatment_classes` with that test (:meth:`classes_for`).
+    classes_rule: Callable[[Any, int], tuple[str, ...]] | None = None
 
     def penalty(self, amount: float, person: Any, year: int) -> float:
         """The additional tax on ``amount`` withdrawn by ``person`` in ``year`` (0.0 without a penalty rule)."""
@@ -833,7 +836,9 @@ class AccountTreatment:
         :attr:`treatment_classes`, except that a qualified withdrawal (``withdrawal.qualified(person, year)``: its
         earnings come out exempt) has no separate basis class: the whole balance is ``tax_free_earnings``, drawn
         after the tax-deferred money. So the U.S. Roth IRA's basis is a ``tax_free_basis`` source only before 59.5
-        (the U.S. treatment's ``roth_qualified``)."""
+        (the U.S. treatment's ``roth_qualified``). A treatment with a :attr:`classes_rule` answers by it."""
+        if self.classes_rule is not None:
+            return self.classes_rule(person, year)
         classes = self.treatment_classes
         if "tax_free_basis" in classes and self.withdrawal.earnings_tax(person, year) == EXEMPT:
             return tuple(c for c in classes if c != "tax_free_basis") or ("tax_free_earnings",)
@@ -1071,8 +1076,8 @@ class TaxSystem(Protocol):
     def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
         """The system's successor rule for ``accounts``, the decedent's accounts of this country's kinds passing to
         ``beneficiary``, who is not the surviving spouse: it takes out of them the money its rule passes another way
-        (the U.S.: a 401(k)'s pre-tax money and a traditional IRA, under ``estate.inherited_pretax_mode``) before
-        the accounts pass. Called by the death code, at a death and for a designated beneficiary."""
+        (the U.S.: a 401(k)'s and an IRA's, into inherited accounts) before the accounts pass. Called by the death code,
+        at a death and for a designated beneficiary."""
         ...
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:

@@ -17,7 +17,9 @@ from ..people.family import Family
 from ..people.person import MortalityMode, Person, Spending
 
 
-def _parent_child_model(*, start_year=2026, end_year=2037, ira_balance=500000, equity_return=None, mode=None):
+def _parent_child_model(
+    *, start_year=2026, end_year=2037, ira_balance=500000, equity_return=None, mode=None, growth_pct=0
+):
     # Build the config before constructing the model: the economy eagerly caches the start-year
     # rates at construction, so equity_return has to be set on the config up front to apply to the
     # death year's growth as well.
@@ -39,7 +41,7 @@ def _parent_child_model(*, start_year=2026, end_year=2037, ira_balance=500000, e
     )
     child = Person(family, "Kid", age=41, retirement_age=100, spending=Spending(model, 0))
     BankAccount(child, company="C", balance=0, interest_pct=0)
-    TraditionalIRA(owner=parent, balance=ira_balance, growth_pct=0)
+    TraditionalIRA(owner=parent, balance=ira_balance, growth_pct=growth_pct)
     return model, parent, child
 
 
@@ -69,9 +71,9 @@ class TestTenYearInheritance(unittest.TestCase):
         self.assertAlmostEqual(child.bank_account_balance + total_taxes, 500000, delta=1.0)
 
     def test_growth_continues_so_total_exceeds_starting_balance(self):
-        # Default 7% equity return: the account keeps growing, so the ten distributions sum to
+        # An IRA that earns the economy's 7%: the account keeps growing, so the ten distributions sum to
         # more than the starting $500k.
-        model, _parent, child = _parent_child_model()  # default economy
+        model, _parent, child = _parent_child_model(growth_pct=None)
         model.run()
 
         self.assertFalse(any(isinstance(a, InheritedPretaxAccount) for a in model.agents))

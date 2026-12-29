@@ -711,6 +711,7 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
     """``box -> (simulated, cause when None)`` for a 1099 / 1098 / 5498 / 8606."""
     from ....account.bank import BankAccount
     from ....account.brokerage import BrokerageAccount
+    from ..agents.inherited import InheritedPretaxAccount, InheritedRothAccount
     from ..agents.job401k import Job401kAccount
     from ..agents.traditional_ira import TraditionalIRA
 
@@ -755,7 +756,7 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
             "4": (None, "timing"),
         }
     if form == "1099-R":
-        labels = labels or _owned_labels(sim, person, (TraditionalIRA, Job401kAccount))
+        labels = labels or _owned_labels(sim, person, (TraditionalIRA, Job401kAccount, InheritedPretaxAccount))
         # A qualified charitable distribution (a gift straight from the IRA) is a distribution too.
         kinds = [FlowKind.RMD.value, FlowKind.WITHDRAWAL.value, FlowKind.GIFT.value]
         paid = _account_flows(sim, labels, kinds, inbound=False)
@@ -771,8 +772,10 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
         recovered = sum(
             a.basis_recovered.get(sim.year, 0.0)
             for a in sim.model.agents
-            if isinstance(a, TraditionalIRA) and account_label(a) in label_set
+            if isinstance(a, (TraditionalIRA, InheritedPretaxAccount)) and account_label(a) in label_set
         )
+        if isinstance(agent, InheritedRothAccount):
+            recovered = paid  # all of it is free of tax
         return {"1": (paid, ""), "2a": (paid - recovered, ""), "4": (None, "timing")}
     if form == "SSA-1099":
         benefits = sum(

@@ -25,7 +25,7 @@ U.S. tax state that follows a person across years. Its alias table (:mod:`life_m
 legacy U.S. spellings on the neutral classes (``person.filing_status``, ``unit.agi()``, ``ledger.ordinary_taxable``).
 
 Its account kinds (:mod:`life_model.countries.us.accounts`) are the 401(k), the traditional and Roth IRAs, the
-HSA, the 529 plan and the inherited pre-tax account; their U.S. treatments are in
+HSA, the 529 plan and the inherited pre-tax and Roth accounts; their U.S. treatments are in
 :mod:`life_model.countries.us.treatment`.
 
 Its public pension is Social Security, :class:`~life_model.countries.us.social_security.USSocialSecurity`

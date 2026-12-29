@@ -1503,18 +1503,96 @@ class Plan529(SpecModel):
     )
 
 
+_DECEDENT_DESC = (
+    "Name of the owner who died. Accounts with the same name count as inherited from one person, whose after-tax money "
+    "comes back over all of them."
+)
+_FIRST_YEAR_DESC = (
+    "First of the `years`: the year after the death. It may be before the run. Unset: the run's first year, so `years` "
+    "are the years that are left."
+)
+
+
 @situs_fields("account")
 class InheritedPretaxAccount(SpecModel):
-    """An inherited pre-tax account drawn down under the SECURE Act 10-year rule."""
+    """A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year
+    rule): an even slice each January, and more when the household's bills need it, without the 10% penalty."""
 
     CORE_CLASS = "InheritedPretaxAccount"
+    _OMIT_WHEN_NONE = ("basis", "first_year", "allocation_pct", "expense_ratio_pct")
 
     kind: Literal["inherited_pretax"]
     id: Identifier | None = _id_field("account")
     balance: NonNegativeMoney = spec_field(description="Balance.", unit="money", core="InheritedPretaxAccount.balance")
-    decedent_name: str = spec_field(description="Name of the decedent.", core="InheritedPretaxAccount.decedent_name")
+    decedent_name: str = spec_field(description=_DECEDENT_DESC, core="InheritedPretaxAccount.decedent_name")
     years: int = spec_field(
-        10, description="Distribution window.", unit="years", core="InheritedPretaxAccount.years", ge=1
+        10,
+        description="Years over which the balance is paid out.",
+        unit="years",
+        core="InheritedPretaxAccount.years",
+        ge=1,
+    )
+    first_year: int | None = spec_field(
+        None, description=_FIRST_YEAR_DESC, unit="year", core="InheritedPretaxAccount.first_year"
+    )
+    basis: NonNegativeMoney | None = spec_field(
+        None,
+        description="After-tax money in the balance: the owner's nondeductible IRA contributions (Form 8606, line 14) and "
+        "after-tax 401(k) contributions. Each payment returns a share of it untaxed. Unset: 0.",
+        unit="money",
+        core="InheritedPretaxAccount.basis",
+    )
+    growth_pct: GrowthPct = spec_field(
+        "economy",
+        description="Annual return; 'economy' follows the equity return.",
+        unit="percent",
+        core="InheritedPretaxAccount.growth_pct",
+        typical_above_one=True,
+    )
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
+        None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
+    )
+    expense_ratio_pct: NonNegativePercent | None = spec_field(
+        None, description=_EXPENSE_DESC, unit="percent", core="Investment.expense_ratio_pct"
+    )
+
+
+@situs_fields("account")
+class InheritedRothAccount(SpecModel):
+    """A Roth IRA or Roth 401(k) inherited from someone other than a spouse (SECURE Act 10-year rule): free of tax and
+    penalty at any age, drawn when the household's bills need it, and paid into the bank at the end of the last year."""
+
+    CORE_CLASS = "InheritedRothAccount"
+    _OMIT_WHEN_NONE = ("first_year", "allocation_pct", "expense_ratio_pct")
+
+    kind: Literal["inherited_roth"]
+    id: Identifier | None = _id_field("account")
+    balance: NonNegativeMoney = spec_field(description="Balance.", unit="money", core="InheritedRothAccount.balance")
+    decedent_name: str = spec_field(
+        description="Name of the owner who died.", core="InheritedRothAccount.decedent_name"
+    )
+    years: int = spec_field(
+        10,
+        description="Years by whose end the account is empty.",
+        unit="years",
+        core="InheritedRothAccount.years",
+        ge=1,
+    )
+    first_year: int | None = spec_field(
+        None, description=_FIRST_YEAR_DESC, unit="year", core="InheritedRothAccount.first_year"
+    )
+    growth_pct: GrowthPct = spec_field(
+        "economy",
+        description="Annual return; 'economy' follows the equity return.",
+        unit="percent",
+        core="InheritedRothAccount.growth_pct",
+        typical_above_one=True,
+    )
+    allocation_pct: dict[AssetClass, float] | None = spec_field(
+        None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
+    )
+    expense_ratio_pct: NonNegativePercent | None = spec_field(
+        None, description=_EXPENSE_DESC, unit="percent", core="Investment.expense_ratio_pct"
     )
 
 

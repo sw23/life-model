@@ -195,7 +195,7 @@ def us_frame_columns() -> tuple:
         money(
             "stat_inherited_ira_balance",
             "Inherited IRA Balance",
-            "Inherited (10-year rule) IRA balances.",
+            "Balances of accounts inherited from someone other than a spouse (10-year rule), pre-tax and Roth.",
             after="Fixed Income Balance",
         ),
         money(

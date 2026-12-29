@@ -508,7 +508,7 @@ the optional methods.
 | `payroll_checks(model, year)` | The year's payroll items to check against their maximums (the `payroll_maximums` invariant). |
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
-| `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s pre-tax money and traditional IRAs under `estate.inherited_pretax_mode`). Default: nothing. |
+| `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s and a traditional IRA's pre-tax and after-tax money under `estate.inherited_pretax_mode`, Roth money into an inherited Roth account). Default: nothing. |
 | `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (`Pension.employee_basis`), in the pension's currency (the U.S.: the Simplified Method). Default: 0, every payment taxable. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)`, in the system's currency; `home` None figures them over every home the person owns (the U.S.: §163(h)(3) and §121). |
 | `dependent_income_limit(dependent, year)` | The gross income, in the system's currency, at or above which a dependent is not a qualifying relative (the U.S.: §152(d)(1)(B)). Default: None, no income test. |
@@ -634,7 +634,7 @@ non-qualified withdrawal is its treatment's, and so is the age from which it end
 from `penalty_free_age_rule`): an account of any kind is `is_useable` once its owner reaches that age.
 
 **The U.S. kinds** (`countries/us/accounts.py`, treatments in `countries/us/treatment.py`) are `401k`,
-`traditional_ira`, `roth_ira`, `hsa`, `529` and `inherited_pretax`. Their classes (`Job401kAccount`,
+`traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax` and `inherited_roth`. Their classes (`Job401kAccount`,
 `TraditionalIRA`, ...) keep their constructors and carry `kind` and `rules`: their limits, RMDs and successors come
 from the rules and their penalties from the U.S. treatment. Their bases (`TaxAdvantagedAccount`,
 `RetirementAccount`) are in `countries/us/agents/base.py`, also importable from `life_model.base_classes`. The
@@ -739,7 +739,9 @@ system that taxes its owner this year (`TaxSystem.treatment(kind, person, year)`
 `classes_for` applies the treatment's own qualification test: a withdrawal whose earnings are qualified (exempt now)
 has no separate basis class. That is where the U.S. 59.5 rule lives: the U.S. Roth IRA treatment's `roth_qualified`,
 so a Roth IRA's basis is drawn as `tax_free_basis` before 59.5 and with the rest of the account as
-`tax_free_earnings` from 59.5. A system with no view of the kind (`treatment` returns None, or a foreign kind whose
+`tax_free_earnings` from 59.5. A treatment whose money moves between classes in another way gives a `classes_rule`: an
+inherited Roth account is free at any age, and is drawn in the class its holder's own Roth IRA is in, just before it. A system
+with no view of the kind (`treatment` returns None, or a foreign kind whose
 treatment it does not model) does not vote; with no vote at all, the kind's own country's treatment decides. A treatment
 with no classes (a 529 plan) is not a waterfall source.
 
@@ -809,7 +811,9 @@ them; `withdraw_from_class` draws them in turn, each asked for what the earlier 
 order they became the person's), so one 401(k) withdrawal books one income entry whatever the number of plans. The U.S.
 ranks reproduce the order the engine has always drawn: in `tax_deferred` the 401(k) (10: its pre-tax bucket, then its
 after-tax bucket), the traditional IRA (20), the HSA (30); in `tax_free_earnings` the 401(k)'s Roth bucket, then the
-Roth IRA (40). Registered accounts of one rank are one step. The payment unit's `withdraw_from_class(cls, amount)`
+Roth IRA (40). Registered accounts of one rank are one step. A kind with `drawn_first` (the U.S. inherited accounts, 5)
+is drawn from every member before any member's other money in the class (`draw_turns`), since it has to be emptied anyway
+and carries no penalty. The payment unit's `withdraw_from_class(cls, amount)`
 takes the members in turn; `withdraw_from_pretax_accounts` is its U.S. spelling for `tax_deferred`.
 
 The stub kinds are ZZ's `zz_tfsa` (cumulative room while resident in ZZ) and ZY's `zy_rrsp` (18% of the prior year's

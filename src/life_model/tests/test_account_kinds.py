@@ -46,6 +46,7 @@ from ..countries import get_country
 from ..countries.us import accounts as us_accounts
 from ..countries.us import treatment as us_treatment
 from ..countries.us.agents import base as us_bases
+from ..countries.us.agents.inherited import InheritedRothAccount
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..dependents.plan529 import Plan529
 from ..ledger import FlowKind
@@ -93,7 +94,7 @@ class TestUSKinds(unittest.TestCase):
         self.assertEqual(account_kinds("US"), us_accounts.US_ACCOUNT_KINDS)
         self.assertEqual(
             [kind.code for kind in account_kinds("US")],
-            ["401k", "traditional_ira", "roth_ira", "hsa", "529", "inherited_pretax"],
+            ["401k", "traditional_ira", "roth_ira", "hsa", "529", "inherited_pretax", "inherited_roth"],
         )
         self.assertIs(kind_for("US", "roth_ira"), us_accounts.US_ROTH_IRA)
         self.assertIs(find_kind("hsa"), us_accounts.US_HSA)
@@ -112,6 +113,7 @@ class TestUSKinds(unittest.TestCase):
             "hsa": HealthSavingsAccount(person),
             "529": Plan529(person),
             "inherited_pretax": InheritedPretaxAccount(person, 10_000.0, "Sam"),
+            "inherited_roth": InheritedRothAccount(person, 10_000.0, "Sam"),
         }
         for code, account in accounts.items():
             with self.subTest(code=code):
@@ -128,6 +130,11 @@ class TestUSKinds(unittest.TestCase):
         self.assertEqual(accounts["traditional_ira"].rules.successor.distribution_years, 10)
         registries = model.registries
         self.assertEqual(registries.by_treatment_class("tax_free_earnings", person), [accounts["roth_ira"]])
+        # The person is under 59.5: an inherited Roth account is drawn with the contributions of a Roth IRA.
+        self.assertEqual(
+            registries.by_treatment_class("tax_free_basis", person),
+            [accounts["roth_ira"], accounts["inherited_roth"]],
+        )
         self.assertEqual(
             registries.by_treatment_class("tax_deferred"),
             [accounts[c] for c in ("401k", "traditional_ira", "hsa", "inherited_pretax")],
@@ -205,13 +212,14 @@ class TestUSKinds(unittest.TestCase):
             "hsa": HealthSavingsAccount(person),
             "529": Plan529(person),
             "inherited_pretax": InheritedPretaxAccount(person, 10_000.0, "Sam"),
+            "inherited_roth": InheritedRothAccount(person, 10_000.0, "Sam"),
         }
         retirement_age = model.config.retirement.federal_retirement_age
         hsa_age = model.config.accounts.hsa.non_medical_penalty_age
         self.assertEqual((retirement_age, hsa_age), (59.5, 65))
-        # 529: a penalty no age ends; inherited pre-tax money: no penalty at all.
+        # 529: a penalty no age ends; inherited money: no penalty at all.
         ages = {"401k": 59.5, "traditional_ira": 59.5, "roth_ira": 59.5, "hsa": 65, "529": math.inf}
-        ages["inherited_pretax"] = 0.0
+        ages["inherited_pretax"] = ages["inherited_roth"] = 0.0
         for code, account in accounts.items():
             with self.subTest(code=code):
                 self.assertEqual(account.treatment().penalty_free_age(person, model.year), ages[code])
@@ -222,7 +230,7 @@ class TestUSKinds(unittest.TestCase):
                     self.assertEqual(account.is_useable, person.age_years_fractional >= ages[code])
         person.birth_year = model.year - 62
         self.assertEqual([code for code, account in accounts.items() if account.is_useable],
-                         ["401k", "traditional_ira", "roth_ira", "inherited_pretax"])  # fmt: skip
+                         ["401k", "traditional_ira", "roth_ira", "inherited_pretax", "inherited_roth"])  # fmt: skip
 
     def test_every_us_kind_has_a_us_treatment(self):
         for kind in account_kinds("US"):

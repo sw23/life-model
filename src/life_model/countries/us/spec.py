@@ -57,6 +57,7 @@ AFTER = {
     "hsa": "roth_ira",
     "529": "hsa",
     "inherited_pretax": "529",
+    "inherited_roth": "inherited_pretax",
     "convert_to_roth": "change_contribution",
     "claim_social_security": "convert_to_roth",
 }
@@ -133,6 +134,7 @@ def fragment() -> Any:
             s.HealthSavingsAccount,
             s.Plan529,
             s.InheritedPretaxAccount,
+            s.InheritedRothAccount,
         ),
         events=(s.ConvertToRothEvent, s.ClaimSocialSecurityEvent, expatriate_event()),
         event_builders={**EVENT_BUILDERS, "expatriate": _build_expatriate},

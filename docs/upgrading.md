@@ -273,6 +273,25 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   expectancy, keeps its balance until it is paid out; entered with `in_payout` it now ends too, after `payments_left` months.
   A household saved part way through a run keeps an annuity that is paying (it was lost), with the new optional fields
   `payments_left`, `annuitant_deceased` and `exclusion_pct`.
+- **An inherited 401(k) or IRA pays the bills.** An heir other than the spouse who needed more than the yearly slice of
+  inherited pre-tax money borrowed at 18% instead: with $500,000 inherited and $80,000 a year of spending, $240,485 of debt after
+  five years. The bills now draw on the inherited account, before the household's own 401(k)s and IRAs. The money is
+  ordinary income without the 10% penalty at any age, and the later slices are smaller.
+- **An inherited Roth account stays apart.** A Roth IRA, or the Roth part of a 401(k), left to someone other than the spouse
+  became the heir's own account: it was never emptied, and an heir of 48 who drew $200,000 of $500,000 paid $23,170 of tax and
+  penalty. It is now an `InheritedRothAccount`: free of tax and penalty, there for the bills at any age, and paid into the
+  bank in December of the tenth year after the death. `Roth IRA Balance` and `401k Balance` no longer include it;
+  `Inherited IRA Balance` does. A household spec can start with one (`kind: inherited_roth`).
+- **An inherited account keeps the owner's after-tax money.** Nondeductible IRA contributions (Form 8606) and after-tax
+  401(k) contributions were lost at the death: with $200,000 of them in a $500,000 IRA the heir was taxed on $500,000, and is now
+  taxed on $300,000. Each payment returns a share, apart from the heir's own IRAs. A lump sum
+  (`estate.inherited_pretax_mode: lump_sum`) is taxed less the after-tax money too. `kind: inherited_pretax` has a new
+  optional field, `basis`.
+- **An inherited account keeps the owner's investments.** It changed to the economy's return on shares. Each of the
+  owner's accounts now becomes an inherited account of its own, with the same `growth_pct`, allocation and expense
+  ratio: $500,000 held in bonds that earn 3% pays the heir $608,101 over the ten years, not $761,355. `kind:
+  inherited_pretax` takes `growth_pct`, `allocation_pct`, `expense_ratio_pct` and `first_year`; without them it works as
+  before.
 - **A widow(er)'s Social Security benefit** follows the law. It was fixed at the deceased's benefit at the claim age
   they had planned, and paid only from the survivor's own claim. Now:
   - it starts the month after the death, or at 60, without the survivor's own claim. `survivor_claim_age` puts it off;

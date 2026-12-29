@@ -49,6 +49,7 @@ CORE_CLASSES = (
     ("life_model.countries.us.agents.hsa", "HealthSavingsAccount"),
     ("life_model.countries.us.agents.plan529", "Plan529"),
     ("life_model.countries.us.agents.inherited", "InheritedPretaxAccount"),
+    ("life_model.countries.us.agents.inherited", "InheritedRothAccount"),
     ("life_model.account.registered", "RegisteredAccount"),
     ("life_model.account.pension", "Pension"),
     ("life_model.insurance.annuity", "Annuity"),

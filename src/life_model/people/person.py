@@ -1972,8 +1972,8 @@ class Person(LifeModelAgent):
         first — designation beats the will, as with real retirement accounts. The residual estate
         then goes to ``inheritor``: a surviving spouse inherits via the unlimited marital deduction
         (no estate tax) and rolls pre-tax accounts over tax-free; a non-spouse inheritor receives
-        each account through its country's successor rule (the U.S. pre-tax accounts per
-        ``estate.inherited_pretax_mode``), and the estate above the exemption is subject to estate tax.
+        each account through its country's successor rule (the U.S. 401(k) and IRAs become inherited accounts, or
+        pay out per ``estate.inherited_pretax_mode``), and the estate above the exemption is subject to estate tax.
 
         Estate tax: the unlimited marital deduction shelters only the portion actually passing to
         the surviving spouse (the residual when the spouse is the residual inheritor, plus any
@@ -2068,8 +2068,8 @@ class Person(LifeModelAgent):
         """Route each account with a designated surviving beneficiary directly to that person.
 
         An account passing to someone other than the surviving spouse goes through its kind's country's successor
-        rule first (:meth:`_inherit_deferred`: the U.S. distributes the pre-tax money under
-        ``estate.inherited_pretax_mode``), exactly like the residual path; a spouse designee gets the tax-free
+        rule first (:meth:`_inherit_deferred`: the U.S. moves a 401(k) or an IRA into inherited
+        accounts), exactly like the residual path; a spouse designee gets the tax-free
         rollover. A predeceased beneficiary is skipped, so the account falls through to the residual-estate path.
         """
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
@@ -2077,6 +2077,7 @@ class Person(LifeModelAgent):
             beneficiary = self._designated_beneficiary(acct)
             if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
                 continue
+            balance = acct.balance
             if beneficiary is not spouse:
                 self._inherit_deferred(beneficiary, [acct])
             acct.person = beneficiary
@@ -2091,7 +2092,7 @@ class Person(LifeModelAgent):
                 Event(
                     EventKind.INHERITANCE,
                     person=beneficiary,
-                    amount=acct.balance,
+                    amount=balance,
                     account=acct,
                     cause=f"designated beneficiary of {self.name}",
                     message=f"{self.name}'s designated account transferred to {beneficiary.name}",
