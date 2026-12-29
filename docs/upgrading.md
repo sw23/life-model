@@ -106,6 +106,10 @@ its owner, name and price can be given by position.
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without
   credit for the tax already withheld from it, and without its incentive stock option and dependent care adjustments.
   Joint returns do not change.
+- **Short- and long-term capital gains and losses** of one year are netted against each other. In a year with a net gain,
+  a short-term loss came off ordinary income while the whole long-term gain got the lower rates, so the tax was too low
+  ($1,400 on a $20,000 loss and a $50,000 gain, in a 22% bracket). A long-term loss came off qualified dividends instead
+  of the short-term gain, so the tax was too high. Withdrawals from a brokerage account are sized with the same netting.
 
 ## Upgrading to 0.6.0
 

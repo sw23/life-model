@@ -346,6 +346,155 @@ class TestCapitalLosses(unittest.TestCase):
         self.assertEqual(b.capital_loss_carryforward, 0.0)
 
 
+class TestShortAndLongTermNetting(unittest.TestCase):
+    """The preferential rates apply to net capital gain: the net long-term gain over the net short-term loss (IRC
+    §1222(11), Schedule D lines 7, 15 and 16), so a loss of one term comes off the other's gain."""
+
+    ST, LT = IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN
+
+    def setUp(self):
+        self.model = LifeModel(start_year=2020, end_year=2030, config=_fixture_config())
+        self.person = _person(self.model)
+
+    def _net(self, *people):
+        unit = TaxUnit(list(people) or [self.person])
+        unit._apply_capital_loss_netting()
+        return unit
+
+    def _totals(self, person=None):
+        totals = (person or self.person).income.totals_by_type()
+        return totals[self.ST], totals[self.LT]
+
+    def test_a_short_term_loss_comes_off_the_long_term_gain(self):
+        self.person.income.add(self.ST, -20000)
+        self.person.income.add(self.LT, 50000)
+        self._net()
+        self.assertEqual(self._totals(), (0, 30000))
+        self.assertEqual(self.person.income.preferential_income, 30000)
+        self.assertEqual(self.person.income.ordinary_taxable, 0)
+        self.assertEqual(self.person.capital_loss_carryforward, 0)
+
+    def test_a_long_term_loss_comes_off_the_short_term_gain_not_dividends(self):
+        self.person.income.add(self.ST, 50000)
+        self.person.income.add(self.LT, -20000)
+        self.person.income.add(IncomeType.QUALIFIED_DIVIDEND, 10000)
+        self._net()
+        self.assertEqual(self._totals(), (30000, 0))
+        self.assertEqual(self.person.income.preferential_income, 10000)
+
+    def test_equal_and_opposite_terms_leave_nothing(self):
+        self.person.income.add(self.ST, -20000)
+        self.person.income.add(self.LT, 20000)
+        self._net()
+        self.assertEqual(self._totals(), (0, 0))
+
+    def test_the_year_is_netted_before_a_carryforward(self):
+        self.person.capital_loss_carryforward = 10000
+        self.person.income.add(self.ST, 50000)
+        self.person.income.add(self.LT, -20000)
+        self._net()
+        self.assertEqual(self._totals(), (20000, 0))
+        self.assertEqual(self.person.capital_loss_carryforward, 0)
+
+    def test_a_joint_return_nets_across_the_spouses(self):
+        spouse = _person(self.model)
+        self.person.get_married(spouse)
+        self.person.income.add(self.ST, -20000)
+        spouse.income.add(self.LT, 50000)
+        self._net(self.person, spouse)
+        self.assertEqual((self._totals(), self._totals(spouse)), ((0, 0), (0, 30000)))
+
+    def test_nothing_is_posted_when_neither_term_is_a_loss(self):
+        spouse = _person(self.model)
+        self.person.get_married(spouse)
+        self.person.income.add(self.LT, -20000)
+        spouse.income.add(self.LT, 50000)
+        spouse.income.add(self.ST, 1000)
+        self._net(self.person, spouse)
+        self.assertEqual((len(self.person.income.entries), len(spouse.income.entries)), (1, 2))
+
+    def test_netting_twice_changes_nothing(self):
+        self.person.income.add(self.ST, -20000)
+        self.person.income.add(self.LT, 50000)
+        self._net()
+        entries = len(self.person.income.entries)
+        self._net()
+        self.assertEqual(len(self.person.income.entries), entries)
+
+    def test_the_preview_of_a_sale_is_the_tax_after_it(self):
+        from ..countries.us.filing_unit import USFilingUnit
+        from ..tax.income import IncomeEntry
+
+        self.person.income.add_wages(ordinary_amount=90000, fica_wages=90000)
+        self.person.income.add(IncomeType.QUALIFIED_DIVIDEND, 10000)
+        for realized, sale in (((0, 0), (-20000, 50000)), ((-20000, 0), (0, 50000)), ((0, 0), (50000, -20000))):
+            with self.subTest(realized=realized, sale=sale):
+                before = len(self.person.income.entries)
+                for kind, amount in zip((self.ST, self.LT), realized):
+                    self.person.income.add(kind, amount)
+                entries = [(self.person, IncomeEntry(kind, amount)) for kind, amount in zip((self.ST, self.LT), sale)]
+                preview = USFilingUnit([self.person], FilingStatus.SINGLE).taxes_with_sale(entries)
+                for kind, amount in zip((self.ST, self.LT), sale):
+                    self.person.income.add(kind, amount)
+                self._net()
+                settled = USFilingUnit([self.person], FilingStatus.SINGLE).get_income_taxes_due().total
+                self.assertAlmostEqual(preview, settled, places=6)
+                del self.person.income.entries[before:]
+                self.person.income.touch()
+
+
+class TestNettingOnAReturn(unittest.TestCase):
+    """Single, 2025, $90,000 of wages and both lots sold to live on: worked on Schedule D and the Qualified Dividends and
+    Capital Gain Tax Worksheet with the published 2025 brackets (standard deduction $15,750)."""
+
+    def _return(self, long_term, short_term):
+        from .. import api
+
+        lots = [
+            {"value": 60000, "cost_basis": 60000 - long_term, "acquired_year": 2015, "acquired_month": 1},
+            {"value": 30000, "cost_basis": 30000 - short_term, "acquired_year": 2025, "acquired_month": 1},
+        ]
+        accounts = [
+            {"kind": "bank", "company": "Bank", "balance": 10000, "interest_pct": 0, "primary": True},
+            {"kind": "brokerage", "growth_pct": 0, "dividend_yield_pct": 0, "lots": lots},
+        ]
+        person = {
+            "id": "a",
+            "name": "A",
+            "age": 45,
+            "retirement_age": 100,
+            "spending": {"amount_annual": 200000},
+            "jobs": [{"company": "Employer", "salary_annual": 90000}],
+            "accounts": accounts,
+        }
+        meta = {"name": "x", "start_year": 2025, "end_year": 2025, "seed": 1, "default_state": "TX"}
+        result = api.run({"spec_version": 2, "meta": meta, "people": [person]}, checks="off")
+        return next(iter(result.tax_returns.values()))
+
+    def _assert_gains(self, actual, expected):
+        self.assertEqual(tuple(round(amount, 2) for amount in actual), expected)
+
+    def test_a_short_term_loss_and_a_larger_long_term_gain(self):
+        from ..countries.us.reconcile.reconciliation import schedule_lines
+
+        r = self._return(50000, -20000)
+        self.assertAlmostEqual(r.taxable_income, 104250, places=2)
+        self.assertAlmostEqual(r.taxable_preferential_income, 30000, places=2)
+        # Ordinary: 1,192.50 + 4,386 + 22% x (74,250 - 48,475) = 11,249; 15% x 30,000 = 4,500.
+        self.assertAlmostEqual(r.ordinary_tax + r.preferential_tax, 15749, places=2)
+        self._assert_gains((r.short_term_gains_realized, r.long_term_gains_realized), (-20000, 50000))
+        self._assert_gains((r.short_term_gains, r.long_term_gains), (0, 30000))
+        # Schedule D nets each term by itself on lines 7 and 15, and the two together on line 16.
+        lines = schedule_lines(r)["D"]
+        self._assert_gains((lines["7"], lines["15"], lines["16"]), (-20000, 50000, 30000))
+
+    def test_a_long_term_loss_and_a_larger_short_term_gain(self):
+        r = self._return(-20000, 25000)
+        self._assert_gains((r.short_term_gains, r.long_term_gains), (5000, 0))
+        self.assertAlmostEqual(r.taxable_income, 79250, places=2)
+        self.assertAlmostEqual(r.taxable_preferential_income, 0, places=2)
+
+
 class TestAgiIncludesGains(unittest.TestCase):
     """AGI must include preferential income or the IRMAA lookback under-charges."""
 
