@@ -626,18 +626,19 @@ class USTaxSystem(TaxSystemDefaults):
         return exclusion_ratio(annuity)
 
     def adjusted_income(self, person: Any, year: int) -> float | None:
-        """The AGI of the last year before ``year`` the person filed a return for, else an estimate for a year
-        (:func:`~life_model.countries.us.earlier_income.last_agi`)."""
-        from .earlier_income import last_agi
+        """The AGI of the last year before ``year`` the person filed a return for, else an estimate for a year; also an
+        estimate when it was a joint return with a spouse who has died since
+        (:func:`~life_model.countries.us.earlier_income.last_agi_and_household`)."""
+        from .earlier_income import last_agi_and_household
 
-        return last_agi(person, year)
+        return last_agi_and_household(person, year)[0]
 
     def return_household(self, person: Any, year: int) -> ReturnHousehold:
         """The filers and dependents of the return :meth:`adjusted_income` reads
-        (:func:`~life_model.countries.us.earlier_income.last_household`)."""
-        from .earlier_income import last_household
+        (:func:`~life_model.countries.us.earlier_income.last_agi_and_household`)."""
+        from .earlier_income import last_agi_and_household
 
-        return last_household(person, year)
+        return last_agi_and_household(person, year)[1]
 
 
 #: The U.S. pack's tax system.
