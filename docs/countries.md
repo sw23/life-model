@@ -602,7 +602,7 @@ wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, 
 |---|---|
 | `room` | The contribution room, one of four models: `AnnualLimit` (a yearly limit with age `CatchUp`s, shared by a `limit_group`: the U.S. 401(k), IRA and HSA), `EarnedIncomeRoom` (a percentage of the prior year's earned income up to a maximum, carried forward: an RRSP), `CumulativeRoom` (accrues each year a residence condition holds, carried forward, a withdrawal restored the next January 1: a TFSA) and `AnnualAndLifetime` (a yearly limit inside a lifetime one: an FHSA, the U.S. 529). |
 | `eligibility(person, year)` | An `Eligibility(eligible, reason)`: whether the owner may contribute now. |
-| `required_withdrawals` | `RequiredWithdrawals(start_age, divisor)`: the balance at the start of the year over the divisor for the age reached (the U.S. RMD table). |
+| `required_withdrawals` | `RequiredWithdrawals(start_age, divisor, spouse_divisor=None)`: the balance at the start of the year over the divisor for the age reached (the U.S. RMD table); `spouse_divisor(person, spouse, year, age)` replaces it for an account the owner's spouse would inherit (the U.S. joint life table). |
 | `conversions`, `successor` | A forced change of kind at an age (an RRSP becoming a RRIF), and what happens at the owner's death (`Successor`: a spousal rollover or successor holder, an inherited account over `distribution_years`). |
 | `currencies` | The currencies the kind may hold (default: its country's). |
 | `ineligible_contribution` | The country's rule for an explicit contribution made while ineligible (a penalty tax, say). |

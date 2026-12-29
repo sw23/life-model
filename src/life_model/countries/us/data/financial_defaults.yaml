@@ -1252,7 +1252,8 @@ tax_years:
     gift_exclusion: 16000
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 (the 2022 inflation adjustments) (IRC §911(b)(2)(D), foreign earned income exclusion)
     foreign_earned_income_exclusion: 112000
-    rmd_start_age: 73
+    # vintage: 2022, source: 26 CFR 1.401(a)(9)-2(b)(2)(iii) (72 for those born before 1951, who reached it by 2022)
+    rmd_start_age: 72
     # vintage: 2022, source: IRS Notice 2021-61 (§401(a)(17) compensation limit)
     compensation_limit: 305000
     # vintage: 2022, source: IRS Rev. Proc. 2021-45 §3.03 (MFS set explicitly: its 15% bound is not always half the

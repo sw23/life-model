@@ -54,6 +54,7 @@ there — don't add live values to it.
 | Config path | Values | Source |
 |---|---|---|
 | `retirement.rmd_distribution_periods` | Uniform Lifetime Table (the only copy; `limits.py` reads it from config) | IRS Pub. 590-B |
+| `countries/us/joint_life_table.py` | Joint and Last Survivor Table, for a spouse more than ten years younger | 26 CFR 1.401(a)(9)-9(d) (IRS Pub. 590-B, Table II) |
 | `tax.federal.senior_deduction` | first/last year of OBBBA's $6,000 deduction (2025-2028; the amount is `tax_years.<year>.senior_deduction_amount`) | OBBBA (IRC §151(d)(5)(C)) — drop or extend if Congress acts |
 | `tax.federal.salt_cap_statute` | the cap's 1%/yr rise through 2029, the $10k floor, the 2030 reversion (applies past the table) | OBBBA §70120, IRC §164(b)(6) |
 | `tax.federal.charitable`, `credits.education`, `credits.savers_credit_last_year` | 60% cash / 30% appreciated-property limits, carryover, non-itemizer deduction, 0.5% floor, §68 limit; §25A phase-outs; saver's credit sunset | IRC §170, §68, §25A; OBBBA; SECURE 2.0 §103 |

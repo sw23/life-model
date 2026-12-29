@@ -126,6 +126,10 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **The Medicare surcharge table** has the published 2026 amounts (four were up to 16 cents a month off). The highest
   tier starts at exactly $500,000 ($750,000 on a joint return), and that threshold stays the same until 2028. The other
   thresholds of later years are rounded to $1,000.
+- **Required minimum distributions with a spouse more than ten years younger** use the IRS joint life table when the
+  spouse would inherit the account. An owner of 75 with a spouse of 60 and $1,000,000 must take $35,336, not $40,650.
+- **Required minimum distributions in 2022** start at 72, the age in force for those born in 1950. A run that starts in
+  2022 paid them nothing that year: with $1,000,000 it now pays $36,496.
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The
   return, its tax and `agi_history` do not change.
