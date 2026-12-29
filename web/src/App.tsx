@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { canCompare, compare } from "./comparison";
+import { Comparison, ComparisonBar } from "./components/Comparison";
 import { Findings } from "./components/Findings";
 import { HouseholdEditor } from "./components/HouseholdEditor";
 import { Results } from "./components/Results";
@@ -7,7 +9,7 @@ import { YearDetail } from "./components/YearDetail";
 import { type EngineStatus, startBrowserEngine } from "./engine/browser";
 import type { Catalog, Engine, WarmStart } from "./engine/types";
 import { newHousehold } from "./household/edit";
-import { loadResults, loadSaved, save, saveResults } from "./household/storage";
+import { type Before, loadBefore, loadResults, loadSaved, save, saveBefore, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
 import { useSimulation } from "./useSimulation";
@@ -52,6 +54,7 @@ export function App() {
   const [startYearMoney, setStartYearMoney] = useState(true);
   const [text, setText] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [before, setBefore] = useState<Before | null>(loadBefore);
   const file = useRef<HTMLInputElement>(null);
   const simulation = useSimulation(upgraded ? engine : null, household);
   // Results to show until the simulator has run: those of the last visit, or those the site has for a new household.
@@ -74,6 +77,20 @@ export function App() {
     engine?.catalog().then(setCatalog, () => {}); // a failed start is shown by its status
   }, [engine]);
   useEffect(() => setSaved(save(household)), [household]);
+  useEffect(() => saveBefore(before), [before]);
+  useEffect(() => {
+    if (!engine || !before || before.outcome) return;
+    let wanted = true;
+    const simulate = async () => {
+      const household = await engine.upgrade(before.household);
+      const outcome = await engine.runAside(household);
+      if (wanted) setBefore(outcome.nominal ? { household, outcome } : null);
+    };
+    simulate().catch(() => {}); // it is still saved for the next visit
+    return () => {
+      wanted = false;
+    };
+  }, [engine, before]);
   useEffect(() => {
     if (!engine || upgraded) return;
     let edited = false;
@@ -108,6 +125,7 @@ export function App() {
     setHousehold(next);
     setYear(null);
     setNotice(null);
+    setBefore(null);
     setUpgraded(true);
   };
   const edit = (next: Household) => {
@@ -115,7 +133,8 @@ export function App() {
     setNotice(null);
   };
   const mayReplace = () =>
-    opened.current === household || confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
+    (opened.current === household && (before === null || before.household === household)) ||
+    confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
   const say = (message: string) => setNotice({ message });
   const attemptTo = async (action: (engine: Engine) => Promise<void>) => {
     if (!engine) return;
@@ -163,6 +182,17 @@ export function App() {
   const shownYear = summary && year !== null && year >= summary.years[0] && year <= summary.years[1] ? year : null;
   const failures = summary?.conservation_failures ?? [];
 
+  const past = startYearMoney ? before?.outcome?.real : before?.outcome?.nominal;
+  const comparable = past && summary && canCompare(past, summary);
+  const side = comparable && before?.outcome ? { summary: past, deaths: before.outcome.deaths } : null;
+  const differences = side && summary && shown ? compare(side, { summary, deaths: shown.outcome.deaths }) : null;
+  const unchanged = before !== null && sameHousehold(before.household, household);
+  const goBack = () => {
+    if (!before) return;
+    setHousehold(before.household);
+    setNotice({ message: "The household is as it was before your changes.", undo: household });
+  };
+
   return (
     <>
       <header className="top">
@@ -206,6 +236,7 @@ export function App() {
 
       <main>
         <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={say} onEditText={editText} />
+        {past && summary && <ComparisonBar {...{ differences, unchanged }} />}
         <div className="results">
           {status.state === "loading" && (
             <section className={shown ? "card status over" : "card status"} role="status">
@@ -250,13 +281,29 @@ export function App() {
                   <input type="radio" checked={!startYearMoney} onChange={() => setStartYearMoney(false)} />
                   Each year's own dollars
                 </label>
+                {!before && (
+                  <button
+                    type="button"
+                    disabled={stale || !shown.outcome.nominal}
+                    onClick={() => setBefore({ household, outcome: shown.outcome })}
+                  >
+                    Compare a change
+                  </button>
+                )}
               </fieldset>
               {failures.length > 0 && (
                 <p className="card problem">
                   ⚠ Money did not add up in {failures.join(", ")}. This is a bug in the simulator.
                 </p>
               )}
-              <Results summary={summary} deaths={shown.outcome.deaths} selected={shownYear} onSelect={setYear}>
+              <Results
+                summary={summary}
+                deaths={shown.outcome.deaths}
+                selected={shownYear}
+                onSelect={setYear}
+                before={side}
+                comparison={past && <Comparison {...{ differences, unchanged }} onGoBack={goBack} onStop={() => setBefore(null)} />}
+              >
               {shownYear === null ? (
                 <p className="note">Click a year on a chart to see what happened in it.</p>
               ) : (
@@ -265,6 +312,7 @@ export function App() {
                   outcome={shown.outcome}
                   year={shownYear}
                   years={summary.years}
+                  comparing={side !== null}
                   onSelect={setYear}
                 />
               )}

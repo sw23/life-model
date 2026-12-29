@@ -5,6 +5,7 @@ import type { Household } from "./types";
 /** Every GitHub Pages site of an account shares one storage area, so the keys name this app. */
 const KEY = "life-model.household";
 const RESULTS_KEY = "life-model.results";
+const BEFORE_KEY = "life-model.before";
 
 /** Null when nothing is saved, or only a new household that was never edited: today's may be better. */
 export function loadSaved(): Household | null {
@@ -46,6 +47,32 @@ export function loadResults(household: Household): RunOutcome | null {
   }
 }
 
+/** The household that a comparison starts from. Its outcome is null until this build has simulated it. */
+export interface Before {
+  household: Household;
+  outcome: RunOutcome | null;
+}
+
+/** Keep what the household is compared with, or forget it. */
+export function saveBefore(before: Before | null): void {
+  try {
+    if (before === null) localStorage.removeItem(BEFORE_KEY);
+    else localStorage.setItem(BEFORE_KEY, JSON.stringify({ build: __BUILD__, ...before }));
+  } catch {
+    // The comparison lasts until the page is closed.
+  }
+}
+
+export function loadBefore(): Before | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(BEFORE_KEY) ?? "null");
+    if (!saved?.household?.meta || !Array.isArray(saved.household.people)) return null;
+    return { household: saved.household, outcome: saved.build === __BUILD__ ? saved.outcome : null };
+  } catch {
+    return null;
+  }
+}
+
 /** The saved household as JSON text, which "Open file" reads. */
 export function savedText(): string | null {
   try {
@@ -59,6 +86,7 @@ export function discardSaved(): void {
   try {
     localStorage.removeItem(KEY);
     localStorage.removeItem(RESULTS_KEY);
+    localStorage.removeItem(BEFORE_KEY);
   } catch {
     // Nothing was saved.
   }

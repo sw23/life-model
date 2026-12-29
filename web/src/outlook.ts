@@ -24,3 +24,17 @@ export function lastYearLived(yearly: YearRow[], deaths: Death[]): number | null
   const empty = yearly.every((row) => row.Year < final || (row["Net Worth"] === 0 && (row.Year === final || row.Spending === 0)));
   return empty && final > yearly[0].Year ? final - 1 : null;
 }
+
+export interface Outlook {
+  /** The years worth charting: up to the one the money runs out, or the last that someone lives through. */
+  rows: YearRow[];
+  ruin: number | null;
+  lived: number | null;
+}
+
+export function outlook(summary: Summary, deaths: Death[]): Outlook {
+  const ruin = ruinYear(summary);
+  const lived = ruin === null ? lastYearLived(summary.yearly, deaths) : null;
+  const end = ruin ?? lived;
+  return { rows: end === null ? summary.yearly : summary.yearly.filter(({ Year }) => Year <= end), ruin, lived };
+}

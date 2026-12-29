@@ -8,10 +8,12 @@ interface Props {
   outcome: RunOutcome;
   year: number;
   years: [number, number];
+  /** Whether the page also shows the household as it was before, which this is not about. */
+  comparing: boolean;
   onSelect(year: number | null): void;
 }
 
-export function YearDetail({ engine, outcome, year, years, onSelect }: Props) {
+export function YearDetail({ engine, outcome, year, years, comparing, onSelect }: Props) {
   const [text, setText] = useState("");
   const section = useRef<HTMLElement>(null);
   // The charts can fill the window, which would hide that a click on one opened this.
@@ -33,7 +35,10 @@ export function YearDetail({ engine, outcome, year, years, onSelect }: Props) {
   return (
     <section ref={section} className="card detail" aria-label={`What happened in ${year}`}>
       <header>
-        <h2>What happened in {year}</h2>
+        <h2>
+          What happened in {year}
+          {comparing && ", now"}
+        </h2>
         <button type="button" disabled={year <= years[0]} onClick={() => onSelect(year - 1)}>
           ← {year - 1}
         </button>

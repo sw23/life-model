@@ -1,6 +1,6 @@
 // Runs the built app (npm run build) in the installed Chrome: it must show results before the simulator has started,
 // start Pyodide, simulate an example and explain the year tapped on a chart, as on a phone. Its tools for AI agents
-// must work too, and a reload must show the last results at once.
+// must work too, a reload must show the last results at once, and a change must be compared with what was before.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
 
@@ -24,6 +24,20 @@ try {
   await page.getByRole("heading", { name: /^What happened in 20/ }).waitFor({ timeout: 10_000 });
   await page.getByRole("button", { name: "Close" }).tap();
   await page.getByText("Click a year on a chart").waitFor({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Compare a change" }).tap();
+  const retires = page.getByLabel("Retires at").first();
+  await retires.fill("58");
+  await page.locator(".comparison").getByText(/^-\$/).first().waitFor({ timeout: 30_000 });
+  await page.locator('.output[aria-busy="false"]').waitFor({ timeout: 30_000 });
+  const comparison = await page.locator(".comparison table").innerText();
+  await page.reload();
+  await page.locator(".comparison table").waitFor({ timeout: 5_000 });
+  if ((await page.locator(".comparison table").innerText()) !== comparison) throw new Error("A reload lost the comparison");
+  await page.locator(".status").first().waitFor({ state: "detached", timeout: 90_000 });
+  await page.getByRole("button", { name: "Go back to before" }).tap();
+  if ((await retires.inputValue()) !== "60") throw new Error("Going back did not bring the household back");
+  await page.getByRole("button", { name: "Stop comparing" }).tap();
+  await tiles.waitFor();
   const changed = await page.evaluate(async () => {
     if (!("modelContext" in document)) return "This Chrome has no WebMCP, so the tools for AI agents were not tried.";
     const tools = await document.modelContext.getTools();
