@@ -113,6 +113,7 @@ from ...tax_system import (
     Instalment,
     PayrollCheck,
     PayrollItem,
+    ReturnHousehold,
     TaxCalendar,
     TaxInputs,
     TaxResult,
@@ -657,6 +658,10 @@ class ZZTaxSystem(TaxSystemDefaults):
             return 0.0
         figures = results[(self.country, max(filed), person.unique_id)].detail
         return figures.resident_income + figures.nonresident_income
+
+    def return_household(self, person, year):
+        """ZZ taxes each person alone and counts their children, whatever their age, as dependents."""
+        return ReturnHousehold((person,), len(person.children))
 
     # -- the year end ---------------------------------------------------------------------------------
 

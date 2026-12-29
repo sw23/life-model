@@ -29,6 +29,7 @@ from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
     from ...people.person import Person
+    from ...tax_system import ReturnHousehold
     from .tax.payments import EstimatedPayments
     from .tax.return_record import TaxReturn
 
@@ -59,6 +60,8 @@ class USProfile(CountryProfile):
         self.agi_history: dict[int, float] = {}
         #: A full year's AGI for each year whose return covered fewer than twelve months (a run's part-year first year).
         self.full_year_agi: dict[int, float] = {}
+        #: Who was on each year's return, and how many dependents it claimed.
+        self.return_households: dict[int, ReturnHousehold] = {}
         #: A full year's Form 2210 tax for the same years: the next year's estimated tax safe harbor.
         self.full_year_tax: dict[int, float] = {}
         #: The AGI estimated before any return is filed, ``(year, amount)``
