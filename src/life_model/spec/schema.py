@@ -1716,7 +1716,8 @@ class Pension(SpecModel):
     )
     early_retirement_reduction_pct: NonNegativePercent | None = spec_field(
         None,
-        description="Reduction per year the benefit starts before normal_retirement_age (prorated by month).",
+        description="Reduction per year the benefit starts before normal_retirement_age (prorated by month). A pension "
+        "already paying started at its start_age: leave this out when benefit_annual is what it pays now.",
         unit="percent",
         core="Pension.early_reduction_pct_per_year",
     )
@@ -1724,13 +1725,15 @@ class Pension(SpecModel):
         None,
         description="How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% "
         "joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age, cola_pct included). "
-        "Unset: no reduction.",
+        "Unset: no reduction. A lump sum is not reduced.",
         unit="percent",
         core="Pension.survivor_reduction",
     )
     employee_basis: NonNegativeMoney = spec_field(
         0.0,
-        description="After-tax employee contributions, recovered tax-free over the Simplified Method's payments.",
+        description="After-tax employee contributions, recovered tax-free over the Simplified Method's payments. For a "
+        "pension already paying: the part not recovered yet. The number of payments then goes by the age at the start of "
+        "the run, where the law keeps the monthly amount fixed when the payments began.",
         unit="money",
         core="Pension.employee_basis",
     )

@@ -108,14 +108,16 @@ class Pension(Benefit):
             final_average_years: Length of the final-average-pay window (3 or 5 are common).
             normal_retirement_age: The plan's normal retirement age, for the early-retirement reduction.
             early_reduction_pct_per_year: Reduction of the benefit per year it starts before the normal
-                retirement age (prorated by month), e.g. 6.
+                retirement age (prorated by month), e.g. 6. A pension already paying started at its ``start_age``.
             survivor_reduction: How a survivor election (``survivor_percent``) reduces the retiree's
-                own benefit: a percent (the plan's joint-and-survivor factor, e.g. 10 for 90%), or
+                own benefit (not a lump sum): a percent (the plan's joint-and-survivor factor, e.g. 10 for 90%), or
                 ``"actuarial"`` (equal present value at ``insurance.pension.lump_sum_interest_rate``
                 with the spouse's age, the ``cola_pct`` increases included). None keeps the full benefit (no reduction).
             employee_basis: After-tax employee contributions: recovered tax-free by the rule of the pension's
                 country's tax system (the U.S.: over the Simplified Method's number of payments, IRS Pub. 575), then
-                the benefit is fully taxable.
+                the benefit is fully taxable. For a pension already paying at the start of the run: the part not
+                recovered yet, over the number of payments for the age then (the law keeps the monthly amount
+                fixed when the payments began).
             lump_sum: Take the benefit as a lump sum at the start age instead of an annuity.
             lump_sum_amount: The plan's stated lump sum (else the present value of the benefit for life, with its
                 ``cola_pct`` increases, at ``lump_sum_rate_pct``, default the configured rate, on the life table of the
@@ -178,6 +180,10 @@ class Pension(Benefit):
         self.remaining_bases: dict[str, float] = {}
         # The basis a system not yet asked has to recover: all of it, until a lump sum pays it out.
         self._unrecovered = self.employee_basis
+        # The years a pension that is already paying when it enters the run has been paid (0: payments begin in it).
+        self._years_paid = 0.0
+        if start_age is not None and self.is_vested and not lump_sum:
+            self._years_paid = max(0.0, person.age_years_fractional - start_age)
         #: True once a lump sum has been paid (the plan owes nothing more).
         self.paid_out = False
         #: A surviving spouse's continued benefit (no reductions of its own at commencement).
@@ -258,7 +264,7 @@ class Pension(Benefit):
         return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - self.model.month}
 
     def survivor_factor(self) -> float:
-        """The retiree's benefit factor for the survivor election (1 without one)."""
+        """The retiree's benefit factor for the survivor election (1 without one), at the ages when payments start."""
         if not self.survivor_percent or self.survivor_reduction is None:
             return 1.0
         if self.survivor_reduction != "actuarial":
@@ -272,8 +278,9 @@ class Pension(Benefit):
         gender = getattr(self.person, "gender", None)
         country = residence_country(self.person)
         cola = self._cola_terms()
+        age, spouse_age = (int(p.age_years_fractional - self._years_paid) for p in (self.person, spouse))
         single = calculate_annuity_factor(
-            self.person.age,
+            age,
             rate,
             AnnuityPayoutType.LIFE_ONLY,
             gender=gender,
@@ -282,12 +289,12 @@ class Pension(Benefit):
             **cola,
         )
         joint = calculate_annuity_factor(
-            self.person.age,
+            age,
             rate,
             AnnuityPayoutType.JOINT_AND_SURVIVOR,
             gender=gender,
             config=self.model.base_config,
-            joint_age=spouse.age,
+            joint_age=spouse_age,
             joint_gender=getattr(spouse, "gender", None),
             survivor_percent=self.survivor_percent,
             country=country,
@@ -345,11 +352,14 @@ class Pension(Benefit):
         return taxing_systems(self.person, self.model.year)
 
     def _commence(self) -> None:
-        """Fix the benefit when payments start: early-retirement and survivor reductions, the tax-free
-        part of each payment under each system taxing the owner, or the lump sum."""
+        """Fix the benefit when payments start (at the ``start_age`` of a pension already paying): early-retirement and
+        survivor reductions, the tax-free part of each payment under each system taxing the owner, or the lump sum. A
+        lump sum is worth the benefit for one life, with no survivor's reduction: the accrued benefit it must be worth
+        is a single life annuity (IRC §417(e)(3), §411(a)(7); Treas. Reg. §1.417(e)-1(d)(1))."""
         factor = 1.0
         if not self.is_survivor_stream:
-            factor = self.early_retirement_factor(self.person.age_years_fractional) * self.survivor_factor()
+            age = self.person.age_years_fractional - self._years_paid
+            factor = self.early_retirement_factor(age) * (1.0 if self.lump_sum else self.survivor_factor())
         self.commencement_factor = factor
         if self.employee_basis > 0:
             self.monthly_exclusions, self.remaining_bases = {}, {}

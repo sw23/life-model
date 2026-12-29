@@ -99,6 +99,47 @@ class TestStatementInsuranceSpec(unittest.TestCase):
         model.checks = "strict"
         model.run()
 
+    def _resumed(self, months, spouse=False, **plan):
+        """A pension after ``months``, and the same one a month after the household was saved and loaded."""
+        data = minimal()
+        data["meta"]["end_year"] = 2040
+        alex = data["people"][0]
+        alex.update(age=62, birth="1964-01", retirement_age=60, jobs=[], accounts=alex["accounts"][:1])
+        pension = {"kind": "pension", "company": "Co", "vesting_years": 5, "benefit_annual": 24000, "start_age": 62}
+        alex["accounts"].append({**pension, **plan})
+        if spouse:
+            alex.update(mortality="fixed_age", death_age=64)
+            sam = {**alex, "id": "sam", "name": "Sam", "birth": "1966-01", "age": 60, "accounts": alex["accounts"][:1]}
+            data["people"].append({k: v for k, v in sam.items() if k not in ("mortality", "death_age")})
+            data["relationships"] = {"marriages": [{"spouses": ["alex", "sam"]}]}
+        model = build_model(spec_of(data), config=fixture_config())
+        for _ in range(months):
+            model.step()
+        again = build_model(spec_from_model(model), config=fixture_config())
+        model.step()
+        again.step()
+        return [run.registries.pensions.get_all_items() for run in (model, again)]
+
+    def test_a_pension_in_pay_is_paid_the_same_after_a_save(self):
+        early = {"normal_retirement_age": 65, "early_retirement_reduction_pct": 6}
+        for plan in (
+            early,
+            {**early, "cola_pct": 2},
+            {"benefit_annual": 0, "benefit_multiplier_pct": 1.5, "final_salary_annual": 80000, "years_of_service": 20}
+            | {**early, "cola_pct": 2},
+            {**early, "survivor_pct": 50, "survivor_reduction_pct": "actuarial", "spouse": True},
+        ):
+            for months in (14, 40):  # with the spouse: before and after the death
+                with self.subTest(plan=plan, months=months):
+                    (kept,), (loaded,) = self._resumed(months, **plan)
+                    self.assertGreater(kept.get_annual_benefit(), 0)
+                    self.assertAlmostEqual(loaded.get_annual_benefit(), kept.get_annual_benefit(), places=6)
+
+    def test_a_lump_sum_is_not_paid_again_after_a_save(self):
+        (kept,), loaded = self._resumed(14, lump_sum_option=True, lump_sum_amount=300000)
+        self.assertTrue(kept.paid_out)
+        self.assertEqual(loaded, [])
+
     def test_disability_event_starts_the_benefit(self):
         data = _rich()
         data["events"] = [{"at": {"year": 2027, "month": 3}, "person": "alex", "action": "disability"}]

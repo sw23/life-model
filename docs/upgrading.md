@@ -121,6 +121,14 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
 - **A `refinance` event's `pmi`** says whether the new loan carries mortgage insurance. Set it to `true` when the old
   loan's had been cancelled (`pmi: false`) and the new one needs it: $225 a month on $540,000 against a home worth $600,000.
   Without it the new loan is as the old one was, as before.
+- **A pension's computed lump sum** is not cut by `survivor_reduction_pct`: it must be worth the benefit for one life
+  (IRC §417(e)(3)). $24,000 a year from 65 at 5% is $270,119; with a 10% reduction it was $243,107.
+- **An early retirement reduction of a pension that is already paying** goes by its `start_age`, not by the age at the start
+  of the run: $24,000 reduced by 6% a year for a start at 60, five years early, is $16,800, where somebody of 70 was paid
+  $24,000. When `benefit_annual` is what the pension pays now, leave the reduction out.
+- **A pension in a household saved part way through a run** (`spec_from_model`) pays the same after it is loaded. Its
+  reductions were figured again at the later age, a formula benefit lost its cost-of-living increases, and a lump sum
+  already paid was paid again.
 - **An heir's guaranteed annuity payments** are untaxed until the rest of the basis is back. They kept the annuitant's
   untaxed share, so part of the basis was often never returned: $2,172 of $3,600 in one case.
 - **The Repayment Assistance Plan after a spouse's death** counts only the borrower's income. The first January's payment was

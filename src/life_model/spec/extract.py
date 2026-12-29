@@ -872,9 +872,17 @@ class _Extractor:
         out += self.fragment_items("accounts", person, job_ids=job_ids)
         out += self.registered_accounts(person)
         for pension in person.pensions:
+            if pension.paid_out:
+                continue  # its lump sum is in the bank or an IRA
             formula = pension.benefit_multiplier is not None
             history = dict(pension.salary_history) or None
             final_salary = pension.final_salary
+            # The reductions are fixed when payments start: one that pays is written with what it pays, unless service
+            # still changes the formula's benefit.
+            job = pension.sponsoring_job() if pension.accrues_service else None
+            fixed = pension.commencement_factor is not None and (not formula or job is None or job.retired)
+            if fixed:
+                formula, history, final_salary = False, None, None
             if history and final_salary == pension._final_average(history, pension.final_average_years):
                 final_salary = None
             rollover = pension.rollover_account
@@ -884,22 +892,22 @@ class _Extractor:
                     id=self.item_id(pension),
                     company=pension.company,
                     vesting_years=pension.vesting_years,
-                    benefit_annual=0.0 if formula else pension.benefit_amount,
+                    benefit_annual=0.0 if formula else pension.benefit_amount * (pension.commencement_factor or 1.0),
                     start_age=pension.start_age,
                     cola_pct=pension.cola_percent,
                     survivor_pct=pension.survivor_percent,
                     years_of_service=_none_if(pension.years_of_service, pension.vesting_years),
-                    benefit_multiplier_pct=pension.benefit_multiplier,
+                    benefit_multiplier_pct=None if fixed else pension.benefit_multiplier,
                     final_salary_annual=final_salary,
                     job=self.item_ids.get(id(pension.job)) or getattr(pension.job, "spec_id", None)
                     if pension.job is not None
                     else None,
                     accrues_service=pension.accrues_service,
                     salary_history_annual=history,
-                    final_average_years=pension.final_average_years,
+                    final_average_years=None if fixed else pension.final_average_years,
                     normal_retirement_age=pension.normal_retirement_age,
-                    early_retirement_reduction_pct=pension.early_reduction_pct_per_year or None,
-                    survivor_reduction_pct=cast(Any, pension.survivor_reduction),
+                    early_retirement_reduction_pct=None if fixed else pension.early_reduction_pct_per_year or None,
+                    survivor_reduction_pct=None if fixed else cast(Any, pension.survivor_reduction),
                     employee_basis=pension.remaining_basis if self.stepped else pension.employee_basis,
                     lump_sum_option=pension.lump_sum,
                     lump_sum_amount=pension.lump_sum_amount,
