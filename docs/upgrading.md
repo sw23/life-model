@@ -115,6 +115,13 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   lowers the other's investment income.
 - **Long-term gains and qualified dividends** are never taxed above the ordinary rates. The 15% rate starts a little
   below the end of the 12% bracket, so gains between the two paid up to $57 too much on a joint return in 2026.
+- **The alternative minimum tax** follows Form 6251 in three more places:
+  - a separate return's income for this tax goes up by as much as the exemption once the exemption has phased out, which
+    adds up to $19,628 of tax in 2026;
+  - gains and dividends that the deductions absorbed on the regular return keep their 0%, 15% and 20% rates, where they
+    were taxed at 26% or 28%;
+  - an advance premium tax credit repaid counts as regular tax, for the minimum tax credit too. A household that owed the
+    alternative minimum tax paid it twice: $67,301 of that tax in place of $63,151 after repaying $4,150.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income

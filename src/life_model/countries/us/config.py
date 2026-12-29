@@ -339,7 +339,8 @@ class StudentLoanPhaseoutYear(StrictModel):
 
 class AMTYear(StrictModel):
     """Alternative minimum tax (IRC §55): exemption, its phase-out (``phaseout_rate`` percent of AMTI
-    over the threshold: 25%, 50% from 2026 under OBBBA §70107), and the 26%/28% breakpoint."""
+    over the threshold: 25%, 50% from 2026 under OBBBA §70107; also the rate of a separate return's addition to AMTI
+    past the end of the phase-out, §55(d)(2)), and the 26%/28% breakpoint."""
 
     exemption_single: float = Field(ge=0)
     exemption_joint: float = Field(ge=0)

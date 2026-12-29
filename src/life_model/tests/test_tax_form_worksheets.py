@@ -193,10 +193,90 @@ class TestAMT(unittest.TestCase):
         # used up by the 100,000 regular ordinary income): 15,000. Line 40 = min(44,718, 26% x 214,300 = 55,718).
         self.assertAlmostEqual(result.tentative_minimum_tax, 29718 + 15000)
 
+    def test_a_separate_filer_adds_to_amt_income_once_the_exemption_is_gone(self):
+        # IRC §55(d)(2), flush sentence; Form 6251 instructions, line 4, with their own examples (2025; draft 2026).
+        for y, line_4, expected in (
+            (2025, 900350, 900350),
+            (2025, 920350, 925350),
+            (2025, 1174350, 1174350 + 68500),
+            (2025, 1700000, 1768500),
+            (2026, 640200, 640200),
+            (2026, 660200, 670200),
+            (2026, 780400, 780400 + 70100),
+            (2026, 1700000, 1770100),
+        ):
+            with self.subTest(year=y, line_4=line_4):
+                params = year(y).tax.federal.amt
+                result = alternative_minimum_tax(AMTInputs(taxable_income=line_4), M, params)
+                self.assertAlmostEqual(result.amti, expected)
+                self.assertEqual(alternative_minimum_tax(AMTInputs(taxable_income=line_4), S, params).amti, line_4)
+        # Line 7: 28% x 1,768,500 - 2,391.
+        result = alternative_minimum_tax(AMTInputs(taxable_income=1700000), M, year(2025).tax.federal.amt)
+        self.assertAlmostEqual(result.tentative_minimum_tax, 492789)
+        # Form 8801 Part I refigures it on the exclusion items, which alone are below the addition.
+        inputs = AMTInputs(taxable_income=200000, iso_adjustment=1500000)
+        exclusion = alternative_minimum_tax(inputs, M, year(2025).tax.federal.amt, include_deferral_items=False)
+        self.assertEqual(exclusion.amti, 200000)
+
     def test_minimum_tax_credit_limit(self):
         self.assertEqual(minimum_tax_credit_allowed(100000, 37067, 29094), 7973)
         self.assertEqual(minimum_tax_credit_allowed(5000, 37067, 29094), 5000)
         self.assertEqual(minimum_tax_credit_allowed(5000, 20000, 29094), 0)
+
+
+class TestAMTOnAReturn(unittest.TestCase):
+    """What the return passes to Form 6251 (single, 2025: exemption 88,100, standard deduction 15,750)."""
+
+    def _person(self, wages, dividends=0, iso=0):
+        from ..account.bank import BankAccount
+        from ..model import LifeModel
+        from ..people.family import Family
+        from ..people.person import Person, Spending
+        from ..tax.income import IncomeType
+
+        model = LifeModel(start_year=2025, end_year=2025)
+        person = Person(Family(model), "A", age=45, retirement_age=100, spending=Spending(model, base_annual=0))
+        BankAccount(person, company="Bank", balance=0, interest_pct=0)
+        person.income.add_wages(ordinary_amount=wages, fica_wages=wages)
+        person.income.add(IncomeType.QUALIFIED_DIVIDEND, dividends)
+        person.income.add_memo("iso_spread", iso)
+        return person
+
+    def _taxes(self, person, repayment=0):
+        from unittest import mock
+
+        from ..countries.us.filing_unit import USFilingUnit
+
+        figures = {"repayment": repayment, "allowed": 0.0, "advance": repayment, "net": 0.0}
+        with mock.patch(
+            "life_model.countries.us.tax.household.premium_tax_credit_figures",
+            return_value=figures if repayment else None,
+        ):
+            return USFilingUnit([person], S).get_income_taxes_due()
+
+    def test_gains_the_deductions_absorbed_keep_their_rates(self):
+        # Line 13 is the worksheet's line 4, all 30,000 of dividends, though taxable income is only 16,250. Line 6 =
+        # 332,000 - 88,100 = 243,900; line 17 = 213,900 x 26% = 55,614; the dividends fall in the 0% band.
+        taxes = self._taxes(self._person(2000, dividends=30000, iso=300000))
+        self.assertAlmostEqual(taxes.taxable_income, 16250)
+        self.assertAlmostEqual(taxes.amt, 55614)
+
+    def test_a_repaid_advance_credit_counts_as_regular_tax(self):
+        # Line 10 adds Schedule 2 line 1z (4,150) to line 16: 1,192.50 + 4,386 + 22% x 5,775 = 6,849. Line 7: AMTI
+        # 370,000 - 88,100 = 281,900 -> 28% - 4,782 = 74,150. AMT = 74,150 - 6,849 - 4,150.
+        plain = self._taxes(self._person(70000, iso=300000))
+        self.assertAlmostEqual(plain.amt, 67301)
+        taxes = self._taxes(self._person(70000, iso=300000), repayment=4150)
+        self.assertAlmostEqual(taxes.amt, 63151)
+        self.assertAlmostEqual(taxes.amt_credit_generated, 63151)  # Form 8801 line 14 is Form 6251 line 10
+        self.assertAlmostEqual(taxes.federal, plain.federal)  # the tentative minimum tax either way
+
+    def test_the_minimum_tax_credit_reaches_a_repaid_advance_credit(self):
+        # Form 8801 line 22: Form 1040 line 16 plus Schedule 2 line 1z, over a tentative minimum tax of zero.
+        person = self._person(70000)
+        person.amt_credit_carryforward = 100000
+        taxes = self._taxes(person, repayment=4150)
+        self.assertAlmostEqual(taxes.credits_detail["minimum_tax_credit"], 6849 + 4150)
 
 
 class TestQBI(unittest.TestCase):
