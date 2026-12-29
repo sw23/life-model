@@ -44,6 +44,7 @@
 
 
 import math
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from ....config.financial_config import resolve_financial_config as _fin
@@ -232,7 +233,27 @@ def get_credits_for_year(
     qc_earnings = get_qc_earnings_for_year(year, config, economy=economy)
     ss_config = _fin(config).social_security
     max_credits = ss_config.max_credits_per_year
-    return min(max_credits, int(earnings / qc_earnings))
+    return max(0, min(max_credits, int(earnings / qc_earnings)))
+
+
+def get_credits_by_year(
+    history: "Iterable[CoveredYear]",
+    config: "FinancialConfig | None" = None,
+    *,
+    economy: "EconomyModel | None" = None,
+) -> dict[int, int]:
+    """The credits earned in each year of ``history``, in order: on the year's earnings together, when it has several
+    entries"""
+    earnings: dict[int, float] = {}
+    for entry in history:
+        earnings[entry.year] = earnings.get(entry.year, 0.0) + entry.amount
+    return {year: get_credits_for_year(year, earnings[year], config, economy=economy) for year in sorted(earnings)}
+
+
+def _next_month(period: tuple[int, int]) -> tuple[int, int]:
+    """The ``(year, month)`` after ``period``."""
+    year, month = period
+    return (year + 1, 1) if month == 12 else (year, month + 1)
 
 
 # Property accessors for configuration values
@@ -261,9 +282,15 @@ def get_normal_retirement_age(config: "FinancialConfig | None" = None) -> int:
     return _fin(config).social_security.normal_retirement_age
 
 
-def get_delayed_retirement_credit(config: "FinancialConfig | None" = None) -> float:
-    """Get delayed retirement credit from configuration"""
-    return _fin(config).social_security.delayed_retirement_credit
+def get_delayed_retirement_credit(config: "FinancialConfig | None" = None, birth_year: int | None = None) -> float:
+    """The delayed retirement credit, percent a year: the one of ``birth_year`` when given (it is lower for births before
+    1943), else the current one"""
+    ss_config = _fin(config).social_security
+    if birth_year is not None:
+        for last_year, percent in ss_config.delayed_retirement_credit_through_birth_year:
+            if birth_year <= last_year:
+                return percent
+    return ss_config.delayed_retirement_credit
 
 
 def get_max_delayed_retirement_credit_age(config: "FinancialConfig | None" = None) -> int:
@@ -369,6 +396,21 @@ class PiaBasis(NamedTuple):
     years: int
 
 
+#: Before any month of a run: the month of insured status of somebody whose record does not show it.
+_ALWAYS: tuple[int, int] = (0, 1)
+
+
+class Entitlement(NamedTuple):
+    """When a claim's own benefit starts."""
+
+    #: The month claimed for (:attr:`SocialSecurity.claim_period`).
+    claimed: tuple[int, int]
+    #: The first month of the benefit: the one claimed for, or the first one in which the worker is fully insured.
+    start: tuple[int, int]
+    #: The first month in which the worker is fully insured.
+    insured: tuple[int, int]
+
+
 def _to_the_dime(amount: float) -> float:
     """``amount`` cut down to a multiple of 10 cents (20 CFR 404.304(f)), as a widow(er)'s benefit is after its reduction."""
     return math.floor(round(amount * 10, 6)) / 10
@@ -395,9 +437,9 @@ class SurvivorBenefit:
     def start_period(self) -> tuple[int, int]:
         """``(year, month)`` of the first benefit."""
         claim = self.claim
-        year, month = self.death_period
-        after_death = (year + 1, 1) if month == 12 else (year, month + 1)
-        start = max(after_death, claim._attained_period(claim.model.config.social_security.survivor_min_age))
+        start = max(
+            _next_month(self.death_period), claim._attained_period(claim.model.config.social_security.survivor_min_age)
+        )
         if claim.survivor_claim_age is not None:
             start = max(start, claim.person.get_period_at_age(claim.survivor_claim_age))
         return start
@@ -447,7 +489,7 @@ class SurvivorBenefit:
 
 class SocialSecurity(LifeModelAgent):
     """Social Security benefits: a monthly benefit from the month the person reaches
-    ``withdrawal_start_age`` (exact age), at the year's primary insurance amount (with COLAs).
+    ``withdrawal_start_age`` (exact age) and is fully insured, at the year's primary insurance amount (with COLAs).
 
     Optional refinements: the PIA from the SSA statement (``pia_override``), full retirement age by birth
     year (``fra_from_birth_year``), the spousal benefit (``spousal_benefit``) and the retirement earnings
@@ -565,8 +607,11 @@ class SocialSecurity(LifeModelAgent):
         self.survivor_benefits: list[SurvivorBenefit] = []
         # The spouse the person had when last under the earliest age for a widow(er)'s benefit.
         self._early_spouse: Person | None = None
-        # The year's PIA (it changes with COLAs only at year boundaries): {year: pia}.
+        # The year's PIA, before the adjustment for the claim age (it changes only at year boundaries): {year: pia}.
         self._pia_by_year: dict[int, float] = {}
+        # The own benefit's start, once it has started, and the last month claimed for in which it had not.
+        self._entitled: Entitlement | None = None
+        self._last_uninsured: tuple[int, int] | None = None
 
         # Register social security
         self.person.public_pension_claims[self.program] = self
@@ -648,7 +693,7 @@ class SocialSecurity(LifeModelAgent):
     @property
     def withdrawal_start_year(self) -> int:
         """Returns the year in which the person starts withdrawing Social Security benefits"""
-        return self.claim_period[0]
+        return self.entitlement_period[0]
 
     @property
     def earliest_claim_period(self) -> tuple[int, int]:
@@ -659,19 +704,71 @@ class SocialSecurity(LifeModelAgent):
         year, month = self.person.get_period_at_age(get_min_early_retirement_age(self.model.config))
         if getattr(self.person, "birth_day", None) in (1, 2):
             return year, month
-        return (year + 1, 1) if month == 12 else (year, month + 1)
+        return _next_month((year, month))
 
     @property
     def claim_period(self) -> tuple[int, int]:
-        """``(year, month)`` of the first benefit: the month the person's exact age reaches
+        """``(year, month)`` claimed for: the month the person's exact age reaches
         ``withdrawal_start_age`` (January of that year for a whole-year age and a January birth), and no earlier than
-        :attr:`earliest_claim_period` (a claim "at 62" starts in the first legal month)."""
+        :attr:`earliest_claim_period` (a claim "at 62" starts in the first legal month). The own benefit starts then, or
+        when the person is insured (:attr:`entitlement_period`)."""
         return max(self.person.get_period_at_age(self.withdrawal_start_age), self.earliest_claim_period)
 
     @property
     def is_claiming(self) -> bool:
-        """Whether the person's own benefit has started."""
+        """Whether the person has claimed (their own benefit also needs insured status, :attr:`is_entitled`)."""
         return (self.model.year, self.model.month) >= self.claim_period
+
+    @property
+    def insured_period(self) -> tuple[int, int] | None:
+        """``(year, month)`` from which the record makes the person fully insured: the first month of the quarter of the
+        40th credit, a year's credits going to its first quarters (42 U.S.C. 414(a); 20 CFR 404.143(b), 404.145). None
+        while the record is short of it."""
+        config, economy = self.model.config, self.model.economy
+        needed = get_min_eligible_credits(config)
+        for year, earned in get_credits_by_year(self.income_history, config, economy=economy).items():
+            if earned >= needed:
+                return year, max(1, 3 * needed - 2)
+            needed -= earned
+        return None
+
+    @property
+    def _entitlement(self) -> Entitlement | None:
+        """When the own benefit starts, on the record so far; None while the person is not insured. A statement's benefit
+        without a record, or a totalization agreement, insures without a date.
+
+        A benefit cannot start before the person is insured (42 U.S.C. 402(a)(1)). When a run sees the last credit only
+        after its quarter has begun, the benefit starts that month, and is reduced from that month: before full
+        retirement age it is not paid for earlier ones (20 CFR 404.621(a)(3))."""
+        claimed = self.claim_period
+        if self._entitled is not None and self._entitled.claimed == claimed:
+            return self._entitled
+        insured = self.insured_period
+        if self.pia_override is not None and not self._statement_history:
+            insured = _ALWAYS
+        elif insured is None:
+            if not (self.model.multi_country and US_SOCIAL_SECURITY.eligible(self.person, self.model.year)):
+                return None
+            insured = _ALWAYS
+        start = max(claimed, insured)
+        if self._last_uninsured is not None:
+            start = max(start, _next_month(self._last_uninsured))
+        return Entitlement(claimed, start, insured)
+
+    @property
+    def entitlement_period(self) -> tuple[int, int]:
+        """``(year, month)`` of the first own benefit: the month claimed for, or the first one in which the person is fully
+        insured (the month claimed for while they are not)."""
+        entitlement = self._entitlement
+        return self.claim_period if entitlement is None else entitlement.start
+
+    @property
+    def is_entitled(self) -> bool:
+        """Whether the person's own benefit has started: claimed, and fully insured."""
+        if not self.is_claiming:
+            return False
+        entitlement = self._entitlement
+        return entitlement is not None and (self.model.year, self.model.month) >= entitlement.start
 
     def get_indexed_income_history(self) -> list[float]:
         """Computes indexed earnings for a person"""
@@ -707,8 +804,7 @@ class SocialSecurity(LifeModelAgent):
         # insures from the quarter it is earned in)
         history = self.income_history if history is None else history
         config = self.model.config
-        credits_earned = sum(x.get_credits(config, self.model.economy) for x in history)
-        if credits_earned < basis.credits:
+        if sum(get_credits_by_year(history, config, economy=self.model.economy).values()) < basis.credits:
             return 0
         if through is not None:
             history = [x for x in history if x.year <= through]
@@ -820,54 +916,56 @@ class SocialSecurity(LifeModelAgent):
         """
         return pia * self.claim_adjustment()
 
-    def claim_adjustment(self) -> float:
-        """The factor on the PIA for the claim age: the early reduction (less the months the earnings test
-        charged, from full retirement age) or the delayed retirement credits (1.0 at full retirement
-        age)."""
+    def claim_adjustment(self, period: tuple[int, int] | None = None) -> float:
+        """The factor on the PIA for the claim age in the month ``period`` (default this month; at the earliest the first
+        month of the benefit): the early reduction (less the months the earnings test charged, from full retirement age)
+        or the delayed retirement credits (1.0 at full retirement age)."""
         # Apply early/delayed retirement credits
         # https://www.ssa.gov/oact/quickcalc/early_late.html
-        fra_year, fra_month = self._fra_period()
-        claim_year, claim_month = self.claim_period
+        fra = self._fra_period()
+        start = self.entitlement_period
+        period = max(period or (self.model.year, self.model.month), start)
         # Whole months between the first month of entitlement and full retirement age.
-        months = (fra_year - claim_year) * 12 + fra_month - claim_month
+        months = (fra[0] - start[0]) * 12 + fra[1] - start[1]
         if months > 0:
             # Reduce for early withdrawal: the months from the first month of entitlement to full retirement age
             # (42 U.S.C. 402(q); 20 CFR 404.410).
             months_early = months
-            if (self.model.year, self.model.month) >= (fra_year, fra_month):
+            if period >= fra:
                 # Adjustment of the reduction factor at FRA: the months subject to deductions no longer count as
                 # early, those charged in part too (42 U.S.C. 402(q)(7)(A); 20 CFR 404.412(a)(1)).
                 months_early = max(0, months_early - self.months_withheld)
             reduction_pct = min(months_early, 36) * 0.01 * (5 / 9)
             reduction_pct += max(0, months_early - 36) * 0.01 * (5 / 12)
             return 1 - reduction_pct
-        elif months < 0:
-            return self._delayed_credit_factor(-months)
-        return 1.0
+        return self._delayed_credit_factor(start, period)
 
-    def _delayed_credit_factor(self, months: int) -> float:
-        """The factor for going ``months`` past full retirement age without a benefit: a credit for each, up to the
-        month the person attains the maximum age (42 U.S.C. 402(w); 20 CFR 404.313)."""
+    def _delayed_credit_factor(self, end: tuple[int, int], period: tuple[int, int] | None = None) -> float:
+        """The factor for going without a benefit until ``end``: a credit for each month before it in which the person was
+        at full retirement age, under the maximum age and fully insured, at the rate of their birth year (42 U.S.C.
+        402(w); 20 CFR 404.313).
+
+        In the month ``period`` of a benefit that starts in ``end`` those of the year of ``end`` still wait: they count
+        from the next January, or from the maximum age (402(w)(3); 404.313(c)(3)). Without a ``period`` all count."""
         config = self.model.config
-        fra_year, fra_month = self._fra_period()
-        max_year, max_month = self._attained_period(get_max_delayed_retirement_credit_age(config))
-        max_months_delayed = max(0, (max_year - fra_year) * 12 + max_month - fra_month)
-        months_delayed = min(months, max_months_delayed)
-        del_credit = get_delayed_retirement_credit(config)
-        increase_pct = months_delayed * (del_credit / (100 * 12))
-        return 1 + increase_pct
+        most = self._attained_period(get_max_delayed_retirement_credit_age(config))
+        if period is not None and end < most and period < min(most, (end[0] + 1, 1)):
+            end = (end[0], 1)
+        entitlement = self._entitlement
+        first = max(self._fra_period(), _ALWAYS if entitlement is None else entitlement.insured)
+        last = min(end, most)
+        months_delayed = max(0, (last[0] - first[0]) * 12 + last[1] - first[1])
+        return 1 + months_delayed * (get_delayed_retirement_credit(config, self._fra_birth_year) / (100 * 12))
 
     def survivor_amounts(self, pia: float, period: tuple[int, int]) -> tuple[float, float]:
         """``(amount, limit)`` for a widow(er) of this person at a death in ``period``, from the year's ``pia``: the
         benefit at the widow(er)'s full retirement age before the limit, and the limit an early claim sets, the larger of
         this person's own benefit and 82.5% of the PIA (42 U.S.C. 402(e)(2)(C)-(D); 20 CFR 404.338). A claim planned for
         after the death counts for nothing: past full retirement age the credits run to the death."""
-        fra = self._fra_period()
-        if self.claim_period > period:
-            months = (period[0] - fra[0]) * 12 + period[1] - fra[1]
-            return pia * self._delayed_credit_factor(max(0, months)), math.inf
-        if self.claim_period >= fra:
-            return pia * self.claim_adjustment(), math.inf
+        start = self.entitlement_period
+        if start > period or start >= self._fra_period():
+            # All the credits count for a widow(er) at once, those of the year of the death too (20 CFR 404.313(e)(1)).
+            return pia * self._delayed_credit_factor(min(start, period)), math.inf
         least = self.model.config.social_security.survivor_limit_percent / 100
         return pia, pia * max(self.claim_adjustment(), least)
 
@@ -889,8 +987,6 @@ class SocialSecurity(LifeModelAgent):
 
         The cap on a year with one to three quarters of coverage (404.1918(b)(3)) never binds since 1978: such a year's
         earnings are under four quarters' amount, far below a quarter of the wage base."""
-        from ..social_security import US_SOCIAL_SECURITY
-
         config, economy = self.model.config, self.model.economy
         history = [x for x in self.income_history if 1951 <= x.year <= through]
         credits = {x.year: x.get_credits(config, economy) for x in history}
@@ -982,19 +1078,20 @@ class SocialSecurity(LifeModelAgent):
             pia = int(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0) * 10) / 10.0
         return pia
 
-    def get_pia(self, current_year: int | None = None) -> float:
+    def get_pia(self, current_year: int | None = None, month: int | None = None) -> float:
         """Computes Primary Insurance Amount (PIA) for a person
             Note: PIA is a monthly amount, so should be multiplied by 12 to get annual amount
 
         Args:
-            current_year: The current year
+            current_year: The year (default this one)
+            month: The month of it (default this one): the delayed credits can change within the first year
 
         Returns:
             The person's PIA, adjusted for the claiming age (early reduction or delayed credits)
         """
-        pia = self.primary_insurance_amount(current_year)
+        year = current_year or self.model.year
         # Apply early/delayed retirement credits
-        pia = self.get_early_delayed_pia(pia)
+        pia = self.primary_insurance_amount(year) * self.claim_adjustment((year, month or self.model.month))
 
         # Round to the nearest cent
         return round(pia, 2)
@@ -1005,33 +1102,49 @@ class SocialSecurity(LifeModelAgent):
         if not self.spousal_benefit or spouse is None or spouse.is_deceased:
             return 0.0
         worker = spouse.social_security
-        if worker is None or not worker.is_claiming or not self.is_claiming:
+        if worker is None or not worker.is_entitled or not self.is_claiming:
             return 0.0
-        year = self.model.year
         percent = self.model.config.social_security.spousal_benefit_percent
-        excess = percent / 100 * worker.primary_insurance_amount(year) - self.primary_insurance_amount(year)
-        if excess <= 0:
+        own = self._pia_of_the_year() if self.is_entitled else 0.0
+        half = percent / 100 * worker._pia_of_the_year()
+        if half <= own:
             return 0.0
-        start = max(self.claim_period, worker.claim_period)
+        excess = half - own
+        start = max(self.claim_period, worker.entitlement_period)
         fra = self._fra_period()
         months_early = max(0, (fra[0] * 12 + fra[1]) - (start[0] * 12 + start[1]))
-        if (year, self.model.month) >= fra:
+        if (self.model.year, self.model.month) >= fra:
             months_early -= self.months_charged_in(start, fra)  # as in ``claim_adjustment``
         return round(excess * spousal_reduction_factor(months_early), 2)
 
-    def own_benefit(self) -> float:
-        """This month's own benefit: the year's PIA adjusted for the claim age (computed once a year)."""
+    def _pia_of_the_year(self) -> float:
+        """This year's PIA, computed once it is not 0 (a run's last credit can come within a year)."""
         year = self.model.year
         pia = self._pia_by_year.get(year)
         if pia is None:
-            pia = self._pia_by_year[year] = self.get_pia()
+            pia = self.primary_insurance_amount(year)
+            if pia > 0:
+                self._pia_by_year[year] = pia
         return pia
 
+    def own_benefit(self) -> float:
+        """This month's own benefit: the year's PIA adjusted for the claim age."""
+        return round(self.get_early_delayed_pia(self._pia_of_the_year()), 2)
+
     def monthly_benefit(self) -> float:
-        """This month's benefit: the own one once claimed (the year's PIA, computed once a year) or a larger survivor
-        benefit, plus any spousal benefit."""
-        own = self.own_benefit() if self.is_claiming else 0.0
+        """This month's benefit: the own one once it has started or a larger survivor benefit, plus any spousal
+        benefit."""
+        own = self.own_benefit() if self.is_entitled else 0.0
         return max(own, self.survivor_floor) + self.spousal_amount()
+
+    def _note_entitlement(self) -> None:
+        """Fix the start of the own benefit in the month it starts, or note that it has not."""
+        if not self.is_claiming:
+            return
+        if self.is_entitled:
+            self._entitled = self._entitlement
+        else:
+            self._last_uninsured = (self.model.year, self.model.month)
 
     def pre_step(self):
         # Pay the month's benefit once benefits have started: the gross benefit is deposited as cash
@@ -1047,8 +1160,7 @@ class SocialSecurity(LifeModelAgent):
             self._early_spouse = self.person.spouse
         if (self.model.year, self.model.month) == self._fra_period():
             self.charge_excess_earnings()
-            if self.months_charged:
-                self._pia_by_year.pop(self.model.year, None)  # the reduction is recomputed at FRA
+        self._note_entitlement()
         if self.is_claiming or any(b.is_payable for b in self.survivor_benefits):
             benefit = self.monthly_benefit()
             self._benefits_by_month[self.model.month] = benefit
@@ -1083,7 +1195,7 @@ class SocialSecurity(LifeModelAgent):
     def months_withheld(self) -> int:
         """The months of the own benefit before full retirement age that the earnings test has charged, in full or in
         part, which stop counting as early at that age."""
-        return self.months_charged_in(self.claim_period, self._fra_period())
+        return self.months_charged_in(self.entitlement_period, self._fra_period())
 
     def months_charged_in(self, start: tuple[int, int], end: tuple[int, int]) -> int:
         """How many of :attr:`months_charged` are from ``start`` to before ``end`` (``(year, month)``)."""

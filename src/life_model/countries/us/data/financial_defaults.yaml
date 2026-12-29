@@ -636,7 +636,7 @@ social_security:
   min_early_retirement_age: 62
   normal_retirement_age: 67
   max_delayed_retirement_credit_age: 70
-  delayed_retirement_credit: 8.0  # percentage
+  delayed_retirement_credit: 8.0  # percentage a year, for births from 1943 on
   # Full retirement age by birth year (SocialSecurity(fra_from_birth_year=True)): [first birth year, years,
   # months]. vintage: statutory, source: SSA OACT Normal Retirement Age table (ssa.gov/oact/ProgData/nra.html,
   # web.archive.org capture 2026-01; ssa.gov blocks automated fetches), 42 U.S.C. 416(l).
@@ -654,6 +654,20 @@ social_security:
     - [1958, 66, 8]
     - [1959, 66, 10]
     - [1960, 67, 0]
+  # Delayed retirement credits of births before 1943, whose rate is lower: [last birth year, percent a year].
+  # vintage: statutory, source: 20 CFR 404.313(b)(2); 42 U.S.C. 402(w)(6)
+  delayed_retirement_credit_through_birth_year:
+    - [1916, 1.0]
+    - [1924, 3.0]
+    - [1926, 3.5]
+    - [1928, 4.0]
+    - [1930, 4.5]
+    - [1932, 5.0]
+    - [1934, 5.5]
+    - [1936, 6.0]
+    - [1938, 6.5]
+    - [1940, 7.0]
+    - [1942, 7.5]
   # Spousal benefit: half of the worker's PIA, less the spouse's own PIA, reduced 25/36 of 1% a month for
   # the first 36 months before FRA and 5/12 of 1% beyond; no delayed credits.
   # vintage: statutory, source: 42 U.S.C. 402(b), 402(q); SSA OACT earlyretire.html (web.archive.org capture)

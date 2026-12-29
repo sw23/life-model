@@ -192,6 +192,17 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   In Python, `SocialSecurity.months_withheld` is read-only and counts the months in `SocialSecurity.months_charged`.
 - **Wages of the year of a claim** raise the benefit from the next January. They counted at once: a $150,000 job in 2026 raised
   a check claimed that October from $2,039 to $2,133, and a spouse's benefit on that record rose every month.
+- **Delayed credits of the year of a Social Security claim** count from the next January, or from 70. They were paid from the
+  first check: with $3,000 at full retirement age in June 2025, a claim in December 2027 pays $3,380 that month and $3,600
+  from January, cost-of-living adjustments aside. For births before 1943 the credit is the one of the birth year, 6.5% to
+  7.5% a year for 1937 to 1942, not 8%.
+- **A Social Security claim before the 40th credit** starts in the quarter the 40th credit belongs to. It started the next
+  January, reduced for good for all the months since the claim: a claim at 62 by someone insured at 64 pays $833 a month,
+  not $719. Delayed credits need insured months too: someone insured eight months before their claim at 68 gets eight,
+  not sixteen.
+
+  In Python, `SocialSecurity.claim_period` is still the month claimed for, `entitlement_period` is the first month of the
+  own benefit, and `claim_adjustment` takes a month.
 - **A birth on January 1** (`birth_day: 1`) counts as reaching 60 and 62 in the year before, for the wages a benefit is
   indexed to, its formula and its first cost-of-living adjustment, as it already did for full retirement age. For one birth
   year the check is up to $54 higher, for another up to $55 lower.
