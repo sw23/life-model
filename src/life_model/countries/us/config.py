@@ -1024,6 +1024,12 @@ class SocialSecurityConfig(StrictModel):
     # month for the first 36 months before FRA and 5/12 of 1% beyond (42 U.S.C. 402(q)(1); SSA OACT
     # "Benefit Reduction for Early Retirement", ssa.gov/oact/quickcalc/earlyretire.html, web.archive.org).
     spousal_benefit_percent: float = Field(default=50.0, ge=0)
+    # Widow(er)'s benefit. vintage: statutory, source: 42 U.S.C. 402(e)(1)(B) (from age 60), 402(q)(1) and 20 CFR
+    # 404.410(c) (28.5% off at 60, in equal monthly steps from full retirement age), 402(e)(2)(D) (after an early claim by
+    # the deceased, at most the larger of their benefit and 82.5% of the PIA).
+    survivor_min_age: int = Field(default=60, ge=0)
+    survivor_max_reduction_percent: float = Field(default=28.5, ge=0, le=100)
+    survivor_limit_percent: float = Field(default=82.5, ge=0)
     earnings_test: EarningsTestConfig = Field(default_factory=EarningsTestConfig)
 
 

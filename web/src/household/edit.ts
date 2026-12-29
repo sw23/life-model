@@ -1,4 +1,17 @@
-import type { Account, Child, Household, Housing, Job, LifeEvent, Marriage, Meta, Person, PersonLists } from "./types";
+import type {
+  Account,
+  Child,
+  Healthcare,
+  Household,
+  Housing,
+  InsurancePolicy,
+  Job,
+  LifeEvent,
+  Marriage,
+  Meta,
+  Person,
+  PersonLists,
+} from "./types";
 
 /** Edits to a household. Each returns a new one and leaves its argument alone. */
 
@@ -25,6 +38,7 @@ function newPerson(id: string, name: string, meta: Meta): Person {
       { kind: "brokerage", id: `${id}_brokerage`, balance: 10000 },
     ],
     savings_policy: { cash_floor: 10000, sweep_to: `${id}_brokerage` },
+    healthcare: { medical_costs: true, medicare: true },
     // Without this they would pay Social Security tax and never get a benefit.
     public_pensions: [{ program: "social_security", claim_age: 67, assumed_career_start_age: 22 }],
   };
@@ -56,7 +70,7 @@ function newHomeExpenses() {
 }
 
 export function newRental(id: string): Housing {
-  return { kind: "rental", id, name: "Apartment", rent_monthly: 1500, rent_growth_pct: "economy" };
+  return { kind: "rental", id, name: "Apartment", rent_monthly: 1200, rent_growth_pct: "economy" };
 }
 
 export function newChild(household: Household): Child {
@@ -114,6 +128,12 @@ export function homeState(person: Person): string | undefined {
   return residency.length === 1 && state && Object.keys(rest).length === 0 ? state : undefined;
 }
 
+/** Whether the person lives in the U.S. when the simulation starts. */
+export function startsInUS(person: Person): boolean {
+  const first = (person.residency ?? []).find(({ from }) => from === undefined);
+  return !first || ((first.country ?? "US") === "US" && first.province === undefined);
+}
+
 export function setHomeState(household: Household, index: number, state: string): Household {
   return updatePerson(household, index, { residency: state ? [{ state }] : undefined });
 }
@@ -139,7 +159,8 @@ function withBirth(person: Person, meta: Meta, month = birthMonth(person)): Pers
 
 /** Set an age, moving the birth year with it. */
 export function setAge(household: Household, index: number, age: number): Household {
-  return updatePerson(household, index, withBirth({ ...household.people[index], age }, household.meta));
+  const before = household.people[index];
+  return updatePerson(household, index, withBirth(withInsuranceDates(before, { ...before, age }), household.meta));
 }
 
 export function setBirthMonth(household: Household, index: number, month: number): Household {
@@ -197,7 +218,8 @@ export function addJob(household: Household, index: number): Household | string 
   const { id, name, age, retirement_age } = household.people[index];
   if (retirement_age < age)
     return `${name || "This person"} has already retired. To add a job, first raise “Retires at” to ${age} or more.`;
-  return addItem(household, index, "jobs", newJob(freeId(household, `${id}_job`)));
+  const next = addItem(household, index, "jobs", newJob(freeId(household, `${id}_job`)));
+  return updatePerson(next, index, withInsuranceDates(household.people[index], next.people[index]));
 }
 
 /** Add an account. A 401(k) goes with the first job that has none, or else is one from an old employer. */
@@ -295,7 +317,108 @@ export function setRetirementAge(household: Household, index: number, retirement
     const kind = before.accounts?.find(({ id }) => id === plan.account)?.kind ?? "";
     return plan.until_age === contributionEnd(before, kind) ? { ...plan, until_age: contributionEnd(after, kind) } : plan;
   });
-  return updatePerson(household, index, { retirement_age, contribution_plans });
+  return updatePerson(household, index, withInsuranceDates(before, { ...after, contribution_plans }));
+}
+
+const MEDICARE_AGE = 65;
+const isEmployed = ({ kind }: Job) => kind !== "self_employed";
+
+/** The age someone's own insurance starts: when an employer's ends, or undefined for from the first year. */
+export function insuranceStart({ jobs = [], age, retirement_age }: Person): number | undefined {
+  return jobs.some(isEmployed) && retirement_age > age ? Math.floor(retirement_age) : undefined;
+}
+
+/** Whether someone has years without either an employer's insurance or Medicare. */
+export const needsInsurance = (person: Person) => (insuranceStart(person) ?? person.age) < MEDICARE_AGE;
+
+/** The health insurance someone buys until Medicare; "other" when only text can edit it. */
+export function ownInsurance({ insurance = [] }: Person): InsurancePolicy | "other" | undefined {
+  const policies = insurance.filter(({ kind }) => kind === "health");
+  if (policies.length === 0) return undefined;
+  return policies.length === 1 && policies[0].coverage_end_age === MEDICARE_AGE - 1 ? policies[0] : "other";
+}
+
+/** Set the yearly premium, in today's prices, of the insurance someone buys until Medicare. */
+export function setOwnInsurance(household: Household, index: number, premium_annual: number | undefined): Household {
+  const person = household.people[index];
+  const old = ownInsurance(person);
+  const others = (person.insurance ?? []).filter((policy) => policy !== old);
+  if (premium_annual === undefined)
+    return updatePerson(household, index, { insurance: others.length > 0 ? others : undefined });
+  if (typeof old === "object") return changeOwnInsurance(household, index, { premium_annual });
+  const policy = merge<InsurancePolicy>(
+    { kind: "health", premium_annual, coverage_amount: 1000000, coverage_end_age: MEDICARE_AGE - 1 },
+    { coverage_start_age: insuranceStart(person) },
+  );
+  return updatePerson(household, index, { insurance: [...others, policy] });
+}
+
+/**
+ * Say that someone's own insurance is from the ACA marketplace, whose tax credit depends on the monthly price of a
+ * benchmark plan; or, without one, that it is not.
+ */
+export function setMarketplace(household: Household, index: number, slcsp_monthly: number | undefined): Household {
+  const old = ownInsurance(household.people[index]);
+  const terms = typeof old === "object" ? old.marketplace : undefined;
+  return changeOwnInsurance(household, index, {
+    marketplace: slcsp_monthly === undefined ? undefined : { advance_monthly: "estimate", ...terms, slcsp_monthly },
+  });
+}
+
+function changeOwnInsurance(household: Household, index: number, change: Partial<InsurancePolicy>): Household {
+  const person = household.people[index];
+  const old = ownInsurance(person);
+  const insurance = person.insurance?.map((policy) => (policy === old ? merge(policy, change) : policy));
+  return updatePerson(household, index, { insurance });
+}
+
+/** `after` with their own insurance starting when they now need it, if that is when it started `before`. */
+function withInsuranceDates(before: Person, after: Person): Person {
+  const policy = ownInsurance(after);
+  if (typeof policy !== "object" || policy.coverage_start_age !== insuranceStart(before)) return after;
+  const moved = merge(policy, { coverage_start_age: insuranceStart(after) });
+  return { ...after, insurance: after.insurance?.map((item) => (item === policy ? moved : item)) };
+}
+
+/** What someone pays for care beyond insurance: a yearly amount, or what is typical for their age. */
+export function medicalCosts({ healthcare }: Person): number | "typical" | undefined {
+  return healthcare?.medical_costs_annual ?? (healthcare?.medical_costs ? "typical" : undefined);
+}
+
+export function setMedicalCosts(household: Household, index: number, costs: number | "typical" | undefined): Household {
+  return changeHealthcare(household, index, {
+    medical_costs: costs === "typical" ? true : undefined,
+    medical_costs_annual: typeof costs === "number" ? costs : undefined,
+  });
+}
+
+export function setMedicare(household: Household, index: number, medicare: boolean): Household {
+  return changeHealthcare(household, index, { medicare: medicare || undefined });
+}
+
+function changeHealthcare(household: Household, index: number, change: Partial<Healthcare>): Household {
+  const healthcare = merge(household.people[index].healthcare ?? {}, change);
+  return updatePerson(household, index, { healthcare: Object.keys(healthcare).length > 0 ? healthcare : undefined });
+}
+
+/** The position of the job whose pay covers health insurance; -1 without an employer. */
+function insuringJob({ jobs = [] }: Person): number {
+  const paying = jobs.findIndex(({ payroll }) => payroll?.health_premium_monthly);
+  return paying >= 0 ? paying : jobs.findIndex(isEmployed);
+}
+
+export const hasEmployer = (person: Person) => insuringJob(person) >= 0;
+
+export const payrollPremium = (person: Person) => person.jobs?.[insuringJob(person)]?.payroll?.health_premium_monthly;
+
+/** Set what an employer takes out of someone's pay each month for health insurance. */
+export function setPayrollPremium(household: Household, index: number, monthly: number | undefined): Household {
+  const position = insuringJob(household.people[index]);
+  if (position < 0) return household;
+  const payroll = merge(household.people[index].jobs?.[position].payroll ?? {}, { health_premium_monthly: monthly });
+  return updateItem(household, index, "jobs", position, {
+    payroll: Object.keys(payroll).length > 0 ? payroll : undefined,
+  });
 }
 
 const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;
@@ -336,7 +459,8 @@ export function setSavings(
 export function removeItem(household: Household, index: number, list: keyof PersonLists, position: number): Household {
   const items = (household.people[index][list] ?? []) as PersonLists[typeof list][];
   const next = updatePerson(household, index, { [list]: removeAt(items, position) } as Partial<Person>);
-  return withoutUsesOf(next, idsIn(items[position]));
+  const person = withInsuranceDates(household.people[index], next.people[index]);
+  return withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]));
 }
 
 /** Without the events, contributions and links to accounts that depend on any of `ids`, which are gone. */

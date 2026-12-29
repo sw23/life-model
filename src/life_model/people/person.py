@@ -2320,21 +2320,18 @@ class Person(LifeModelAgent):
                 pay_charge(self, inheritor, charge)
 
     def _apply_survivor_adjustments(self, spouse: "Person"):
-        """Update the surviving spouse: unlink marriage, schedule the filing-status change, approximate the Social
-        Security survivor benefit and pass the ``survivor_pct`` share of the living budget."""
+        """Update the surviving spouse: unlink marriage, schedule the filing-status change, grant the public
+        pensions' survivor benefits and pass the ``survivor_pct`` share of the living budget."""
         self._pass_spending_to(spouse)
         spouse.spouse = None
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
         spouse.deceased_spouse_this_year = self
-        # Public pension survivor benefits: in each program both spouses claim, the survivor's benefit is
-        # floored at the program's survivor amount (Social Security: at least the deceased's benefit, max of
-        # own vs. deceased's), applied as a monthly floor once benefits start.
+        # Public pension survivor benefits, in each program both spouses have a claim on (started or not).
         for program, claim in self.public_pension_claims.items():
             survivor = spouse.public_pension_claims.get(program)
             if survivor is not None:
-                deceased_monthly = claim.pension.survivor(claim)
-                survivor.survivor_floor = max(getattr(survivor, "survivor_floor", 0.0), deceased_monthly)
+                claim.pension.grant_survivor(survivor, claim)
 
     def _pass_spending_to(self, spouse: "Person") -> None:
         """Pass ``spending.survivor_pct`` percent of this person's living budget to the surviving ``spouse``'s.

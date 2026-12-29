@@ -2721,6 +2721,7 @@ class SocialSecurity(SpecModel):
     """A person's U.S. Social Security retirement benefits, from an earnings record."""
 
     CORE_CLASS = "SocialSecurity"
+    _OMIT_WHEN_NONE = ("survivor_claim_age",)
 
     program: Literal["social_security"]
 
@@ -2773,6 +2774,15 @@ class SocialSecurity(SpecModel):
         description="Withhold benefits claimed before full retirement age while earnings exceed the year's exempt "
         "amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA.",
         core="SocialSecurity.earnings_test",
+    )
+    survivor_claim_age: AgeFloat | None = spec_field(
+        None,
+        ge=60,
+        description="Age to start a widow(er)'s benefit at if the spouse dies (60 or later). Unset: as soon as it can be "
+        "paid, the month after the death or at 60, with up to 28.5% off for good before full retirement age. The own "
+        "benefit still starts at claim_age, and the larger is paid.",
+        unit="age",
+        core="SocialSecurity.survivor_claim_age",
     )
 
     @field_validator("earnings_history")

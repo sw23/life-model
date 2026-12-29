@@ -105,6 +105,7 @@ def social_security(context: Any) -> Any:
         "spousal_benefit": ss.spousal_benefit,
         "fra_from_birth_year": ss.fra_from_birth_year,
         "earnings_test": ss.earnings_test,
+        "survivor_claim_age": ss.survivor_claim_age,
     }
     if ss.pia_override is not None:
         history = (
