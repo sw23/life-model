@@ -238,7 +238,7 @@ EVENT_KIND_DOCS: dict[str, str] = {
     "home_bought": "A home was bought (amount: price; cause: the purchase).",
     "home_sold": "A home was sold (amount: price; details: net_proceeds, taxable_gain).",
     "policy_lapsed": "A life insurance policy lapsed (cause: non-payment, or a loan above the cash value).",
-    "annuitized": "An annuity converted to income payments (amount: reserve; details: monthly_payout).",
+    "annuitized": "An annuity converted to income payments (amount: the value converted; details: monthly_payout).",
     "inheritance": "Assets passed at a death (estate, designated account, trust payout, inherited IRA done).",
     "forced_sale": "Detail: the payment waterfall sold brokerage holdings (amount, account, cause; details: surplus "
     "when the sale had to leave cash in the bank, as for pretax_withdrawal).",
@@ -599,7 +599,11 @@ class LifeModel(mesa.Model):
             "Cash Reserve Balance",
             "Earmarked cash held until its release date (counted in net worth, not in Bank Balance).",
         ),
-        MoneyStat("stat_annuity_balance", "Annuity Balance", "Annuity accumulation balances plus annuitized reserves."),
+        MoneyStat(
+            "stat_annuity_balance",
+            "Annuity Balance",
+            "Annuity accumulation balances, plus the reserves of annuities paid over a fixed time (one paying for life has none).",
+        ),
         MoneyStat("stat_daf_balance", "DAF Balance", "Donor-advised fund balances (not counted in net worth)."),
         MoneyStat("stat_trust_balance", "Trust Balance", "Trust balances (only revocable trusts count in net worth)."),
         MoneyStat("stat_home_value", "Home Value", "Market value of homes owned at year end."),

@@ -1823,6 +1823,20 @@ class _SpecChecker:
                     self.error(f"{apath}.payout_monthly", "an annuity in payout needs its payout_monthly.")
                 if account.balance:
                     self.error(f"{apath}.balance", "an annuity in payout has no accumulation balance (set it to 0).")
+            if isinstance(account, s.Annuity):
+                certain = account.in_payout and account.payout_type == "life_with_period_certain"
+                if account.payments_left is not None and not (
+                    certain or (account.in_payout and account.payout_type == "lump_sum")
+                ):
+                    self.error(
+                        f"{apath}.payments_left",
+                        "payments_left is for a life_with_period_certain or lump_sum annuity in payout.",
+                    )
+                if account.annuitant_deceased and not certain:
+                    self.error(
+                        f"{apath}.annuitant_deceased",
+                        "annuitant_deceased is for a life_with_period_certain annuity in payout.",
+                    )
             if isinstance(account, s.Annuity) and account.qualified and account.basis:
                 self.error(f"{apath}.basis", "a qualified annuity has no after-tax basis.")
             if isinstance(account, s.Pension) and account.rollover_account is not None:

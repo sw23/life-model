@@ -831,6 +831,11 @@ class RunResult:
                 why = f" ({cause})" if cause else ""
                 drawn += amount
                 lines.append(f"- from {source}{why}: {money(amount)}")
+        # An annuity's own value pays the insurer for payments for life, and its surrender charges.
+        annuity = bills[bills["from_account"].str.startswith("Annuity:")]["amount"].sum()
+        if annuity:
+            drawn += annuity
+            lines.append(f"- from the annuity itself: {money(annuity)}")
         borrowed = rows[(rows["kind"] == "borrow") & rows["from_account"].fillna("").str.startswith("Debt:")]
         # A return's balance due (or refund) accrued in December is settled in its system's settlement month of the
         # next year (the U.S.: April; another system's labels end in its country code, TaxDue:<id>:<cc>).

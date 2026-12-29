@@ -79,7 +79,7 @@ class FlowKind(str, Enum):
     SPENDING = "spending"  #: Living expenses and one-time expenses.
     HOUSING = "housing"  #: Rent, mortgage payments, property tax, insurance, upkeep, purchase costs.
     DEBT_SERVICE = "debt_service"  #: Loan payments and the interest charged on debt.
-    PREMIUM = "premium"  #: Insurance premiums (and whole-life cash value credited from them).
+    PREMIUM = "premium"  #: Insurance premiums (and whole-life cash value credited), an annuity exchanged for income.
     BENEFIT = "benefit"  #: Social Security, pensions, insurance payouts, debt relief.
     TRANSFER = "transfer"  #: Money moved between household accounts.
     GIFT = "gift"  #: Charity, trust funding, and gifts received.
@@ -112,7 +112,8 @@ FLOW_KIND_DOCS: dict[str, str] = {
     "spending": "Living expenses and one-time expenses.",
     "housing": "Rent, mortgage payments, property tax, insurance, upkeep, purchase costs.",
     "debt_service": "Loan payments and the interest charged on debt.",
-    "premium": "Insurance premiums (and whole-life cash value credited from them).",
+    "premium": "Insurance premiums (and whole-life cash value credited from them), and an annuity's value when it is "
+    "annuitized for life.",
     "benefit": "Social Security, pensions, insurance payouts, debt relief.",
     "transfer": "Money moved between household accounts.",
     "gift": "Charity, trust funding, and gifts received.",
@@ -767,12 +768,12 @@ def _sheet_types() -> tuple:
 def balance_sheet_lines(agent: Any) -> list[tuple[str, float, Any]]:
     """``(label, signed value, owner)`` for each household balance-sheet line ``agent`` carries.
 
-    Included: bank, brokerage, 401k, IRAs, HSAs, 529 plans, inherited IRAs, annuities (accumulation
-    balance plus annuitized reserve, while active), revocable trusts, homes (unsold), whole-life cash
+    Included: bank, brokerage, 401k, IRAs, HSAs, 529 plans, inherited IRAs, annuities (the accumulation
+    balance, or a lump-sum contract's reserve, while active), revocable trusts, homes (unsold), whole-life cash
     value net of policy loans (active policies), cash held outside banks, a tax refund due in April;
     liabilities: mortgages, car/student loans, credit cards, unpaid-bills debt, a balance due in April.
     Excluded: donor-advised funds and irrevocable trusts (given away: not the household's), unvested
-    stock, pensions and Social Security (income streams, not balances).
+    stock, pensions, Social Security and annuities paying for life (income streams, not balances).
     """
     Person, FinancialAccount, Debt, Home, Annuity, Trust, TrustType, LifeInsurance = _sheet_types()
 

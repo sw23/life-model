@@ -243,11 +243,21 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   follows the federal income, and the limit on a very large loss in the year it happens (§461(l)) is not modeled.
 - **An annuity with a yearly increase** (`cola_pct`) starts lower than a level one when life-model works out the payout. The
   increase was free: $200,000 at 65 and 3% started at $1,118 a month with or without it. With a 3% increase it now starts
-  at $816 for a woman, and the payments last about as long as a level annuity's. The untaxed share of each payment counts
-  the increases too, also for a contract that already pays. A stated `payout_monthly` does not change.
+  at $816 for a woman. The untaxed share of each payment counts the increases too, also for a contract that already pays.
+  A stated `payout_monthly` does not change.
 - **Annuity payouts** are worked out with the interest the contract earns and the life table's yearly chance of dying. Each
   was turned into a monthly rate in a different way. The $1,118 above is now $1,122 without an increase; at 95 the payout
   rises from $4,990 to $5,537. A pension's computed lump sum and `survivor_reduction_pct: actuarial` use the same prices.
+- **A life annuity pays for life.** One that starts paying during a run stopped when its premium and interest were used up:
+  the $1,122 a month above ended after 235 payments, at age 84. It is now paid until the annuitant dies, with a period
+  certain at least for the guaranteed years, and with a joint annuitant until both have died. Payments after the basis is
+  recovered are taxed in full. Such a contract cannot be cashed in, so its value leaves net worth and `Annuity Balance`
+  when the payments start, as a `premium` paid to the insurer: net worth is $200,000 lower in this example, and cash is
+  the same until the payments would have stopped. The payments are `benefit` income in the ledger, not withdrawals. This is
+  how a contract entered with `in_payout: true` already worked. `payout_type: lump_sum`, which pays over the life
+  expectancy, keeps its balance until it is paid out; entered with `in_payout` it now ends too, after `payments_left` months.
+  A household saved part way through a run keeps an annuity that is paying (it was lost), with the new optional fields
+  `payments_left`, `annuitant_deceased` and `exclusion_pct`.
 - **A widow(er)'s Social Security benefit** follows the law. It was fixed at the deceased's benefit at the claim age
   they had planned, and paid only from the survivor's own claim. Now:
   - it starts the month after the death, or at 60, without the survivor's own claim. `survivor_claim_age` puts it off;
