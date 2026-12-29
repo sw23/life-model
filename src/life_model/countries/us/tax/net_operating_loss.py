@@ -5,7 +5,8 @@
 
 """Net operating losses (IRC §172; Form 172): what a losing year carries to later returns, and what they deduct.
 
-A loss from the model's businesses first offsets the year's wages and other business profits. What is left is a net
+A loss from the model's businesses, or an itemized deduction the law treats as one's (after-tax annuity money a guarantee
+never returned to an heir, §72(b)(3)(C)), first offsets the year's wages and other business profits. What is left is a net
 operating loss, carried forward without a time limit (there is no carryback for losses after 2020) and deducted from
 later income on Schedule 1 line 8a. It lowers income tax only: self-employment tax is on the year's own profit.
 

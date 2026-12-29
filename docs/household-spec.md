@@ -737,9 +737,9 @@ Builds: `Pension`.
 | `salary_history_annual` | map[integer → number] (optional) | money/year | — | `Pension.salary_history` | Covered pay by year from the plan statement (the formula's final salary comes from it when final_salary_annual is unset; the sponsoring job's pay is added as service accrues). |
 | `final_average_years` | integer (optional) | years | — | `Pension.final_average_years` | Final-average-pay window: the highest average of this many consecutive years. |
 | `normal_retirement_age` | number (optional) | age | — | `Pension.normal_retirement_age` | The plan's normal retirement age. |
-| `early_retirement_reduction_pct` | number (optional) | percent | — | `Pension.early_reduction_pct_per_year` | Reduction per year the benefit starts before normal_retirement_age (prorated by month). |
-| `survivor_reduction_pct` | number \\| `"actuarial"` (optional) | percent | — | `Pension.survivor_reduction` | How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age, cola_pct included). Unset: no reduction. |
-| `employee_basis` | number | money | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. |
+| `early_retirement_reduction_pct` | number (optional) | percent | — | `Pension.early_reduction_pct_per_year` | Reduction per year the benefit starts before normal_retirement_age (prorated by month). A pension already paying started at its start_age: leave this out when benefit_annual is what it pays now. |
+| `survivor_reduction_pct` | number \\| `"actuarial"` (optional) | percent | — | `Pension.survivor_reduction` | How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age, cola_pct included). Unset: no reduction. A lump sum is not reduced. |
+| `employee_basis` | number | money | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. For a pension already paying: the part not recovered yet. The number of payments then goes by the age at the start of the run, where the law keeps the monthly amount fixed when the payments began. |
 | `lump_sum_option` | boolean |  | `False` | `Pension.lump_sum` | Take the benefit as a lump sum at the start age. |
 | `lump_sum_amount` | number (optional) | money | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct, with cola_pct). A U.S. plan figures its minimum with the IRS's interest rates and mortality table (IRC 417(e)(3)), which the model does not have: enter the plan's figure when you have it. |
 | `lump_sum_rate_pct` | number (optional) | percent | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
@@ -768,13 +768,14 @@ Builds: `Annuity`.
 | `surrender_charge_pct` | number (optional) | percent | — | `Annuity.surrender_charge_rate` | Surrender charge rate. |
 | `joint_annuitant` | string (optional) |  | — | `Annuity.joint_annuitant` | Person id of the second life (joint_and_survivor). |
 | `survivor_pct` | number | percent | `100.0` | `Annuity.survivor_percent` | Share continued to the joint annuitant. |
-| `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract already paying, the part its payments have not returned untaxed yet. |
-| `purchase_year` | integer (optional) | year | — | `Annuity.purchase_year` | Year purchased (the surrender-charge clock and period-certain guarantee count from it). |
+| `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract already paying: the whole cost with payout_start, else the part its payments have not returned untaxed yet. |
+| `purchase_year` | integer (optional) | year | — | `Annuity.purchase_year` | Year purchased (the surrender-charge clock and, without payout_start, the period-certain guarantee count from it). Defaults to the year of payout_start, else the start year. |
 | `qualified` | boolean |  | `False` | `Annuity.qualified` | Held in a qualified plan or IRA (pre-tax money): no basis, every payout taxable. |
 | `in_payout` | boolean |  | `False` | `Annuity.in_payout` | Already paying (an existing SPIA): payout_monthly is paid for life by the insurer (no reserve on the balance sheet; balance must be 0). A lump_sum contract pays for payments_left months. |
-| `payments_left` | integer (optional) | months | — | `Annuity.remaining_period_certain_payments` | In payout: monthly payments still guaranteed (life_with_period_certain; default: the period certain less the years since purchase_year) or still to come (lump_sum; default: the owner's life expectancy). |
+| `payments_left` | integer (optional) | months | — | `Annuity.remaining_period_certain_payments` | In payout: monthly payments still guaranteed (life_with_period_certain; default: the period certain less the time since payout_start or purchase_year) or still to come (lump_sum; default: the owner's life expectancy). |
 | `annuitant_deceased` | boolean |  | `False` | `Annuity.annuitant_deceased` | A life_with_period_certain contract in payout whose annuitant has died: this person gets the payments left of the guarantee and no more. |
-| `exclusion_pct` | number (optional) | percent | — | `Annuity.exclusion_pct` | Untaxed share of each payout, fixed when the payments began (until the basis is recovered); defaults to the basis over the payouts expected, for a U.S. contract for one life by the Treasury's tables. |
+| `exclusion_pct` | number (optional) | percent | — | `Annuity.exclusion_pct` | Untaxed share of each payout, fixed when the payments began (until the basis is recovered); defaults to the basis over the payouts expected from payout_start (without it, from the start of the run), for a U.S. contract for one life by the Treasury's tables. |
+| `payout_start` | string (optional) | YYYY-MM | — | `Annuity.payout_start` | In payout: month of the first payment (the annuity starting date). The untaxed share goes by the owner's age, the whole cost (basis) and the guarantee then, and what the payments before the run returned of the basis is taken off. Without it, the share is figured as if payments began with the run, which is too high for a contract that has paid for years. Not with annuitant_deceased. |
 | `cola_pct` | number | percent | `0.0` | `Annuity.cola_percent` | Yearly payout increase in payout (a COLA rider). A computed payout is priced with it: it starts lower than a level one. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this annuity; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the annuity's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
@@ -1011,7 +1012,7 @@ Builds: `Mortgage`.
 | `grandfathered_debt` | number (optional) | money | — | `Mortgage.grandfathered_debt` | The part of the balance still under an earlier interest-deduction limit, on a loan refinanced or renewed since. Unset: figured from the month the loan was taken out. |
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) (optional) |  | — | `Mortgage.prepayment_privilege` | Optional contract cap on lump sums. |
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
-| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false. |
+| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false unless its own pmi is true. |
 | `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. A refinance event ends this premium: the new loan's is the configured rate. |
 | `appraised_value` | number (optional) | money | — | `Mortgage.appraised_value` | What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured against it instead of purchase_price. A refinance event sets it to the home's value. |
 
@@ -1832,6 +1833,7 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `finance_costs` | boolean |  | `False` |  | Roll the costs into the new loan (else paid in cash). |
 | `cash_out` | number | money | `0.0` |  | Cash taken out above the balance. |
 | `cash_out_for_improvements` | boolean |  | `False` |  | The cash-out pays for improvements to the home (acquisition debt: its interest is deductible). |
+| `pmi` | boolean (optional) |  | — |  | Whether a mortgage's new loan carries private mortgage insurance while it is over 80% of the home's value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled (pmi: false) and the new one needs it; false for a lender-paid policy. |
 
 ## MortgageRenewalEvent
 

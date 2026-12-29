@@ -356,6 +356,61 @@ class TestPerAccountBeneficiary(unittest.TestCase):
         self.assertIn("Estate tax of $400,000", events)
         self.assertAlmostEqual(spouse.bank_account_balance, 600000, delta=1.0)
 
+    def _estate_with(self, *, heir_is_spouse=False, **contract):
+        """The federal estate tax of an owner of 72 who leaves one annuity, with an exemption of $1M; no interest."""
+        from ..config.financial_config import FinancialConfig
+        from ..insurance.annuity import Annuity, AnnuityType
+
+        cfg = FinancialConfig()
+        cfg.model.tax.federal.estate_tax_exemption = 1000000
+        cfg.model.tax.federal.estate_tax_rate = 40.0
+        model = LifeModel(start_year=2026, end_year=2027, config=cfg, checks="strict")
+        family = Family(model)
+        dies = {"mortality_mode": MortalityMode.FIXED_AGE, "death_age": 72}
+        owner = Person(family, "Owner", age=72, retirement_age=50, spending=Spending(model, 0), **dies)
+        heir = Person(family, "Heir", age=60, retirement_age=50, spending=Spending(model, 0))
+        if heir_is_spouse:
+            owner.get_married(heir)
+        for person in (owner, heir):
+            BankAccount(person, company="B", balance=0, interest_pct=0)
+        if contract.pop("joint", False):
+            contract["joint_annuitant"] = heir
+        Annuity(owner, **{"annuity_type": AnnuityType.FIXED, "rate_pct": 0, **contract})
+        model.run()
+        frame = model.ledger.to_frame()
+        return frame[frame.sink == "IRS: estate tax"].amount.sum(), heir
+
+    def test_an_annuity_others_are_paid_from_is_in_the_gross_estate(self):
+        """IRC §2039(a): "the value of an annuity or other payment receivable by any beneficiary by reason of surviving
+        the decedent". The value is the price of a comparable contract (Treas. Reg. §20.2031-8(a)(1))."""
+        from ..insurance.annuity import AnnuityPayoutType, calculate_annuity_factor
+
+        with self.subTest("a death benefit"):
+            tax, _ = self._estate_with(balance=3000000)
+            self.assertAlmostEqual(tax, 0.4 * 2000000, places=2)
+        paying = {"in_payout": True, "payout_monthly": 25000}
+        own = 25000  # the owner's payment of the month of the death, in the bank
+        with self.subTest("the rest of a guarantee"):
+            certain = AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN
+            tax, _ = self._estate_with(payout_type=certain, payments_left=100, **paying)
+            self.assertAlmostEqual(tax, 0.4 * (own + 99 * 25000 - 1000000), places=2)
+        with self.subTest("a survivor's share"):
+            joint = {"payout_type": AnnuityPayoutType.JOINT_AND_SURVIVOR, "survivor_pct": 50, "joint": True}
+            tax, heir = self._estate_with(**joint, **paying)
+            payments = calculate_annuity_factor(60, 0.0, AnnuityPayoutType.LIFE_ONLY, gender=heir.gender)
+            self.assertAlmostEqual(tax, 0.4 * (own + 12500 * payments - 1000000), places=2)
+        with self.subTest("nothing after the owner"):
+            tax, _ = self._estate_with(**paying)
+            self.assertEqual(tax, 0)
+
+    def test_an_annuity_for_the_spouse_has_the_marital_deduction(self):
+        from ..insurance.annuity import AnnuityPayoutType
+
+        joint = {"payout_type": AnnuityPayoutType.JOINT_AND_SURVIVOR, "in_payout": True, "payout_monthly": 25000}
+        for contract in ({"balance": 3000000}, joint):
+            with self.subTest(contract=contract):
+                self.assertEqual(self._estate_with(heir_is_spouse=True, **contract)[0], 0)
+
     def test_spousal_residual_alone_still_untaxed(self):
         # Control for the above: everything to the spouse -> fully sheltered, no estate tax.
         from ..config.financial_config import FinancialConfig

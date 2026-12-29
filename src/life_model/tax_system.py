@@ -1157,8 +1157,8 @@ class TaxSystem(Protocol):
 
     def annuity_exclusion_ratio(self, annuity: Any) -> float | None:
         """The part (0 to 1) of each payment of ``annuity`` that recovers its basis untaxed, figured by the tables this
-        system's law prescribes when the payments begin (or, for a contract already paying, at the start of the run), and
-        again when the rest of a guarantee passes to an heir (``annuitant_deceased``); the U.S.: Treas. Reg. §1.72-9 for a
+        system's law prescribes when the payments begin, on the contract's ``payout_terms`` (for one already paying, as
+        of its ``payout_start``, else of the start of the run), and again when the rest of a guarantee passes to an heir (``annuitant_deceased``); the U.S.: Treas. Reg. §1.72-9 for a
         contract for one life, and all of an heir's payments. Asked of the contract's country only. The default is None:
         the basis over the payments expected on the life table that prices the contract, a share an heir keeps."""
         ...

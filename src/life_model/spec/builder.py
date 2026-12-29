@@ -998,6 +998,7 @@ class _Builder:
                 payments_left=account.payments_left,
                 annuitant_deceased=account.annuitant_deceased,
                 exclusion_pct=account.exclusion_pct,
+                payout_start=account.payout_start,
                 **_situs(account),
             )
         if kind == "daf":

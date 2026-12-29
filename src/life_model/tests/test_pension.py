@@ -126,6 +126,45 @@ class TestPension(unittest.TestCase):
             Pension(person, company="MegaCorp", vesting_years=5, benefit_multiplier_pct=1.5)
 
 
+class TestAPensionAlreadyPaying(unittest.TestCase):
+    """Its reductions are those of the age its payments began at, not of the age at the start of the run."""
+
+    def _factor(self, age, *, married=False, **plan):
+        model = LifeModel(start_year=2027, end_year=2028)
+        family = Family(model)
+        ann, bob = (
+            Person(family, name, years, 50, Spending(model, 0), birth=f"{2027 - years}-01")
+            for name, years in (("Ann", age), ("Bob", age - 3))
+        )
+        BankAccount(ann, company="Bank", balance=0, interest_pct=0)
+        if married:
+            ann.get_married(bob)
+        pension = Pension(ann, company="Plan", vesting_years=5, benefit_annual=24000, start_age=60, **plan)
+        model.step()
+        return pension.commencement_factor
+
+    def test_the_early_reduction(self):
+        for age in (60, 62, 70):
+            with self.subTest(age=age):
+                factor = self._factor(age, normal_retirement_age=65, early_reduction_pct_per_year=6)
+                self.assertAlmostEqual(factor, 0.7, places=12)
+
+    def test_an_actuarial_survivor_reduction(self):
+        terms = {"married": True, "survivor_pct": 50, "survivor_reduction": "actuarial"}
+        self.assertAlmostEqual(self._factor(70, **terms), self._factor(60, **terms), places=12)
+
+    def test_a_pension_that_vests_late_starts_then(self):
+        plan = {"normal_retirement_age": 65, "early_reduction_pct_per_year": 6, "years_of_service": 4}
+        self.assertIsNone(self._factor(62, **plan))
+        model = LifeModel(start_year=2027, end_year=2028)
+        person = Person(Family(model), "Ann", 62, 50, Spending(model, 0), birth="1965-01")
+        BankAccount(person, company="Bank", balance=0, interest_pct=0)
+        pension = Pension(person, company="Plan", vesting_years=5, benefit_annual=24000, start_age=60, **plan)
+        pension.years_of_service = 5
+        model.step()
+        self.assertAlmostEqual(pension.commencement_factor, 0.82, places=12)
+
+
 class TestCostOfLivingAdjustmentIsValued(unittest.TestCase):
     """A benefit that rises is worth more than a level one: its increases are part of the accrued benefit a lump sum must
     be worth (IRC §417(e)(3), §411(a)(7)), and of the present values an actuarial reduction makes equal."""
@@ -181,6 +220,37 @@ class TestCostOfLivingAdjustmentIsValued(unittest.TestCase):
                     ann.model.step()
                     expected = self._present_value(ann, 2000, cola, rate=4.0, first=first)
                     self.assertAlmostEqual(pension.stat_pension_income / expected, 1, places=4)
+
+    def test_a_survivor_election_does_not_cut_a_lump_sum(self):
+        """The accrued benefit a lump sum must be worth is a single life annuity (IRC §417(e)(3), §411(a)(7)), and a
+        joint annuity is its actuarial equivalent (§417(b)), not worth less."""
+        for reduction in (None, 10, "actuarial"):
+            with self.subTest(reduction=reduction):
+                ann, _ = self._couple()
+                pension = Pension(
+                    ann,
+                    company="Plan",
+                    vesting_years=5,
+                    benefit_annual=24000,
+                    start_age=65,
+                    survivor_pct=50,
+                    survivor_reduction=reduction,
+                    lump_sum=True,
+                    lump_sum_rate_pct=4.0,
+                )
+                ann.model.step()
+                expected = self._present_value(ann, 2000, 0.0, rate=4.0)
+                self.assertAlmostEqual(pension.stat_pension_income / expected, 1, places=4)
+
+    def test_an_early_lump_sum_keeps_the_early_reduction(self):
+        ann, _ = self._couple()
+        terms = {"start_age": 65, "normal_retirement_age": 67, "early_reduction_pct_per_year": 6}
+        pension = Pension(
+            ann, company="Plan", vesting_years=5, benefit_annual=24000, lump_sum=True, lump_sum_rate_pct=4.0, **terms
+        )
+        ann.model.step()
+        expected = self._present_value(ann, 2000 * 0.88, 0.0, rate=4.0)
+        self.assertAlmostEqual(pension.stat_pension_income / expected, 1, places=4)
 
     def test_the_survivor_reduction(self):
         for cola in (0.0, 2.0):

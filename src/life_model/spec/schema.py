@@ -1716,7 +1716,8 @@ class Pension(SpecModel):
     )
     early_retirement_reduction_pct: NonNegativePercent | None = spec_field(
         None,
-        description="Reduction per year the benefit starts before normal_retirement_age (prorated by month).",
+        description="Reduction per year the benefit starts before normal_retirement_age (prorated by month). A pension "
+        "already paying started at its start_age: leave this out when benefit_annual is what it pays now.",
         unit="percent",
         core="Pension.early_reduction_pct_per_year",
     )
@@ -1724,13 +1725,15 @@ class Pension(SpecModel):
         None,
         description="How the survivor election reduces the retiree's own benefit: the plan's percent (10 = a 90% "
         "joint-and-survivor factor) or 'actuarial' (equal present value with the spouse's age, cola_pct included). "
-        "Unset: no reduction.",
+        "Unset: no reduction. A lump sum is not reduced.",
         unit="percent",
         core="Pension.survivor_reduction",
     )
     employee_basis: NonNegativeMoney = spec_field(
         0.0,
-        description="After-tax employee contributions, recovered tax-free over the Simplified Method's payments.",
+        description="After-tax employee contributions, recovered tax-free over the Simplified Method's payments. For a "
+        "pension already paying: the part not recovered yet. The number of payments then goes by the age at the start of "
+        "the run, where the law keeps the monthly amount fixed when the payments began.",
         unit="money",
         core="Pension.employee_basis",
     )
@@ -1775,6 +1778,7 @@ class Annuity(SpecModel):
     """An annuity contract."""
 
     CORE_CLASS = "Annuity"
+    _OMIT_WHEN_NONE = ("payout_start",)
 
     kind: Literal["annuity"]
     id: Identifier | None = _id_field("account")
@@ -1836,13 +1840,14 @@ class Annuity(SpecModel):
     basis: NonNegativeMoney | None = spec_field(
         None,
         description="Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract "
-        "already paying, the part its payments have not returned untaxed yet.",
+        "already paying: the whole cost with payout_start, else the part its payments have not returned untaxed yet.",
         unit="money",
         core="Annuity.basis",
     )
     purchase_year: Year | None = spec_field(
         None,
-        description="Year purchased (the surrender-charge clock and period-certain guarantee count from it).",
+        description="Year purchased (the surrender-charge clock and, without payout_start, the period-certain guarantee "
+        "count from it). Defaults to the year of payout_start, else the start year.",
         unit="year",
         core="Annuity.purchase_year",
     )
@@ -1860,7 +1865,7 @@ class Annuity(SpecModel):
     payments_left: int | None = spec_field(
         None,
         description="In payout: monthly payments still guaranteed (life_with_period_certain; default: the period "
-        "certain less the years since purchase_year) or still to come (lump_sum; default: the owner's life "
+        "certain less the time since payout_start or purchase_year) or still to come (lump_sum; default: the owner's life "
         "expectancy).",
         unit="months",
         core="Annuity.remaining_period_certain_payments",
@@ -1875,10 +1880,20 @@ class Annuity(SpecModel):
     exclusion_pct: NonNegativePercent | None = spec_field(
         None,
         description="Untaxed share of each payout, fixed when the payments began (until the basis is recovered); "
-        "defaults to the basis over the payouts expected, for a U.S. contract for one life by the Treasury's tables.",
+        "defaults to the basis over the payouts expected from payout_start (without it, from the start of the run), "
+        "for a U.S. contract for one life by the Treasury's tables.",
         unit="percent",
         core="Annuity.exclusion_pct",
         le=100,
+    )
+    payout_start: YearMonth | None = spec_field(
+        None,
+        description="In payout: month of the first payment (the annuity starting date). The untaxed share goes by the "
+        "owner's age, the whole cost (basis) and the guarantee then, and what the payments before the run returned of "
+        "the basis is taken off. Without it, the share is figured as if payments began with the run, which is too "
+        "high for a contract that has paid for years. Not with annuitant_deceased.",
+        unit="YYYY-MM",
+        core="Annuity.payout_start",
     )
     cola_pct: NonNegativePercent = spec_field(
         0.0,
@@ -2430,7 +2445,7 @@ class Mortgage(_LoanTerms):
     pmi: bool = spec_field(
         True,
         description="False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A "
-        "refinance event keeps it false.",
+        "refinance event keeps it false unless its own pmi is true.",
         core="Mortgage.pmi",
     )
     pmi_monthly: NonNegativeMoney | None = spec_field(
@@ -4054,7 +4069,7 @@ class RefinanceEvent(EventBase):
     refinance without ``rate_pct`` takes the economy's market mortgage rate of the event's month
     (``economy.mortgage_rate``)."""
 
-    _OMIT_WHEN_NONE = ("rate_pct",)
+    _OMIT_WHEN_NONE = ("rate_pct", "pmi")
 
     action: Literal["refinance"]
     debt: Identifier = spec_field(description="Id of the home (its mortgage) or of the car / student loan.")
@@ -4077,6 +4092,12 @@ class RefinanceEvent(EventBase):
     cash_out_for_improvements: bool = spec_field(
         False,
         description="The cash-out pays for improvements to the home (acquisition debt: its interest is deductible).",
+    )
+    pmi: bool | None = spec_field(
+        None,
+        description="Whether a mortgage's new loan carries private mortgage insurance while it is over 80% of the home's "
+        "value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled "
+        "(pmi: false) and the new one needs it; false for a lender-paid policy.",
     )
 
     @model_validator(mode="after")

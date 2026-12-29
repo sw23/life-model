@@ -114,6 +114,29 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   owner: of $100,000 paid out from 65, $79,854 was lost at a death at 70.
 - **After-tax money in an annuity or a pension** that a death leaves unreturned is an itemized deduction on the last return
   (IRC §72(b)(3)). With $86,545 of it left, the last year's tax of $3,904 is now zero.
+- **An annuity that was already paying** can say when: `payout_start: YYYY-MM`, the month of its first payment. The untaxed
+  share then goes by the owner's age and the whole cost (`basis`) at that date, as the law has it (IRC §72(b)(1)), and what
+  the earlier payments returned is taken off. A contract bought at 60 for $100,000 that pays $500 a month is 68.9% untaxed
+  ten years later, with $58,678 left to return; without the date every payment is untaxed. Nothing changes without the date.
+- **A `refinance` event's `pmi`** says whether the new loan carries mortgage insurance. Set it to `true` when the old
+  loan's had been cancelled (`pmi: false`) and the new one needs it: $225 a month on $540,000 against a home worth $600,000.
+  Without it the new loan is as the old one was, as before.
+- **A pension's computed lump sum** is not cut by `survivor_reduction_pct`: it must be worth the benefit for one life
+  (IRC §417(e)(3)). $24,000 a year from 65 at 5% is $270,119; with a 10% reduction it was $243,107.
+- **An early retirement reduction of a pension that is already paying** goes by its `start_age`, not by the age at the start
+  of the run: $24,000 reduced by 6% a year for a start at 60, five years early, is $16,800, where somebody of 70 was paid
+  $24,000. When `benefit_annual` is what the pension pays now, leave the reduction out.
+- **A pension in a household saved part way through a run** (`spec_from_model`) pays the same after it is loaded. Its
+  reductions were figured again at the later age, a formula benefit lost its cost-of-living increases, and a lump sum
+  already paid was paid again.
+- **A joint annuity with `survivor_pct: 0`** ends at its owner's death: the after-tax money it had not returned is deducted
+  on the owner's last return. It was deducted on the joint annuitant's, years later.
+- **What an annuity leaves to others** is in the gross estate (IRC §2039): a death benefit, the rest of a guarantee, a
+  survivor's payments. It matters above the federal exemption. A $3,000,000 contract left to a child adds $1,200,000 of tax
+  to an estate that has used it up. What goes to a spouse who is a citizen is deducted.
+- **An heir's deduction for after-tax annuity money** that is more than the year's income is carried to later years as a net
+  operating loss (IRC §72(b)(3)(C)). With $13,638 left over, an heir who earns $30,000 pays $154 in the next year in place
+  of $770.
 - **An heir's guaranteed annuity payments** are untaxed until the rest of the basis is back. They kept the annuitant's
   untaxed share, so part of the basis was often never returned: $2,172 of $3,600 in one case.
 - **The Repayment Assistance Plan after a spouse's death** counts only the borrower's income. The first January's payment was

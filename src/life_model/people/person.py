@@ -310,6 +310,8 @@ class Person(LifeModelAgent):
         # End-of-life costs the decedent's bank could not cover; the estate (via the inheritor)
         # pays them in the death year. See _charge_end_of_life_costs.
         self._unpaid_final_expenses = 0.0
+        #: Set at the person's death: each annuity others are paid from after it, its value then and who gets it.
+        self._annuities_left: list[tuple[Any, float, Person]] = []
         # Year this person was widowed (used to switch filing status to SINGLE the following year).
         self._widowed_year: int | None = None
         # A spouse who died this year: their income so far this year is on this person's joint return.
@@ -1836,9 +1838,14 @@ class Person(LifeModelAgent):
         return None
 
     def _settle_annuities_on_death(self, inheritor: Optional["Person"]):
-        """Apply each owned annuity's death terms (see :meth:`Annuity.settle_owner_death`)."""
+        """Apply each owned annuity's death terms (see :meth:`Annuity.settle_owner_death`). What others get from it
+        counts in the gross estate, although it does not pass through the estate transfer."""
         for annuity in list(self.model.registries.annuities.get_items(self)):
+            value = annuity.value_after_owner_death()
             annuity.settle_owner_death(inheritor)
+            recipient = inheritor if annuity.person is self else annuity.person  # a joint annuitant gets their own
+            if value > 0 and recipient is not None:
+                self._annuities_left.append((annuity, value, recipient))
 
     def _charge_end_of_life_costs(self):
         """Charge funeral and final-year medical costs against the estate.
@@ -2028,7 +2035,7 @@ class Person(LifeModelAgent):
             Event(
                 EventKind.INHERITANCE,
                 person=inheritor,
-                amount=gross_estate,
+                amount=gross_estate - self._annuities_left_value(),
                 cause=f"estate of {self.name}",
                 message=f"{self.name}'s estate transferred to {inheritor.name}",
             )
@@ -2056,6 +2063,11 @@ class Person(LifeModelAgent):
 
         share = 0.0
         passing_outside_residual = 0.0
+        for annuity, value, recipient in self._annuities_left:
+            value = self._estate_value(value, annuity)
+            passing_outside_residual += value
+            if recipient is spouse:
+                share += value
         for acct in self._owned_financial_agents():
             beneficiary = self._designated_beneficiary(acct)
             if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
@@ -2122,7 +2134,8 @@ class Person(LifeModelAgent):
             )
 
     def _gross_estate_value(self) -> float:
-        """Approximate transferable estate value (account balances plus home equity), in the reporting currency.
+        """Approximate estate value (account balances, home equity and what annuities pay others after the death), in the
+        reporting currency.
 
         Revocable-trust balances are included (the grantor keeps control, so they remain in the
         gross estate); irrevocable-trust balances are excluded — that exclusion is the modelable
@@ -2135,7 +2148,11 @@ class Person(LifeModelAgent):
             equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
             total += self._estate_value(max(0.0, equity), home)
         total += sum(self._estate_value(t.balance, t) for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
-        return total
+        return total + self._annuities_left_value()
+
+    def _annuities_left_value(self) -> float:
+        """What this person's annuities pay others after their death (IRC §2039), in the reporting currency."""
+        return sum(self._estate_value(value, annuity) for annuity, value, _ in self._annuities_left)
 
     def _inherit_deferred(self, beneficiary: "Person", accounts: list) -> None:
         """Pass ``accounts`` (the decedent's, going to ``beneficiary``, who is not the surviving spouse) through each
@@ -2299,6 +2316,8 @@ class Person(LifeModelAgent):
         for trust in self.trusts:
             if trust.trust_type == TrustType.REVOCABLE:
                 add(trust, trust.balance)
+        for annuity, value, _ in self._annuities_left:
+            add(annuity, value)
         month = (self.model.year, self.model.month)
         return Estate(
             self,

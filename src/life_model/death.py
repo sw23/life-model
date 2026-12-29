@@ -49,8 +49,9 @@ class Charge:
 class Estate:
     """A decedent's estate, valued before anything is transferred.
 
-    * ``gross_value``: the transferable estate (account balances, home equity, revocable trusts), each converted
-      into ``currency`` at the death month's rate before it is summed;
+    * ``gross_value``: account balances, home equity, revocable trusts and what annuities pay others after the death
+      (``Annuity.value_after_owner_death``), each converted into ``currency`` at the death month's rate before it is
+      summed. A pension's survivor benefit and life insurance are left out;
     * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
       the decedent's debts, in ``currency``: what an estate tax applies to (:meth:`taxable_base_in` gives it in a
       tax system's currency);
