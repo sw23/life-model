@@ -55,6 +55,9 @@ export function startBrowserEngine(onStatus: (status: EngineStatus) => void): En
     toYaml: (household) => call("toYaml", household),
     run: (household) => call("run", household),
     explain: (year) => call("explain", year),
+    validate: (household) => call("validate", household),
+    change: (household, patch) => call("change", household, patch),
+    householdFormat: (section) => call("householdFormat", section ?? null),
     dispose: () => worker.terminate(),
   };
 }

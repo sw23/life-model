@@ -5,6 +5,8 @@ import type { Household } from "./household/types";
 const DELAY_MS = 350;
 
 export interface Simulation {
+  /** The household that `outcome` or `error` is about. */
+  household: Household | null;
   /** The newest outcome, which may be a list of errors. */
   outcome: RunOutcome | null;
   /** The newest outcome that has results. */
@@ -44,6 +46,7 @@ export function useSimulation(engine: Engine | null, household: Household): Simu
   }, [engine, household]);
 
   return {
+    household: last?.household ?? null,
     outcome: last?.outcome ?? null,
     results: good?.outcome ?? null,
     error: last?.error ?? null,

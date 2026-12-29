@@ -65,16 +65,27 @@ export interface Catalog {
   rates: Partial<Record<Rate, number>>;
 }
 
+/** A household, or null and why there is none. */
+export interface Read {
+  household: Household | null;
+  findings: Finding[];
+}
+
 /** What the app needs from life-model, wherever it runs. */
 export interface Engine {
   catalog(): Promise<Catalog>;
   example(name: string): Promise<Household>;
-  parse(text: string): Promise<{ household: Household | null; findings: Finding[] }>;
+  parse(text: string): Promise<Read>;
   /** The household in the format this version uses, which an older version may not have saved it in. */
   upgrade(household: Household): Promise<Household>;
   toYaml(household: Household): Promise<string>;
   run(household: Household): Promise<RunOutcome>;
   /** A markdown account of a year of the last run. */
   explain(year: number): Promise<string>;
+  validate(household: Household): Promise<Finding[]>;
+  /** A household with a JSON merge patch applied, which can also name list items by their id. */
+  change(household: Household, patch: object): Promise<Read>;
+  /** The fields of a section of a household, or of the household itself with the names of its sections. */
+  householdFormat(section?: string): Promise<string>;
   dispose(): void;
 }

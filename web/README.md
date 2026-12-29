@@ -31,6 +31,26 @@ python -m pytest web/tests    # the Python bridge, and every edit the form offer
 `web/tests/form_edits.mjs` applies each edit to a new household and to every example, and `test_form_edits.py` checks
 that the simulator accepts the results. When the form gains an edit, add it there.
 
+## AI agents
+
+The page offers tools to an AI agent in the browser through [WebMCP](https://developer.chrome.com/docs/ai/webmcp):
+
+| Tool | What it does |
+|---|---|
+| `get_household` | The household on the page, as YAML |
+| `get_results` | Net worth by year, taxes, unpaid bills and the assumptions to check |
+| `explain_year` | What happened in a year |
+| `get_household_format` | The fields of a household or of one of its sections |
+| `change_household` | Apply a JSON merge patch, and return the new results |
+| `replace_household` | Start from YAML, an example or a new household |
+
+A change that the simulator would refuse is not made, and the page offers to undo one that is. The tools are only for
+agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
+
+WebMCP is experimental. In Chrome, turn on `chrome://flags/#enable-webmcp-testing`, and use an agent that supports it.
+For it to work without the flag, the site would need a token from Chrome's origin trial. In other browsers the page
+works as usual, without the tools.
+
 ## How it fits together
 
 - `src/household/` holds a household spec and the edits the form makes to it. The form covers people, jobs, common
@@ -39,6 +59,7 @@ that the simulator accepts the results. When the form gains an edit, add it ther
 - `src/engine/types.ts` is the interface to the simulator. `browser.ts` implements it with a Web Worker (`worker.ts`)
   that runs Pyodide and calls `bridge.py`, a thin layer over `life_model.api`.
 - `src/components/` is the interface.
+- `src/agentTools.ts` has the tools for AI agents, and `src/useAgentTools.ts` offers them to the browser.
 
 The worker replaces SciPy with a stand-in: Mesa imports it for spatial grids that life-model does not use, and it is a
 14 MB download.
