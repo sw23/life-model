@@ -28,7 +28,7 @@ outcome. It is built on the [Mesa](https://github.com/projectmesa/mesa) agent-ba
 - **Insurance and benefits:** Social Security, Medicare, life, long-term care and annuities
 - **Debt and housing:** Mortgages, renting, student loans, car loans and credit cards
 - **Scenarios:** Recessions, high inflation, alternative tax rules, and random markets for Monte Carlo runs
-- **Interfaces:** Command line, Python, an MCP server for AI agents, and a web dashboard
+- **Interfaces:** Web app, command line, Python, an MCP server for AI agents, and a dashboard
 
 [What life-model covers][features] has the full list.
 
@@ -84,6 +84,12 @@ and other clients. [Command line, Python and MCP][cli] covers the setup.
 
 The [web app](https://sw23.github.io/life-model/) builds a household in a form and simulates it in your browser, with
 nothing to install. The household stays on your computer.
+
+![The web app, with a household's form beside its results](https://raw.githubusercontent.com/sw23/life-model/main/img/web-app.png)
+
+In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent can work with the page: read the
+household and its results, explain a year, and make changes that you can undo. What the agent reads goes to its provider.
+[How to turn it on](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).
 
 ### Dashboard
 
