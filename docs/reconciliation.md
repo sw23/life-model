@@ -107,7 +107,7 @@ Every `TaxReturn` field maps onto the year's lines, and each credit has its own 
 | Qualified business income deduction | Form 8995 lines 1, 15; 1040 line 13 / 13a / 13b |
 | AMT (ISO bargain element, SALT or standard deduction add-back, Part III gains) | Form 6251 lines 4, 9, 11; Schedule 2 lines 2-3; 1040 line 17 |
 | Child tax credit and credit for other dependents; additional child tax credit | 1040 lines 19, 28; Schedule 8812 lines 14, 27 |
-| Dependent care, education (nonrefundable part), saver's, prior-year minimum tax credits | Schedule 3 lines 2, 3, 4, 6b (7, 8); 1040 line 20; Forms 2441 line 11, 8863 line 19, 8880 line 12 |
+| Dependent care, education (nonrefundable part), saver's, prior-year minimum tax and elderly credits | Schedule 3 lines 2, 3, 4, 6b, 6d (7, 8); 1040 line 20; Forms 2441 line 11, 8863 line 19, 8880 line 12; Schedule R line 22 |
 | Earned income credit; refundable American opportunity credit | 1040 line 27 (27a); line 29, Form 8863 line 8 |
 | NIIT, Additional Medicare Tax, early-distribution and HSA additional taxes | Schedule 2; 1040 line 23 |
 | Withholding (with `payroll.withholding`) | W-2 boxes 2, 4, 6, 17 (per employer); 1040 lines 25a, 25c, 25d; Schedule 3 line 11 (excess Social Security from several employers); the paystub's federal withholding |
@@ -127,12 +127,12 @@ retiree harvesting gains; married filing separately), five on payments and filin
 (withholding with the April refund or balance due; estimated payments with a Form 2210 penalty; the
 ACA premium tax credit with advance payments and the repayment limit; a qualifying surviving spouse; head
 of household with a dependent parent), twelve for 2025-2026 (a California-to-Texas part-year mover's
-Form 540NR; one W-2 state return for each of OH, GA, NC, MI, NJ, VA, AZ, TN, IN, MO and MD) and twelve
+Form 540NR; one W-2 state return for each of OH, GA, NC, MI, NJ, VA, AZ, TN, IN, MO and MD) and thirteen
 on credits and deductions (the earned income and additional child tax credits; dependent care with an FSA; the American opportunity credit with a 529;
 the saver's credit and the 2026 non-itemizer deduction; an ISO exercise with AMT, and the next year's
 minimum tax credit; a self-employed filer with SE tax, a SEP and the QBI deduction; the kiddie tax
 on Form 8814; a gift of appreciated shares with the 30% limit, the 2026 floor and §68; a qualified
-charitable distribution; the IRA deduction and student loan interest phase-outs). Each return was
+charitable distribution; the credit for the elderly; the IRA deduction and student loan interest phase-outs). Each return was
 worked line by line from the year's Form 1040 and
 instructions by `scripts/household_goldens.py`, which does not use the library; each golden's
 `worksheet.md` shows every line's arithmetic and its `expected.json` is an `actuals` record, so

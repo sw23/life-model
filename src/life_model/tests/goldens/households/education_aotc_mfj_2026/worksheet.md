@@ -38,7 +38,7 @@ W-2 Example Consulting LLC (sam): box 1 = $120,000.00 - 401(k) $0.00 = $120,000.
 | Form 8863 line 8 | 40% of line 7 | $1,000.00 |
 | Form 8863 line 19 | line 9 limited by the Credit Limit Worksheet | $1,500.00 |
 | Schedule 3 line 3 | Form 8863 line 19 | $1,500.00 |
-| | Schedule 8812: 0 x $2,200.00 + 1 x $500 (other dependents) = $500.00; MAGI under $400,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 = $8,543.00 | |
+| | Schedule 8812: 0 x $2,200.00 + 1 x $500 (other dependents) = $500.00; MAGI under $400,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 and 6d = $8,543.00 | |
 | Form 1040 line 19 | Schedule 8812 line 14 | $500.00 |
 | Form 8812 line 14 | smaller of line 12 and Credit Limit Worksheet A | $500.00 |
 | Schedule 3 line 8 | lines 1-4 and 7 | $1,500.00 |

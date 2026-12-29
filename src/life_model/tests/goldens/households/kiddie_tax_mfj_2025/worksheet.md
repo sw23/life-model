@@ -39,7 +39,7 @@ W-2 Example Analytics (john): box 1 = $150,000.00 - 401(k) $0.00 = $150,000.00; 
 | Form 1040 line 16 | QDCGT worksheet line 25 + Form 8814 line 15 $135.00 | $16,442.40 |
 | Form 1040 line 17 | no AMT (Schedule 2 line 3) | $0.00 |
 | Form 1040 line 18 | 16 + 17 | $16,442.40 |
-| | Schedule 8812: 1 x $2,200.00 = $2,200.00; MAGI under $400,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 = $16,442.40 | |
+| | Schedule 8812: 1 x $2,200.00 = $2,200.00; MAGI under $400,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 and 6d = $16,442.40 | |
 | Form 1040 line 19 | Schedule 8812 line 14 | $2,200.00 |
 | Form 8812 line 14 | smaller of line 12 and Credit Limit Worksheet A | $2,200.00 |
 | Form 1040 line 20 | Schedule 3 line 8: no other credits | $0.00 |

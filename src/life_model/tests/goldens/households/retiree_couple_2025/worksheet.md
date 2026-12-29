@@ -38,6 +38,7 @@ RMDs (Pub. 590-B): pat $48,780.49; lee $30,188.68 ($1,200,000 / 24.6 at 75; $800
 | Form 1040 line 16 | Tax Table row $79,850-$79,900: schedule tax on the midpoint $79,875.00, rounded | $9,108.00 |
 | Form 1040 line 17 | no AMT (Schedule 2 line 3) | $0.00 |
 | Form 1040 line 18 | 16 + 17 | $9,108.00 |
+| | Schedule R: 10 and 12 = $7,500.00; 13c = untaxed Social Security 6a - 6b = $8,046.00; 17 = half of AGI over $10,000.00 = $58,281.58; 19 = $0.00; 20 = 15% = $0.00; 21 = line 18 less Schedule 3 lines 1 and 2 = $9,108.00 | |
 | Form 1040 line 19 | no qualifying children | $0.00 |
 | Form 1040 line 20 | Schedule 3 line 8: no other credits | $0.00 |
 | Form 1040 line 21 | 19 + 20 | $0.00 |

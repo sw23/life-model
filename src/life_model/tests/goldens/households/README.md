@@ -22,6 +22,7 @@ the library, for 2024, 2025 and 2026. They are the external ground truth for the
 | `kiddie_tax_mfj` | a child's interest and qualified dividends on the parents' return (Form 8814: line 3a share, Schedule 1 line 8z, the 10% tax on line 16) |
 | `appreciated_stock_gift` | long-term appreciated shares given at fair market value, limited to 30% of AGI with a carryover and no gain; in 2026 the 0.5% floor and the §68 2/37 limit |
 | `qcd_retiree` | a qualified charitable distribution counting toward the RMD (line 4a vs 4b), the §63(f) amount for a single 65+ filer |
+| `elderly_credit_single` | a retiree on a small pension with no Social Security: the credit for the elderly (Schedule R, Schedule 3 line 6d); 2025 and 2026 state it as zero, the senior deduction leaving no tax to lower |
 | `ira_deduction_phaseout` | a traditional IRA contribution (a `contribute` event) by a worker covered by a 401(k): the deduction phased out by MAGI (Pub. 590-A Worksheet 1-2, rounded up to $10), the rest nondeductible basis |
 | `student_loan_phaseout` | the student loan interest deduction inside its MAGI phase-out (the worksheet's three-decimal fraction) |
 | `withholding_single` | a default Form W-4: W-2 box 2 by IRS Pub. 15-T's percentage method (Worksheet 1A, twelve monthly paychecks; the 2025 tables predate OBBBA's 2025 standard deduction), and 1040 lines 25a-37: the refund or balance due (settled in April) |

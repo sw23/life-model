@@ -41,7 +41,7 @@ W-2 Example County (jane): box 1 = $45,000.00 - 401(k) $0.00 = $45,000.00; box 3
 | | Form 2441: 3 = min($3,000/$6,000 - excluded benefits $5,000.00, expenses not covered $19,000.00) = $1,000.00; 6 = smallest of 3 and earned incomes = $1,000.00; 8 = 0.35 (AGI $110,000.00); 9 = $350.00; 11 = limited by tax | |
 | Form 2441 line 11 | line 9 limited by line 10 | $350.00 |
 | Schedule 3 line 2 | Form 2441 line 11 | $350.00 |
-| | Schedule 8812: 2 x $2,200.00 = $4,400.00; MAGI under $400,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 = $8,493.00 | |
+| | Schedule 8812: 2 x $2,200.00 = $4,400.00; MAGI under $400,000.00; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 and 6d = $8,493.00 | |
 | Form 1040 line 19 | Schedule 8812 line 14 | $4,400.00 |
 | Form 8812 line 14 | smaller of line 12 and Credit Limit Worksheet A | $4,400.00 |
 | Schedule 3 line 8 | lines 1-4 and 7 | $350.00 |

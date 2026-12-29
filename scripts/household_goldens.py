@@ -9,7 +9,7 @@ This script is deliberately independent of ``life_model`` (it imports nothing fr
 checks that): it works the 2024, 2025 and 2026 Form 1040 line by line, with the Social Security
 Benefits Worksheet, the Qualified Dividends and Capital Gain Tax Worksheet, the Tax Table / Tax
 Computation Worksheet rule, Schedule A, Schedule 8812, Form 8959 and Form 8960, and the EIC
-Table, Forms 2441, 8863, 8880, 8814, 6251 (with Part III), 8801 and 8995, Schedules C and SE, Pub.
+Table, Schedule R, Forms 2441, 8863, 8880, 8814, 6251 (with Part III), 8801 and 8995, Schedules C and SE, Pub.
 560's self-employed SEP worksheet, Pub. 526's charitable limits, and the 2026 OBBBA changes (the
 non-itemizer charitable deduction, the 0.5% floor, the 2/37 limit), from the year's published amounts
 (each table below cites its source). The inputs are the household's synthetic *documents* (W-2 wages,
@@ -303,6 +303,10 @@ REPAYMENT = {
     2025: [(0, 200, 375, 750), (200, 300, 975, 1950), (300, 400, 1625, 3250)],
     2026: [],
 }
+#: Schedule R (Form 1040) 2024-2026, credit for the elderly (IRC §22(c)(2)(A), (d); not indexed): line 10 for one filer
+#: of 65 or older and for both spouses, line 15 for a joint return and for the others.
+ELDERLY_INITIAL = (5000.0, 7500.0)
+ELDERLY_THRESHOLD = (10000.0, 7500.0)
 #: §152(d)(1)(B) qualifying relative gross income limit: Rev. Procs. 2023-34 §3.24, 2024-40 §3.24, 2025-32 §3.23.
 RELATIVE_LIMIT = {2024: 5050, 2025: 5200, 2026: 5300}
 
@@ -1012,6 +1016,24 @@ def work_return(r: "Return") -> "Return":
             care_credit = r.line("S2441:11", care_credit, "line 9 limited by line 10")
             r.line("S3:2", care_credit, "Form 2441 line 11")
     used += care_credit
+    # Schedule R (its Credit Limit Worksheet, line 21, takes off Schedule 3 lines 1 and 2 only, so it comes before the
+    # education and saver's credits). A separate filer needs to have lived apart from the spouse all year.
+    elderly = 0.0
+    if r.ages_65_plus and status != "mfs":
+        initial = ELDERLY_INITIAL[r.ages_65_plus - 1]
+        line_13a = r.social_security - l6b
+        start_r = ELDERLY_THRESHOLD[0 if mfj else 1]
+        line_17 = max(agi - start_r, 0.0) / 2
+        line_19 = max(initial - line_13a - line_17, 0.0)
+        r.note(
+            f"Schedule R: 10 and 12 = {money(initial)}; 13c = untaxed Social Security 6a - 6b = {money(line_13a)}; 17 = "
+            f"half of AGI over {money(start_r)} = {money(line_17)}; 19 = {money(line_19)}; 20 = 15% = "
+            f"{money(line_19 * 0.15)}; 21 = line 18 less Schedule 3 lines 1 and 2 = {money(max(tax18 - used, 0.0))}"
+        )
+        if line_19:
+            elderly = r.line("SR:22", limited(line_19 * 0.15), "smaller of 20 and 21")
+            r.line("S3:6d", elderly, "Schedule R line 22")
+    used += elderly
     edu_nonref = edu_ref = 0.0
     students = [d for d in deps if d.student and d.education_expenses > 0]
     if students and status != "mfs":
@@ -1063,7 +1085,7 @@ def work_return(r: "Return") -> "Return":
         r.note(
             f"Schedule 8812: {ctc_children} x {money(CTC[y])}"
             + (f" + {other_dependents} x $500 (other dependents)" if other_dependents else "")
-            + f" = {money(full)}; MAGI under {money(limit_ctc)}; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 "
+            + f" = {money(full)}; MAGI under {money(limit_ctc)}; Credit Limit Worksheet A: line 18 less Schedule 3 lines 1-4 and 6d "
             f"= {money(max(tax18 - used, 0.0))}"
         )
     l19 = r.line("19", credit, "Schedule 8812 line 14" if credit else "no qualifying children")
@@ -1080,8 +1102,9 @@ def work_return(r: "Return") -> "Return":
             f"{money(regular_line)}; 23 tentative minimum tax {money(tmt)} (Form 6251 line 9); 25 = smaller of 21 and 22 - 23"
         )
         mtc = r.line("S3:6b", mtc, "Form 8801 line 25")
-        r.line("S3:7", mtc, "line 6b")
-    nonref_3 = care_credit + edu_nonref + savers + mtc
+    if mtc or elderly:
+        r.line("S3:7", mtc + elderly, "6b + 6d" if elderly else "line 6b")
+    nonref_3 = care_credit + elderly + edu_nonref + savers + mtc
     if nonref_3:
         s3_8 = r.line("S3:8", nonref_3, "lines 1-4 and 7")
         l20 = r.line("20", s3_8, "Schedule 3 line 8")
@@ -1844,6 +1867,11 @@ def credit_and_deduction_households(year: int) -> dict[str, dict]:
         ],
         "rmds_gross": {"lee": rmd_amount},
     }
+    out["elderly_credit_single"] = {
+        "description": "single 70-year-old living on a $17,000 pension, with no Social Security: the credit for the "
+        "elderly, which from 2025 has no tax left to lower",
+        "returns": [Return(year, "single", pension=17000.0, ages_65_plus=1, filer_ages=(70,))],
+    }
     out["ira_deduction_phaseout"] = {
         "description": "single filer with $82,000 of wages, covered by a workplace 401(k), contributing the IRA limit "
         "to a traditional IRA: the deduction phases out by MAGI and the rest is nondeductible basis",
@@ -1957,7 +1985,7 @@ def write(name: str, year: int, info: dict) -> None:
                 if line in r.lines:
                     tolerances[f"{prefix}1040:{line}"] = r.tax_table_bound
             for schedule, lines in r.schedules.items():
-                if schedule in ("3", "8812", "2441", "8863", "8880"):
+                if schedule in ("3", "8812", "2441", "8863", "8880", "R"):
                     for line in lines:
                         tolerances[f"{prefix}schedule {schedule}:{line}"] = r.tax_table_bound
     expected = {
