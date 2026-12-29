@@ -8,6 +8,7 @@ export interface Household {
   people: Person[];
   relationships?: { marriages?: Marriage[]; [field: string]: unknown };
   events?: LifeEvent[];
+  economy?: Economy;
   [field: string]: unknown;
 }
 
@@ -32,6 +33,7 @@ export interface Person {
   spending?: { amount_annual: number; [field: string]: unknown };
   jobs?: Job[];
   accounts?: Account[];
+  debts?: Debt[];
   housing?: Housing[];
   children?: Child[];
   public_pensions?: PublicPension[];
@@ -54,6 +56,7 @@ export interface Residence {
 export interface PersonLists {
   jobs: Job;
   accounts: Account;
+  debts: Debt;
   housing: Housing;
   children: Child;
 }
@@ -84,6 +87,35 @@ export interface Account {
   match_tiers?: { match_pct: number; up_to_pay_pct: number }[];
   /** An HSA's: "individual" or "family". */
   coverage?: string;
+  [field: string]: unknown;
+}
+
+/** A loan (kind "car" or "student"), a credit card (kind "credit_card"), or another debt. */
+export interface Debt {
+  kind: string;
+  id?: string;
+  /** A car or a card. */
+  name?: string;
+  school?: string;
+  balance?: number;
+  rate_pct?: number;
+  payment_monthly?: number;
+  /** A loan's original terms, which can stand in for its balance and payment. */
+  original_amount?: number;
+  term_years?: number;
+  term_months?: number;
+  remaining_months?: number;
+  credit_limit?: number;
+  /** How a card is paid each month: "minimum", "full_balance" or "fixed" (`payment_monthly`). */
+  payment_strategy?: string;
+  [field: string]: unknown;
+}
+
+/** The household's own growth rates. The simulator has a usual rate for each one that is not given. */
+export interface Economy {
+  /** "fixed" rates each year, "stochastic" ones that vary around an average, or "path" with rates by year. */
+  mode?: string;
+  stochastic?: { [field: string]: unknown };
   [field: string]: unknown;
 }
 

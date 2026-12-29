@@ -15,13 +15,18 @@ import {
   homeState,
   housingChoices,
   lacksBenefit,
+  loanChange,
+  loanTerms,
   medicalCosts,
+  merge,
   needsInsurance,
+  neverPaidOff,
   newHome,
   newHousehold,
   newJob,
   newRental,
   ownInsurance,
+  ownRate,
   payrollPremium,
   removeEvent,
   removeItem,
@@ -39,6 +44,7 @@ import {
   setOwnInsurance,
   setPayrollPremium,
   setPlanJob,
+  setRate,
   setRetirementAge,
   setSavings,
   setYears,
@@ -354,5 +360,59 @@ describe("Social Security and state", () => {
     expect(states(setHomeState(two, 0, "NY"))).toEqual(["NY", "CA"]); // not married
     const couple = setMarried(two, two.people[0].id, two.people[1].id, true);
     expect(states(setHomeState(couple, 1, "NY"))).toEqual(["NY", "NY"]);
+  });
+});
+
+describe("debts", () => {
+  const loan = { kind: "car", id: "car", original_amount: 28000, balance: 19500, rate_pct: 6.9, term_years: 5 };
+
+  it("shows what a loan with original terms costs a month, and replaces them with an edit", () => {
+    expect(loanTerms(loan)).toEqual({ balance: 19500, payment_monthly: 553.11 });
+    expect(merge(loan, loanChange(loan, { balance: 30000 }))).toEqual({
+      kind: "car",
+      id: "car",
+      balance: 30000,
+      rate_pct: 6.9,
+      payment_monthly: 553.11,
+    });
+  });
+
+  it("works out a payment from the months left, also without interest", () => {
+    const left = { kind: "student", balance: 12000, rate_pct: 0, remaining_months: 48 };
+    expect(loanTerms(left)?.payment_monthly).toBe(250);
+  });
+
+  it("leaves a loan that is not simply paid back to text", () => {
+    expect(loanTerms({ ...loan, balance: undefined, origination: "2024-03" })).toBeUndefined();
+    expect(loanTerms({ ...loan, kind: "student", in_deferment: true })).toBeUndefined();
+    expect(loanTerms({ ...loan, kind: "student", repayment_plan: "repayment_assistance_plan" })).toBeUndefined();
+    expect(loanTerms({ kind: "heloc", balance: 1000, payment_monthly: 100 })).toBeUndefined();
+  });
+
+  it("knows when a card's payment does not cover its interest", () => {
+    const card = { kind: "credit_card", balance: 12000, rate_pct: 22, payment_strategy: "fixed" };
+    expect(neverPaidOff({ ...card, payment_monthly: 220 })).toBe(true);
+    expect(neverPaidOff({ ...card, payment_monthly: 221 })).toBe(false);
+    expect(neverPaidOff({ ...card, payment_strategy: "minimum" })).toBe(false);
+  });
+});
+
+describe("growth rates", () => {
+  const start = newHousehold(2026);
+
+  it("are the usual ones until the household has its own", () => {
+    expect(ownRate(start, "inflation")).toBeUndefined();
+    const own = setRate(start, "inflation", 2);
+    expect(own.economy).toEqual({ inflation_pct: 2 });
+    expect(ownRate(own, "inflation")).toBe(2);
+    expect(setRate(own, "inflation", undefined)).toEqual(start);
+  });
+
+  it("are averages when the years vary", () => {
+    const varying = { ...start, economy: { mode: "stochastic" } };
+    const own = setRate(varying, "equity_return", 5);
+    expect(own.economy).toEqual({ mode: "stochastic", stochastic: { equity_mean_pct: 5 } });
+    expect(ownRate(own, "equity_return")).toBe(5);
+    expect(setRate(own, "equity_return", undefined)).toEqual(varying);
   });
 });

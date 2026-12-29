@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from life_model import api
+from life_model.config.financial_config import FinancialConfig
 
 BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
 
@@ -41,6 +42,14 @@ class TestBridge(unittest.TestCase):
                 self.assertGreater(max(benefits), 0)  # every example reaches retirement
                 self.assertEqual(outcome["real"]["dollars"], "real")
 
+    def test_the_usual_growth_rates_are_also_the_averages_when_they_vary(self):
+        # The form shows the same usual rates either way.
+        varying = FinancialConfig().economy.stochastic
+        rates = self.call("catalog")["value"]["rates"]
+        self.assertEqual(rates["equity_return"], varying.equity_mean)
+        for name in ("inflation", "wage_growth", "home_appreciation", "cash_yield"):
+            self.assertEqual(rates[name], getattr(varying, f"{name}_mean"), name)
+
     def test_deaths(self):
         household = self.call("example", "retiree_couple")["value"]
         deaths = self.call("run", household)["value"]["deaths"]
@@ -53,6 +62,39 @@ class TestBridge(unittest.TestCase):
         household = self.call("example", "married_homeowners")["value"]
         text = self.call("toYaml", household)["value"]
         self.assertEqual(self.call("parse", text)["value"], {"household": household, "findings": []})
+
+    def test_a_change_names_list_items_by_id(self):
+        household = self.call("example", "single_renter")["value"]
+        person = household["people"][0]
+        patch = {
+            "people": {
+                person["id"]: {
+                    "retirement_age": 61,
+                    "debts+": [{"kind": "car", "balance": 9000, "rate_pct": 5, "payment_monthly": 300}],
+                }
+            }
+        }
+        changed = self.call("change", household, patch)["value"]["household"]["people"][0]
+        self.assertEqual(changed["retirement_age"], 61)
+        self.assertEqual(len(changed["debts"]), len(person["debts"]) + 1)
+
+    def test_a_change_that_does_not_fit_says_why(self):
+        household = self.call("example", "single_renter")["value"]
+        for patch, message in (
+            ({"people": {"nobody": {"age": 3}}}, "no item with id 'nobody'"),
+            ({"meta": {"end_yaer": 2050}}, "Extra inputs are not permitted"),
+        ):
+            with self.subTest(patch):
+                changed = self.call("change", household, patch)["value"]
+                self.assertIsNone(changed["household"])
+                self.assertIn(message, changed["findings"][0]["message"])
+
+    def test_the_household_format(self):
+        top = self.call("householdFormat", None)["value"]
+        self.assertIn("people (list of Person, required): ", top)
+        self.assertIn("CarLoan", top.splitlines()[-1])
+        self.assertIn("rate_pct (number, required): APR.", self.call("householdFormat", "CarLoan")["value"])
+        self.assertIn("There is no section 'Boat'", self.call("householdFormat", "Boat")["error"])
 
     def test_a_household_saved_in_an_older_format_still_opens(self):
         current = self.call("example", "single_renter")["value"]

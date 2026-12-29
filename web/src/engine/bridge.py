@@ -14,12 +14,15 @@ import yaml
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
 from life_model.countries.us.config import DEFAULT_STATE_KEY
-from life_model.spec import dumps
+from life_model.spec import SpecValidationError, dumps, json_schema
 from life_model.spec.io import to_data
 from life_model.spec.migrate import MigrationError, migrate_data, outdated
 
 #: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
 DEFAULT_SEED = 1
+
+#: The growth rates the editor shows.
+_RATES = ("equity_return", "inflation", "wage_growth", "home_appreciation", "cash_yield")
 
 _last_result: Any = None
 
@@ -55,14 +58,16 @@ def _deaths(result: Any) -> list[dict[str, Any]]:
 
 
 def catalog() -> dict[str, Any]:
-    """What the editor offers: the example households and the states with tax data."""
-    states = sorted(code for code in FinancialConfig().tax.state.packs if code != DEFAULT_STATE_KEY)
+    """What the editor offers: the example households, the states with tax data and the usual growth rates."""
+    config = FinancialConfig()
+    states = sorted(code for code in config.tax.state.packs if code != DEFAULT_STATE_KEY)
     examples = [
         {key: row[key] for key in ("name", "title", "description")} for row in api.list_examples() if row["runnable"]
     ]
     # The rate for a person whose state has no data.
-    flat_rate = FinancialConfig().tax.state.packs[DEFAULT_STATE_KEY].flat_rate
-    return {"examples": examples, "states": states, "flatStateRate": flat_rate}
+    flat_rate = config.tax.state.packs[DEFAULT_STATE_KEY].flat_rate
+    rates = {name: getattr(config.economy, name) for name in _RATES}
+    return {"examples": examples, "states": states, "flatStateRate": flat_rate, "rates": rates}
 
 
 def example(name: str) -> dict[str, Any]:
@@ -121,6 +126,60 @@ def explain(year: int) -> str:
     return api.explain(_last_result, year)
 
 
+def validate(household: dict[str, Any]) -> list[dict[str, Any]]:
+    """Everything wrong with a household, and the assumptions worth checking."""
+    return _findings(household)
+
+
+def change(household: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """The household with a merge patch (:func:`life_model.api.merge_patch`) applied; ``household`` is None when the
+    result does not match the schema."""
+    try:
+        return {"household": to_data(api.apply_change(household, patch)), "findings": []}
+    except SpecValidationError as error:
+        return {"household": None, "findings": [api.finding_dict(finding) for finding in error.findings]}
+    except api.InputError as error:
+        return {"household": None, "findings": [_text_finding(str(error))]}
+
+
+def household_format(section: str | None = None) -> str:
+    """The fields of a section of a household, such as ``CarLoan``, a line each; without one, those of a household and
+    the names of all sections."""
+    schema = json_schema()
+    sections = schema["$defs"]
+    if section is None:
+        return "\n".join([*_field_lines(schema), "", f"Sections: {', '.join(sections)}"])
+    if section not in sections:
+        raise api.InputError(f"There is no section {section!r}. The sections are {', '.join(sections)}.")
+    return "\n".join(_field_lines(sections[section]))
+
+
+def _field_lines(schema: dict[str, Any]) -> list[str]:
+    required = schema.get("required", [])
+    lines = []
+    for name, field in schema.get("properties", {}).items():
+        need = ", required" if name in required else ""
+        description = field.get("description", "")
+        lines.append(f"{name} ({_type_name(field)}{need}): {description}".rstrip(": "))
+    return lines
+
+
+def _type_name(schema: dict[str, Any]) -> str:
+    """A JSON Schema type in a few words, such as ``list of Home or Rental``."""
+    if "$ref" in schema:
+        return schema["$ref"].rsplit("/", 1)[-1]
+    if "const" in schema:
+        return json.dumps(schema["const"])
+    if "enum" in schema:
+        return " or ".join(json.dumps(value) for value in schema["enum"])
+    for union in ("anyOf", "oneOf"):
+        if union in schema:
+            return " or ".join(dict.fromkeys(_type_name(item) for item in schema[union] if item.get("type") != "null"))
+    if schema.get("type") == "array":
+        return f"list of {_type_name(schema.get('items', {}))}"
+    return schema.get("type", "any")
+
+
 _METHODS = {
     "catalog": catalog,
     "example": example,
@@ -129,6 +188,9 @@ _METHODS = {
     "toYaml": to_yaml,
     "run": run,
     "explain": explain,
+    "validate": validate,
+    "change": change,
+    "householdFormat": household_format,
 }
 
 

@@ -8,10 +8,17 @@ import { type EngineStatus, startBrowserEngine } from "./engine/browser";
 import type { Catalog, Engine } from "./engine/types";
 import { newHousehold } from "./household/edit";
 import { loadSaved, save } from "./household/storage";
+import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
 import { useSimulation } from "./useSimulation";
 
 const NEW = "new";
+
+interface Notice {
+  message: string;
+  /** The household to go back to. */
+  undo?: Household;
+}
 
 function useEngine() {
   const [attempt, setAttempt] = useState(0);
@@ -28,7 +35,7 @@ function useEngine() {
 
 export function App() {
   const { engine, status, retry } = useEngine();
-  const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0 });
+  const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0, rates: {} });
   const [household, setHousehold] = useState<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
   // The household as it was opened: while it is unchanged, opening another one loses nothing.
   const opened = useRef<Household | null>(loadSaved() ? null : household);
@@ -38,7 +45,7 @@ export function App() {
   const [year, setYear] = useState<number | null>(null);
   const [startYearMoney, setStartYearMoney] = useState(true);
   const [text, setText] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const simulation = useSimulation(upgraded ? engine : null, household);
 
@@ -60,6 +67,20 @@ export function App() {
     };
   }, [engine, household, upgraded]);
 
+  useAgentTools({
+    engine,
+    failure: status.state === "failed" ? status.message : null,
+    household,
+    simulation: upgraded ? simulation : null,
+    onReplace: (next) => {
+      setNotice((last) => ({
+        message: "An AI agent in your browser changed this household.",
+        undo: last?.undo ?? household, // what it was before the agent's first change
+      }));
+      setHousehold(next);
+    },
+  });
+
   const ready = status.state === "ready";
   const open = (next: Household) => {
     opened.current = next;
@@ -74,12 +95,13 @@ export function App() {
   };
   const mayReplace = () =>
     opened.current === household || confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
+  const say = (message: string) => setNotice({ message });
   const attemptTo = async (action: (engine: Engine) => Promise<void>) => {
     if (!engine) return;
     try {
       await action(engine);
     } catch (error) {
-      setNotice((error as Error).message);
+      say((error as Error).message);
     }
   };
 
@@ -93,7 +115,7 @@ export function App() {
       const { household: read, findings } = await engine.parse(await picked.text());
       if (read) {
         if (mayReplace()) open(read);
-      } else setNotice(`${picked.name}: ${findings.map(({ path, message }) => (path ? `${path}: ${message}` : message)).join("; ")}`);
+      } else say(`${picked.name}: ${findings.map(({ path, message }) => (path ? `${path}: ${message}` : message)).join("; ")}`);
     });
   const saveFile = () =>
     attemptTo(async (engine) => {
@@ -155,7 +177,7 @@ export function App() {
       </header>
 
       <main>
-        <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={setNotice} onEditText={editText} />
+        <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={say} onEditText={editText} />
         <div className="results">
           {status.state === "loading" && (
             <section className="card status" role="status">
@@ -219,11 +241,18 @@ export function App() {
       </main>
 
       {notice && (
-        <section className="card problem notice" role="alert">
-          <p>{notice}</p>
-          <button type="button" onClick={() => setNotice(null)}>
-            Dismiss
-          </button>
+        <section className={`card notice${notice.undo ? "" : " problem"}`} role="alert">
+          <p>{notice.message}</p>
+          <div className="buttons">
+            {notice.undo && (
+              <button type="button" onClick={() => notice.undo && edit(notice.undo)}>
+                Undo
+              </button>
+            )}
+            <button type="button" onClick={() => setNotice(null)}>
+              Dismiss
+            </button>
+          </div>
         </section>
       )}
 
@@ -231,6 +260,7 @@ export function App() {
         {saved
           ? "Your household is saved in this browser and is never uploaded."
           : "This browser is not saving your household: save it to a file to keep it. It is never uploaded."}{" "}
+        {supportsAgents() && "If you have an AI agent in your browser use this page, what it reads goes to that agent's provider. "}
         life-model is beta software, and its results are not financial advice.
       </footer>
 

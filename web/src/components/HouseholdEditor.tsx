@@ -11,7 +11,9 @@ import {
   homeState,
   lacksBenefit,
   NEW_ACCOUNTS,
+  NEW_DEBTS,
   newChild,
+  newDebt,
   newHome,
   newRental,
   ownInsurance,
@@ -36,8 +38,10 @@ import {
 import type { Catalog } from "../engine/types";
 import type { Account, Household, Person, PersonLists } from "../household/types";
 import { money } from "../format";
+import { DebtEntry } from "./DebtEntry";
 import { AddMenu, Entry } from "./Entry";
 import { EventsCard } from "./EventsCard";
+import { GrowthFields } from "./GrowthFields";
 import { HealthFields } from "./HealthFields";
 import { ACCOUNT_NAMES, RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
@@ -61,9 +65,9 @@ const MONTHS = [
   "December",
 ].map((label, i) => ({ value: String(i + 1), label }));
 
-/** Lists the form does not edit: [field, one, many]. */
+/** Lists the form does not edit, or not all of: [field, one, many]. */
 const OTHER_ITEMS = [
-  ["debts", "debt", "debts"],
+  ["debts", "other debt", "other debts"],
   ["insurance", "insurance policy", "insurance policies"],
   ["public_pensions", "public pension", "public pensions"],
   ["dependents", "other dependent", "other dependents"],
@@ -128,6 +132,7 @@ export function HouseholdEditor(props: Props) {
             {first.name} and {second.name} are married
           </label>
         )}
+        <GrowthFields {...props} />
       </section>
       {people.map((person, index) => (
         <PersonCard key={person.id} {...props} {...{ person, index, onRemove }} />
@@ -171,6 +176,7 @@ function PersonCard({
   }).length;
   /** How many of the other items the form does have fields for. */
   const shown: Record<string, number> = {
+    debts: (person.debts ?? []).filter(({ kind }) => kind in NEW_DEBTS).length,
     public_pensions: Number(pension !== undefined),
     contribution_plans: contributions,
     insurance: Number(inUS && ownInsurance(person) !== undefined),
@@ -315,6 +321,21 @@ function PersonCard({
         onAdd={(kind) => onChange(addAccount(household, index, kind))}
       />
       <SavingsFields person={person} onChange={(savings) => onChange(setSavings(household, index, savings))} />
+
+      <h3>Debts</h3>
+      {(person.debts ?? []).map(
+        (debt, d) =>
+          debt.kind in NEW_DEBTS && (
+            <DebtEntry
+              key={debt.id ?? d}
+              debt={debt}
+              onChange={(change) => update("debts", d, change)}
+              onRemove={() => drop("debts", d, debt.name ?? debt.school ?? "this debt")}
+              onEditText={onEditText}
+            />
+          ),
+      )}
+      <AddMenu label="Add a debt" choices={NEW_DEBTS} onAdd={(kind) => add("debts", newDebt(household, kind))} />
 
       {inUS && <HealthFields {...{ household, index, onChange, onEditText }} />}
 
