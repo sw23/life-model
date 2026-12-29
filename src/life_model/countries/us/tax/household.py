@@ -8,7 +8,7 @@
 :class:`~life_model.countries.us.filing_unit.USFilingUnit` figures the return (``unit`` below); the
 return-level rules it applies live here so they stay with the rest of the tax code:
 
-* :func:`plan_deductions`: standard (with §63(f)) vs itemized (after the charitable floor and the §68
+* :func:`plan_deductions`: standard (with §63(f)) or itemized (after the charitable floor and the §68
   2/37 limit), the non-itemizer charitable deduction, the senior deduction and the QBI deduction;
 * :func:`finish_federal`: the Form 8814 tax, AMT (Form 6251, with the minimum tax credit it generates)
   and every credit (``credits.apply_credits``), recorded on the ``TaxesDue``;
@@ -373,13 +373,15 @@ def plan_deductions(
     preferential: float,
     additional_standard: float = 0.0,
     charitable=None,
+    itemize: bool | None = None,
 ) -> DeductionPlan:
-    """Choose standard vs itemized and add the deductions taken on top of either.
+    """The standard or the itemized deduction (``itemize``; None: the larger one), and the deductions taken on top of
+    either. Which one the return takes is the filing unit's choice (``USFilingUnit.get_income_taxes_due``).
 
     The non-itemizer charitable deduction (2026+) rides with the standard deduction; QBI is figured on
     taxable income before it and without §68 (§199A(e)(1)); §68 then cuts the itemized deductions by
-    2/37 of the lesser of them and the income above the 37% bracket start; a return itemizes only when
-    the itemized deductions after that cut beat the standard deduction plus the non-itemizer deduction.
+    2/37 of the lesser of them and the income above the 37% bracket start. The itemized deductions are the
+    larger ones when, after that cut, they beat the standard deduction plus the non-itemizer deduction.
     """
     year = unit.members[0].model.year
     non_itemizer = charitable.non_itemizer if charitable is not None else 0.0
@@ -399,14 +401,14 @@ def plan_deductions(
             loss_carryforward=carried_loss,
         )
 
-    itemize = itemized > standard + non_itemizer
-    qbi = qbi_for(itemize)
+    first = itemized > standard + non_itemizer if itemize is None else itemize
+    qbi = qbi_for(first)
     limitation = itemized_limitation(
         itemized, agi - senior - qbi.deduction, _top_bracket_start(unit), year, unit.config
     )
     itemized_after = itemized - limitation
-    final = itemized_after > standard + non_itemizer
-    if final != itemize:
+    final = itemized_after > standard + non_itemizer if itemize is None else itemize
+    if final != first:
         qbi = qbi_for(final)
     return DeductionPlan(
         standard=standard,

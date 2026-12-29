@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 def us_explain_section(result: "TaxResult", settlement_month: int) -> list[str]:
     """The Markdown lines of one U.S. return (``result.detail`` is its ``TaxReturn``): the filers, income and AGI,
-    the deduction and taxable income, the federal tax, the state and payroll taxes, the rates and, for a return
+    the deduction (and why, when it is the smaller one) and taxable income, the federal tax, the state and payroll taxes, the rates and, for a return
     settled in ``settlement_month`` of the next year, what was paid during the year and what is due."""
     r = result.detail
 
@@ -29,6 +29,17 @@ def us_explain_section(result: "TaxResult", settlement_month: int) -> list[str]:
         f"- total income {money(r.total_income)}, adjustments {money(r.total_adjustments)}, AGI {money(r.agi)}"
     )
     lines.append(f"- {r.deduction_taken} deduction {money(r.deduction)} → taxable income {money(r.taxable_income)}")
+    if r.deduction_choice_saving > 0:
+        saving = money(r.deduction_choice_saving)
+        if r.filing_status == "MARRIED_FILING_SEPARATELY":
+            why = f"both spouses must take the same kind, and this one lowers their total tax by {saving}"
+        else:
+            standard = r.standard_deduction + r.charitable_deduction_non_itemizer
+            why = (
+                f"the smaller of the two (standard {money(standard)}, itemized {money(r.itemized_deductions)}), which "
+                f"lowers the total tax by {saving}"
+            )
+        lines.append(f"- why the {r.deduction_taken} deduction: {why}")
     credits = ", ".join(f"{k.replace('_', ' ')} {money(v)}" for k, v in r.credits.items()) or "none"
     penalties = ", ".join(f"{k.replace('_', ' ')} {money(v)}" for k, v in r.penalties.items()) or "none"
     lines.append(

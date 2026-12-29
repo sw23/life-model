@@ -254,6 +254,8 @@ class TaxReturn:
     ptc_enrollment_premiums: float = 0.0
     ptc_slcsp_premiums: float = 0.0
     ptc_repayment_limit: float = -1.0
+    # What the smaller deduction saves
+    deduction_choice_saving: float = 0.0
 
     # ------------------------------------------------------------------
     # Serialization helpers
@@ -410,10 +412,11 @@ FIELD_DOCS: dict[str, str] = {
     "agi": "Adjusted gross income: ``max(total_income - total_adjustments, 0)``.",
     "standard_deduction": "Standard deduction for the filing status plus the §63(f) amount for each member 65+ "
     "(0 for MFS when the spouse itemizes).",
-    "itemized_deductions": "Itemized deductions (after the 2026+ §68 limit) compared against the standard deduction.",
+    "itemized_deductions": "Itemized deductions (after the 2026+ §68 limit), whether or not the return takes them.",
     "itemized_components": "Itemized deductions by component before the §68 limit (mortgage interest, SALT after the "
     "cap, medical, charity in cash and charity_noncash, each after the 2026+ 0.5% floor).",
-    "deduction_taken": "``standard`` or ``itemized``.",
+    "deduction_taken": "``standard`` or ``itemized``: the one that gives the lowest total tax, the larger one when the "
+    "totals are equal. Spouses filing separately take the same kind, the one with the lowest tax on both returns.",
     "senior_deduction": "OBBBA senior deduction (added on top of either deduction).",
     "deduction": "Total deduction subtracted from AGI (lines 12e-14: standard or itemized, the non-itemizer charitable "
     "deduction, the senior deduction and the QBI deduction).",
@@ -494,6 +497,8 @@ FIELD_DOCS: dict[str, str] = {
     "ptc_enrollment_premiums": "Enrollment premiums for the coverage months (Form 1095-A column A).",
     "ptc_slcsp_premiums": "Second-lowest-cost silver plan premiums for the coverage months (Form 1095-A column B).",
     "ptc_repayment_limit": "Repayment limitation on excess advance payments (Form 8962 line 28; -1: no limit).",
+    "deduction_choice_saving": "What the deduction taken saves in total tax against the larger one (0 when it is the "
+    "larger one). On separate returns, what the spouses' choice saves the two of them together, on both returns.",
 }
 
 
@@ -751,4 +756,5 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
         ptc_enrollment_premiums=ptc.get("enrollment_premiums", 0.0),
         ptc_slcsp_premiums=ptc.get("slcsp_premiums", 0.0),
         ptc_repayment_limit=ptc.get("repayment_limit", -1.0),
+        deduction_choice_saving=taxes.deduction_choice_saving,
     )

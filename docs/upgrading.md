@@ -224,6 +224,13 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
     were taxed at 26% or 28%;
   - an advance premium tax credit repaid counts as regular tax, for the minimum tax credit too. A household that owed the
     alternative minimum tax paid it twice: $67,301 of that tax in place of $63,151 after repaying $4,150.
+- **A return takes the deduction, standard or itemized, that gives the lowest total tax**, where it took the larger one.
+  The alternative minimum tax adds back the standard deduction and state and local taxes, but not mortgage interest or
+  gifts, so the smaller deduction can be the better one (§63(e)). With $200,000 of wages, a $300,000 option exercise and
+  $12,000 of gifts in 2024, itemizing under the $14,600 standard deduction lowers the tax from $111,352 to $107,992.
+  - When both give the same tax, the return still takes the larger one, so other returns do not change.
+  - Spouses who file separately take the same kind, the one that lowers their two returns together.
+  - `TaxReturn.deduction_choice_saving` and `explain` say what the smaller deduction saves.
 - **The premium tax credit under the poverty line** is allowed when part of it was paid in advance. A household whose
   income ended the year below 100% of the line lost the whole credit and repaid the advance: with $13,000 of income in
   2026 and $600 a month in advance, it now gets $1,200 where it owed $7,200. Without an advance there is still no credit.

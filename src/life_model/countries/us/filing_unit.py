@@ -99,6 +99,9 @@ def unmarried_status(member: "Person") -> "FilingStatus | None":
     return None
 
 
+#: The least a smaller deduction must save to be taken, half a cent: less is floating-point residue.
+_LEAST_SAVING = 0.005
+
 #: The ``source`` of the income, besides pay and pensions, that comes every month (a self-employed plan's deduction comes
 #: with the month's profit).
 _MONTHLY_SOURCES = frozenset({"bank_interest", "disability_benefits", "rmd", "self_employed_plan"})
@@ -304,7 +307,7 @@ class USFilingUnit:
 
     @property
     def federal_deductions(self) -> float:
-        """Greater of the standard deduction for the filing status or combined itemized."""
+        """The larger of the standard deduction for the filing status and the combined itemized deductions."""
         return self.federal_deductions_combined(0.0, 0.0)
 
     def _prospective_withdrawal_allocation(self, amount: float) -> dict[int, float]:
@@ -336,7 +339,9 @@ class USFilingUnit:
         - The unit's state income tax (``state_income_tax_paid``) enters the head's SALT
           bucket (mirrors ``_record_stats``' head convention), capped at the SALT limit per member.
 
-        With both arguments 0 this is the plain standard-vs-itemized comparison.
+        With both arguments 0 this is the plain standard-vs-itemized comparison, whose larger side the ``DEFAULT`` flat
+        state tax is figured on. The federal return can take the smaller one (:meth:`get_income_taxes_due`); state tax
+        does not depend on that choice.
         """
         standard_deduction, itemized, senior = self._deduction_parts(additional_income, state_income_tax_paid)
         return max(standard_deduction, itemized) + senior
@@ -344,24 +349,34 @@ class USFilingUnit:
     def _deduction_parts(
         self, additional_income: float = 0.0, state_income_tax_paid: float = 0.0
     ) -> tuple[float, float, float]:
-        """``(standard, itemized, senior)``: the deduction is ``max(standard, itemized) + senior``."""
+        """``(standard, itemized, senior)``: the larger deduction is ``max(standard, itemized) + senior``."""
         standard_deduction, itemized = self._deduction_choice(additional_income, state_income_tax_paid)
         agi = self.agi(additional_income)
         year = self.members[0].model.year
         senior = senior_deduction(self.members, self.filing_status, agi, year, self.config)
         return standard_deduction, itemized, senior
 
-    def _deduction_choice(self, additional_income: float = 0.0, state_income_tax_paid: float = 0.0):
-        """``(standard, itemized)`` for the return; the standard deduction includes the §63(f) amount for
-        each member 65+, and itemized includes charity after its AGI limits (and the 2026+ floor)."""
+    def _standard_deduction(self, spouse_itemizes: "bool | None" = None) -> float:
+        """The return's standard deduction with the §63(f) amount for each member 65+. ``spouse_itemizes`` is for a
+        separate return, whose standard deduction is then zero (§63(c)(6)(A)); None asks
+        ``person_rules.standard_deduction``, which compares the spouse's two deductions."""
         standard_deduction = get_federal_standard_deduction(self.filing_status, self.config)
         if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
-            standard_deduction = person_rules.standard_deduction(self.members[0])
+            if spouse_itemizes is None:
+                standard_deduction = person_rules.standard_deduction(self.members[0])
+            elif spouse_itemizes:
+                standard_deduction = 0.0
         if self.abroad is not None and self.abroad.dual_status:
             # A non-resident alien in any month of the year takes no standard deduction (Pub. 519).
             standard_deduction = 0.0
         if standard_deduction > 0:
             standard_deduction += additional_standard_deduction(self.members, self.filing_status, self.config)
+        return standard_deduction
+
+    def _deduction_choice(self, additional_income: float = 0.0, state_income_tax_paid: float = 0.0):
+        """``(standard, itemized)`` for the return (:meth:`_standard_deduction`); itemized includes charity after its
+        AGI limits (and the 2026+ floor)."""
+        standard_deduction = self._standard_deduction()
         itemized = sum(
             person_rules.itemized_deductions(m, include_charitable=False, include_salt=False, include_medical=False)
             for m in self.members
@@ -638,9 +653,15 @@ class USFilingUnit:
         for member in self.members:
             set_taxable_social_security(member.income, taxable * benefits[member.unique_id] / total)
 
-    def _deduction_plan(self, agi: float, prospective: float, preferential: float, state_tax: float) -> DeductionPlan:
-        """The deductions of a return with ``agi``, which includes the ``prospective`` income of every kind."""
+    def _deduction_plan(
+        self, agi: float, prospective: float, preferential: float, state_tax: float, itemize: "bool | None" = None
+    ) -> DeductionPlan:
+        """The deductions of a return with ``agi``, which includes the ``prospective`` income of every kind, itemized
+        or not (``itemize``; None: the larger)."""
         standard, itemized, senior = self._deduction_parts(prospective, state_tax)
+        if self._separate_spouse() is not None:
+            # The spouses take the same kind (:meth:`_couple_choice`).
+            standard = self._standard_deduction(spouse_itemizes=bool(itemize))
         return plan_deductions(
             self,
             agi,
@@ -652,6 +673,7 @@ class USFilingUnit:
                 additional_standard_deduction(self.members, self.filing_status, self.config) if standard > 0 else 0.0
             ),
             charitable=self.charitable(prospective),
+            itemize=itemize,
         )
 
     def post_net_operating_loss(
@@ -660,10 +682,12 @@ class USFilingUnit:
         *,
         additional_preferential: float = 0.0,
         additional_short_term: float = 0.0,
+        itemize: "bool | None" = None,
     ) -> None:
         """Record the return's net operating loss deduction (Schedule 1 line 8a) on the members' ledgers, split by what
         each carries, so every base that reads the ledger sees it. Its limit is on the taxable income without it, so
-        it is figured on a return without it, with the prospective income (:meth:`get_income_taxes_due`)."""
+        it is figured on a return without it, with the prospective income (:meth:`get_income_taxes_due`) and the
+        deduction that return takes (``itemize``; None: the larger)."""
         carried = {m.unique_id: us_profile(m).net_operating_loss_carryforward for m in self.members}
         total = sum(carried.values())
         if total <= 0:
@@ -679,7 +703,7 @@ class USFilingUnit:
             additional_short_term=additional_short_term,
         ).tax
         agi = max(self.taxable_income + prospective + preferential, 0.0)
-        plan = self._deduction_plan(agi, prospective + additional_preferential, preferential, state_tax)
+        plan = self._deduction_plan(agi, prospective + additional_preferential, preferential, state_tax, itemize)
         deduction = net_operating_loss_deduction(total, agi - (plan.total - plan.qbi.deduction))
         for member in self.members:
             set_net_operating_loss(member.income, deduction * carried[member.unique_id] / total)
@@ -693,7 +717,112 @@ class USFilingUnit:
         additional_preferential: float = 0.0,
         additional_short_term: float = 0.0,
     ) -> TaxesDue:
+        """The year's taxes, with the deduction, standard or itemized, that gives the lowest total tax.
+
+        A taxpayer may itemize when the total is smaller than the standard deduction, and may take the standard
+        deduction when it is the smaller one (IRC §63(b), (e)). Both returns are figured in full (:meth:`_taxes_with`)
+        and their totals compared, wherever the smaller deduction can win (:meth:`_smaller_deduction_may_win`); on
+        equal totals the return takes the larger one. Spouses filing separately choose together
+        (:meth:`_couple_choice`).
+
+        ``additional_income`` is a prospective pre-tax withdrawal, ``additional_preferential`` and
+        ``additional_short_term`` the previewed long- and short-term gains of a sale.
+        """
         self.computations += 1
+        figure = partial(
+            self._taxes_with,
+            additional_income=additional_income,
+            additional_preferential=additional_preferential,
+            additional_short_term=additional_short_term,
+        )
+        spouse = self._separate_spouse()
+        if spouse is not None:
+            itemize, saving = self._recorded_choice() or self._couple_choice(spouse, figure)
+            taxes = figure(itemize)
+            taxes.deduction_choice_saving = saving
+            return taxes
+        taxes = figure(None)
+        if not self._smaller_deduction_may_win(taxes):
+            return taxes
+        other = figure(not taxes.itemize)
+        saving = taxes.total - other.total
+        if saving > _LEAST_SAVING:
+            other.deduction_choice_saving = saving
+            return other
+        if self.abroad is not None or self._net_operating_loss_carried():
+            # The last return figured is the one the ledgers and the foreign tax credit's record hold.
+            return figure(taxes.itemize)
+        return taxes
+
+    def _net_operating_loss_carried(self) -> bool:
+        return any(us_profile(m).net_operating_loss_carryforward > 0 for m in self.members)
+
+    def _smaller_deduction_may_win(self, taxes: TaxesDue) -> bool:
+        """Whether the smaller deduction can give a lower total than ``taxes``, figured with the larger one.
+
+        It cannot unless the larger one leaves alternative minimum tax or a minimum tax credit is carried in. The
+        smaller deduction leaves a regular tax R at least as high, and the income tax before credits is the larger of
+        R and the tentative minimum tax T: with R >= T under the larger deduction, that is R, the lower of the two.
+        A credit does not change the order: its amount depends on the income before deductions, its limit rises
+        by no more than the tax, and what is refundable does not rise with it. The exception is the minimum tax
+        credit, limited to R - T, so that a lower T can be worth more than a lower R.
+
+        A net operating loss deduction and a return that crosses the border have limits of their own that depend on
+        taxable income; both returns are always figured for them. A separate return in a model with more than one
+        country takes the larger deduction (:meth:`_separate_spouse`)."""
+        if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY and self.members[0].model.multi_country:
+            return False
+        return (
+            taxes.amt > 0
+            or self.abroad is not None
+            or any(us_profile(m).amt_credit_carryforward > 0 for m in self.members)
+            or self._net_operating_loss_carried()
+        )
+
+    def _separate_spouse(self) -> "Person | None":
+        """The spouse of a separate return whose own return is separate too (one who died this year included): neither
+        has a standard deduction when the other itemizes (§63(c)(6)(A)), so the two choose together. None for any
+        other return, and in a model with more than one country, where a separate return's standard deduction follows
+        ``person_rules.standard_deduction``."""
+        if self.filing_status != FilingStatus.MARRIED_FILING_SEPARATELY or len(self.members) != 1:
+            return None
+        member = self.members[0]
+        spouse = member.spouse or getattr(member, "deceased_spouse_this_year", None)
+        if spouse is None or member.model.multi_country:
+            return None
+        return spouse if us_profile(spouse).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else None
+
+    def _recorded_choice(self) -> "tuple[bool, float] | None":
+        """The year's choice of a couple filing separately, once made (:meth:`prepare_year_end`)."""
+        member = self.members[0]
+        choice = us_profile(member).separate_deduction_choice
+        return choice[1:] if choice is not None and choice[0] == member.model.year else None
+
+    def _couple_choice(self, spouse: "Person", figure) -> "tuple[bool, float]":
+        """Whether this return and the separate return of ``spouse`` itemize, and what that saves: the kind of deduction
+        that gives the lowest total tax on the two together, this one by ``figure`` and the spouse's on their income so
+        far. On equal totals they itemize when either one's itemized deductions are the larger."""
+        other = USFilingUnit([spouse], FilingStatus.MARRIED_FILING_SEPARATELY)
+        with preserved_income(self.members), other.capital_losses_netted():
+            mine, theirs = figure(None), other._taxes_with(None)
+            default = mine.itemize or theirs.itemize
+            if mine.itemize == theirs.itemize and not (
+                self._smaller_deduction_may_win(mine) or other._smaller_deduction_may_win(theirs)
+            ):
+                return default, 0.0
+            totals = {choice: figure(choice).total + other._taxes_with(choice).total for choice in (True, False)}
+        saving = totals[default] - totals[not default]
+        return (not default, saving) if saving > _LEAST_SAVING else (default, 0.0)
+
+    def _taxes_with(
+        self,
+        itemize: "bool | None",
+        *,
+        additional_income: float = 0.0,
+        additional_preferential: float = 0.0,
+        additional_short_term: float = 0.0,
+    ) -> TaxesDue:
+        """The complete return with the itemized or the standard deduction (``itemize``; None: the larger one)."""
         # The taxable share of Social Security and the net operating loss deduction depend on everything else on the
         # return, including the prospective amounts being sized, so they are (re)computed first.
         self._post_taxable_social_security(additional_income + additional_short_term, additional_preferential)
@@ -701,6 +830,7 @@ class USFilingUnit:
             additional_income,
             additional_preferential=additional_preferential,
             additional_short_term=additional_short_term,
+            itemize=itemize,
         )
         # ``additional_income`` models a prospective pre-tax 401k withdrawal: it is ordinary
         # income but not FICA wages, so it is not added to the per-member wage bases. It does
@@ -723,7 +853,7 @@ class USFilingUnit:
         prospective = additional_income + additional_short_term
         preferential = self.preferential_income + additional_preferential
         agi = max(ordinary_income + preferential, 0.0)
-        plan = self._deduction_plan(agi, prospective + additional_preferential, preferential, state_tax)
+        plan = self._deduction_plan(agi, prospective + additional_preferential, preferential, state_tax, itemize)
         taxes = compute_taxes(
             ordinary_income,
             plan.total,
@@ -1113,8 +1243,17 @@ class USFilingUnit:
         """The year's settlement-time adjustments, once, before anything is sized against the tax: half
         of self-employment tax, taxable dependent care benefits, the Form 8814 inclusion, the IRA and
         Roth phase-outs and the student loan interest deduction (IRC §221: the interest paid this year,
-        capped per return and phased out by MAGI; countries/us/tax/household.py)."""
+        capped per return and phased out by MAGI; countries/us/tax/household.py).
+
+        A couple filing separately then chooses its deductions for the year, before the withdrawal that pays the first
+        return's tax: the return figured second has to follow the first."""
         post_year_end_adjustments(self)
+        spouse = self._separate_spouse()
+        if spouse is not None and self._recorded_choice() is None:
+            with self.capital_losses_netted():
+                choice = (self.members[0].model.year, *self._couple_choice(spouse, self._taxes_with))
+            for person in (self.members[0], spouse):
+                us_profile(person).separate_deduction_choice = choice
 
     def settle(self, *, paid_as_you_go: bool) -> YearEndSettlement:
         """The year's return, recorded, and the tax lines the payment unit pays (after its waterfall funded the
