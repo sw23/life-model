@@ -185,6 +185,11 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - **Extra principal on the Repayment Assistance Plan** (`extra_principal_monthly`) is paid. It was ignored: $30,000 at 6%
   with an income of $84,000 and $400 extra pays $960 a month, not $560. The extra goes to the interest due first, then to
   principal, and lowers the government's principal match.
+- **Deductions after a mid-year start.** The full year's income that programs read for a first return on part of a year
+  allows the deductions for student loan interest and an IRA that a full year's pay allows. It kept those of the shorter
+  return, which shows less pay: with $140,000 a year from July and a $160,000 loan, the Repayment Assistance Plan
+  payment of the second year is $1,166.67 a month, not $1,145.83. Medicare surcharges, the marketplace's estimate, the
+  529 plan's reserve and the `safe_harbor` estimated tax change the same way.
 - **Medicare surcharges and the marketplace's `advance_monthly: estimate`** also use a year's income at the current rate
   in a run's first year. Before, a high earner on Medicare paid the base premium that year, and a marketplace plan got no advance credit. A 529 plan
   no longer keeps tuition back that year for an education credit the household earns too much to claim.

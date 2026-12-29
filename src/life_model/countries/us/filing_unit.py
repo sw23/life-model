@@ -60,6 +60,7 @@ from .tax.household import (
     post_year_end_adjustments,
     qualifies_for_head_of_household,
     record_year_end,
+    refigure_income_limited_deductions,
     se_profits,
     ss_wages,
 )
@@ -465,7 +466,8 @@ class USFilingUnit:
 
     @contextmanager
     def _full_year_income(self, *, settled: bool) -> "Iterator[None]":
-        """The members' income ledgers as a full year's (:meth:`annual_agi`), put back afterwards."""
+        """The members' income ledgers as a full year's (:meth:`annual_agi`), put back afterwards. A deduction that the
+        return's income limits is what the full year's income allows of the amount paid."""
         model = self.members[0].model
         month = model.month
         year_over_months = 12 / model.months_in_year(model.year)
@@ -489,6 +491,7 @@ class USFilingUnit:
                         )
                 member.income.entries.extend(extra)
                 member.income.touch()
+            refigure_income_limited_deductions(self, settled=settled)
             self._post_taxable_social_security()
             yield
 
