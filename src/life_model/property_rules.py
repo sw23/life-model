@@ -17,7 +17,9 @@ situs). They cover:
 * :meth:`~PropertyRules.financed_premium`: a mortgage default insurance premium charged once at a purchase and added to
   the mortgage's principal (a Canadian CMHC premium), as a :class:`~life_model.death.Charge`;
 * :meth:`~PropertyRules.probate`: a probate fee or estate administration tax on the part of an estate in the country
-  (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death.
+  (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death;
+* :meth:`~PropertyRules.community_property`: whether what spouses acquire in one of its regions is community property,
+  which :func:`is_community_property` asks for a jointly owned account or home that does not say.
 
 A country that defines none has none: no insurance, no transfer tax and no probate (the validator warns
 ``no_property_rules`` once per such country). How a home is *taxed* (a mortgage-interest deduction, a sale
@@ -30,7 +32,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from .death import Charge, EstateInCountry
 
-__all__ = ["HousingItems", "PropertyRules", "PropertyRulesDefaults", "property_rules_for"]
+__all__ = ["HousingItems", "PropertyRules", "PropertyRulesDefaults", "is_community_property", "property_rules_for"]
 
 
 @dataclass(frozen=True)
@@ -78,10 +80,14 @@ class PropertyRules(Protocol):
         """The probate fee or estate administration tax on the part of an estate in this country; None for none."""
         ...
 
+    def community_property(self, region: str | None) -> bool:
+        """Whether what spouses acquire while living in ``region`` is community property by law."""
+        ...
+
 
 class PropertyRulesDefaults:
     """The protocol's defaults, for a property-rules class to inherit: no insurance (nor a loan-to-value that ends
-    it), transfer tax, financed premium or probate."""
+    it), transfer tax, financed premium, probate or community property."""
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         return 0.0
@@ -98,9 +104,23 @@ class PropertyRulesDefaults:
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
         return None
 
+    def community_property(self, region: str | None) -> bool:
+        return False
+
 
 def property_rules_for(country: str) -> "PropertyRules | None":
     """``country``'s property rules (``Country.property_rules``), or None for a country without them."""
     from .countries import get_country
 
     return get_country(country).property_rules
+
+
+def is_community_property(asset: Any) -> bool:
+    """Whether ``asset``, which spouses own jointly, is community property: what its ``community_property`` says or,
+    when that is None, the law of the place it was acquired in (its ``jurisdiction``, which a later move does not
+    change: property keeps the character it had)."""
+    given = getattr(asset, "community_property", None)
+    if given is not None:
+        return bool(given)
+    rules = property_rules_for(asset.jurisdiction.country)
+    return rules is not None and rules.community_property(asset.jurisdiction.region)

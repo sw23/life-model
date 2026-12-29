@@ -11,7 +11,8 @@
   while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination loan-to-value percents,
   ``mortgage_insurance_ltv``), the statement's ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
 * there is **no transfer tax** at closing (state and local transfer taxes are left in the closing costs) and **no
-  probate fee** modeled.
+  probate fee** modeled;
+* what spouses acquire while living in one of the nine :data:`COMMUNITY_PROPERTY_STATES` is **community property**.
 
 The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
@@ -24,6 +25,7 @@ from ...property_rules import HousingItems, PropertyRulesDefaults
 from .profile import us_profile
 
 __all__ = [
+    "COMMUNITY_PROPERTY_STATES",
     "US_PROPERTY_RULES",
     "USPropertyRules",
     "mortgage_grandfathered_cap",
@@ -31,6 +33,12 @@ __all__ = [
     "set_mortgage_grandfathered_cap",
     "us_housing_items",
 ]
+
+
+#: The states whose law makes what spouses acquire community property. Alaska, Florida, Kentucky, South Dakota and
+#: Tennessee let a couple choose it (by an agreement or a trust), so there it takes the household to say so.
+# vintage: 2025, source: IRS Publication 555, "Community Property Laws"
+COMMUNITY_PROPERTY_STATES = frozenset({"AZ", "CA", "ID", "LA", "NV", "NM", "TX", "WA", "WI"})
 
 
 class USPropertyRules(PropertyRulesDefaults):
@@ -52,6 +60,10 @@ class USPropertyRules(PropertyRulesDefaults):
         loan-to-value percents: ``housing.pmi_ltv_threshold`` (80) and ``housing.pmi_termination_ltv`` (78)."""
         housing = home.model.config.housing
         return housing.pmi_ltv_threshold, housing.pmi_termination_ltv
+
+    def community_property(self, region: str | None) -> bool:
+        """Whether ``region`` is one of the :data:`COMMUNITY_PROPERTY_STATES`."""
+        return region in COMMUNITY_PROPERTY_STATES
 
 
 #: The U.S. pack's property rules.

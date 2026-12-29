@@ -38,6 +38,7 @@ from ..account.bank import COMPOUNDING_PERIODS
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country
 from ..jurisdiction import Citizenship, Jurisdiction
+from ..property_rules import is_community_property, property_rules_for
 from . import fragments
 from . import schema as s
 from .builder import (
@@ -209,6 +210,18 @@ class _Extractor:
         if currency != get_country(place.country).currency.code:
             out["currency"] = currency
         return out
+
+    def community_property(self, asset, joint: bool) -> "bool | None":
+        """A joint account's or home's ``community_property``: what it was given, or what it is when the builder, which
+        puts it in the region its owner now lives in, would take it otherwise (the couple has moved)."""
+        if not joint or asset.community_property is not None:
+            return asset.community_property if joint else None
+        rules = property_rules_for(asset.jurisdiction.country)
+        if rules is None:
+            return None
+        held = is_community_property(asset)
+        region = asset.person.region_at(asset.jurisdiction.country, *self._first_period())
+        return None if held == rules.community_property(region) else held
 
     def registered_accounts(self, person) -> list:
         """The person's accounts of registered kinds, with the room as ``opening_room`` on the first
@@ -851,6 +864,7 @@ class _Extractor:
                     reinvest_dividends=account.reinvest_dividends,
                     joint=getattr(account, "joint_owner", None) is not None,
                     security=account.security,
+                    community_property=self.community_property(account, account.joint_owner is not None),
                     **_invest(account),
                     **self.situs(account),
                 )

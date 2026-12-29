@@ -1151,7 +1151,7 @@ class BrokerageAccount(SpecModel):
     """
 
     CORE_CLASS = "BrokerageAccount"
-    _OMIT_WHEN_NONE = ("security",)
+    _OMIT_WHEN_NONE = ("security", "community_property")
 
     kind: Literal["brokerage"]
     id: Identifier | None = _id_field("account")
@@ -1204,14 +1204,27 @@ class BrokerageAccount(SpecModel):
         description="Owned jointly with this person's spouse (a marriage in relationships in effect at the start); "
         "list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are "
         "split half and half between the spouses' returns, and at a death it passes to the survivor outside the "
-        "estate with the decedent's half of the basis stepped up.",
+        "estate with the decedent's half of the basis moved to its value, or all of it when it is community_property. "
+        "An account that is not joint is taken as its owner's separate property, in every state.",
         core="BrokerageAccount.joint_owner",
+    )
+    community_property: bool | None = spec_field(
+        None,
+        description="Whether a joint account is community property: the whole basis moves to its value at the first "
+        "death, not half. Unset: true when the couple lived in Arizona, California, Idaho, Louisiana, Nevada, New "
+        "Mexico, Texas, Washington or Wisconsin at the start (or when the account was opened); a later move does not "
+        "change it. Set false for property owned before the marriage, inherited or brought from another state; true "
+        "for a couple who chose it where the law lets them (Alaska, Florida, Kentucky, South Dakota, Tennessee), or "
+        "whose state is DEFAULT.",
+        core="BrokerageAccount.community_property",
     )
 
     @model_validator(mode="after")
     def _balance_or_lots(self) -> "BrokerageAccount":
         if self.balance is not None and self.lots is not None:
             raise ValueError("give either 'balance' or 'lots', not both")
+        if self.community_property and not self.joint:
+            raise ValueError("community_property: true is for an account that both spouses own: set joint: true")
         return self
 
 

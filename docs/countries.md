@@ -1021,6 +1021,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
 
 How a home is taxed is each system's `housing_items`, in that system's currency. At a sale, every system taxing the
+| `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 seller that year gives its `sale_exclusion` (`Home.sale_exclusions()`, by country code, each converted into the
 home's currency at the sale month's rate), and each system taxes the gain less its own part, as with a pension's
 basis (see "Income" under [The protocol](#the-protocol)). When every system excludes the same part, the gain entry

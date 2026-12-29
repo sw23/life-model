@@ -946,6 +946,7 @@ class _Builder:
                 joint_owner=joint_owner,
                 security=account.security,
                 **invest,
+                community_property=account.community_property,
                 **_situs(account),
             )
         if kind == "pension":

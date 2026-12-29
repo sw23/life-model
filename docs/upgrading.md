@@ -251,6 +251,12 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
   Security: a single retiree of 70 with a $17,000 pension owes $7.50 for 2024 in place of $45. From 2025 the larger
   deductions for people of 65 leave almost no one who can use it. The same credit for people under 65 with a permanent
   disability is not modeled.
+- **A joint brokerage account in a community property state** (Arizona, California, Idaho, Louisiana, Nevada, New Mexico,
+  Texas, Washington, Wisconsin) has its whole basis moved to its value at the first death, not half. A couple in Texas with
+  $1,000,000 of shares bought for $200,000 leaves the survivor no gain in place of $400,000, on which selling cost $57,460.
+  It goes by where the couple lived at the start of the run or when the account was opened. Set
+  `community_property: false` for property that is not, and `true` for a couple who chose it in another state. An account in
+  one name is still taken as that person's separate property.
 - **A business loss** now lowers later years' tax. What the year's wages and other business income do not absorb is a net
   operating loss, deducted from up to 80% of each later year's taxable income (Schedule 1 line 8a) until it is used up;
   before, it was lost at the year end. A loss also reduces the income that later years' qualified business income

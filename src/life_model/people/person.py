@@ -1778,7 +1778,7 @@ class Person(LifeModelAgent):
         """Joint bank and brokerage accounts at this person's death: one titled to this person passes to the
         surviving joint owner (registry and owner move; no money moves), one titled to the spouse becomes the
         spouse's alone. A brokerage account's basis steps up on the decedent's half (IRC §1014(b)(9),
-        §2040(b))."""
+        §2040(b)), or on both halves of community property (§1014(b)(6))."""
         registries = self.model.registries
         systems = None
         for registry in (registries.bank_accounts, registries.brokerage_accounts):
