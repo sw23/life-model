@@ -517,6 +517,7 @@ class TestStatementTiming(unittest.TestCase):
 
     def test_cd_interest_accrued_before_the_start(self):
         data = minimal()
+        data["people"][0]["accounts"][0]["interest_pct"] = 0  # so the matured CD earns nothing more in the bank
         cd = {"kind": "fixed_income", "id": "cd", "instrument": "cd", "face": 10000, "rate_pct": 4.25}
         data["people"][0]["accounts"].append(
             {**cd, "maturity": "2026-05", "purchased": "2025-11", "accrued_interest": 71}

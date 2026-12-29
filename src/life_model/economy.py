@@ -398,6 +398,11 @@ class EconomyModel(LifeModelAgent):
             )
         return series
 
+    def has_series(self, currency: str) -> bool:
+        """Whether the economy has series for ``currency``: the reporting currency, or one ``economy.currencies``
+        configures."""
+        return currency == self.reporting_currency or currency in self.config.currencies
+
     # ------------------------------------------------------------------
     # Per-year resolution
     # ------------------------------------------------------------------

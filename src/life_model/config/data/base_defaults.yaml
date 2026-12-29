@@ -82,7 +82,9 @@ economy:
   wage_growth: 3.0        # percent nominal wage growth (salary increases when opted in)
   equity_return: 7.0      # percent (brokerage / IRA / 529 default return)
   bond_return: 3.0        # percent
-  cash_yield: 0.0         # percent (bank account default interest)
+  # vintage: 2026-11, source: FRED series TB3MS (3-month Treasury bills, secondary market rate): 3.4% on average from
+  # January 1934 to November 2026 (2.2% over the last 30 years of it, 4.1% in November 2026).
+  cash_yield: 3.0         # percent (bank account default interest, and the cash of an allocation)
   home_appreciation: 4.0  # percent home value appreciation
   paths: {}               # PATH mode: {rate_name: {year: percent, ...}, ...}
   stochastic:             # STOCHASTIC mode distribution parameters (percent)
@@ -92,7 +94,7 @@ economy:
     bond_vol: 5.0
     inflation_mean: 3.0
     inflation_vol: 1.5
-    cash_yield_mean: 0.0
+    cash_yield_mean: 3.0  # as cash_yield above
     cash_yield_vol: 0.5
     home_appreciation_mean: 4.0
     home_appreciation_vol: 6.0

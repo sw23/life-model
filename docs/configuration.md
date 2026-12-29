@@ -629,9 +629,14 @@ economy:
   wage_growth: 3.0
   equity_return: 7.0   # brokerage / IRA / 529 default return
   bond_return: 3.0
-  cash_yield: 0.0      # effective annual rate; bank account default interest
+  cash_yield: 3.0      # effective annual rate; bank account default interest
   home_appreciation: 4.0
 ```
+
+Cash earns 3%: three-month Treasury bills averaged 3.4% from 1934 to November 2026 (FRED series TB3MS). It is what a
+bank account without an `interest_pct` and the `cash` part of an allocation earn, and it is taxed as interest. A
+checking account that pays nothing needs its own `interest_pct: 0`; `cash_yield: 0` makes all such cash earn nothing.
+In stochastic mode set `stochastic.cash_yield_mean` (also 3%) instead.
 
 - **`fixed`** — every year returns these constants.
 - **`path`** — an explicit per-year series overrides individual years; unlisted
@@ -648,6 +653,9 @@ economy:
 - **`stochastic`** — equity, bond, and inflation are drawn as correlated normals
   (the rest independently) from the model's seeded RNG, so runs are reproducible
   under a fixed `seed`. Distribution parameters live under `economy.stochastic`.
+  A month's cash yield is never drawn below zero, which adds about 0.03 percentage
+  points a year to the packaged 3% mean (more for a mean nearer to zero: a mean of
+  0 earns about 0.7%).
   The three correlations (`equity_bond_correlation`, `equity_inflation_correlation`,
   `bond_inflation_correlation`) may be anything from -1 to 1 as long as they fit
   together: with the packaged -0.1 and -0.2 for inflation, the correlation of
@@ -709,7 +717,8 @@ The top-level series above are the **reporting currency's** (`USD` unless the
 model sets `reporting_currency`). Another currency gets its own block under
 `economy.currencies`, keyed by its ISO 4217 code. A block holds the same keys
 as the top level (`mode`, the six rates, `paths` and `stochastic`), with the
-same defaults:
+same defaults. Those are assumptions for the United States (cash at 3%, inflation
+at 3% and so on), so state each rate that differs in the currency's own market:
 
 ```yaml
 economy:

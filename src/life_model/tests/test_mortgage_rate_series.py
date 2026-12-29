@@ -26,15 +26,19 @@ from ..spec import HouseholdSpec, build_model, validate_spec
 from ..spec.validate import ERROR
 from .spec_helpers import fixture_config, minimal
 
-#: The economy blocks and seeds the fingerprints were taken with.
+#: The economy blocks and seeds the fingerprints were taken with (their cash earned 0%).
 CASES = {
-    "stochastic": {"mode": "stochastic"},
+    "stochastic": {"mode": "stochastic", "stochastic": {"cash_yield_mean": 0.0}},
     "stochastic_ar": {
         "mode": "stochastic",
-        "stochastic": {"autocorrelation": {"bond_return": 0.5, "equity_return": 0.2}},
+        "stochastic": {"cash_yield_mean": 0.0, "autocorrelation": {"bond_return": 0.5, "equity_return": 0.2}},
     },
-    "fixed": {"mode": "fixed"},
-    "path": {"mode": "path", "paths": {"bond_return": {2030: -8.0, "2031-03": 1.5}, "equity_return": {2029: -30.0}}},
+    "fixed": {"mode": "fixed", "cash_yield": 0.0},
+    "path": {
+        "mode": "path",
+        "cash_yield": 0.0,
+        "paths": {"bond_return": {2030: -8.0, "2031-03": 1.5}, "equity_return": {2029: -30.0}},
+    },
 }
 #: sha256 (first 16 hex digits) of every monthly value and annual rate of the six drawn series, 2026-2065, each
 #: rounded to 10 decimals, then the model's next ``random()``: what an economy without ``mortgage_rate`` resolves.

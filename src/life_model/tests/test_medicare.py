@@ -30,7 +30,7 @@ def _flat_model(start_year=2026, end_year=2040):
 def _make_person(model, age, balance=5_000_000):
     family = Family(model)
     person = Person(family=family, name="P", age=age, retirement_age=90, spending=Spending(model, base_annual=0))
-    BankAccount(owner=person, company="Bank", balance=balance)
+    BankAccount(owner=person, company="Bank", balance=balance, interest_pct=0)
     return person
 
 

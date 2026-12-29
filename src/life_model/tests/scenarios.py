@@ -122,7 +122,7 @@ def stochastic_retiree(seed: int, start_year: int = 2026, years: int = 40) -> Li
     ann = Person(
         family, "Ann", 66, 65, Spending(model, base_annual=58000, growth_pct=None), gender=GenderAtBirth.FEMALE
     )
-    BankAccount(ann, company="Bank", balance=60000)
+    BankAccount(ann, company="Bank", balance=60000, interest_pct=0)
     BrokerageAccount(ann, company="Brokerage", balance=650000)
     job = Job(ann, company="Former employer", role="Retired", salary=Salary(model, base_annual=0))
     job.retired = True
@@ -169,7 +169,7 @@ def mortality_and_estate(seed: int = 7, start_year: int = 2026, years: int = 50)
     kid = Person(family, "Kim", 40, 65, Spending(model, base_annual=45000, growth_pct=None))
     bob.get_married(sue)
     for person, balance in ((bob, 80000), (sue, 40000), (kid, 30000)):
-        BankAccount(person, company="Bank", balance=balance)
+        BankAccount(person, company="Bank", balance=balance, interest_pct=0)
     BrokerageAccount(bob, company="Brokerage", balance=2_500_000)
     BrokerageAccount(kid, company="Kid brokerage", balance=50000)
     old_job = Job(bob, company="Utility", role="Retired", salary=Salary(model, base_annual=0))

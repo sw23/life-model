@@ -318,7 +318,7 @@ class TestConservationOnWholeHouseholds(unittest.TestCase):
     def test_unposted_money_is_caught(self):
         model = LifeModel(start_year=2026, end_year=2027)
         person = _person(model)
-        account = BankAccount(person, company="Bank", balance=100)
+        account = BankAccount(person, company="Bank", balance=100, interest_pct=0)
 
         def windfall():
             account.balance += 500  # moved without posting
@@ -395,7 +395,7 @@ class TestMoneyConservationEdgeCases(unittest.TestCase):
         model = LifeModel(start_year=2026, end_year=2027)
         person = _person(model, age=80, mortality_mode=MortalityMode.FIXED_AGE, death_age=81)
         heir = Person(person.family, "Heir", 50, 65, Spending(model, base_annual=0))
-        BankAccount(heir, company="Bank", balance=1000)
+        BankAccount(heir, company="Bank", balance=1000, interest_pct=0)
         LifeEvents(model, [LifeEvent(2026, "Gift", person.receive_cash, 25000, "a relative")])
         model.run()
         self.assertEqual(person.cash, 0)
@@ -532,7 +532,7 @@ class TestMoneyConservationEdgeCases(unittest.TestCase):
         # difference; the shortfall is not written off.
         model = LifeModel(start_year=2026, end_year=2026)
         person = _person(model)
-        BankAccount(person, company="Bank", balance=100000)
+        BankAccount(person, company="Bank", balance=100000, interest_pct=0)
         home = Home(
             person,
             "Condo",

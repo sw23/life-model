@@ -86,7 +86,8 @@ Exchange rates are `economy.fx.pairs` (`BASE/QUOTE`: quote units per base unit, 
 inverse is derived), from the config, a scenario or the spec. Each currency's inflation and market returns are the
 top-level `economy` series for the reporting currency and `economy.currencies.<CODE>` for any other. A
 foreign-currency account whose growth follows the economy earns its home market's return, so its currency needs a
-series (the validator's `missing_market_series`). Every currency the household holds or is taxed in (residences,
+series (the validator's `missing_market_series`). A bank account without an `interest_pct` earns its own currency's
+cash yield; when that currency has no series it earns nothing, and the validator warns (`missing_cash_yield`). Every currency the household holds or is taxed in (residences,
 moves, citizenships, accounts and other items) needs a pair to the reporting currency itself (`missing_fx_pair`); two
 other currencies with no pair of their own convert through the reporting currency, and only through it. A country
 whose tax table the run projects past its last published year needs its currency's series unless that is the reporting
@@ -107,7 +108,7 @@ events and **children's cost bands** (see the Child cost bands table in
 | Value | Spec | Core |
 |---|---|---|
 | A number | That percent every year | Same (the explicit argument overrides the economy) |
-| `"economy"` | Follow the simulation economy: inflation for spending, rent and costs; wage growth for salaries; the asset class return for accounts (equity 7%, bonds 3%, cash 0% in the fixed economy); home appreciation (4%) for homes | (spec only) |
+| `"economy"` | Follow the simulation economy: inflation for spending, rent and costs; wage growth for salaries; the asset class return for accounts (equity 7%, bonds 3%, cash 3% in the fixed economy); home appreciation (4%) for homes | (spec only) |
 | `None` | (spec: field not given; see each field's default) | Follow the economy, re-read every year, so path and stochastic economies flow through |
 | `0` | No growth | No growth; this is the **core default** for `Spending` and `Salary` |
 

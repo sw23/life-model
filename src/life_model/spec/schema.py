@@ -1018,7 +1018,8 @@ class BankAccount(SpecModel):
     interest_pct: Annotated[float, Field(ge=0, le=1000)] | Literal["economy"] = spec_field(
         "economy",
         description="Annual interest rate (APR, compounded per 'compounding'); 'economy' (the core default) "
-        "earns the economy's cash yield, an effective annual rate (APY). Interest is taxed as ordinary income.",
+        "earns the economy's cash yield in the account's currency, an effective annual rate (APY). Enter 0 for a "
+        "checking account that pays nothing. Interest is taxed as ordinary income.",
         unit="percent",
         core="BankAccount.interest_rate",
     )

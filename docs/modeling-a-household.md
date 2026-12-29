@@ -36,7 +36,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Form 1095-A (marketplace coverage) | `insurance[]` `kind: health` with `marketplace: {slcsp_monthly, advance_monthly}` |
 | A supported parent or other relative | `dependents[]` (`relationship`, `gross_income_annual`, `lives_with`) |
 | Budget or bank history | `spending.amount_annual` (living costs, excluding housing, debt payments, taxes and the costs the model adds itself, such as children's cost bands), `growth_pct`; optional `categories` (`amount_annual` or `amount_monthly`, `essential`, `start_year`/`end_year`) and an age `schedule` (a retirement spending smile). **Spending is per person and adds up across the household**: give the whole budget on one spouse (leave the other's `spending` out) or split it. At a death the deceased's budget ends and the survivor keeps only their own, unless the deceased's `spending.survivor_pct` passes a share (two spouses with equal budgets at 40 leave the survivor 70% of the couple's spending; with the whole budget on one spouse, set it on that spouse) |
-| Bank statements | `accounts[]` `kind: bank`: `balance`, `interest_pct` (APR; `compounding: annual` for an APY), one `primary: true`; a joint account once, under either spouse, with `joint: true` (the other spouse then needs no bank account); an emergency fund as its own `reserve: true` account |
+| Bank statements | `accounts[]` `kind: bank`: `balance`, `interest_pct` (APR; `compounding: annual` for an APY; **a checking account that pays nothing needs `interest_pct: 0`**, because an account without a rate earns the economy's 3%), one `primary: true`; a joint account once, under either spouse, with `joint: true` (the other spouse then needs no bank account); an emergency fund as its own `reserve: true` account |
 | 401k statement | `kind: 401k`, `job:` (the job's `id`), `pretax_balance`, `roth_balance`, `pretax_contrib_pct`, `roth_contrib_pct`, `match_tiers` |
 | Brokerage statement | `kind: brokerage` with `lots` (`value`, `cost_basis`, `acquired_year`, `acquired_month`: the oldest lot is sold first) or a single `balance`; separate stock and bond funds as one account per fund (see "Funds in a taxable account" below); `joint: true` for a joint account. At the first death half of a joint account's `cost_basis` moves to its value, or all of it in a community property state (AZ, CA, ID, LA, NV, NM, TX, WA, WI); set `community_property` when the state the couple lived in at the start does not tell. An account in one name is taken as that person's separate property in every state: list community property as `joint: true` |
 | Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events |
@@ -159,8 +159,9 @@ statements never show (raises, spending growth) are not "missing values": use th
 choice (`raise_pct: economy`, `growth_pct: economy`) and list it among the assumptions, rather than
 the silent 0% core default. **Say what the engine would
 otherwise assume**: people are immortal unless `mortality: stochastic` (or `fixed_age`), spending
-and salaries don't grow unless given a rate or `economy`, rent rises 5% a year by default, and
-investments grow at the economy's 7% equity return. [constructor-cheatsheet.md](constructor-cheatsheet.md)
+and salaries don't grow unless given a rate or `economy`, rent rises 5% a year by default,
+investments grow at the economy's 7% equity return, and a bank account without an `interest_pct` earns 3% (enter 0 for
+a checking account that pays nothing). [constructor-cheatsheet.md](constructor-cheatsheet.md)
 lists every silent default.
 
 Something that already happened belongs in the starting state, not in an event: a past marriage is

@@ -8,7 +8,8 @@ economy:
       2027: 14.0
       2028: 16.0
       2029: 12.0
+    # vintage: 1997-2000, source: FRED series TB3MS (3-month Treasury bills averaged 5.1% in those boom years)
     cash_yield:
-      2027: 3.0
-      2028: 3.0
-      2029: 3.0
+      2027: 5.0
+      2028: 5.0
+      2029: 5.0

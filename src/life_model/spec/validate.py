@@ -366,6 +366,7 @@ class _SpecChecker:
         self.check_correlations()
         self.check_fx_series()
         self.check_markets()
+        self.check_bank_yields()
         self.check_currency_coverage()
         self.check_births()
         self.check_people()
@@ -528,13 +529,16 @@ class _SpecChecker:
             return
         if any(p.savings_policy is not None for p in self.spec.people):
             return
-        economy_yield = float(getattr(self.config.base.economy, "cash_yield", 0.0) or 0.0)
         low = []
         for p in self.spec.people:
             for a in p.accounts:
                 if a.kind != "bank" or a.reserve:
                     continue
-                rate = economy_yield if a.interest_pct == "economy" else float(a.interest_pct)
+                if a.interest_pct == "economy":
+                    held = self._held_currency(a, self.first_country(p))
+                    rate = 0.0 if held is None else self._cash_yield(held) or 0.0
+                else:
+                    rate = float(a.interest_pct)
                 if rate < self.LOW_CASH_YIELD_PCT:
                     low.append(f"{p.name}'s {a.company} {a.type} at {rate:g}%")
         if low:
@@ -1106,6 +1110,51 @@ class _SpecChecker:
             return (get_scenario(self.spec.meta.scenario) or {}).get("economy") or {}
         except (KeyError, FileNotFoundError):
             return {}
+
+    def _held_currency(self, item: Any, owner_country: str) -> str | None:
+        """The currency ``item`` holds its money in, or None for an unknown one (reported by :meth:`check_situs`)."""
+        try:
+            return get_currency(item.currency or get_country(item.country or owner_country).currency.code).code
+        except (UnknownCurrencyError, UnknownCountryError):
+            return None
+
+    def _cash_yield(self, code: str) -> float | None:
+        """The yearly cash yield (percent) the run configures for ``code``: the config's, with the scenario's and then
+        the spec's in its place (``stochastic.cash_yield_mean`` in stochastic mode; a path's years are left out). None
+        when the economy has no series for ``code``."""
+        from .builder import economy_overrides
+
+        reporting, currencies, _ = self._economy_coverage()
+        layers = [self.config.base.economy.model_dump(), self._scenario_economy(), economy_overrides(self.spec.economy)]
+        if reporting is not None and code != reporting:
+            if code not in currencies:
+                return None
+            blocks = [(layer.get("currencies") or {}).get(code) or {} for layer in layers]
+            layers = [CurrencyEconomyConfig().model_dump(), *blocks]
+        mode = [layer["mode"] for layer in layers if "mode" in layer][-1]
+        if mode == "stochastic":
+            layers = [layer.get("stochastic") or {} for layer in layers]
+        name = "cash_yield_mean" if mode == "stochastic" else "cash_yield"
+        return float([layer[name] for layer in layers if name in layer][-1])
+
+    def check_bank_yields(self) -> None:
+        """Warn about a bank account that follows the economy in a currency the economy has no series for: it earns
+        nothing (``missing_cash_yield``). An investment account in that position is an error, since its growth has no
+        such neutral value."""
+        for path, item, owner_country in self._situs_items():
+            if not isinstance(item, s.BankAccount) or item.interest_pct != "economy":
+                continue
+            held = self._held_currency(item, owner_country)
+            if held is None or self._cash_yield(held) is not None:
+                continue
+            self.warn(
+                f"{path}.interest_pct",
+                f"{item.company} {item.type} is in {held} and follows the economy's cash yield, but the economy has no "
+                f"series for {held}, so the account earns nothing.",
+                f"add economy.currencies.{held} with a cash_yield_pct, or give the account an interest_pct (0 for one "
+                "that pays nothing).",
+                "missing_cash_yield",
+            )
 
     def check_markets(self) -> None:
         """An asset class that names a market (``equity:US``) needs a registered country; when the

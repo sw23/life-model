@@ -34,7 +34,7 @@ class TestPerson(unittest.TestCase):
         person = Person(
             family=Family(model), name="Cas Harjabertaz", age=36, retirement_age=56, spending=Spending(model, 0)
         )
-        BankAccount(owner=person, company="Bank of Mojave", type="Checking")
+        BankAccount(owner=person, company="Bank of Mojave", type="Checking", interest_pct=0)
         job = Job(
             owner=person, company="Fiber Fashion", role="Personal Shopper", salary=Salary(model=model, base_annual=0)
         )

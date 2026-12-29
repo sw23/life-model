@@ -41,7 +41,7 @@ class TestBank(unittest.TestCase):
         account = get_bank_account()
 
         self.assertEqual(account.balance, 0)
-        self.assertEqual(account.interest_rate, 0)
+        self.assertEqual(account.interest_rate, 3.0)  # the economy's cash yield
 
         account.balance = 5000
         account.interest_rate = 2.5
