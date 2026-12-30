@@ -17,7 +17,7 @@ import, or after it), never at this module's import. Read them as ``models().Can
 """
 
 from functools import cache
-from typing import Annotated, Any, Literal, NamedTuple
+from typing import Annotated, Any, ClassVar, Literal, NamedTuple
 
 from pydantic import Field
 
@@ -109,6 +109,8 @@ def models() -> CASpecModels:
 
     class ConvertRrspToRrifEvent(s.EventBase):
         """Convert an RRSP to a RRIF in the event's month (feature rrif)."""
+
+        ACTS_ON: ClassVar[str | None] = "account"
 
         action: Literal["convert_rrsp_to_rrif"]
         account: s.Identifier | None = s.spec_field(
