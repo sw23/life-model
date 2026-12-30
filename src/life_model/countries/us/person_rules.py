@@ -54,7 +54,7 @@ from .tax.federal import FilingStatus, get_federal_standard_deduction
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from ...death import PaidInLastYear, PaidThrough
+    from ...death import PaidThrough, PaidWhileOwned
     from ...debt.base import Debt
     from ...housing.home import Home
     from ...people.family import Family
@@ -182,19 +182,19 @@ def _joint_decedent(person: "Person") -> "Person | None":
     return getattr(person, "deceased_spouse_this_year", None)
 
 
-def _left_on_own_return(person: "Person") -> "PaidInLastYear | None":
-    """What passed from ``person`` at their death this year, when their last return is their own: what they paid on it is
-    deducted there. None on a joint return with the survivor, where the survivor's figures are the whole year's."""
+def _left_this_year(person: "Person") -> "list[PaidWhileOwned]":
+    """What left ``person`` this year and is still on their return: the homes they sold, and what passed on at their death
+    when their last return is their own. On a joint return with the survivor, the survivor's figures for what passed on
+    are the whole year's."""
     survivor = person.spouse
     if not person.is_deceased or (survivor is not None and _joint_decedent(survivor) is person):
-        return None
-    return person.paid_in_last_year
+        return [person.paid_on_sold_homes]
+    return [person.paid_on_sold_homes, person.paid_in_last_year]
 
 
 def _homes(person: "Person") -> "list[Home]":
     """The homes whose costs this year are on ``person``'s return."""
-    left = _left_on_own_return(person)
-    return person.homes if left is None else [*person.homes, *left.homes]
+    return [*person.homes, *(home for left in _left_this_year(person) for home in left.homes)]
 
 
 def _paid_by_others(person: "Person", item: "Home | Debt") -> "PaidThrough | None":
@@ -208,8 +208,9 @@ def _paid_by_others(person: "Person", item: "Home | Debt") -> "PaidThrough | Non
 def _property_tax_in_dollars(home: "Home", person: "Person") -> float:
     """``home``'s property tax for the year on the return of ``person`` in dollars: a home in another currency has it
     converted at the year's average rate (the rate the qualified residence interest converts a debt's interest at).
-    Somebody who died has what they paid before the death, and whoever took their home over the rest."""
-    tax = home.property_tax_paid_this_year if person.is_deceased else home.property_tax_for_year
+    Somebody who sold the home or died has what they paid before it, and whoever bought or took it over the rest: each
+    has the tax of the months they owned it (IRC §164(d))."""
+    tax = home.property_tax_paid_this_year if person.is_deceased else home.property_tax_while_owned
     before = _paid_by_others(person, home)
     if before is not None:
         tax -= before.amount
@@ -235,6 +236,7 @@ def itemized_deductions(
     include_charitable: bool = True,
     include_salt: bool = True,
     include_medical: bool = True,
+    include_mortgage: bool = True,
 ) -> float:
     """Calculate total itemized deductions.
 
@@ -254,7 +256,8 @@ def itemized_deductions(
     ``include_charitable=False`` leaves charity out so a return can add it back capped at its AGI
     limit (see :mod:`life_model.countries.us.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
     return can cap the members' combined SALT once (the cap is per return, not per person), and
-    ``include_medical=False`` leaves medical out so it can apply one floor, on the return's AGI.
+    ``include_medical=False`` leaves medical out so it can apply one floor, on the return's AGI;
+    ``include_mortgage=False`` leaves mortgage interest out so it can apply one debt limit (:func:`residence_interest`).
     """
     itemized = charitable_deductions(person) if include_charitable else 0.0
     if include_medical:
@@ -262,7 +265,8 @@ def itemized_deductions(
 
     # Mortgage (and home-improvement HELOC) interest actually paid this year, within the
     # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
-    itemized += qualified_residence_interest(person)
+    if include_mortgage:
+        itemized += qualified_residence_interest(person)
     itemized += unrecovered_annuity_basis(person)
     paid = salt_paid(person, state_income_tax_paid)
 
@@ -735,37 +739,91 @@ def _registered_source(account, person: "Person", year: int) -> tuple[float, flo
 
 
 def qualified_residence_interest(person: "Person", home: "Home | None" = None) -> float:
-    """The person's deductible home mortgage interest this year (IRC §163(h)(3), IRS Pub. 936).
+    """The person's part of the qualified residence interest on their return (:func:`residence_interest`): all of it on
+    a return of their own, and on a joint return what is left of the interest on their own debts after the couple's one
+    limit. With ``home``, the part of it on that home's mortgage and lines.
+
+    This is the U.S. rule behind ``USTaxSystem.housing_items``.
+    """
+    status = us_profile(person).filing_status
+    members = [person]
+    if status == FilingStatus.MARRIED_FILING_JOINTLY:
+        spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
+        if spouse is not None:
+            members.append(spouse)
+    return residence_interest(members, status, of=person, home=home)
+
+
+def residence_interest(
+    members: "Sequence[Person]", status: FilingStatus, *, of: "Person | None" = None, home: "Home | None" = None
+) -> float:
+    """A return's deductible home mortgage interest this year (IRC §163(h)(3), IRS Pub. 936).
 
     Interest on acquisition debt (mortgages, refinanced up to the old balance, and the part of a home
     equity line or cash-out used to improve the home) is deductible within the debt limit: $750,000
     ($375,000 married filing separately), reduced by any debt incurred on or before 2017-12-15, which
-    has its own $1,000,000 ($500,000) limit. When the year's average acquisition balance is over the
-    limit, the interest is scaled by limit / balance (Pub. 936's worksheet with average balances).
-    Interest on home-equity debt not used for the home is not deductible.
+    has its own $1,000,000 ($500,000) limit. The limit is the return's, over the debts of all its ``members``. When
+    the average acquisition balance is over it, the interest is scaled by limit / balance (Pub. 936's worksheet with
+    average balances). Interest on home-equity debt not used for the home is not deductible.
 
-    With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
-    This is the U.S. rule behind ``USTaxSystem.housing_items``. The result is in dollars: a debt in another
-    currency has its interest and balances converted at the year's average rate before the dollar limits apply.
+    The limit is on what is owed "for any period" (§163(h)(3)(B)(ii)), so months with loans on other homes are figured
+    apart: a loan repaid when a home is sold does not count against the loan on the next one.
 
-    In the year of a death, interest paid before it is on the last return of whoever died and interest paid after it on
-    that of whoever took the loan over with the home, each with the average balance of their own months. A joint return
-    has all of it.
+    ``of`` and ``home`` give the part of it on one member's debts and on one home's (the limit is still figured over every
+    debt). The result is in dollars: a debt in another currency has its interest and balances converted at the year's
+    average rate before the dollar limits apply.
+
+    In the year of a death or a sale, interest paid before it is on the return of whoever died or sold, and interest paid
+    after a death on that of whoever took the loan over with the home, each with the average balance of their own
+    months. A joint return has all of it.
     """
-    model = person.model
-    federal = model.year_config.tax.federal
-    share = 0.5 if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
+    debts = [(member, debt) for member in members for debt in _home_debts(member)]
+    total = 0.0
+    for months in _periods([debt for _, debt in debts]):
+        part = debts if months is None else [(member, debt.paid_in(months)) for member, debt in debts]
+        total += _interest_within_limit(part, status, of, home)
+    return total
+
+
+def _home_debts(person: "Person") -> "list[Debt]":
+    """The debts whose interest this year is home mortgage interest on ``person``'s return, each with the payments that
+    are on it."""
     debts: list[Debt] = [home.mortgage for home in _homes(person) if home.mortgage is not None]
-    left = _left_on_own_return(person)
-    lines = person.home_equity_lines if left is None else [*person.home_equity_lines, *left.home_equity_lines]
+    lines = [*person.home_equity_lines]
+    for left in _left_this_year(person):
+        lines += left.home_equity_lines
     debts += [line for line in lines if line.lien.tracks_use]
     debts = [debt.paid_since(_paid_by_others(person, debt)) for debt in debts]
+    return [debt for debt in debts if debt.interest_paid_this_year]
+
+
+def _periods(debts: "list[Debt]") -> "list[set[int] | None]":
+    """The year's months grouped by which homes had something owed on them, or None for the whole year when they did not
+    change."""
+    liens = [debt.lien for debt in debts if debt.lien is not None]
+    homes: dict[int, set[int]] = {}
+    for lien in liens:
+        for month, _ in lien.month_starts:
+            homes.setdefault(month, set()).add(id(lien.home))
+    groups: dict[frozenset[int], set[int]] = {}
+    for month, owed_on in homes.items():
+        groups.setdefault(frozenset(owed_on), set()).add(month)
+    if len(groups) < 2 or not all(lien.month_starts for lien in liens):
+        return [None]
+    return list(groups.values())
+
+
+def _interest_within_limit(
+    debts: "list[tuple[Person, Debt]]", status: FilingStatus, of: "Person | None", home: "Home | None"
+) -> float:
+    """The deductible interest of one period on ``debts``, or its part ``of`` one borrower and on one ``home``
+    (:func:`residence_interest`)."""
     interest = acquisition = grandfathered = 0.0
-    own = 0.0
-    for debt in debts:
+    for borrower, debt in debts:
         debt_interest = debt.interest_paid_this_year
         if not debt_interest:
             continue
+        model = debt.model
         average = debt.average_balance_this_year
         acq, old = debt.acquisition_split("US")
         part = debt_interest * (acq / average if average > 0 else 1.0)
@@ -773,15 +831,14 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
         if currency != US_TAX_CURRENCY:
             rate = model.fx.annual_average(currency, US_TAX_CURRENCY, model.year)
             part, acq, old = part * rate, acq * rate, old * rate
-        interest += part
-        if home is not None and getattr(debt, "home", None) is home:
-            own += part
+        if (of is None or borrower is of) and (home is None or getattr(debt, "home", None) is home):
+            interest += part
         acquisition += acq
         grandfathered += old
-    if home is not None:
-        interest = own
     if acquisition <= 0:
         return interest
+    federal = debts[0][0].model.year_config.tax.federal
+    share = 0.5 if status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
     old_allowed = min(grandfathered, federal.mortgage_interest_grandfathered_debt_limit * share)
     new_limit = max(0.0, federal.mortgage_interest_debt_limit * share - old_allowed)
     allowed = old_allowed + min(acquisition - grandfathered, new_limit)

@@ -175,7 +175,9 @@ class Home(LifeModelAgent):
         self.year_payment: dict[str, float] = {}
         #: The property tax paid with this year's monthly payments so far.
         self.property_tax_paid_this_year = 0.0
-        #: How far the year's payments had come at the death of each owner it passed from this year.
+        #: The part of this year's property tax for the months before it was bought: its seller's (IRC §164(d)).
+        self.property_tax_of_seller = 0.0
+        #: How far the year's payments had come when it left each owner of this year.
         self.paid_through: list[PaidThrough] = []
 
         # Bind the mortgage to this owner (a Mortgage is constructed before its Home, so it defers
@@ -213,8 +215,16 @@ class Home(LifeModelAgent):
 
     @property
     def property_tax_for_year(self) -> float:
-        """Property tax for the year (deductible as SALT): see :meth:`HomeExpenses.property_tax_for_year`."""
+        """Property tax for the whole year: see :meth:`HomeExpenses.property_tax_for_year`."""
         return self.expenses.property_tax_for_year()
+
+    @property
+    def property_tax_while_owned(self) -> float:
+        """The year's property tax without the months before the home was bought or after it was sold (deductible as
+        SALT)."""
+        if self.sold:
+            return self.property_tax_paid_this_year
+        return self.property_tax_for_year - self.property_tax_of_seller
 
     @property
     def original_value(self) -> float:
@@ -324,6 +334,7 @@ class Home(LifeModelAgent):
             cash_needed += self._transfer_tax_amount(transfer)
         ledger = self.model.ledger
         cause = f"purchase of {self.name}"
+        self.property_tax_of_seller = self.property_tax_for_year * (self.model.month - 1) / 12
         unit = PaymentUnit.for_member(self.person)
 
         def pay(amount: float, **post: Any) -> float:
@@ -426,6 +437,7 @@ class Home(LifeModelAgent):
         cost_basis = self.cost_basis + self.total_improvements
         gain = sale_price - selling_costs - cost_basis
         taxable_gain = self._book_gain(gain)
+        self._keep_what_was_paid(lines)
 
         net_proceeds = sale_price - selling_costs - mortgage_payoff - payoffs
         ledger = self.model.ledger
@@ -471,6 +483,17 @@ class Home(LifeModelAgent):
         )
         return net_proceeds
 
+    def _keep_what_was_paid(self, lines: list) -> None:
+        """Keep the home, its mortgage and its equity ``lines`` as they stand before a sale repays them: the mortgage
+        interest and property tax paid on them this year are on the seller's return."""
+        if self.model.current_stage is None and self.model.period == 0:
+            return  # before the first month: nothing has been paid
+        kept = self.person.paid_on_sold_homes
+        as_it_stood = self.pass_on()
+        as_it_stood.sold = True
+        kept.homes.append(as_it_stood)
+        kept.home_equity_lines.extend(line.pass_on() for line in lines)
+
     def share_of(self, person: Person) -> float:
         """The part of the home ``person`` owns: a :attr:`joint` home of a married couple is half each spouse's,
         whichever of them it is listed under; any other is all its owner's. (While a death is settled the spouses are
@@ -503,7 +526,7 @@ class Home(LifeModelAgent):
         self.purchase_period = (self.model.year, self.model.month)
 
     def pass_on(self) -> "Home":
-        """The owner has died and somebody takes the home over: return it as it stands, with the property tax and the
+        """The home is leaving its owner, at their death or a sale: return it as it stands, with the property tax and the
         mortgage interest the owner paid this year, and note here how far that came. The copy is only to read."""
         as_it_stood = copy.copy(self)
         as_it_stood.paid_through = list(self.paid_through)
@@ -541,6 +564,7 @@ class Home(LifeModelAgent):
 
     def on_year_start(self):
         self.property_tax_paid_this_year = 0.0
+        self.property_tax_of_seller = 0.0
         self.paid_through = []
 
     def make_yearly_payment(self, extra_to_principal: float = 0) -> float:

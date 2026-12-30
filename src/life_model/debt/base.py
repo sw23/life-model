@@ -19,6 +19,7 @@ The classes people build (``Mortgage``, ``CarLoan``, ``StudentLoan``, ``CreditCa
 """
 
 import copy
+import math
 from typing import TYPE_CHECKING
 
 from ..death import PaidThrough
@@ -27,6 +28,7 @@ from ..parts import PartAttribute
 from ..situs import assign_situs
 
 if TYPE_CHECKING:
+    from collections.abc import Container
     from datetime import date
     from typing import Self
 
@@ -82,7 +84,7 @@ class Debt(LifeModelAgent):
         # Interest actually charged over the current year, captured payment by payment, so the interest deductions and
         # stats aren't understated by reading the balance after the payments.
         self.interest_paid_this_year = 0.0
-        #: How far the year's payments had come at the death of each owner it passed from this year.
+        #: How far the year's payments had come when it left each owner of this year.
         self.paid_through: list[PaidThrough] = []
         # One entry per payment, and the balance at each year end.
         self.stat_principal_payment_history: list[float] = []
@@ -127,10 +129,10 @@ class Debt(LifeModelAgent):
         self.interest_paid_this_year += interest
 
     def pass_on(self) -> "Self":
-        """The owner has died and somebody takes the debt over: return it as it stands, with what the owner paid this
-        year, and note here how far that came."""
+        """The debt is leaving its owner, who died or is repaying it by selling the home: return it as it stands, with
+        what the owner paid this year, and note here how far that came."""
         as_it_stood = self._as_it_stands()
-        months = 0 if self.lien is None else len(self.lien.month_start_balances)
+        months = 0 if self.lien is None else len(self.lien.month_starts)
         self.paid_through.append(PaidThrough(self.person, self.interest_paid_this_year, months))
         return as_it_stood
 
@@ -141,7 +143,20 @@ class Debt(LifeModelAgent):
         part = self._as_it_stands()
         part.interest_paid_this_year -= start.amount
         if part.lien is not None:
-            del part.lien.month_start_balances[: start.months]
+            del part.lien.month_starts[: start.months]
+        return part
+
+    def paid_in(self, months: "Container[int]") -> "Self":
+        """This debt, secured by a home, with only the payments of the year made in ``months``: the interest is divided
+        by the balances it was charged on."""
+        part = self._as_it_stands()
+        lien = part.lien
+        if lien is None:
+            return part
+        year = math.fsum(balance for _, balance in lien.month_starts)
+        lien.month_starts = [(month, balance) for month, balance in lien.month_starts if month in months]
+        kept = math.fsum(balance for _, balance in lien.month_starts)
+        part.interest_paid_this_year *= kept / year if year > 0 else 0.0
         return part
 
     def _as_it_stands(self) -> "Self":
@@ -150,7 +165,7 @@ class Debt(LifeModelAgent):
         seen.paid_through = list(self.paid_through)
         if self.lien is not None:
             seen.lien = copy.copy(self.lien).attach(seen)
-            seen.lien.month_start_balances = list(self.lien.month_start_balances)
+            seen.lien.month_starts = list(self.lien.month_starts)
         return seen
 
     def bring_current(self, when: "date") -> None:

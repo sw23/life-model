@@ -402,9 +402,12 @@ class USFilingUnit:
         AGI limits (and the 2026+ floor)."""
         standard_deduction = self._standard_deduction()
         itemized = sum(
-            person_rules.itemized_deductions(m, include_charitable=False, include_salt=False, include_medical=False)
+            person_rules.itemized_deductions(
+                m, include_charitable=False, include_salt=False, include_medical=False, include_mortgage=False
+            )
             for m in self.members
         )
+        itemized += self.mortgage_interest_deduction()
         itemized += self.medical_deduction(additional_income)
         itemized += self.salt_deduction(state_income_tax_paid, additional_income)
         itemized += self.charitable(additional_income).itemized
@@ -417,6 +420,10 @@ class USFilingUnit:
     def medical_deduction(self, additional_income: float = 0.0) -> float:
         """The return's medical deduction: the members' costs above one floor, on the return's AGI."""
         return person_rules.deductible_medical(self.members, self.agi(additional_income))
+
+    def mortgage_interest_deduction(self) -> float:
+        """The return's home mortgage interest: on the members' debts together, within one debt limit."""
+        return person_rules.residence_interest(self.members, self.filing_status)
 
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
         """The return's SALT deduction: the members' property taxes plus the unit's state income tax,
@@ -432,8 +439,9 @@ class USFilingUnit:
         components = {"mortgage_interest": 0.0, "salt": 0.0, "medical": 0.0, "unrecovered_annuity_basis": 0.0}
         for member in self.members:
             for name, amount in person_rules.itemized_deduction_components(member, 0.0).items():
-                if name not in ("salt", "medical"):
+                if name not in ("mortgage_interest", "salt", "medical"):
                     components[name] += amount
+        components["mortgage_interest"] = self.mortgage_interest_deduction()
         components["medical"] = self.medical_deduction()
         components["salt"] = self.salt_deduction(state_income_tax_paid)
         charity = self.charitable()

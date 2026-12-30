@@ -37,8 +37,8 @@ __all__ = [
     "Charge",
     "Estate",
     "EstateInCountry",
-    "PaidInLastYear",
     "PaidThrough",
+    "PaidWhileOwned",
     "death_tax_systems",
     "pay_charge",
     "situs_estate_systems",
@@ -122,7 +122,7 @@ class EstateInCountry:
 
 @dataclass(frozen=True)
 class PaidThrough:
-    """How far the year's payments on a home or a debt had come when ``owner`` died and somebody took it over: the
+    """How far the year's payments on a home or a debt had come when it left ``owner``, at a death or a sale: the
     ``amount`` paid so far this year (a home's property tax, a debt's interest), over ``months`` monthly payments."""
 
     owner: Any
@@ -131,9 +131,9 @@ class PaidThrough:
 
 
 @dataclass
-class PaidInLastYear:
-    """The homes and debts that passed from somebody to their inheritor, each as it stood at the death
-    (``Home.pass_on``, ``Debt.pass_on``): what they had paid on them that year is a cost of their own last return."""
+class PaidWhileOwned:
+    """The homes and debts somebody no longer has, each as it stood when it left them (``Home.pass_on``,
+    ``Debt.pass_on``), at a sale or at their death: what they had paid on them that year is a cost of their own return."""
 
     homes: list = field(default_factory=list)
     home_equity_lines: list = field(default_factory=list)
