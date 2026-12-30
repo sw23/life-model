@@ -18,7 +18,7 @@ and the payment unit's waterfall draws in the order :func:`~life_model.people.pa
 gives, which the prospective penalties here follow.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
@@ -62,7 +62,6 @@ from .tax.deductions import (
 from .tax.federal import FilingStatus, capital_loss_limit, get_federal_standard_deduction
 from .tax.fica import medicare_tax, social_security_tax
 from .tax.household import (
-    SE_DEDUCTION_SOURCE,
     DeductionPlan,
     dependent_counts,
     finish_federal,
@@ -119,8 +118,8 @@ _LEAST_SAVING = 0.005
 _MONTHLY_SOURCES = frozenset({"bank_interest", "disability_benefits", "rmd", "self_employed_plan"})
 
 #: The ``source`` of the income that adds up over the year rather than coming in equal months: withdrawals that pay the
-#: bills, required withdrawals (which can be paid early) and the deduction for half the self-employment tax.
-_CUMULATIVE_SOURCES = frozenset({"401k", "ira", "rmd", SE_DEDUCTION_SOURCE})
+#: bills and required withdrawals (which can be paid early).
+_CUMULATIVE_SOURCES = frozenset({"401k", "ira", "rmd"})
 
 
 def regular_share(entry) -> float:
@@ -273,6 +272,9 @@ class USFilingUnit:
         #: The return's cross-border figures (:class:`~life_model.countries.us.cross_border.USReturnAbroad`) when a
         #: member's year crosses the border; None otherwise.
         self.abroad = None
+        #: What the costs paid month by month (mortgage interest, property tax, medical and care costs) are multiplied by:
+        #: 1, or twelve over the months simulated while :meth:`_full_year_income` stands for a year the run began within.
+        self.year_over_months = 1.0
 
     def filing_unit(self, year: int) -> FilingUnit:
         """This return's :class:`~life_model.tax_system.FilingUnit` record for ``year`` (made once)."""
@@ -426,15 +428,15 @@ class USFilingUnit:
 
     def medical_deduction(self, additional_income: float = 0.0) -> float:
         """The return's medical deduction: the members' costs above one floor, on the return's AGI."""
-        return person_rules.deductible_medical(self.members, self.agi(additional_income))
+        return person_rules.deductible_medical(self.members, self.agi(additional_income), self.year_over_months)
 
     def mortgage_interest_deduction(self) -> float:
         """The return's home mortgage interest: on the members' debts together, within one debt limit."""
-        return person_rules.residence_interest(self.members, self.filing_status)
+        return person_rules.residence_interest(self.members, self.filing_status) * self.year_over_months
 
     def mortgage_insurance_deduction(self, additional_income: float = 0.0) -> float:
         """The return's deduction for mortgage insurance premiums (from 2026), phased out by its AGI."""
-        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status)
+        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status) * self.year_over_months
         if not premiums:
             return 0.0
         return deductible_mortgage_insurance(premiums, self.filing_status, self.agi(additional_income), self.config)
@@ -442,9 +444,7 @@ class USFilingUnit:
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
         """The return's SALT deduction: the members' property taxes plus the unit's state income tax,
         capped once per return at the year's cap (phased down by the return's MAGI from 2025)."""
-        paid = sum(
-            person_rules.salt_paid(m, state_income_tax_paid if i == 0 else 0.0) for i, m in enumerate(self.members)
-        )
+        paid = state_income_tax_paid + sum(person_rules.salt_paid(m) for m in self.members) * self.year_over_months
         return min(paid, salt_cap(self.filing_status, self.agi(additional_income), self.config))
 
     def itemized_components(self, state_income_tax_paid: float = 0.0) -> dict[str, float]:
@@ -476,6 +476,7 @@ class USFilingUnit:
         full = None
         if self.members[0].model.months_in_year(year) < 12:
             with self._full_year_income(settled=True):
+                self._choose_deductions()
                 full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
         household = household_of(self)
         for member in self.members:
@@ -491,19 +492,22 @@ class USFilingUnit:
         year, once. A pure read.
 
         At the year end (``settled``), income that adds up over the year (withdrawals for the bills, required
-        withdrawals, the deduction for half the self-employment tax) is scaled from the months simulated to twelve.
-        Before it, such withdrawals count once and the deduction is not in it."""
+        withdrawals) is scaled from the months simulated to twelve, and the deduction for half the self-employment tax is
+        that of the full year's profit. Before it, such withdrawals count once and the deduction is not in it."""
         with self._full_year_income(settled=settled):
             return self.agi()
 
     @contextmanager
     def _full_year_income(self, *, settled: bool) -> "Iterator[None]":
         """The members' income ledgers as a full year's (:meth:`annual_agi`), put back afterwards. A deduction that the
-        return's income limits is what the full year's income allows of the amount paid."""
+        return's income limits is what the full year's income allows of the amount paid.
+
+        At the year end (``settled``) the costs paid month by month that the itemized deductions and the credits count are
+        a full year's too (:attr:`year_over_months`). A gift to charity is already the whole year's."""
         model = self.members[0].model
         month = model.month
         year_over_months = 12 / model.months_in_year(model.year)
-        with preserved_income(self.members):
+        with preserved_income(self.members), self._costs_multiplied_by(year_over_months if settled else 1.0):
             for member in self.members:
                 extra = []
                 for entry in member.income.entries:
@@ -526,6 +530,15 @@ class USFilingUnit:
             refigure_income_limited_deductions(self, settled=settled)
             self._post_taxable_social_security()
             yield
+
+    @contextmanager
+    def _costs_multiplied_by(self, factor: float) -> "Iterator[None]":
+        """The return with :attr:`year_over_months` set to ``factor``, put back afterwards."""
+        before, self.year_over_months = self.year_over_months, factor
+        try:
+            yield
+        finally:
+            self.year_over_months = before
 
     @property
     def num_qualifying_children(self) -> int:
@@ -888,9 +901,11 @@ class USFilingUnit:
         return spouse if us_profile(spouse).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else None
 
     def _recorded_choice(self) -> "tuple[bool, float] | None":
-        """The year's choice of a couple filing separately, once made (:meth:`prepare_year_end`)."""
+        """The year's choice of a couple filing separately, once made (:meth:`_choose_deductions`): the one for the
+        return, or for a full year's figures (:attr:`year_over_months`)."""
         member = self.members[0]
-        choice = us_profile(member).separate_deduction_choice
+        record = us_profile(member)
+        choice = record.separate_deduction_choice if self.year_over_months == 1 else record.full_year_deduction_choice
         return choice[1:] if choice is not None and choice[0] == member.model.year else None
 
     def _couple_choice(self, spouse: "Person", figure) -> "tuple[bool, float]":
@@ -898,7 +913,8 @@ class USFilingUnit:
         that gives the lowest total tax on the two together, this one by ``figure`` and the spouse's on their income so
         far. On equal totals they itemize when either one's itemized deductions are the larger."""
         other = USFilingUnit([spouse], FilingStatus.MARRIED_FILING_SEPARATELY)
-        with preserved_income(self.members), other.capital_losses_netted():
+        full_year = other._full_year_income(settled=True) if self.year_over_months != 1 else nullcontext()
+        with preserved_income(self.members), other.capital_losses_netted(), full_year:
             mine, theirs = figure(None), other._taxes_with(None)
             default = mine.itemize or theirs.itemize
             if mine.itemize == theirs.itemize and not (
@@ -1289,13 +1305,9 @@ class USFilingUnit:
         """Last year's Form 2210 tax and AGI: from last year's return (a full year's figures, when the return covers
         fewer months), else the policy's inputs. In a part-year first year, the tax for the months simulated."""
         year = member.model.year
-        record = us_profile(member)
-        prior = record.tax_returns.get(year - 1)
+        prior = us_profile(member).last_year_for_estimates(year)
         if prior is not None:
-            return (
-                record.full_year_tax.get(year - 1, prior.tax_for_estimates),
-                record.full_year_agi.get(year - 1, prior.agi),
-            )
+            return prior
         for m in self.members:
             policy = getattr(us_record(m), "estimated_payments", None)
             if policy is not None and policy.prior_year_tax is not None:
@@ -1382,12 +1394,19 @@ class USFilingUnit:
         A couple filing separately then chooses its deductions for the year, before the withdrawal that pays the first
         return's tax: the return figured second has to follow the first."""
         post_year_end_adjustments(self)
+        self._choose_deductions()
+
+    def _choose_deductions(self) -> None:
+        """Record the deductions a couple filing separately chooses for the year, unless the spouse's return has
+        (:meth:`_recorded_choice`)."""
         spouse = self._separate_spouse()
-        if spouse is not None and self._recorded_choice() is None:
-            with self.capital_losses_netted():
-                choice = (self.members[0].model.year, *self._couple_choice(spouse, self._taxes_with))
-            for person in (self.members[0], spouse):
-                us_profile(person).separate_deduction_choice = choice
+        if spouse is None or self._recorded_choice() is not None:
+            return
+        with self.capital_losses_netted():
+            choice = (self.members[0].model.year, *self._couple_choice(spouse, self._taxes_with))
+        name = "separate_deduction_choice" if self.year_over_months == 1 else "full_year_deduction_choice"
+        for person in (self.members[0], spouse):
+            setattr(us_profile(person), name, choice)
 
     def settle(self, *, paid_as_you_go: bool) -> YearEndSettlement:
         """The year's return, recorded, and the tax lines the payment unit pays (after its waterfall funded the

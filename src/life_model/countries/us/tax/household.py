@@ -140,12 +140,14 @@ def dependent_counts(unit: "USFilingUnit") -> dict[str, int]:
 
 def care_expenses(unit: "USFilingUnit") -> float:
     """The year's care costs of the members' children under 13. A final return of someone's own counts the children who
-    passed to the heir, for the exclusion of the benefits that paid for their care."""
+    passed to the heir, for the exclusion of the benefits that paid for their care. For a year the run began within, see
+    ``USFilingUnit.year_over_months``."""
     children = _children(unit)
     heir = getattr(unit.members[0], "settled_by", None)
     if heir is not None:
         children += [child for child in heir.children if child.age >= 0]
-    return sum(getattr(child, "care_expenses_this_year", 0.0) for child in children if child.age < 13)
+    paid = sum(getattr(child, "care_expenses_this_year", 0.0) for child in children if child.age < 13)
+    return paid * unit.year_over_months
 
 
 def students(unit: "USFilingUnit") -> list[Student]:
@@ -156,7 +158,7 @@ def students(unit: "USFilingUnit") -> list[Student]:
             continue
         expenses = getattr(child, "education_expenses_this_year", 0.0) - getattr(child, "education_paid_by_529", 0.0)
         if expenses > 0:
-            out.append(Student(expenses, student_record(child).aotc_years_claimed))
+            out.append(Student(expenses * unit.year_over_months, student_record(child).aotc_years_claimed))
     return out
 
 
@@ -282,7 +284,9 @@ def savers_contributions(unit: "USFilingUnit", additional_distribution: float = 
     return [
         max(
             0.0,
-            person_rules.elective_deferrals_ytd(member) + person_rules.ira_contributions_ytd(member) - distributions,
+            person_rules.elective_deferrals_ytd(member) * unit.year_over_months
+            + person_rules.ira_contributions_ytd(member)
+            - distributions,
         )
         for member in unit.members
     ]
@@ -473,7 +477,8 @@ def _post_form_8814(unit: "USFilingUnit") -> None:
 
 
 def marketplace_months(unit: "USFilingUnit") -> "list[tuple[float, float, float]]":
-    """The unit's marketplace coverage months this year, summed across its members' policies by month."""
+    """The unit's marketplace coverage months this year, summed across its members' policies by month. For a year the run
+    began within (``USFilingUnit.year_over_months``), more months like the first stand for those before the run."""
     months: list[tuple[float, float, float]] = []
     for member in unit.members:
         for policy in member.model.registries.general_insurance_policies.get_items(member):
@@ -484,7 +489,8 @@ def marketplace_months(unit: "USFilingUnit") -> "list[tuple[float, float, float]
                     months[index] = tuple(a + b for a, b in zip(months[index], month, strict=True))
                 else:
                     months.append(month)
-    return months
+    before_the_run = round(len(months) * (unit.year_over_months - 1))
+    return months[:1] * before_the_run + months
 
 
 def premium_tax_credit_figures(unit: "USFilingUnit", agi: float, counts: dict) -> "dict[str, float] | None":
@@ -587,7 +593,7 @@ def finish_federal(
             carried_back = figures.carried_back
     earned = earned_incomes(unit, taxes)
     taxes.earned_income = sum(earned)
-    benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members)
+    benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members) * unit.year_over_months
     expenses = care_expenses(unit)
     excluded = excluded_dependent_care_benefits(benefits, expenses, earned, status, config.tax.federal.dependent_care)
     facts = ReturnFacts(
@@ -900,6 +906,21 @@ def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False
             )
 
 
+def _post_self_employment_deductions(unit: "USFilingUnit") -> None:
+    """Post each member's deduction for half the self-employment tax on the profit in their ledger, less what the ledger
+    already has of it."""
+    config = unit.config
+    base = config.tax.fica.social_security_max_income
+    for member, profit in zip(unit.members, se_profits(unit), strict=True):
+        if profit > 0:
+            se = self_employment_tax(profit, min(max(0.0, ledger_fica_wages(member.income)), base), config)
+            posted = -sum(e.amount for e in member.income.legacy_entries() if e.source == SE_DEDUCTION_SOURCE)
+            if se.deduction != posted:
+                member.income.add(
+                    IncomeType.ORDINARY, posted - se.deduction, source=SE_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
+                )
+
+
 def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     """Post the year's settlement-time adjustments to the members' ledgers, once, before the waterfall.
 
@@ -909,14 +930,7 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     the student loan interest deduction (MAGI after the IRA deduction).
     """
     config = unit.config
-    base = config.tax.fica.social_security_max_income
-    for member, profit in zip(unit.members, se_profits(unit), strict=True):
-        if profit > 0:
-            se = self_employment_tax(profit, min(max(0.0, ledger_fica_wages(member.income)), base), config)
-            if se.deduction > 0:
-                member.income.add(
-                    IncomeType.ORDINARY, -se.deduction, source=SE_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
-                )
+    _post_self_employment_deductions(unit)
     benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members)
     if benefits > 0:
         earned = [ledger_wages(m.income) + ledger_self_employment_income(m.income) for m in unit.members]
@@ -938,12 +952,14 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
 
 def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -> None:
     """Figure again, on the members' ledgers as they stand, the deductions the return's income limits: the IRA deduction
-    and, on ledgers with the year-end adjustments (``settled``), the net operating loss and student loan interest.
+    and, on ledgers with the year-end adjustments (``settled``), half the self-employment tax, the net operating loss and
+    student loan interest.
 
     For ledgers that stand for another income than the return's (a full year's, :meth:`USFilingUnit.annual_agi
     <life_model.countries.us.filing_unit.USFilingUnit.annual_agi>`) and are put back afterwards. Only the ledgers change:
     no contribution is returned and no basis recorded, as :func:`post_year_end_adjustments` did on the return."""
     if settled:
+        _post_self_employment_deductions(unit)
         for member in unit.members:
             interest = sum(e.amount for e in member.income.legacy_entries() if e.source == STUDENT_LOAN_INTEREST_SOURCE)
             if interest:
