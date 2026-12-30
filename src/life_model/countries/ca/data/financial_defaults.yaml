@@ -205,6 +205,20 @@ tax_years:
         - [5000000, 10000000, 6.5]
         - [10000000, 20000000, 7.55]
         - [20000000, null, 8.6]
+      # City of Toronto, "Municipal Land Transfer Tax Historical Rates" (January 1, 2024 to March 31, 2026).
+      toronto_land_transfer_tax_earlier:
+        through_month: 3
+        brackets:
+          - [0, 55000, 0.5]
+          - [55000, 250000, 1.0]
+          - [250000, 400000, 1.5]
+          - [400000, 2000000, 2.0]
+          - [2000000, 3000000, 2.5]
+          - [3000000, 4000000, 3.5]
+          - [4000000, 5000000, 4.5]
+          - [5000000, 10000000, 5.5]
+          - [10000000, 20000000, 6.5]
+          - [20000000, null, 7.5]
       ontario_first_time_buyer_refund_max: 4000
       toronto_first_time_buyer_rebate_max: 4475
     # vintage: 2026, source: 2019 Ontario Budget, "Annex: Details of Tax Measures" (Estate Administration Tax from January

@@ -51,12 +51,16 @@ def is_toronto(municipality: str | None) -> bool:
     return municipality is not None and municipality.strip().casefold() in ("toronto", "city of toronto")
 
 
-def land_transfer_tax(price: float, law: CAHousingYear, *, toronto: bool = False, first_time: bool = False) -> float:
-    """The land transfer tax on a home bought for ``price``: Ontario's, and Toronto's for a home there, each less its
-    refund to a first-time buyer."""
+def land_transfer_tax(
+    price: float, law: CAHousingYear, *, toronto: bool = False, first_time: bool = False, month: int = _MONTHS
+) -> float:
+    """The land transfer tax on a home bought for ``price`` in ``month``: Ontario's, and Toronto's for a home there, each
+    less its refund to a first-time buyer."""
     taxes = [(law.ontario_land_transfer_tax, law.ontario_first_time_buyer_refund_max)]
     if toronto:
-        taxes.append((law.toronto_land_transfer_tax, law.toronto_first_time_buyer_rebate_max))
+        earlier = law.toronto_land_transfer_tax_earlier
+        rates = law.toronto_land_transfer_tax if earlier is None or month > earlier.through_month else earlier.brackets
+        taxes.append((rates, law.toronto_first_time_buyer_rebate_max))
     total = 0.0
     for brackets, refund in taxes:
         tax = apply_brackets(price, rows(brackets))

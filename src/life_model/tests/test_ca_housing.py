@@ -64,6 +64,20 @@ class TestTheAmounts(unittest.TestCase):
                 found = land_transfer_tax(price, LAW, toronto=toronto, first_time=first_time)
                 self.assertAlmostEqual(found, expected, places=6)
 
+    def test_torontos_rates_rose_in_april_2026(self):
+        # Ontario's on 6,000,000 is 4,475 + 32,000 + 100,000 = 136,475. Toronto's is 61,475 up to 3,000,000, then
+        # 35,000 + 45,000 + 55,000 to March and 44,000 + 54,500 + 65,000 from April.
+        for price, month, expected in (
+            (3000000, 3, 122950),
+            (3000000, 4, 122950),
+            (4000000, 3, 86475 + 61475 + 35000),
+            (4000000, 4, 86475 + 61475 + 44000),
+            (6000000, 1, 136475 + 61475 + 135000),
+            (6000000, 4, 136475 + 61475 + 163500),
+        ):
+            with self.subTest(price=price, month=month):
+                self.assertAlmostEqual(land_transfer_tax(price, LAW, toronto=True, month=month), expected, places=6)
+
     def test_mortgage_insurance(self):
         for price, loan, years, expected in (
             (500000, 400000, 25, 0),  # 80%
@@ -97,6 +111,15 @@ class TestAPurchase(unittest.TestCase):
                 # The month's 2,000 of spending is paid too; the first mortgage payment is April's.
                 self.assertAlmostEqual(condo.mortgage.loan_amount, 463950, places=6)
                 self.assertAlmostEqual(before - model.household.items["bank"].balance, 50000 + tax + 2000, delta=0.02)
+
+    def test_a_purchase_pays_the_rates_of_its_month(self):
+        for month, tax in ((3, 182950), (4, 191950)):
+            with self.subTest(month=month):
+                event = purchase(4000000, 4000000, month=month, municipality="Toronto")
+                model = build(yaml.safe_dump(household(events=[event], bank=5000000)), seed=1, checks="strict")
+                model.run()
+                paid = sum(e.amount for e in model.ledger.entries if e.sink == "CA: Ontario Ministry of Finance")
+                self.assertAlmostEqual(paid, tax, places=6)
 
     def test_the_findings(self):
         spec = household(events=[purchase(500000, 10000)])
@@ -151,7 +174,3 @@ class TestASale(unittest.TestCase):
         _, lines = self.sold([], [bought, self.sale("condo", 8)])
         self.assertAlmostEqual(lines["T1:13000"], 40000, places=6)
         self.assertNotIn("T1:12700", lines)
-
-
-if __name__ == "__main__":
-    unittest.main()
