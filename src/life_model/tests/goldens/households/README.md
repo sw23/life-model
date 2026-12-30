@@ -132,6 +132,8 @@ checks and compares each line of `expected.json` with the line of the person's C
 * `expected.json`: `year`; `lines`, `{person id: {"<form>:<line>": amount}}` in CAD (`"T1:26000"`, `"ON428:<line>"`);
   `tolerance` (`default`, and per-line overrides keyed `<person id>/<form>:<line>`); `xfail` (lines that must still
   differ, with the reason).
+* `benefits` in `expected.json` (optional): what the year's returns schedule for later months,
+  `{person id: {"<kind> <YYYY-MM>": amount}}`.
 * `worksheet.md`: every line's arithmetic, from [`ca_worksheet_template.md`](ca_worksheet_template.md), with each
   figure's form, line and primary source.
 

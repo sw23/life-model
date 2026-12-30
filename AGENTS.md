@@ -376,7 +376,7 @@ notes go in the git-ignored `CLAUDE.local.md`.
   hand-worked worksheet; API and CLI names are currency-neutral (`real_terms`, `--real-terms`; the `dollars` names
   stay as aliases).
 - **The Canadian pack** (`countries/ca/`) is filled in feature by feature (`countries/ca/features.py`; tax, payroll,
-  registered accounts, cost base, homes and deaths work for Ontario): a rule still missing raises
+  registered accounts, cost base, homes, deaths, children and family benefits work for Ontario): a rule still missing raises
   `CountryFeatureMissing` and the validator refuses a household needing it (`country_data_incomplete`). Never put a
   placeholder number in it; see "Filling in a country pack" in `CONTRIBUTING.md`.
 

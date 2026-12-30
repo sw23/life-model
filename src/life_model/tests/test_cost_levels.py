@@ -176,28 +176,49 @@ class TestTheChildCostWarning(unittest.TestCase):
 
 
 class TestCanada(unittest.TestCase):
-    def test_canadas_cost_levels_are_a_missing_feature(self):
+    """Canada has the ages of a child's bands and no costs, and neither of the other parts."""
+
+    def test_canada_has_the_childrens_ages_only(self):
         from ..countries.ca.config import CAConfigModel
         from ..countries.ca.features import CountryFeatureMissing, feature
 
-        self.assertEqual(feature("cost_levels").status, "missing")
+        self.assertEqual(feature("cost_levels").status, "partial")
+        levels = CAConfigModel.load_defaults().cost_levels()
+        bands = levels.children
+        self.assertEqual((bands.adult_age, bands.college_start_age, bands.college_years), (18, 18, 4))
+        self.assertIsNone(levels.long_term_care)
+        self.assertIsNone(levels.end_of_life)
         with self.assertRaises(CountryFeatureMissing) as raised:
             CAConfigModel().cost_levels()
         self.assertEqual(raised.exception.feature, "cost_levels")
         self.assertIsInstance(raised.exception, CountryRuleMissing)
 
-    def test_a_canadian_child_needs_the_feature(self):
-        from ..countries.ca.validate import needed_features
-
+    @staticmethod
+    def _spec(**child) -> s.HouseholdSpec:
         data = household()
         for person in data["people"]:
             person["residency"] = [{"country": "CA", "province": "ON"}]
+            for one in person.get("children", ()):
+                one.update(child)
         data["events"] = []
-        spec = s.HouseholdSpec.model_validate(data)
-        self.assertIn("cost_levels", needed_features(spec))
-        messages = [f.message for f in validate_spec(spec) if f.code == "country_data_incomplete"]
-        self.assertTrue(any("'cost_levels'" in message for message in messages))
-        self.assertFalse([f for f in validate_spec(spec) if f.code == "missing_cost_levels"])
+        return s.HouseholdSpec.model_validate(data)
+
+    def test_a_child_with_costs_is_accepted_and_one_without_refused(self):
+        given = [f.code for f in validate_spec(self._spec(cost_override_annual=9000, college_cost_annual=0))]
+        for code in ("child_cost_not_given", "missing_cost_levels", "country_data_partial", "default_child_costs"):
+            self.assertNotIn(code, given)
+        found = [f for f in validate_spec(self._spec(cost_override_annual=None)) if f.code == "child_cost_not_given"]
+        self.assertTrue(found)
+        self.assertEqual({f.severity if hasattr(f, "severity") else f.level for f in found}, {"error"})
+
+    def test_long_term_care_is_still_refused(self):
+        data = self._spec(cost_override_annual=0, college_cost_annual=0).model_dump(mode="json", exclude_none=True)
+        data["people"][0]["healthcare"] = {"long_term_care": True}
+        found = validate_spec(s.HouseholdSpec.model_validate(data))
+        (missing,) = [f for f in found if f.code == "missing_cost_levels" and "long-term care" in f.message]
+        self.assertEqual(missing.path, "people[0].healthcare.long_term_care")
+        self.assertIn("country_data_incomplete", [f.code for f in found])
+        self.assertIn("country_data_partial", [f.code for f in found])
 
 
 if __name__ == "__main__":

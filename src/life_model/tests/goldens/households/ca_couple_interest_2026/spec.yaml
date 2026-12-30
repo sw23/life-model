@@ -1,5 +1,5 @@
 # A retired Ontario couple living on interest: the age amounts, the spouse amount, transferred amounts and gifts.
-meta: {name: ca-couple-interest-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+meta: {name: ca-couple-interest-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
 people:
   - id: pat
     name: Pat

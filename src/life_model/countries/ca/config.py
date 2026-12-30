@@ -10,9 +10,10 @@ data: every section a feature fills, typed and documented, with nothing filled i
 empty file is a valid config; a feature's code reads its section and its tests prove the values are there.
 
 The data is year-keyed: ``tax_years.<year>`` holds one :class:`CATaxYear` per published tax year, with one section
-per area (``federal``, ``ontario``, ``payroll``, ``accounts``, ``pensions``, ``benefits``, ``housing``, ``death``,
-``health``). Each section's docstring names the feature that fills it and the primary source its values come from.
-Years are appended, never overwritten, and every value carries a ``# vintage:`` comment in the YAML.
+per area (``federal``, ``ontario``, ``payroll``, ``accounts``, ``pensions``, ``benefits``, ``ontario_benefits``,
+``housing``, ``death``, ``health``). Each section's docstring names the feature that fills it and the primary source its values come from.
+``earlier_years`` holds what returns from before the first year
+still determine: the benefits paid in its first months. Years are appended, never overwritten, and every value carries a ``# vintage:`` comment in the YAML.
 
 Neutral code reads the config through ``model.country_config("CA")`` and ``model.year_config_for("CA", year)``;
 the year view is the model with :attr:`CAConfigModel.year` and :attr:`CAConfigModel.this_year` set
@@ -22,22 +23,26 @@ A feature may rename a field or add one within its own section; keep the descrip
 """
 
 import math
+from collections.abc import Callable
+from typing import Any
 
 from pydantic import Field
 
-from ...config.models import CountryConfigModel, StrictModel
+from ...config.models import ChildCostLevels, CostLevels, CountryConfigModel, StrictModel
 from .features import missing
 
 __all__ = [
     "BracketRow",
     "CAAccountsYear",
     "CABenefitsYear",
+    "CAChildBands",
     "CAConfigModel",
     "CADeathYear",
     "CAFederalYear",
     "CAHealthYear",
     "CAHousingYear",
     "CAIndexation",
+    "CAOntarioBenefitsYear",
     "CAOntarioYear",
     "CAPayrollYear",
     "CAPensionsYear",
@@ -107,6 +112,15 @@ class CAFederalYear(StrictModel):
     amt_credit_pct: float | None = _field("The share of the non-refundable credits allowed against the minimum amount.")
     amt_charitable_credit_pct: float | None = _field("The share of the donations credit allowed against it.")
     amt_carryforward_years: int | None = _field("The years minimum tax may be carried forward against regular tax.")
+    eligible_dependant_age: int | None = _field(
+        "The age a child is under at some time in the year for the amount for an eligible dependant."
+    )
+    child_care_limits: list[tuple[int, float]] | None = _field(
+        "The most child care expenses deducted per child: ``(age at the end of the year up to, CAD)`` rows."
+    )
+    child_care_income_fraction: tuple[int, int] | None = _field(
+        "The fraction of earned income child care expenses are limited to, as (numerator, denominator)."
+    )
 
 
 class CAOntarioYear(StrictModel):
@@ -147,6 +161,10 @@ class CAOntarioYear(StrictModel):
     non_eligible_dividend_credit_pct: float | None = _field("The Ontario credit on other than eligible dividends.")
     amt_pct_of_federal: float | None = _field(
         "Ontario's additional tax for minimum tax purposes, and its carryover, percent of the federal amounts."
+    )
+    child_care_credit_rates: list[tuple[float, float]] | None = _field(
+        "The Ontario child care tax credit (CARE): ``(family income above, percent of the child care expenses "
+        "deducted)`` rows."
     )
 
 
@@ -266,24 +284,72 @@ class CAPensionsYear(StrictModel):
 
 
 class CABenefitsYear(StrictModel):
-    """The Canada Child Benefit and the GST/HST credit for the benefit year this tax year determines (features
-    ``ccb`` and ``gst_credit``): under ``tax_years.<Y>`` go the amounts paid July of ``Y + 1`` to June of ``Y + 2``,
-    from the release of July ``Y + 1``. Source: the CRA (CCB and GST/HST credit calculation sheets, updated each
-    July)."""
+    """The Canada Child Benefit and the GST/HST credit for the benefit year this tax year's return determines (features
+    ``ccb`` and ``gst_credit``): under ``tax_years.<Y>`` go the amounts paid from July of ``Y + 1`` to June of ``Y + 2``.
+    Source: the CRA (the indexation page's columns for July ``Y + 1``, the CCB and GST/HST credit pages and guides).
+    From July 2026 the credit is called the Canada Groceries and Essentials Benefit."""
 
-    ccb_under_6_max: float | None = _field("The maximum CCB a year per child under 6.")
-    ccb_6_to_17_max: float | None = _field("The maximum CCB a year per child 6 to 17.")
-    ccb_phase_out: list[tuple[int, float, float, float, float]] | None = _field(
-        "The phase-out by number of children: ``(children, first threshold, first rate percent, second threshold, "
-        "second rate percent)`` rows."
+    ccb_under_6_max: float | None = _field("The maximum CCB a year per child under the school age.")
+    ccb_6_to_17_max: float | None = _field("The maximum CCB a year per child from the school age.")
+    ccb_school_age: int | None = _field("The age from which a child has the lower amount.")
+    ccb_end_age: int | None = _field("The age a child stops being eligible at.")
+    ccb_first_threshold: float | None = _field("Adjusted family net income above which the CCB falls.")
+    ccb_second_threshold: float | None = _field("Adjusted family net income above which it falls at the second rate.")
+    ccb_phase_out: list[tuple[int, float, float, float]] | None = _field(
+        "The phase-out by number of children (the last row is for that many or more): ``(children, percent of the "
+        "income between the thresholds, reduction at the second threshold, percent of the income above it)`` rows."
     )
-    gst_adult_amount: float | None = _field("The GST/HST credit per adult a year.")
-    gst_child_amount: float | None = _field("The credit per child a year.")
-    gst_single_supplement: float | None = _field("The single supplement's maximum.")
+    ccb_least_monthly: float | None = _field("A smaller monthly CCB is paid as one amount in July.")
+    gst_adult_amount: float | None = _field(
+        "The credit per adult a year, and for the first child of a single parent (any increase included)."
+    )
+    gst_child_amount: float | None = _field("The credit per child a year (any increase included).")
+    gst_single_supplement: float | None = _field("The single supplement's maximum (any increase included).")
     gst_single_supplement_threshold: float | None = _field("Net income above which the single supplement phases in.")
     gst_single_supplement_rate_pct: float | None = _field("The supplement's phase-in, percent of income above it.")
     gst_phase_out_threshold: float | None = _field("Adjusted family net income above which the credit falls.")
     gst_phase_out_rate_pct: float | None = _field("The phase-out rate.")
+    gst_adult_age: int | None = _field(
+        "The age from which a person without a spouse or a child has the credit, and at which a child stops counting."
+    )
+    gst_least_quarterly: float | None = _field("A smaller quarterly credit is paid as one amount in July.")
+    gst_increase_pct: float | None = _field("A temporary increase that the three amounts include, percent.")
+    gst_increase_last_base_year: int | None = _field("The last tax year whose return has the increase.")
+    gst_top_up_pct: float | None = _field("A one-time payment on this return, percent of the year's credit.")
+    gst_top_up_month: tuple[int, int] | None = _field("The ``(year, month)`` it is paid in.")
+
+
+class CAOntarioBenefitsYear(StrictModel):
+    """Ontario's benefits for the benefit year this tax year's return determines, under the same key as
+    :class:`CABenefitsYear`: the Ontario Child Benefit (feature ``ccb``, paid with the CCB) and the Ontario Trillium
+    Benefit's sales tax credit and energy and property tax credit (feature ``trillium``). Source: the CRA, which pays them
+    for Ontario (the "Province of Ontario" page and the calculation sheets)."""
+
+    child_benefit: float | None = _field("The Ontario Child Benefit a year per child.")
+    child_benefit_threshold: float | None = _field("Adjusted family net income above which it falls.")
+    child_benefit_reduction_pct: float | None = _field("Its reduction, percent of the income above the threshold.")
+    child_benefit_end_age: int | None = _field("The age a child stops being eligible at.")
+    sales_tax_credit: float | None = _field("The Ontario sales tax credit a year per adult and child.")
+    sales_tax_credit_threshold: float | None = _field("Its income threshold for a single person without a child.")
+    sales_tax_credit_family_threshold: float | None = _field("Its threshold for a couple or a single parent.")
+    sales_tax_credit_senior_family_threshold: float | None = _field("The same with a senior in the couple.")
+    sales_tax_credit_reduction_pct: float | None = _field("Its reduction, percent of the income above the threshold.")
+    child_age: int | None = _field("The age under which a child counts for the two credits.")
+    senior_age: int | None = _field("The age, on December 31 of the tax year, of the seniors' amounts.")
+    energy_amount: float | None = _field("The most of the energy part of the energy and property tax credit.")
+    property_tax_pct: float | None = _field("Its property tax part: this percent of the occupancy cost, to a maximum,")
+    property_tax_max: float | None = _field("the maximum,")
+    property_tax_flat: float | None = _field("and this amount more (in all, at most the occupancy cost).")
+    senior_property_tax_max: float | None = _field("The maximum for a senior.")
+    senior_property_tax_flat: float | None = _field("The amount added for a senior.")
+    rent_pct: float | None = _field("The part of rent that is occupancy cost (property tax counts in full).")
+    property_credit_threshold: float | None = _field("The credit's income threshold for a single person.")
+    property_credit_family_threshold: float | None = _field("For a couple, a single parent or a single senior.")
+    property_credit_senior_family_threshold: float | None = _field("For a senior with a spouse or a child.")
+    property_credit_reduction_pct: float | None = _field("Its reduction, percent of the income above the threshold.")
+    single_payment_max: float | None = _field("A Trillium Benefit up to this a year is paid as one amount in July.")
+    least_payment: float | None = _field("A Trillium Benefit up to this a year is not paid.")
+    smallest_payment: float | None = _field("A smaller one than this a year is raised to it.")
 
 
 # --------------------------------------------------------------------------------------------------
@@ -343,6 +409,7 @@ class CATaxYear(StrictModel):
     accounts: CAAccountsYear | None = None
     pensions: CAPensionsYear | None = None
     benefits: CABenefitsYear | None = None
+    ontario_benefits: CAOntarioBenefitsYear | None = None
     housing: CAHousingYear | None = None
     death: CADeathYear | None = None
     health: CAHealthYear | None = None
@@ -384,6 +451,8 @@ def _indexed(section: StrictModel, rounding: "dict[str, float]", fixed: "list[fl
             value = [(grow(low, multiple), grow(high, multiple), rate) for low, high, rate in value]
         elif name == "surtax_tiers":
             value = [(grow(above, multiple), rate) for above, rate in value]
+        elif name == "ccb_phase_out":
+            value = [(children, first, grow(base, multiple), second) for children, first, base, second in value]
         else:
             value = grow(value, multiple)
         changes[name] = value
@@ -399,12 +468,27 @@ _HALF = 1 / 2
 # --------------------------------------------------------------------------------------------------
 
 
+class CAChildBands(StrictModel):
+    """The ages of a child's cost bands (feature ``cost_levels``). Canada publishes no cost of a child by these bands, so the
+    household spec enters each child's costs."""
+
+    adult_age: int = Field(ge=0, description="The age a child's yearly cost ends at.")
+    college_start_age: int = Field(ge=0, description="The age the years of college or university start at.")
+    college_years: int = Field(ge=0, description="How many years they last.")
+
+
 class CAConfigModel(CountryConfigModel):
     """The Canadian config: the year table and, in a year view, the year in effect (see the module docstring)."""
 
     data_package = "life_model.countries.ca"
 
     tax_years: dict[int, CATaxYear] = Field(default_factory=dict, description="The published years, by tax year.")
+    earlier_years: dict[int, CATaxYear] = Field(
+        default_factory=dict,
+        description="Tax years before the first in tax_years, for what their returns still determine in a run: the "
+        "benefits paid from July of the year after.",
+    )
+    cost_bands: CAChildBands | None = Field(None, description="The ages of a child's cost bands.")
     indexation: CAIndexation = Field(
         default_factory=lambda: CAIndexation(), description="What is indexed past the last published year, and how."
     )
@@ -421,12 +505,47 @@ class CAConfigModel(CountryConfigModel):
         return True
 
     def cost_levels(self):
-        """Canada's cost levels.
+        """Canada's cost levels: the ages of a child's cost bands (:attr:`cost_bands`), with no cost in them. Canada publishes
+        none, so the validator and the return ask for each child's own
+        (:func:`~life_model.countries.ca.children.require_costs`). The long-term care and end-of-life costs are not
+        published here (feature ``cost_levels``).
 
         Raises:
-            CountryFeatureMissing: always (feature ``cost_levels``: the Canadian cost data is not filled in yet).
+            CountryFeatureMissing: the config has no :attr:`cost_bands`.
         """
-        raise missing("cost_levels")
+        if self.cost_bands is None:
+            raise missing("cost_levels")
+        ages = self.cost_bands.model_dump()
+        return CostLevels(
+            children=ChildCostLevels(childcare_annual_cost=0, school_age_annual_cost=0, college_annual_cost=0, **ages)
+        )
+
+    def benefits_for(self, base_year: int, section: str, growth: Callable[[int, int], float]) -> Any:
+        """The ``section`` (``benefits`` or ``ontario_benefits``) that the return for ``base_year`` determines: the published
+        one, else the last published before it, with the amounts :attr:`indexation` names grown by ``growth(first, last)``,
+        the growth of the CAD consumer price index over the years ``first`` to ``last``, and rounded.
+
+        The federal and the Ontario amounts are published at different times, so each is projected from its own last year.
+
+        Raises:
+            LookupError: nothing is published for that year or an earlier one.
+        """
+        tables = {
+            year: found
+            for year, entry in {**self.earlier_years, **self.tax_years}.items()
+            if (found := getattr(entry, section)) is not None
+        }
+        if base_year in tables:
+            return tables[base_year]
+        last = max((year for year in tables if year < base_year), default=None)
+        if last is None:
+            raise LookupError(f"Canada's {section} table has nothing for the {base_year} return or an earlier one")
+        law = tables[last]
+        if getattr(law, "gst_increase_pct", None) and base_year > law.gst_increase_last_base_year:
+            names = ("gst_adult_amount", "gst_child_amount", "gst_single_supplement")
+            share = 1 + law.gst_increase_pct / 100
+            law = law.model_copy(update={name: getattr(law, name) / share for name in names})
+        return _indexed(law, self.indexation.rounding.get(section, {}), [], growth(last + 1, base_year))
 
     def for_year(self, year: int, inflation_factor: float = 1.0) -> "CAConfigModel":
         """The config with ``year`` in effect: its table entry, None for a year before the first one, or for a year

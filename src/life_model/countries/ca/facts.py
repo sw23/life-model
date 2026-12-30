@@ -14,6 +14,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ...tax.income import IncomeType
+from .children import child_care_expenses, child_care_limit, dependants, eligible_dependant_income
 from .config import CATaxYear
 from .features import missing
 from .payroll import CPP, CPP2, EI, MONTHS, ReturnContributions, pensionable_months, settle_contributions
@@ -87,13 +88,6 @@ def _given(member: Any, year: int) -> float:
     return total
 
 
-def _dependants(member: Any, year: int, age: int) -> int:
-    """The couple's (or the person's) children under ``age`` on December 31 of ``year``."""
-    people = {id(person): person for person in (member, getattr(member, "spouse", None)) if person is not None}
-    children = {id(child): child for person in people.values() for child in getattr(person, "children", ()) or ()}
-    return sum(0 <= year - child.birth_year < age for child in children.values())
-
-
 def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carryforwards) -> T1Facts:
     """``member``'s facts for ``year`` from the ``income`` booked so far (see the module docstring)."""
     amounts: dict[str, float] = {}
@@ -146,7 +140,11 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         rrsp_deduction=_rrsp_deduction(member, year),
         final=_died_in(member, year),
         split_share=_months_married(member, year),
-        dependants=_dependants(member, year, law.ontario.tax_reduction_dependant_age),
+        widowed=getattr(member, "spouse_death_year", None) == year,
+        dependants=dependants(member, year, law.ontario.tax_reduction_dependant_age),
+        eligible_dependant_income=eligible_dependant_income(member, year, law.federal),
+        child_care_expenses=child_care_expenses(member, year),
+        child_care_limit=child_care_limit(member, year, law.federal),
         **amounts,
     )
 
