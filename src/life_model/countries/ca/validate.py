@@ -15,8 +15,13 @@ reports each one that is not filled in:
   none has to (so it does not block a run);
 * ``missing_region`` and ``unknown_region`` (errors) for a Canadian residence without a province, or in a province
   without a tax pack;
+* ``country_year_not_published`` (an error) for a run that starts before the first year of the ``tax_years`` table;
 * ``unknown_reference`` (an error) for a ``convert_rrsp_to_rrif`` or ``hbp_withdrawal`` event whose ``account`` is
-  not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person.
+  not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person;
+* ``opening_room_not_given`` (a warning) for an RRSP or a TFSA contributed to without its opening room, and
+  ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
+* ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
+  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -29,6 +34,7 @@ from typing import Any
 
 from .accounts import KIND_FEATURES
 from .features import DONE, GUIDE, MISSING, PARTIAL, feature
+from .property import is_toronto, minimum_down_payment
 from .provinces import PROVINCES
 
 __all__ = ["check_spec", "needed_features"]
@@ -53,8 +59,8 @@ _RRSP_EVENTS = ("convert_rrsp_to_rrif", "hbp_withdrawal")
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
 #: The feature a claim on each Canadian public pension needs, by program.
 _PENSION_FEATURES = {"ca_cpp": "cpp", "ca_oas": "oas"}
-#: The Canadian tax election.
-_PENSION_SPLIT = "pension_split"
+#: The feature each Canadian tax election belongs to.
+_ELECTION_FEATURES = {"pension_split": "federal_tax", "rrif_spouse_age": "rrif"}
 
 
 def _claimed_program(event: Any) -> str | None:
@@ -115,7 +121,7 @@ def _involves_canada(spec) -> bool:
                 return True
         if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing)):
             return True
-    if any(made.election == _PENSION_SPLIT for made in spec.tax_elections):
+    if any(made.election in _ELECTION_FEATURES for made in spec.tax_elections):
         return True
     for event in spec.events:
         if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
@@ -225,11 +231,11 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             need("cost_levels", f"{path}.children", "a child's cost bands")
 
     for i, made in enumerate(spec.tax_elections):
-        if made.election == _PENSION_SPLIT:
+        if made.election in _ELECTION_FEATURES:
             path = f"tax_elections[{i}]"
-            need("federal_tax", path, "a pension_split election")
+            need(_ELECTION_FEATURES[made.election], path, f"a {made.election} election")
             if made.person not in residents:
-                need("cross_border", path, "a non-resident's pension_split election")
+                need("cross_border", path, f"a non-resident's {made.election} election")
 
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
@@ -304,7 +310,8 @@ def check_spec(spec, config) -> list:
         return references
     from ...spec.validate import ERROR, WARNING, Finding
 
-    findings = list(_region_findings(spec))
+    findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
+    findings += _purchase_findings(spec, config)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -346,6 +353,109 @@ def check_spec(spec, config) -> list:
                 )
             )
     return findings + references
+
+
+def _first_year_findings(spec, config) -> Iterator:
+    """A Canadian resident's run must start in a year the table has (later years are projected, earlier ones are not)."""
+    from ...spec.validate import ERROR, Finding
+
+    published = _country_config(config).published_years()
+    if not published or spec.meta.start_year >= published[0]:
+        return
+    if any(country == CA for person in spec.people for _, (country, _) in _residences(spec, person)):
+        yield Finding(
+            ERROR,
+            "meta.start_year",
+            f"Canada's tax rules start in {published[0]}, so a run cannot start in {spec.meta.start_year}.",
+            f"start the run in {published[0]} or later.",
+            "country_year_not_published",
+        )
+
+
+def _room_findings(spec) -> Iterator:
+    """Warnings on what a run cannot know of a registered plan's contributions: the room earned before it, and who pays
+    into a spousal RRSP."""
+    from ...spec import schema as s
+    from ...spec.validate import WARNING, Finding
+
+    groups = {"rrsp": "rrsp", "spousal_rrsp": "rrsp", "tfsa": "tfsa"}
+    for i, person in enumerate(spec.people):
+        mine = {}
+        for account in person.accounts:
+            if isinstance(account, s.RegisteredAccount) and account.country == CA and account.kind in groups:
+                mine[account.id] = account
+        given = {groups[account.kind] for account in mine.values() if account.opening_room is not None}
+        for k, plan in enumerate(person.contribution_plans or ()):
+            account = mine.get(plan.account)
+            if account is None:
+                continue
+            path = f"people[{i}].contribution_plans[{k}]"
+            if account.kind == "spousal_rrsp":
+                yield Finding(
+                    WARNING,
+                    path,
+                    f"{person.name}'s contributions to their own spousal RRSP use {person.name}'s own room, not the "
+                    "spouse's: a spec cannot say yet that the spouse contributes.",
+                    "contribute to an rrsp instead, or call account.contribute(contributor=) from Python.",
+                    "spousal_contributor_not_modeled",
+                )
+            group = groups[account.kind]
+            if group not in given:
+                given.add(group)
+                known = "nothing" if group == "rrsp" else "only that year's limit"
+                yield Finding(
+                    WARNING,
+                    path,
+                    f"{person.name}'s {group.upper()} has no opening_room, so {known} can be contributed in the first "
+                    "simulated year: the run does not know the room earned before it.",
+                    "give opening_room on the account: the room for the first year, from the CRA's My Account.",
+                    "opening_room_not_given",
+                )
+
+
+def _purchase_findings(spec, config) -> Iterator:
+    """What a home purchase in Canada gets wrong or leaves out: the municipality given where the tax does not read it, a down
+    payment too small for a lender, and Toronto's tax with a down payment sized from bank cash."""
+    from ...spec import schema as s
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    table = _country_config(config).tax_years
+    law = table[min(table)].housing if table else None
+    residents = {person.id for person in spec.people if _residences(spec, person)[0][1][0] == CA}
+    for i, event in enumerate(spec.events):
+        if not isinstance(event, s.BuyHomeEvent) or event.person not in residents:
+            continue
+        path = f"events[{i}]"
+        municipality = getattr(event.canada, "municipality", None)
+        if municipality is None and getattr(event.home.canada, "municipality", None) is not None:
+            yield Finding(
+                ERROR,
+                f"{path}.home.canada.municipality",
+                "the land transfer tax on a purchase reads the municipality from the event's own canada block.",
+                f"give it as {path}.canada.municipality.",
+                "purchase_municipality_misplaced",
+            )
+        if event.cash_funding is not None:
+            if is_toronto(municipality):
+                yield Finding(
+                    WARNING,
+                    f"{path}.cash_funding",
+                    "the down payment is sized from bank cash before Toronto's land transfer tax, which is then taken "
+                    "on as debt if the bank does not hold it.",
+                    "raise cash_funding.cash_floor by the tax.",
+                    "municipal_tax_not_in_closing_cash",
+                )
+            continue
+        price = float(event.home.purchase_price)
+        least = 0.0 if law is None else minimum_down_payment(price, law)
+        if float(event.down_payment) < least - 1:
+            yield Finding(
+                WARNING,
+                f"{path}.down_payment",
+                f"a lender in Canada needs a down payment of at least {least:,.0f} on a home of {price:,.0f}.",
+                "raise the down payment.",
+                "down_payment_below_minimum",
+            )
 
 
 def _event_account_findings(spec) -> Iterator:

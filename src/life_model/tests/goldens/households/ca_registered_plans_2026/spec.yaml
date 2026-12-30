@@ -1,0 +1,34 @@
+# An Ontario couple: an employee's RRSP and TFSA contributions, and a retired spouse's RRIF minimum.
+meta: {name: ca-registered-plans-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+people:
+  - id: pat
+    name: Pat
+    age: 60
+    birth: '1965-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 50000, interest_pct: 0}
+      - {kind: rrsp, country: CA, id: rrsp, balance: 40000, growth_pct: 0, opening_room: 15000}
+      - {kind: tfsa, country: CA, id: tfsa, balance: 20000, growth_pct: 0, opening_room: 9000}
+    contribution_plans:
+      - {account: rrsp, amount_annual: 10000}
+      - {account: tfsa, amount_annual: 5000}
+    jobs:
+      - {id: job, company: Example Analytics, salary_annual: 80000}
+  - id: robin
+    name: Robin
+    age: 71
+    birth: '1954-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: savings, company: Credit Union, balance: 20000, interest_pct: 0}
+      - {kind: rrif, country: CA, id: rrif, balance: 500000, growth_pct: 0}
+relationships:
+  marriages:
+    - {spouses: [pat, robin]}
+tax_elections:
+  - {election: pension_split, person: robin, share: none}

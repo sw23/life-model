@@ -10,9 +10,9 @@ Canada contributes:
 * the region field ``province`` of a residence, of ``people[]`` and of the ``move`` event;
 * the public pension entry ``ca_cpp`` (the CPP statement), an item of ``people[].public_pensions`` (Old Age Security
   has none: it counts the person's residence, ``people[].prior_residence`` included);
-* the tax election ``pension_split``, an item of ``tax_elections``;
+* the tax elections ``pension_split`` and ``rrif_spouse_age``, items of ``tax_elections``;
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
-  event's ``canada``, ``CanadaHomePurchase``: the first-time buyer) and on a job (``jobs[].canada``, ``CanadaJob``: the
+  event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer) and on a job (``jobs[].canada``, ``CanadaJob``: the
   pension adjustment), delivered to the built home, its purchase or the job;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
@@ -51,7 +51,7 @@ def fragment() -> Any:
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
         event_builders=EVENT_BUILDERS,
-        elections=(m.PensionSplitElection,),
+        elections=(m.PensionSplitElection, m.RrifSpouseAgeElection),
         public_pensions=(m.CanadaCPP,),
         checks=(check_spec,),
     )

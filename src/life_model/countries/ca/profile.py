@@ -13,6 +13,11 @@ It holds what Canada keeps about a person across years, and stays with them afte
 * :attr:`CAProfile.payments`: what was paid toward each tax year during it (income tax withheld, instalments,
   payroll contributions), recorded as it is paid;
 * :attr:`CAProfile.returns`: each settled year's ``TaxResult``;
+* :attr:`CAProfile.carryforwards`: the gifts, net capital losses and minimum tax each settled return left for later
+  ones;
+* :attr:`CAProfile.pension_adjustments` and :attr:`CAProfile.attributed`: what the RRSP room and the spousal RRSP's
+  attribution read of earlier years;
+* :attr:`CAProfile.residences`: the years each home was designated a principal residence for;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
   ``security``; an account without one is its own pool). This is the Canadian tax system's own record of basis
@@ -20,10 +25,12 @@ It holds what Canada keeps about a person across years, and stays with them afte
   (``CATaxSystem.record_basis``, a :class:`~life_model.tax_system.BasisChange`), the engine's lots stay the
   engine's record, and the return books the pool's gains in place of the engine's.
 
-The pool's rules (the average cost in CAD at each transaction's rate, the gain on a disposition, the superficial-loss
-rule) are the ``non_registered_acb`` feature's: until it is filled in, :meth:`ACBPools.record` and
-:meth:`ACBPools.gain` raise :class:`~life_model.countries.ca.features.CountryFeatureMissing`. The neutral
-:class:`~life_model.cross_border.PoolBasis` they extend already keeps a value-based average-cost pool per security.
+The pool's rules are the neutral :class:`~life_model.cross_border.PoolBasis`'s (the average cost in CAD at each
+transaction's rate, by value) and the superficial-loss rule, which the pools add: a loss is denied for the part sold
+that the person or their spouse also bought within 30 days before or after the sale and still holds, and the denied
+loss is added to the cost of what was bought. The model has months, not days: a purchase in the month of the sale, the
+one before or the one after counts. A purchase in January cannot deny a loss of the December before, whose year is
+settled.
 """
 
 from dataclasses import dataclass, field
@@ -31,12 +38,24 @@ from typing import TYPE_CHECKING, Any
 
 from ...cross_border import PoolBasis
 from ...people.country_profile import CountryProfile
-from .features import missing
+from ...tax_system import ACQUIRED, DISPOSED
+from .facts import NO_CARRYFORWARDS, Carryforwards
 
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["ACBPools", "CAPayments", "CAProfile", "ca_profile"]
+__all__ = ["ACBPools", "CAPayments", "CAProfile", "Withheld", "ca_profile"]
+
+
+@dataclass
+class _Loss:
+    """A sale at a loss, while a purchase can still deny part of it: its month (counted from year 0), what of the value
+    sold is not matched with a purchase yet, the loss for each dollar of it, and the account."""
+
+    month: int
+    value: float
+    rate: float
+    account: Any
 
 
 class ACBPools(PoolBasis):
@@ -46,33 +65,135 @@ class ACBPools(PoolBasis):
 
     def __init__(self) -> None:
         super().__init__("CAD", by_security=True)
+        #: ``pool key -> [[month, value], ...]``: recent purchases not matched with a loss yet, in CAD.
+        self._bought: dict[Any, list[list[float]]] = {}
+        self._losses: dict[Any, list[_Loss]] = {}
 
     def record(self, change: Any) -> None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
-        rule), a gift and a step-up.
+        rule), a gift to a charity (no gain: listed securities) and a step-up."""
+        account = change.account
+        year, m = change.month
+        month = year * 12 + m
+        cad = _convert(account, 1.0, "CAD", change.month)
+        booked = self.gains.get((account.person.unique_id, year), [])
+        before = len(booked)
+        super().record(change)
+        if change.kind == ACQUIRED:
+            self._deny_earlier_losses(account, change.amount * cad, month)
+        elif change.kind == DISPOSED:
+            booked = self.gains.get((account.person.unique_id, year), [])
+            loss = -booked[-1][1] if len(booked) > before else 0.0
+            if loss > 0:
+                self._deny_loss(account, change, change.amount * cad, loss, month, cad)
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
-        feature is filled in."""
-        raise missing("non_registered_acb")
+    def _deny_loss(self, account: Any, change: Any, sold: float, loss: float, month: int, cad: float) -> None:
+        """Deny the part of a ``loss`` on ``sold`` matched by earlier purchases still held, and keep the rest open for
+        purchases to come."""
+        open_loss = _Loss(month, sold, loss / sold, account)
+        for pools, key, holder in self._affiliated(account):
+            if pools is self:
+                held = self._value(account, change.value_before - change.amount) * cad
+            else:
+                held = _convert(holder, holder.balance, "CAD", change.month)
+            for purchase in pools._bought.get(key, ()):
+                if month - purchase[0] <= 1:
+                    matched = min(open_loss.value, purchase[1], held)
+                    held -= matched
+                    purchase[1] -= matched
+                    self._deny(open_loss, matched, pools, key)
+        self._losses.setdefault(self._key(account), []).append(open_loss)
 
-    def gain(self, disposition: Any, person: Any) -> Any:
-        """The gain on ``disposition`` (a deemed disposition) over the pool's cost, in CAD.
+    def _deny_earlier_losses(self, account: Any, bought: float, month: int) -> None:
+        """Deny the open losses of the person, and of their spouse, that a purchase of ``bought`` follows."""
+        key = self._key(account)
+        purchase = [month, bought]
+        for pools, other_key, _ in self._affiliated(account):
+            for loss in pools._losses.get(other_key, ()):
+                same_year = (loss.month - 1) // 12 == (month - 1) // 12
+                if month - loss.month <= 1 and same_year:
+                    matched = min(loss.value, purchase[1])
+                    purchase[1] -= matched
+                    pools._deny(loss, matched, self, key)
+        kept = [one for one in self._bought.get(key, ()) if month - one[0] <= 1]
+        self._bought[key] = [*kept, purchase]
+        self._losses[key] = [loss for loss in self._losses.get(key, ()) if month - loss.month <= 1]
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``non_registered_acb``
-        feature is filled in."""
-        raise missing("non_registered_acb")
+    def _deny(self, loss: _Loss, matched: float, buyer: "ACBPools", key: Any) -> None:
+        """Take the part of ``loss`` on ``matched`` out of the year's gains and add it to the ``buyer``'s cost."""
+        if matched <= 0:
+            return
+        loss.value -= matched
+        denied = matched * loss.rate
+        self._book(loss.account, ((loss.month - 1) // 12, (loss.month - 1) % 12 + 1), denied)
+        buyer.pools[key][1] += denied
+
+    def pass_on(self, account: Any, heir: Any, month: tuple[int, int], *, sold: bool) -> None:
+        """Move ``account``'s share of its pool to ``heir``'s pools at its owner's death: at the value when it is deemed
+        ``sold`` (the gain is booked, and a loss is not a superficial one), else at its cost. ``heir`` is None for one Canada
+        keeps no pools for."""
+        value = _convert(account, account.balance, "CAD", month)
+        cost = self.cost(account, month)
+        if sold:
+            self._book(account, month, value - cost)
+        self.pools[self._key(account)][1] -= cost
+        if heir is not None:
+            ca_profile(heir).acb_pools._receive(account, heir, value if sold else cost, month)
+
+    def _receive(self, account: Any, heir: Any, cost: float, month: tuple[int, int]) -> None:
+        """Add an inherited ``account`` with ``cost`` to the pools of ``heir``, who does not own it yet."""
+        security = getattr(account, "security", None)
+        if security is None:
+            self.pools[id(account)] = [account, cost]
+            return
+        same = [other for other in heir.brokerage_accounts if other.security == security and other is not account]
+        pool = self._pool(same[0], same[0].cost_basis, month) if same else [account, 0.0]
+        pool[1] += cost
+        self.pools[(heir.unique_id, security)] = pool
+
+    def _affiliated(self, account: Any) -> "list[tuple[ACBPools, Any, Any]]":
+        """``(pools, pool key, account)`` of the holders whose purchases of ``account``'s security count: the owner, and a
+        spouse holding the same named security."""
+        found = [(self, self._key(account), account)]
+        spouse = account.person.spouse
+        security = getattr(account, "security", None)
+        if security is not None and spouse is not None and "CA" in spouse.profiles:
+            theirs = [other for other in spouse.brokerage_accounts if getattr(other, "security", None) == security]
+            pools = spouse.profile("CA").acb_pools
+            if theirs and pools._key(theirs[0]) in pools.pools:
+                found.append((pools, pools._key(theirs[0]), theirs[0]))
+        return found
+
+
+@dataclass(frozen=True)
+class Withheld:
+    """One contribution an employer withheld (``employer``: the record its jobs share), in CAD: its item ``name``, the
+    ``month``, the ``amount`` and the ``wages`` it was figured on."""
+
+    employer: Any
+    month: int
+    name: str
+    amount: float
+    wages: float
 
 
 @dataclass
 class CAPayments:
     """What was paid toward one tax year during it, in CAD: income tax withheld, instalments, and the payroll
-    contributions withheld by item name (with the wages each was figured on)."""
+    contributions withheld by item name (with the wages each was figured on, and by employer)."""
 
     withheld: float = 0.0
     instalments: float = 0.0
     contributions: dict[str, float] = field(default_factory=dict)
     contribution_wages: dict[str, float] = field(default_factory=dict)
+    by_employer: list[Withheld] = field(default_factory=list)
+    #: Lump sums each payer paid (a pension plan or an account), by its ``unique_id``: the rate withheld is on the total.
+    lump_sums: dict[int, float] = field(default_factory=dict)
+
+    def employer_wages(self, employer: Any, name: str, months: range) -> float:
+        """The wages ``employer`` withheld the contribution ``name`` on in ``months``."""
+        return sum(w.wages for w in self.by_employer if w.employer is employer and w.name == name and w.month in months)
 
 
 class CAProfile(CountryProfile):
@@ -84,8 +205,23 @@ class CAProfile(CountryProfile):
         self.payments: dict[int, CAPayments] = {}
         #: Each settled year's ``TaxResult``, by year.
         self.returns: dict[int, Any] = {}
+        #: What each settled return left for later ones, by the first year it is for (:meth:`carried_into`).
+        self.carryforwards: dict[int, Carryforwards] = {}
+        #: The pension adjustments of each closed year (they reduce the next year's RRSP room).
+        self.pension_adjustments: dict[int, float] = {}
+        #: What the person reported of a spouse's withdrawals from spousal plans, by year (Form T2205).
+        self.attributed: dict[int, float] = {}
+        #: The years the exemption covered of each home sold or asked about, ``id(home) -> (home, years, settled)``.
+        self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
+        #: The value of the estate that passes by the will, set at the person's death.
+        self.probate_value: float | None = None
         #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
+
+    def carried_into(self, year: int) -> Carryforwards:
+        """The gifts, capital losses and minimum tax that returns before ``year`` left it."""
+        first = max((since for since in self.carryforwards if since <= year), default=None)
+        return NO_CARRYFORWARDS if first is None else self.carryforwards[first]
 
     def payments_for(self, year: int) -> CAPayments:
         """The payments toward tax year ``year`` (created empty the first time)."""
@@ -93,6 +229,13 @@ class CAProfile(CountryProfile):
         if found is None:
             found = self.payments[year] = CAPayments()
         return found
+
+
+def _convert(account: Any, amount: float, currency: str, month: tuple[int, int]) -> float:
+    """``amount`` in ``account``'s currency, in ``currency`` at ``month``'s rate."""
+    if account.currency == currency:
+        return amount
+    return account.model.fx.convert(amount, account.currency, currency, when=month)
 
 
 def ca_profile(person: "Person") -> CAProfile:

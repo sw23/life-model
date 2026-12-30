@@ -1,0 +1,14 @@
+# An Ontario employee paid 80,000 a year: CPP, CPP2 and EI, the enhanced CPP deduction and the withholding.
+meta: {name: ca-employee-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+people:
+  - id: pat
+    name: Pat
+    age: 40
+    birth: '1986-01'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 10000, interest_pct: 0}
+    jobs:
+      - {id: job, company: Example Analytics, salary_annual: 80000}

@@ -9,17 +9,22 @@ Each turns its event into the engine event that carries it out in the event's mo
 :class:`~life_model.spec.events.FragmentEventContext`. What an event does needs Canadian law, so the action raises
 :class:`~life_model.countries.ca.features.CountryFeatureMissing` when it fires until its feature is filled in:
 
-* ``convert_rrsp_to_rrif``: the ``rrif`` feature;
 * ``hbp_withdrawal``: the ``hbp`` feature.
+
+``convert_rrsp_to_rrif`` is filled in.
 
 The validator normally refuses a household with either event first (``country_data_incomplete``).
 """
 
 from typing import Any
 
+from .accounts import convert
 from .features import missing
 
 __all__ = ["EVENT_BUILDERS", "build_convert_rrsp_to_rrif", "build_hbp_withdrawal"]
+
+
+_RRSP_KINDS = ("rrsp", "spousal_rrsp")
 
 
 def build_convert_rrsp_to_rrif(context: Any) -> list:
@@ -30,11 +35,13 @@ def build_convert_rrsp_to_rrif(context: Any) -> list:
 
 def convert_to_rrif(context: Any) -> None:
     """Convert the RRSPs the event names to RRIFs: its ``account`` (``context.item``), else every ``rrsp`` and
-    ``spousal_rrsp`` account of the person.
-
-    Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``rrif`` feature is filled in.
-    """
-    raise missing("rrif")
+    ``spousal_rrsp`` account of the person. The minimum withdrawals start the next year. An account already converted
+    (at the conversion age) stays as it is."""
+    named = context.event.account
+    accounts = context.model.registries.registered_accounts.get_items(context.person)
+    for account in [context.item(named)] if named is not None else list(accounts):
+        if account.kind.country == "CA" and account.kind.code in _RRSP_KINDS:
+            convert(account, "rrif")
 
 
 def build_hbp_withdrawal(context: Any) -> list:

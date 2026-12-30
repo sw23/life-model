@@ -22,8 +22,10 @@ import ast
 import fnmatch
 import re
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import yaml
@@ -90,6 +92,14 @@ def incomplete(findings) -> dict[str, str]:
     return found
 
 
+@contextmanager
+def unfilled(code: str):
+    """The features with ``code`` not filled in."""
+    replaced = tuple(replace(f, status=features.MISSING) if f.code == code else f for f in features.FEATURES)
+    with mock.patch.object(features, "FEATURES", replaced):
+        yield
+
+
 class TestRegistration(unittest.TestCase):
     def test_canada_is_registered_after_the_united_states(self):
         canada = get_country("CA")
@@ -113,7 +123,7 @@ class TestRegistration(unittest.TestCase):
     def test_the_structural_rules(self):
         self.assertEqual((CA_TAX_CALENDAR.settlement_month, CA_TAX_CALENDAR.settlement_day), (4, 30))
         self.assertEqual(CA_TAX_CALENDAR.tax_year_end_month, 12)
-        self.assertEqual(CA_TAX_CALENDAR.instalment_dates, ())
+        self.assertEqual(CA_TAX_CALENDAR.instalment_dates, ((0, 3, 15), (0, 6, 15), (0, 9, 15), (0, 12, 15)))
         months = benefit_year_months(2026)
         self.assertEqual((months[0], months[-1], len(months)), ((2027, 7), (2028, 6), 12))
         self.assertEqual(CA_TAX_SYSTEM.currency, "CAD")
@@ -188,7 +198,8 @@ class TestTheSpecFragment(unittest.TestCase):
 
 class TestCountryDataIncomplete(unittest.TestCase):
     def test_a_tfsa_account_names_the_tfsa_feature(self):
-        findings = validate_spec(ca_spec(accounts=[{"kind": "tfsa", "country": "CA", "balance": 1000}]))
+        with unfilled("tfsa"):
+            findings = validate_spec(ca_spec(accounts=[{"kind": "tfsa", "country": "CA", "balance": 1000}]))
         missing = incomplete(findings)
         self.assertIn("tfsa", missing)
         self.assertIn("Tax-Free Savings Account", missing["tfsa"])
@@ -198,8 +209,19 @@ class TestCountryDataIncomplete(unittest.TestCase):
         self.assertIn("CONTRIBUTING.md", tfsa.fix)
 
     def test_every_resident_needs_the_federal_and_provincial_parts(self):
-        self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {"federal_tax", "ontario_tax"})
+        for code in ("federal_tax", "ontario_tax"):
+            with self.subTest(code), unfilled(code):
+                self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {code})
+        self.assertEqual(incomplete(validate_spec(ca_spec())), {})  # both are filled in
         self.assertIn("country_feature_not_modeled", codes(validate_spec(ca_spec())))  # the GST/HST credit
+
+    def test_a_run_before_the_first_published_year_is_an_error(self):
+        spec = ca_spec()
+        spec["meta"]["start_year"] = 2025
+        (early,) = [f for f in validate_spec(spec) if f.code == "country_year_not_published"]
+        self.assertEqual(early.path, "meta.start_year")
+        self.assertIn("2026", early.message)
+        self.assertNotIn("country_year_not_published", codes(validate_spec(ca_spec())))
 
     def test_what_each_input_needs(self):
         cases = {
@@ -214,6 +236,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
             },
             "rrsp": {"accounts": [{"kind": "rrsp", "country": "CA"}]},
             "rrif": {"accounts": [{"kind": "rrif", "country": "CA"}]},
+            "tfsa": {"accounts": [{"kind": "tfsa", "country": "CA"}]},
+            "group_plans": {"accounts": [{"kind": "rpp_dc", "country": "CA"}]},
+            "group_plans ": {"accounts": [{"kind": "lira", "country": "CA"}]},
             "fhsa": {"accounts": [{"kind": "fhsa", "country": "CA"}]},
             "non_registered_acb": {"accounts": [{"kind": "brokerage", "company": "Broker", "balance": 1000}]},
             "cpp": {"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]},
@@ -224,7 +249,7 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "cross_border": {"public_pensions": [{"program": "social_security", "claim_age": 67}]},
         }
         for feature, overrides in cases.items():
-            with self.subTest(feature=feature):
+            with self.subTest(feature=feature), unfilled(feature.strip()):
                 self.assertIn(feature.strip(), incomplete(validate_spec(ca_spec(**overrides))))
 
     def test_an_annuity_or_a_priced_pension_needs_the_life_table(self):
@@ -329,7 +354,6 @@ class TestCountryDataIncomplete(unittest.TestCase):
 
     def test_a_filled_feature_is_let_through_and_a_partial_one_warns(self):
         spec = ca_spec(accounts=[{"kind": "tfsa", "country": "CA"}])
-        fill(self, "tfsa")
         self.assertNotIn("tfsa", incomplete(validate_spec(spec)))
         partial = tuple(
             replace(f, status=features.PARTIAL, note="No successor holder yet.") if f.code == "tfsa" else f
@@ -342,7 +366,10 @@ class TestCountryDataIncomplete(unittest.TestCase):
     def test_the_year_table_needs_indexation_past_its_last_year(self):
         from ..countries.ca import validate as ca_validate
 
-        with mock.patch.object(ca_validate, "_packaged_config", lambda: CAConfigModel(tax_years={2026: CATaxYear()})):
+        only_2026 = mock.patch.object(
+            ca_validate, "_packaged_config", lambda: CAConfigModel(tax_years={2026: CATaxYear()})
+        )
+        with only_2026, unfilled("indexation"):
             self.assertIn("indexation", incomplete(validate_spec(ca_spec())))
             spec = ca_spec()
             spec["meta"]["end_year"] = 2026
@@ -361,36 +388,31 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
 
     def test_an_unfilled_household_raises_naming_the_feature(self):
         """The validator refuses it first; built without the checks, the run raises at the first part it needs: the
-        pension's January payment, whose payer withholding is the payroll feature's."""
+        month's medical costs, which are the health feature's."""
         from ..spec.builder import build_model
 
-        model = build_model(loads(MINIMAL_SPEC), seed=1, check=False)
-        with self.assertRaisesRegex(CountryFeatureMissing, "'payroll' feature"):
+        spec = _minimal(person={"healthcare": {"medical_costs": True}})
+        model = build_model(loads(spec), seed=1, check=False)
+        with self.assertRaisesRegex(CountryFeatureMissing, "'health' feature"):
             model.run()
         self.assertEqual((model.year, model.month), (2026, 1))
 
     def test_parts_raise(self):
         person = self._person()
         for call, feature in (
-            (lambda: RegisteredAccount(person, "tfsa", country="CA"), "tfsa"),
-            (lambda: RegisteredAccount(person, "rrsp", country="CA"), "rrsp"),
+            (lambda: RegisteredAccount(person, "fhsa", country="CA"), "fhsa"),
+            (lambda: RegisteredAccount(person, "lira", country="CA"), "group_plans"),
+            (lambda: RegisteredAccount(person, "rpp_dc", country="CA"), "group_plans"),
             (lambda: CA_CPP.claim_range(person), "cpp"),
             (lambda: CA_OAS.record_for(person), "oas"),
             (lambda: CA_HEALTH_SYSTEM.coverage(person, 2026, 1), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).eligible(None), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).patient_pay(None, 1.0), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).after_month(None), "health"),
-            (lambda: CA_PROPERTY_RULES.transfer_tax(None, 1.0), "housing"),
-            (lambda: CA_PROPERTY_RULES.financed_premium(None, 1.0, 1.0), "housing"),
-            (lambda: CA_PROPERTY_RULES.probate(None), "death"),
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
-            (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
-            (lambda: CA_TAX_SYSTEM.payment_withholding(None, person, 100.0, "pension"), "payroll"),
-            (lambda: CA_TAX_SYSTEM.household_pass((), 2026, ()), "federal_tax"),
             (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
-            (lambda: CAConfigModel(tax_years={2026: CATaxYear()}).for_year(2027), "indexation"),
         ):
             with self.subTest(feature=feature):
                 with self.assertRaises(CountryFeatureMissing) as caught:
@@ -449,7 +471,8 @@ class TestATestOnlyFillRunsAHousehold(unittest.TestCase):
 
     def test_filling_only_the_federal_part_leaves_ontario_named(self):
         fill(self, "federal_tax", "payroll")
-        self.assertEqual(set(incomplete(validate_spec(loads(MINIMAL_SPEC)))), {"ontario_tax"})
+        with unfilled("ontario_tax"):
+            self.assertEqual(set(incomplete(validate_spec(loads(MINIMAL_SPEC)))), {"ontario_tax"})
 
     def test_the_minimal_household_runs(self):
         fill(self, *MINIMAL_FEATURES)
@@ -486,22 +509,30 @@ class TestPublicPensionIncome(unittest.TestCase):
 
 
 class TestTheData(unittest.TestCase):
-    def test_the_packaged_defaults_are_empty_and_name_their_sources(self):
+    def test_the_packaged_defaults_name_their_sources(self):
         text = (PACK / "data" / "financial_defaults.yaml").read_text(encoding="utf-8")
-        self.assertEqual(yaml.safe_load(text), {"tax_years": {}})
         for source in ("CRA", "Finance Canada", "ESDC / Service Canada", "Ontario Ministry of Finance"):
             self.assertIn(source, text)
         self.assertIn("# source:", text)
         config = CAConfigModel.load_defaults()
-        self.assertEqual(config.published_years(), ())
-        self.assertIsNone(config.for_year(2026).this_year)
+        years = config.published_years()
+        self.assertEqual(years[0], 2026)
+        self.assertEqual(list(years), list(range(years[0], years[-1] + 1)))
+        # Every section of every year has a "# vintage: <year>, source: <document>" comment above it.
+        table = text[text.index("\ntax_years:\n") : text.index("\nindexation:\n")]
+        for year in years:
+            block = table[table.index(f"\n  {year}:\n") :].split(f"\n  {year + 1}:\n")[0]
+            sections = re.findall(r"^    (\w+):$", block, flags=re.MULTILINE)
+            self.assertTrue(sections)
+            with self.subTest(year=year):
+                self.assertEqual(block.count(f"    # vintage: {year}, source: "), len(sections))
 
     def test_the_sections_have_the_fields_their_features_fill(self):
-        """The typed, optional fields a feature fills (nothing is set: the packaged year table is empty)."""
+        """The typed, optional fields a feature fills (none has a default: a value left out of the year table is None)."""
         from ..countries.ca import config
 
         expected = {
-            config.CAFederalYear: ("charitable_high_income_rate_pct", "spouse_amount"),
+            config.CAFederalYear: ("charitable_high_income_rate_pct", "pension_split_max_pct"),
             config.CAOntarioYear: (
                 "age_amount",
                 "pension_income_amount",
@@ -534,8 +565,8 @@ class TestTheData(unittest.TestCase):
 
     def test_no_number_in_the_pack_looks_like_law(self):
         """The pack's code holds no amounts or rates: every numeric literal is a structural one (months, the
-        benefit year, the settlement date) or the pack's registry order."""
-        allowed = {0, 1, 2, 4, 7, 11, 12, 13, 14, 30, 50}
+        benefit year, the settlement and instalment dates, 100 to turn a percent into a fraction) or the pack's registry order."""
+        allowed = {0, 1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 30, 50, 100}
         for path in sorted(PACK.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             order = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == "order"}
@@ -565,8 +596,8 @@ class TestTheFeatures(unittest.TestCase):
         raised |= set(KIND_FEATURES.values()) | {p.tax_feature for p in PROVINCES.values() if p.tax_feature}
         raised |= {CA_CPP.feature, CA_OAS.feature}
         self.assertLessEqual(raised, known)
-        # Every feature has an extension point in the code that raises until it is filled in.
-        self.assertEqual(known - raised, set())
+        # Every missing feature has an extension point in the code that raises until it is filled in.
+        self.assertEqual({f.code for f in features.FEATURES if f.status == features.MISSING} - raised, set())
 
     def test_every_config_key_names_a_config_field(self):
         """Each feature's ``config_keys`` is a path into :class:`CAConfigModel`: ``tax_years.<year>`` then sections and
@@ -624,20 +655,56 @@ class TestEngineGaps(unittest.TestCase):
         self.assertEqual(chosen, ["auto", "none", "auto"])
 
     def test_a_canadian_event_compiles(self):
-        """The CA fragment's builder compiles convert_rrsp_to_rrif into an engine event in the event's month; the
-        conversion raises when it fires until the rrif feature is filled in."""
-        fill(self, *MINIMAL_FEATURES, "rrif")
-        event = {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2026, "month": 3}}
-        model = build(_minimal(events=[event]), seed=1, checks="strict")
+        """The CA fragment's builder compiles hbp_withdrawal into an engine event in the event's month; the withdrawal
+        raises when it fires until the hbp feature is filled in."""
+        fill(self, *MINIMAL_FEATURES, "hbp")
+        rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 10000, "growth_pct": 0}
+        accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrsp]
+        event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026, "month": 3}}
+        event |= {"account": "rrsp", "amount": 1000}
+        model = build(_minimal(person={"accounts": accounts}, events=[event]), seed=1, checks="strict")
         (life_event,) = model.household.life_events.life_events
-        self.assertEqual(life_event.spec_source.action, "convert_rrsp_to_rrif")
+        self.assertEqual(life_event.spec_source.action, "hbp_withdrawal")
         self.assertEqual(
-            (life_event.year, life_event.month, life_event.name), (2026, 3, "Rae converts an RRSP to a RRIF")
+            (life_event.year, life_event.month, life_event.name),
+            (2026, 3, "Rae withdraws from an RRSP under the Home Buyers' Plan"),
         )
         with self.assertRaises(CountryFeatureMissing) as raised:
             model.run()
-        self.assertEqual(raised.exception.feature, "rrif")
+        self.assertEqual(raised.exception.feature, "hbp")
         self.assertEqual((model.year, model.month), (2026, 3))
+
+    @unittest.expectedFailure
+    def test_nothing_is_withheld_from_a_withdrawal_within_a_rrifs_minimum(self):
+        """No tax is withheld from what a RRIF pays toward the year's minimum, asked for or not. ``pay_out`` figures the
+        withholding after the withdrawal has counted toward the minimum, so the rule cannot tell what was left of it."""
+        fill(self, *MINIMAL_FEATURES)
+        rrif = {"kind": "rrif", "country": "CA", "id": "rrif", "balance": 100000, "growth_pct": 0}
+        accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrif]
+        model = build(_minimal(person={"accounts": accounts}), seed=1, checks="strict")
+        model.step()
+        rae = model.household.people["rae"]
+        model.household.items["rrif"].pay_out(1000)  # the minimum is 5,000
+        self.assertEqual(rae.profile("CA").payments[2026].withheld, 0)
+
+    @unittest.expectedFailure
+    def test_the_closing_cash_check_knows_the_purchase(self):
+        """The land transfer tax a cash-funded purchase is checked against is the one it pays. ``closing_transfer_tax``
+        asks without the home or the purchase, so Toronto's tax and a first-time buyer's refund are not in it."""
+        from ..account.bank import BankAccount
+        from ..housing.closing import closing_transfer_tax
+        from ..housing.home import Home, HomeExpenses, HomePurchase
+        from ..jurisdiction import Jurisdiction
+
+        model = LifeModel(start_year=2026, end_year=2026)
+        family = Family(model)
+        ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
+        person = Person(family, "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
+        BankAccount(person, "Community Bank", balance=600000)
+        purchase = HomePurchase(down_payment=500000)
+        purchase.country_blocks = {"CA": SimpleNamespace(municipality="Toronto", first_time_buyer=None)}
+        home = Home(person, "Flat", 500000, expenses=HomeExpenses(), purchase=purchase)
+        self.assertEqual(closing_transfer_tax(person, 500000), CA_PROPERTY_RULES.transfer_tax(home, 500000).amount)
 
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}

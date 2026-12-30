@@ -32,6 +32,7 @@ class CASpecModels(NamedTuple):
 
     CanadaCPP: Any
     PensionSplitElection: Any
+    RrifSpouseAgeElection: Any
     CanadaHome: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
@@ -66,24 +67,33 @@ def models() -> CASpecModels:
             "percent of eligible pension income to split (0 to 50)."
         )
 
+    class RrifSpouseAgeElection(s.ElectionBase):
+        """Figure the minimum withdrawals of the person's RRIFs on their spouse's age, when the spouse is younger. In law
+        the choice is made when a RRIF is set up and is final. Read by the rrif feature."""
+
+        election: Literal["rrif_spouse_age"]
+
     class CanadaHome(s.SpecModel):
-        """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing
-        feature; a spec that sets one is refused (country_data_incomplete) until it is filled in."""
+        """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). They describe the home; the
+        land transfer tax on a purchase reads the municipality of the event's own canada block."""
 
         municipality: str | None = s.spec_field(
             None,
-            description="The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the "
-            "housing feature.",
+            description="The municipality the home is in (a record: a buy_home event's canada.municipality is what a "
+            "municipal land transfer tax reads).",
         )
 
     class CanadaHomePurchase(s.SpecModel):
-        """Canadian fields of a home purchase (a buy_home event's canada). Read by the housing feature; a spec that sets
-        one is refused (country_data_incomplete) until it is filled in."""
+        """Canadian fields of a home purchase (a buy_home event's canada)."""
+
+        municipality: str | None = s.spec_field(
+            None,
+            description="The municipality the home is in, for a municipal land transfer tax (Toronto's).",
+        )
 
         first_time_buyer: bool | None = s.spec_field(
             None,
-            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the "
-            "housing feature.",
+            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds).",
         )
 
     class CanadaJob(s.SpecModel):
@@ -118,6 +128,7 @@ def models() -> CASpecModels:
     return CASpecModels(
         CanadaCPP,
         PensionSplitElection,
+        RrifSpouseAgeElection,
         CanadaHome,
         CanadaHomePurchase,
         CanadaJob,

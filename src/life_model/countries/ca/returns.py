@@ -70,7 +70,9 @@ class TaxPart:
       Premium);
     * ``credits_refundable``: refundable credits, which reduce the total and may make it negative;
     * ``marginal_rate``: the part's marginal rate, percent;
-    * ``lines``: the form lines the part fills, by ``"<form>:<line>"`` (``"T1:26000"``, ``"ON428:42"``).
+    * ``lines``: the form lines the part fills, by ``"<form>:<line>"`` (``"T1:26000"``, ``"ON428:61500"``);
+    * ``detail``: the part's own record, for the parts and the settlement that read it (the federal part's
+      :class:`~life_model.countries.ca.t1.T1Return`).
 
     The part's contribution to the year's tax is :attr:`total`.
     """
@@ -81,6 +83,7 @@ class TaxPart:
     other_taxes: float = 0.0
     marginal_rate: float = 0.0
     lines: Mapping[str, float] = field(default_factory=dict)
+    detail: Any = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "lines", MappingProxyType(dict(self.lines)))
@@ -108,11 +111,24 @@ class CAReturn:
     payroll: TaxPart = NO_PART
     withheld: float = 0.0
     instalments: float = 0.0
+    #: The taxes on over-contributions to registered plans, on returns of their own (not part of the T1's lines).
+    registered: TaxPart = NO_PART
 
     @property
     def lines(self) -> dict[str, float]:
-        """Every form line the parts report (the federal part's first)."""
-        return {**self.federal.lines, **self.provincial.lines, **self.payroll.lines}
+        """Every form line the parts report (the federal part's first), then the return's own: total payable (43500), tax
+        deducted (43700), instalments (47600) and the balance owing or refund (48500), then the taxes with returns of
+        their own (T1-OVP, RC243)."""
+        payable = self.federal.total + self.provincial.total + self.payroll.other_taxes
+        balance = payable - self.payroll.credits_refundable - self.withheld - self.instalments
+        out = {**self.federal.lines, **self.provincial.lines, **self.payroll.lines, "T1:43500": payable}
+        if self.withheld:
+            out["T1:43700"] = self.withheld
+        if self.instalments:
+            out["T1:47600"] = self.instalments
+        out["T1:48500"] = balance
+        out.update(self.registered.lines)
+        return out
 
     def explain_lines(self) -> list[str]:
         """The detail ``explain()`` prints under the return's neutral totals: the parts, then the form lines."""
@@ -120,6 +136,7 @@ class CAReturn:
         out = [
             f"- Federal tax {money(self.federal.total)}; {self.province} tax {money(self.provincial.total)}"
             + (f"; payroll on the return {money(self.payroll.total)}" if self.payroll is not NO_PART else "")
+            + (f"; over-contributions {money(self.registered.total)}" if self.registered is not NO_PART else "")
         ]
         out += [f"- {key}: {money(value)}" for key, value in self.lines.items()]
         return out
@@ -134,6 +151,7 @@ class CAReturn:
             "federal": self.federal.total,
             "provincial": self.provincial.total,
             "payroll": self.payroll.total,
+            "registered": self.registered.total,
             "withheld": self.withheld,
             "instalments": self.instalments,
             "lines": self.lines,

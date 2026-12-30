@@ -1,0 +1,118 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""Buying, owning and selling a home in Canada (feature ``housing``).
+
+* :func:`land_transfer_tax`: Ontario's tax on the price, Toronto's on a home there, and each one's refund to a
+  first-time buyer.
+* :func:`insurance_premium`: the CMHC premium on a mortgage above the uninsured loan-to-value, which is added to the
+  principal. Ontario's retail sales tax on the premium, paid in cash at closing, is not charged.
+* :func:`exempt_gain`: the principal residence exemption (Income Tax Folio S1-F3-C2). For each year a family (a person
+  and their spouse) owned more than one home, only one can be designated: the home sold first takes the years it needs,
+  and a later one what is left. An owned home is taken to be lived in. A home owned before the run with no purchase year counts
+  from the run's first year.
+* :func:`is_flipped`: a home sold within twelve months of its purchase has no exemption, and its profit is income in
+  full. The exceptions for a life event (a move for work, a separation, a birth) are not modeled, nor are CPP
+  contributions on that profit.
+
+Mortgage interest on a home is not deductible.
+"""
+
+from typing import Any
+
+from ...tax.brackets import apply_brackets
+from .config import CAHousingYear
+from .t1 import pct, rows
+
+__all__ = [
+    "exempt_gain",
+    "exempt_share",
+    "insurance_premium",
+    "is_flipped",
+    "is_toronto",
+    "land_transfer_tax",
+    "minimum_down_payment",
+]
+
+_MONTHS = 12
+
+
+def is_toronto(municipality: str | None) -> bool:
+    """Whether ``municipality`` names Toronto, which levies its own land transfer tax."""
+    return municipality is not None and municipality.strip().casefold() in ("toronto", "city of toronto")
+
+
+def land_transfer_tax(price: float, law: CAHousingYear, *, toronto: bool = False, first_time: bool = False) -> float:
+    """The land transfer tax on a home bought for ``price``: Ontario's, and Toronto's for a home there, each less its
+    refund to a first-time buyer."""
+    taxes = [(law.ontario_land_transfer_tax, law.ontario_first_time_buyer_refund_max)]
+    if toronto:
+        taxes.append((law.toronto_land_transfer_tax, law.toronto_first_time_buyer_rebate_max))
+    total = 0.0
+    for brackets, refund in taxes:
+        tax = apply_brackets(price, rows(brackets))
+        total += max(0.0, tax - refund) if first_time else tax
+    return total
+
+
+def minimum_down_payment(price: float, law: CAHousingYear) -> float:
+    """The least down payment on an insured mortgage; without insurance (at the price cap and above) it is the uninsured
+    loan-to-value's."""
+    if price >= law.insured_price_cap:
+        return price * (1 - pct(law.uninsured_loan_to_value_pct))
+    return apply_brackets(price, rows(law.minimum_down_payment))
+
+
+def insurance_premium(price: float, loan: float, amortization_years: float, law: CAHousingYear) -> float:
+    """The CMHC premium on a ``loan`` to buy a home for ``price``: none up to the uninsured loan-to-value, nor for a home at the
+    price cap or above, which cannot be insured. A loan above the last row's loan-to-value pays the last rate."""
+    if price <= 0 or price >= law.insured_price_cap or loan <= pct(law.uninsured_loan_to_value_pct) * price:
+        return 0.0
+    ratio = loan / price
+    rate = next((rate for up_to, rate in law.cmhc_premiums if ratio <= pct(up_to)), law.cmhc_premiums[-1][1])
+    if amortization_years > law.cmhc_standard_amortization_years:
+        rate += law.cmhc_long_amortization_surcharge_pct
+    return loan * pct(rate)
+
+
+def is_flipped(home: Any, year: int, month: int) -> bool:
+    """Whether a sale of ``home`` in ``year``-``month`` comes less than twelve months after its purchase."""
+    if home.purchase_period is None:
+        return False
+    bought_year, bought_month = home.purchase_period
+    return (year - bought_year) * _MONTHS + month - bought_month < _MONTHS
+
+
+def _years_owned(home: Any, year: int) -> range:
+    first = home.model.start_year if home.purchase_period is None else home.purchase_period[0]
+    return range(min(first, year), year + 1)
+
+
+def exempt_share(home: Any, person: Any, year: int, *, final: bool = False) -> float:
+    """The part of a gain on ``home`` in ``year`` that the exemption covers: ``(1 + years designated) / years owned``, at
+    most all of it. The years are kept in ``person``'s profile, and count against the family's other homes once the home
+    is sold (or at once when ``final``: a deemed sale at a death)."""
+    from .profile import ca_profile
+
+    family = [who for who in (person, person.spouse) if who is not None and "CA" in who.profiles]
+    taken: set[int] = set()
+    for who in family:
+        for other, years, settled in who.profile("CA").residences.values():
+            if other is not home and (settled or other.sold):
+                taken |= years
+    owned = _years_owned(home, year)
+    free = [one for one in owned if one not in taken]
+    designated = free[: len(owned) - 1]
+    ca_profile(person).residences[id(home)] = (home, frozenset(designated), final)
+    return min(1.0, (1 + len(designated)) / len(owned))
+
+
+def exempt_gain(home: Any, person: Any, year: int) -> float:
+    """The gain a sale of ``home`` now excludes, in the home's currency. (A partial exemption is figured on the gain before
+    the selling costs.)"""
+    if is_flipped(home, year, home.model.month):
+        return 0.0
+    gain = max(0.0, home.home_value - home.cost_basis - home.total_improvements)
+    return gain * exempt_share(home, person, year)

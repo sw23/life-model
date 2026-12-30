@@ -46,7 +46,6 @@ from ..people.family import Family
 from ..people.person import Person, Spending
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
-from .ca_fill import fill
 from .stub_countries import ZYTaxSystem, stub_fx_config
 
 YEAR = 2026
@@ -481,12 +480,10 @@ class TestOtherSystems(_Case):
         self.assertEqual((self.taxes(), self.returns(), self.paid()), (0, {}, 0))
         self.assertAlmostEqual(self.flows(sink="dissolved estate"), 650_000, places=2)
 
-    def test_canada_waits_for_its_death_rules(self):
-        system = get_country("CA").tax_system
+    def test_canada_makes_none_yet(self):
+        # Its deemed sales and the end of its registered accounts are asked for only when someone inherits.
         self.assertTrue(US_TAX_SYSTEM.last_return_at_death)
-        self.assertFalse(system.last_return_at_death)
-        fill(self, "death")
-        self.assertTrue(system.last_return_at_death)
+        self.assertFalse(get_country("CA").tax_system.last_return_at_death)
 
     def test_the_hooks_of_another_system(self):
         # 20,000 ZYD: 10% of 10,000 and 30% of the rest.

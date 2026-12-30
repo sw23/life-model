@@ -211,9 +211,13 @@ expected failure until the engine closes it. The known limitations today:
 - **Common-law partners** are entered as a marriage; there is no separate partner relationship.
 - **The spec** has no event for a contribution by someone other than the owner (a spousal RRSP contribution) or for a
   transfer between registered accounts: both exist in the engine (`contribute(..., contributor=)`, `transfer_to`)
-  and need a spec event when the features land.
-- **Rooms without an account.** Turning on `accrues_without_account` for the RRSP or TFSA room makes every resident
-  need that feature, so the scaffold leaves it off until the feature is filled in.
+  and need a spec event.
+- **A RRIF withdrawal toward the year's minimum** has tax withheld when the owner asks for it: `pay_out` figures the
+  withholding after the withdrawal has counted toward the minimum. The year's return is right either way.
+- **Cash checked at a closing** (`cash_funding`) asks for the land transfer tax without the home or the purchase, so
+  Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). A
+  home's own `canada` block is delivered after the closing, so the municipality is read from the event's.
+- **A partial principal residence exemption** is figured before the selling costs, which `housing_items` is not given.
 
 ## Code style
 

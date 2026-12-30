@@ -91,28 +91,33 @@ FEATURES: tuple[Feature, ...] = (
         "federal_tax",
         "Federal income tax (T1)",
         "Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal "
-        "amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI, medical expenses, "
-        "charitable gifts), the dividend gross-up and credit, the capital-gain inclusion rate, the household pass "
-        "(credit transfers, pension splitting, spousal RRSP attribution) and the federal AMT trigger test.",
+        "amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI), charitable gifts and "
+        "their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion "
+        "rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and "
+        "pension amounts, pension splitting) and the alternative minimum tax with its carryover.",
         "Every Canadian resident.",
         ("tax_years.<year>.federal",),
         ("CATaxSystem.federal_tax", "CATaxSystem.household_pass"),
+        DONE,
     ),
     Feature(
         "ontario_tax",
         "Ontario income tax (ON428)",
         "The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the "
-        "Ontario Health Premium and the Ontario tax reduction.",
+        "Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit and Ontario's part of the "
+        "minimum tax.",
         "Every Ontario resident.",
         ("tax_years.<year>.ontario",),
         ("CATaxSystem.ontario_tax",),
+        DONE,
     ),
     Feature(
         "payroll",
         "Payroll contributions and withholding",
         "CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of "
-        "over-contributions across employers on the return, self-employed CPP, income tax withholding (a flat "
-        "rate, then the T4127 formulas), the payer's withholding on a pension, and instalments.",
+        "over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax "
+        "withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's "
+        "withholding on a pension and a lump sum, and instalments (the prior-year option).",
         "A Canadian resident with a job, self-employment or a pension paid in Canada.",
         ("tax_years.<year>.payroll",),
         (
@@ -126,55 +131,68 @@ FEATURES: tuple[Feature, ...] = (
             "CATaxSystem.instalments",
             "CATaxSystem.payment_withholding (a pension's payment)",
         ),
+        DONE,
     ),
     Feature(
         "rrsp",
         "Registered Retirement Savings Plan",
         "RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution "
-        "allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and "
-        "defined-contribution registered pension plans.",
-        "An rrsp, spousal_rrsp or rpp_dc account; jobs[].canada.pension_adjustment.",
+        "allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, "
+        "and the attribution of a spousal plan's withdrawals.",
+        "An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment.",
         ("tax_years.<year>.accounts.rrsp",),
         (
-            "accounts: rrsp, spousal_rrsp, rpp_dc rules",
-            "the rrsp room: EarnedIncomeRoom with accrues_without_account",
-            "the rrsp room's adjustment: the pension adjustment (jobs[].canada.pension_adjustment)",
-            "spousal_rrsp: its contributors (the spouse's room, s.146(5.1)) and attribution (s.146(8.3)) rules",
-            "the monthly over-contribution tax on RoomState.highest_excess",
-            "CAGroupPlan.on_paycheck and apply (a group RRSP or DC RPP on a job: its contributions within the room)",
+            "accounts: rrsp, spousal_rrsp rules (RRSPRoom, spousal_attribution, excess_tax)",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
+            "CATaxSystem.registered_plan_taxes",
         ),
+        DONE,
     ),
     Feature(
         "rrif",
         "Registered Retirement Income Fund",
-        "The conversion of an RRSP by the end of the year the owner reaches the conversion age, the minimum "
-        "withdrawal by age (with the younger-spouse election), withholding above the minimum, and the locked-in "
-        "LIRA and its conversion to a LIF.",
-        "An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event.",
+        "The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an "
+        "event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals.",
+        "An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election.",
         ("tax_years.<year>.accounts.rrif",),
         (
-            "accounts: rrif, lira rules",
+            "accounts: rrif rules, RRIFConversion",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
             "events.convert_to_rrif (convert_rrsp_to_rrif)",
+        ),
+        DONE,
+    ),
+    Feature(
+        "group_plans",
+        "Group and locked-in pension plans",
+        "A group RRSP or a defined-contribution registered pension plan on a job (its contributions within the room or "
+        "the money purchase limit, the employer's share, the pension adjustment it reports), and the locked-in LIRA "
+        "with its conversion to a LIF and the LIF's maximum withdrawal.",
+        "An rpp_dc or lira account.",
+        ("tax_years.<year>.accounts.rrsp",),
+        (
+            "accounts: rpp_dc, lira rules",
+            "CAGroupPlan.on_paycheck and apply",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
         ),
     ),
     Feature(
         "tfsa",
         "Tax-Free Savings Account",
-        "TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the "
-        "over-contribution tax, and the successor holder at death.",
+        "TFSA room from the eligibility age or arrival, carried forward, a withdrawal restored on the next January 1, "
+        "and the over-contribution tax.",
         "A tfsa account.",
         ("tax_years.<year>.accounts.tfsa",),
         (
-            "accounts: tfsa rules",
-            "the tfsa room: CumulativeRoom with withdrawals_reduce_excess and accrues_without_account",
-            "the monthly excess tax on RoomState.highest_excess",
+            "accounts: tfsa rules (TFSARoom, excess_tax)",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
+            "CATaxSystem.registered_plan_taxes",
         ),
+        DONE,
     ),
     Feature(
         "fhsa",
@@ -211,6 +229,7 @@ FEATURES: tuple[Feature, ...] = (
             "ACBPools.record (CATaxSystem.record_basis)",
             "ACBPools.gain (CATaxSystem.capital_gain)",
         ),
+        DONE,
     ),
     Feature(
         "cpp",
@@ -264,9 +283,11 @@ FEATURES: tuple[Feature, ...] = (
         (
             "CAPropertyRules.mortgage_insurance",
             "CAPropertyRules.financed_premium",
-            "CAPropertyRules.transfer_tax (reads housing[].canada)",
+            "CAPropertyRules.transfer_tax (reads a buy_home event's canada)",
             "CATaxSystem.housing_items",
         ),
+        PARTIAL,
+        "Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged.",
     ),
     Feature(
         "death",
@@ -276,7 +297,13 @@ FEATURES: tuple[Feature, ...] = (
         "Tax.",
         "A death in the run: a death_age it reaches, a die event, or stochastic mortality.",
         ("tax_years.<year>.death",),
-        ("CATaxSystem.on_death", "CATaxSystem.basis_at_death", "CAPropertyRules.probate"),
+        (
+            "CATaxSystem.on_death",
+            "CATaxSystem.basis_at_death",
+            "CATaxSystem.inherit_deferred",
+            "CAPropertyRules.probate",
+        ),
+        DONE,
     ),
     Feature(
         "health",
@@ -309,11 +336,12 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "indexation",
         "Indexation",
-        "Projecting the year table past its last published year by the CAD CPI, each amount rounded as its "
-        "statute says.",
+        "Projecting the year table past its last published year by the CAD CPI, each indexed amount rounded "
+        "to its multiple.",
         "A run past the last year in tax_years (once the table has a year).",
-        ("tax_years",),
+        ("indexation",),
         ("CAConfigModel.for_year",),
+        DONE,
     ),
     Feature(
         "cross_border",

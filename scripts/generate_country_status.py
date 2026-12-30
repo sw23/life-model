@@ -82,7 +82,7 @@ def _law(country) -> str:
     if counts[features.PARTIAL]:
         filled += f", {counts[features.PARTIAL]} partial"
     anchor = re.sub(r"[^a-z0-9-]", "", country.name.lower().replace(" ", "-"))
-    return f"a scaffold: {filled} (see [{country.name}](#{anchor}))"
+    return f"in progress: {filled} (see [{country.name}](#{anchor}))"
 
 
 def support_matrix() -> str:

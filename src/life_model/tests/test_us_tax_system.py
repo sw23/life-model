@@ -50,7 +50,10 @@ def snapshot(value):
 
 
 def households() -> list[tuple[str, Path]]:
-    goldens = sorted(path for path in GOLDENS.iterdir() if (path / "spec.yaml").is_file())
+    """The U.S. goldens and the example specs (a Canadian golden, ``ca_*``, files no U.S. return)."""
+    goldens = sorted(
+        path for path in GOLDENS.iterdir() if (path / "spec.yaml").is_file() and not path.name.startswith("ca_")
+    )
     return [(path.name, path / "spec.yaml") for path in goldens] + [
         (name, EXAMPLES / f"{name}.yaml") for name in EXAMPLE_NAMES
     ]
