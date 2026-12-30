@@ -107,7 +107,9 @@ paid in ZYD (4,000,000 ZYD). ZY's probate takes 1.5% of the ZY part, 1,200,000 Z
 $500,000 in a U.S. brokerage account and 4,000,000 ZYD ($500,000) in ZY. The U.S. taxes the half situated in the
 U.S.: §2001(c) on $500,000 = 155,800, less the $13,000 credit: **$142,800**. Under a treaty with the prorated
 unified credit the credit is the larger of 13,000 and the tax on the $15,000,000 exclusion (345,800 + 40% x
-14,000,000 = 5,945,800) times the U.S. share, 2,972,900: **none**.
+14,000,000 = 5,945,800) times the U.S. share, 2,972,900: **none**. Insurance on her life is not property in the U.S.
+(§2105(a)), so $60,000,000 of it changes nothing without a treaty; with one, the U.S. share of the whole estate is
+500,000 / 61,000,000, the credit 48,736.07 and the tax **$107,063.93**.
 
 **Medicare abroad** (:class:`TestMedicareAbroad`). Ann (U.S. citizen, born 1960-01, on Medicare) lives in ZY from July
 2026 to July 2028 and is back in Texas from August 2028: no Medicare premium while abroad, and 25 months abroad at
@@ -688,7 +690,9 @@ class TestAUSCitizenDiesAbroad(unittest.TestCase):
 
 
 class TestANonresidentAliensEstate(unittest.TestCase):
-    def _estate_tax(self, treaty: bool) -> float:
+    def _estate_tax(self, treaty: bool, insurance: float = 0) -> float:
+        from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
+
         register_stub_countries(self)
         if treaty:
             register_us_zy_treaty(self, estate={"prorated_unified_credit": True})
@@ -700,6 +704,10 @@ class TestANonresidentAliensEstate(unittest.TestCase):
         BrokerageAccount(
             ann, company="US Broker", lots=[Lot(500_000, 500_000, "2020-01")], growth_pct=0.0, dividend_yield_pct=0.0,
             jurisdiction="US", currency="USD",
+        )  # fmt: skip
+        LifeInsurance(
+            ann, policy_type=LifeInsuranceType.TERM, death_benefit=insurance, premium_monthly=0, term_years=20,
+            beneficiary=kit, jurisdiction="US", currency="USD",
         )  # fmt: skip
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -720,6 +728,12 @@ class TestANonresidentAliensEstate(unittest.TestCase):
 
     def test_a_treatys_prorated_unified_credit(self):
         self.assertEqual(self._estate_tax(treaty=True), 0.0)
+
+    def test_insurance_on_a_non_resident(self):
+        self.assertAlmostEqual(self._estate_tax(treaty=False, insurance=60_000_000), 142_800.0, places=2)
+
+    def test_insurance_in_a_treatys_prorated_credit(self):
+        self.assertAlmostEqual(self._estate_tax(treaty=True, insurance=60_000_000), 107_063.93, places=2)
 
 
 class TestMedicareAbroad(unittest.TestCase):

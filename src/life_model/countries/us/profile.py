@@ -82,7 +82,7 @@ class USProfile(CountryProfile):
         self.net_operating_loss_carryforward: float = 0.0
         #: Losses of qualified businesses that reduce later years' qualified business income (IRC §199A(c)(2)).
         self.qbi_loss_carryforward: float = 0.0
-        #: The minimum tax credit carried to later years (Form 8801), held by a return's head.
+        #: The minimum tax credit carried to later years (Form 8801): a spouse's own part of a joint return's.
         self.amt_credit_carryforward: float = 0.0
         #: Taxable retirement distributions by year, for the saver's-credit testing period (Form 8880).
         self.retirement_distribution_history: dict[int, float] = {}

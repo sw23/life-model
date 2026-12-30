@@ -13,7 +13,7 @@ the home is sold. What the borrowed money bought decides whether its interest co
 * :class:`HomeLien` itself does not track it (:attr:`HomeLien.tracks_use`): a bridge.
 """
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from ..countries import get_country
 from ..ledger import FlowKind
@@ -24,7 +24,16 @@ if TYPE_CHECKING:
 
     from ..housing.home import Home
 
-__all__ = ["EquityLien", "HomeLien", "PurchaseLien"]
+__all__ = ["EquityLien", "HomeLien", "MonthStart", "PurchaseLien"]
+
+
+class MonthStart(NamedTuple):
+    """What a home secured at the start of a month, before its payment: the ``balance``, and the part of it that bought,
+    built or improved the home (``home_debt``)."""
+
+    month: int
+    balance: float
+    home_debt: float
 
 
 class HomeLien:
@@ -44,8 +53,8 @@ class HomeLien:
             home: The home (None until the home adopts its mortgage).
         """
         self.home = home
-        #: ``(month, balance)`` at the start of each month so far this year in which something was owed.
-        self.month_starts: list[tuple[int, float]] = []
+        #: Each month so far this year in which something was owed.
+        self.month_starts: list[MonthStart] = []
 
     def attach(self, debt: Any) -> "Self":
         """Make this the lien securing ``debt`` (a lien belongs to one debt)."""
@@ -59,14 +68,26 @@ class HomeLien:
     def start_month(self) -> None:
         """Note the balance before the month's payment."""
         if self.debt.principal > 0:
-            self.month_starts.append((self.debt.model.month, self.debt.principal))
+            self.month_starts.append(MonthStart(self.debt.model.month, self.debt.principal, self.home_debt))
+
+    @property
+    def home_debt(self) -> float:
+        """The part of today's balance that bought, built or improved the home."""
+        return 0.0
 
     @property
     def average_balance_this_year(self) -> float:
         """The year's average balance (of the month-start balances so far; today's before the first): the average-balance
         method of the U.S. debt limit's worksheet (IRS Pub. 936)."""
         starts = self.month_starts
-        return sum(balance for _, balance in starts) / len(starts) if starts else self.debt.principal
+        return sum(start.balance for start in starts) / len(starts) if starts else self.debt.principal
+
+    @property
+    def average_home_debt_this_year(self) -> float:
+        """The part of :attr:`average_balance_this_year` that bought, built or improved the home, by what each month's
+        balance was borrowed for: a later draw, refinance or payoff does not change the months before it."""
+        starts = self.month_starts
+        return sum(start.home_debt for start in starts) / len(starts) if starts else self.home_debt
 
     def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
         """``(acquisition, grandfathered)`` average balances this year, in the debt's currency: the part of the average
@@ -104,10 +125,12 @@ class EquityLien(HomeLien):
         super().__init__(home)
         self.improvement_balance = float(improvement_balance)
 
+    @property
+    def home_debt(self) -> float:
+        return min(self.improvement_balance, self.debt.principal)
+
     def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
-        average, balance = self.average_balance_this_year, self.debt.principal
-        share = self.improvement_balance / balance if balance > 0 else 0.0
-        return average * min(1.0, share), 0.0
+        return self.average_home_debt_this_year, 0.0
 
     def principal_repaid(self, before: float) -> None:
         after = self.debt.principal
@@ -143,6 +166,11 @@ class PurchaseLien(HomeLien):
         self._grandfathered_since: tuple[int, int] | None = None
         self._caps_set: dict[str, float] = {}
 
+    @property
+    def home_debt(self) -> float:
+        principal = self.debt.principal
+        return principal if self.acquisition_cap is None else min(principal, self.acquisition_cap)
+
     def opened(self, borrowed: tuple[int, int] | None) -> None:
         """The loan's terms are known: ``borrowed`` is the month the debt was incurred, when known."""
         if self._carried_in is not None:
@@ -168,8 +196,7 @@ class PurchaseLien(HomeLien):
         incurred on or before 2017-12-15). ``country`` None is the system with the two-part return keys."""
         from ..tax_returns import legacy_return_system
 
-        average = self.average_balance_this_year
-        acquisition = average if self.acquisition_cap is None else min(average, self.acquisition_cap)
+        acquisition = self.average_home_debt_this_year
         code = legacy_return_system() if country is None else country
         return acquisition, (0.0 if code is None else min(acquisition, self.grandfathered_cap_for(code)))
 

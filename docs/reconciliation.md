@@ -101,7 +101,7 @@ Every `TaxReturn` field maps onto the year's lines, and each credit has its own 
 | SEP / solo 401(k) deduction | Schedule 1 line 16 |
 | Form 8814 (child's interest and dividends) | 1040 line 3a share, Schedule 1 line 8z, the 10% tax in line 16 (Form 8814 line 15) |
 | Adjustments (HSA, IRA after the phase-out, student loan interest after the phase-out) | Schedule 1 lines 13, 20, 21, 26 |
-| Standard deduction with the §63(f) amount for 65+, or itemized after the 2026 floor and §68: the one with the lowest total tax | 1040 line 12 / 12e; Schedule A lines 4-17 (cash line 11, appreciated property line 12), and line 18 when the smaller itemized total is taken (§63(e)) |
+| Standard deduction with the §63(f) amount for 65+, or itemized after the 2026 floor and §68: the one with the lowest total tax | 1040 line 12 / 12e; Schedule A lines 4-17 (mortgage insurance premiums line 8d, cash line 11, appreciated property line 12), and line 18 when the smaller itemized total is taken (§63(e)) |
 | Non-itemizer charitable deduction (2026) | 1040 line 12f |
 | Senior deduction | Schedule 1-A lines 37-38 (2025) / 43-44 (2026); 1040 line 13b / 13a |
 | Qualified business income deduction | Form 8995 lines 1, 15; 1040 line 13 / 13a / 13b |

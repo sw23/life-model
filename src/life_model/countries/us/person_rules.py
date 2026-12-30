@@ -11,8 +11,8 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
 ``family.filing_status``, ...); U.S. code calls them here.
 
 * **Return helpers** (Schedule A and the standard deduction for one person's share of a return): charity, medical
-  expenses above the AGI floor, SALT, mortgage interest (:func:`qualified_residence_interest`, IRC §163(h)(3)), the
-  itemized and federal deductions and the person's AGI.
+  expenses above the AGI floor, SALT, mortgage interest (:func:`qualified_residence_interest`, IRC §163(h)(3)) and
+  mortgage insurance, the itemized and federal deductions and the person's AGI.
 * **Contribution room**: the 401(k) elective-deferral room shared across plans (IRC §402(g)) and the year's IRA
   contributions.
 * **The waterfall's U.S. draws**: the named draws from 401(k) buckets, IRAs and HSAs, the pre-tax sources the
@@ -27,6 +27,7 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
   retirement age, 59.5.
 """
 
+from itertools import combinations
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...ledger import FlowKind
@@ -45,6 +46,7 @@ from .tax.deductions import (
     booked_in_dollars,
     deductible_charity,
     deductible_insurance_premiums,
+    deductible_mortgage_insurance,
     in_dollars,
     salt_cap,
     senior_deduction,
@@ -56,6 +58,7 @@ if TYPE_CHECKING:
 
     from ...death import PaidThrough, PaidWhileOwned
     from ...debt.base import Debt
+    from ...debt.lien import HomeLien
     from ...housing.home import Home
     from ...people.family import Family
     from ...people.payment_unit import PaymentUnit
@@ -243,7 +246,7 @@ def itemized_deductions(
     Includes:
 
     - Charitable contributions
-    - Mortgage interest (capped to the first $750k of acquisition debt, TCJA)
+    - Mortgage interest (capped to the first $750k of acquisition debt, TCJA) and, from 2026, mortgage insurance premiums
     - State and local taxes: property tax (in dollars) plus ``state_income_tax_paid``, capped at the SALT
       limit. ``state_income_tax_paid`` defaults to 0 (property tax only) for callers that do
       not thread state income tax.
@@ -257,7 +260,8 @@ def itemized_deductions(
     limit (see :mod:`life_model.countries.us.tax.deductions`); ``include_salt=False`` leaves SALT out so a joint
     return can cap the members' combined SALT once (the cap is per return, not per person), and
     ``include_medical=False`` leaves medical out so it can apply one floor, on the return's AGI;
-    ``include_mortgage=False`` leaves mortgage interest out so it can apply one debt limit (:func:`residence_interest`).
+    ``include_mortgage=False`` leaves mortgage interest and insurance out so it can apply one debt limit
+    (:func:`residence_interest`) and one phase-out.
     """
     itemized = charitable_deductions(person) if include_charitable else 0.0
     if include_medical:
@@ -267,6 +271,7 @@ def itemized_deductions(
     # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
     if include_mortgage:
         itemized += qualified_residence_interest(person)
+        itemized += mortgage_insurance_deduction(person, additional_income=additional_income)
     itemized += unrecovered_annuity_basis(person)
     paid = salt_paid(person, state_income_tax_paid)
 
@@ -282,13 +287,14 @@ def itemized_deduction_components(
     person: "Person", state_income_tax_paid: float = 0.0, additional_income: float = 0.0
 ) -> dict[str, float]:
     """The non-charity parts of :func:`itemized_deductions` by line, for the tax return record:
-    ``mortgage_interest`` (limited to the acquisition-debt cap), ``salt`` (after the cap), ``medical`` (above the floor
-    on the person's own AGI) and ``unrecovered_annuity_basis``. Charity is added per return (it is capped at the return's
-    AGI)."""
+    ``mortgage_interest`` (limited to the acquisition-debt cap), ``mortgage_insurance`` (after its phase-out),
+    ``salt`` (after the cap), ``medical`` (above the floor on the person's own AGI) and ``unrecovered_annuity_basis``.
+    Charity is added per return (it is capped at the return's AGI)."""
     mortgage_interest = qualified_residence_interest(person)
     cap = salt_cap(us_profile(person).filing_status, agi(person, additional_income), person.model.year_config)
     return {
         "mortgage_interest": mortgage_interest,
+        "mortgage_insurance": mortgage_insurance_deduction(person, additional_income=additional_income),
         "salt": min(salt_paid(person, state_income_tax_paid), cap),
         "medical": medical_expense_deduction_with(person, additional_income),
         "unrecovered_annuity_basis": unrecovered_annuity_basis(person),
@@ -745,13 +751,29 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
 
     This is the U.S. rule behind ``USTaxSystem.housing_items``.
     """
+    return residence_interest(*_on_return_of(person), of=person, home=home)
+
+
+def mortgage_insurance_deduction(person: "Person", home: "Home | None" = None, additional_income: float = 0.0) -> float:
+    """The person's part of their return's deduction for mortgage insurance premiums, on their own mortgages (with
+    ``home``, on that home's): :func:`mortgage_insurance_premiums` after the phase-out by the return's AGI."""
+    members, status = _on_return_of(person)
+    premiums = mortgage_insurance_premiums(members, status, of=person, home=home)
+    if not premiums:
+        return 0.0
+    income = sum(agi(member) for member in members) + additional_income
+    return deductible_mortgage_insurance(premiums, status, income, person.model.year_config)
+
+
+def _on_return_of(person: "Person") -> "tuple[list[Person], FilingStatus]":
+    """The people on ``person``'s return, and its filing status."""
     status = us_profile(person).filing_status
     members = [person]
     if status == FilingStatus.MARRIED_FILING_JOINTLY:
         spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
         if spouse is not None:
             members.append(spouse)
-    return residence_interest(members, status, of=person, home=home)
+    return members, status
 
 
 def residence_interest(
@@ -764,7 +786,8 @@ def residence_interest(
     ($375,000 married filing separately), reduced by any debt incurred on or before 2017-12-15, which
     has its own $1,000,000 ($500,000) limit. The limit is the return's, over the debts of all its ``members``. When
     the average acquisition balance is over it, the interest is scaled by limit / balance (Pub. 936's worksheet with
-    average balances). Interest on home-equity debt not used for the home is not deductible.
+    average balances). Interest on home-equity debt not used for the home is not deductible, and neither is interest on a
+    third home (:func:`_qualified_home_debts`).
 
     The limit is on what is owed "for any period" (§163(h)(3)(B)(ii)), so months with loans on other homes are figured
     apart: a loan repaid when a home is sold does not count against the loan on the next one.
@@ -777,24 +800,145 @@ def residence_interest(
     after a death on that of whoever took the loan over with the home, each with the average balance of their own
     months. A joint return has all of it.
     """
-    debts = [(member, debt) for member in members for debt in _home_debts(member)]
+    return _interest_in_periods(_qualified_home_debts(members, status), status, of, home)
+
+
+def mortgage_insurance_premiums(
+    members: "Sequence[Person]", status: FilingStatus, *, of: "Person | None" = None, home: "Home | None" = None
+) -> float:
+    """The mortgage insurance premiums a return can deduct like home mortgage interest, in dollars, before the phase-out by
+    its AGI (:func:`~life_model.countries.us.tax.deductions.deductible_mortgage_insurance`; IRC §163(h)(3)(E), Schedule A
+    line 8d). None before ``mortgage_insurance.first_year``.
+
+    They are the premiums paid in the year on the homes whose interest counts, by the same people as the interest, for
+    U.S. contracts issued since 2007 (§163(h)(3)(E)(iii), (4)(E)). A premium on a loan that only partly bought or improved
+    the home counts for that part. The debt limit does not cut it: the worksheet for line 8d has no such step, and Pub. 936
+    applies the limit's fraction to interest and points only. Premiums are paid monthly, so none is prepaid (§163(h)(4)(F)).
+
+    ``of`` and ``home`` give the part of it on one member's mortgages and on one home's."""
+    rules = members[0].model.year_config.tax.federal.mortgage_insurance
+    if members[0].model.year < rules.first_year:
+        return 0.0
     total = 0.0
-    for months in _periods([debt for _, debt in debts]):
-        part = debts if months is None else [(member, debt.paid_in(months)) for member, debt in debts]
-        total += _interest_within_limit(part, status, of, home)
+    for borrower, debt in _qualified_home_debts(members, status):
+        premium = debt.insurance_paid_this_year
+        if not premium or (of is not None and borrower is not of) or (home is not None and _home_of(debt) is not home):
+            continue
+        issued = getattr(debt, "borrowed", None)
+        if _home_of(debt).jurisdiction.country != "US" or (issued and issued[0] < rules.contracts_from_year):
+            continue
+        balance = debt.average_balance_this_year
+        premium *= _secured_by(debt).average_home_debt_this_year / balance if balance > 0 else 1.0
+        total += in_dollars(debt.model, premium, debt.currency)
     return total
 
 
 def _home_debts(person: "Person") -> "list[Debt]":
-    """The debts whose interest this year is home mortgage interest on ``person``'s return, each with the payments that
-    are on it."""
+    """The debts whose interest and insurance this year are home mortgage interest on ``person``'s return, each with the
+    payments that are on it."""
     debts: list[Debt] = [home.mortgage for home in _homes(person) if home.mortgage is not None]
     lines = [*person.home_equity_lines]
     for left in _left_this_year(person):
         lines += left.home_equity_lines
     debts += [line for line in lines if line.lien.tracks_use]
     debts = [debt.paid_since(_paid_by_others(person, debt)) for debt in debts]
-    return [debt for debt in debts if debt.interest_paid_this_year]
+    return [debt for debt in debts if debt.interest_paid_this_year or debt.insurance_paid_this_year]
+
+
+def _secured_by(debt: "Debt") -> "HomeLien":
+    """The lien of one of :func:`_home_debts`: each has one."""
+    assert debt.lien is not None
+    return debt.lien
+
+
+def _home_of(debt: "Debt") -> "Home":
+    """The home that secures one of :func:`_home_debts`."""
+    home = _secured_by(debt).home
+    assert home is not None
+    return home
+
+
+def _qualified_home_debts(members: "Sequence[Person]", status: FilingStatus) -> "list[tuple[Person, Debt]]":
+    """The home debts of a return with who owes each, on its qualified residences: the main home and one other that the
+    taxpayer chooses each year (IRC §163(h)(4)(A)(i)). A married couple filing separately has two homes together, one
+    each or, if both agree, both one spouse's ((ii)).
+
+    Nothing in the model says which home is the main one. With more than two homes it is taken to be one of the two with
+    the most interest to deduct, and separate filers to agree on those two. A home bought or sold in the year can change
+    the choice from that month on; a loan paid off can not (Pub. 936, "More than one second home")."""
+    people = list(members)
+    if status == FilingStatus.MARRIED_FILING_SEPARATELY:
+        spouse = people[0].spouse or getattr(people[0], "deceased_spouse_this_year", None)
+        if spouse is not None:
+            people.append(spouse)
+    debts = [(person, debt) for person in people for debt in _home_debts(person)]
+    if len({id(_home_of(debt)) for _, debt in debts}) > 2:
+        debts = _on_the_best_two(debts, status)
+    return [(person, debt) for person, debt in debts if person in members]
+
+
+def _on_the_best_two(debts: "list[tuple[Person, Debt]]", status: FilingStatus) -> "list[tuple[Person, Debt]]":
+    """``debts`` on the two homes with the most interest to deduct (on separate returns together), chosen again when the
+    homes held change; a debt is divided by those months."""
+    homes: dict[int, Home] = {}
+    held: dict[int, set[int]] = {}
+    for person, debt in debts:
+        home = _home_of(debt)
+        homes[id(home)] = home
+        held.setdefault(id(home), set()).update(_months_held(person, debt))
+    groups: dict[tuple[int, ...], set[int]] = {}
+    for month in range(1, 13):
+        groups.setdefault(tuple(key for key in homes if month in held[key]), set()).add(month)
+
+    def deducted(part: "list[tuple[Person, Debt]]") -> float:
+        if status != FilingStatus.MARRIED_FILING_SEPARATELY:
+            return _interest_in_periods(part, status, None, None)
+        returns: dict[int, list[tuple[Person, Debt]]] = {}
+        for person, debt in part:
+            returns.setdefault(id(person), []).append((person, debt))
+        return sum(_interest_in_periods(own, status, None, None) for own in returns.values())
+
+    chosen: dict[int, set[int]] = {key: set() for key in homes}
+    for together, months in groups.items():
+        best = together
+        if len(together) > 2:
+            part = [(person, debt.paid_in(months)) for person, debt in debts]
+            best = max(
+                combinations(together, 2),
+                key=lambda pair: deducted([(p, d) for p, d in part if id(_home_of(d)) in pair]),
+            )
+        for key in best:
+            chosen[key] |= months
+    # One part a debt: two parts of the same debt would count against the limit as if both were owed at once.
+    return [
+        (person, debt if chosen[key] >= held[key] else debt.paid_in(chosen[key]))
+        for person, debt in debts
+        if chosen[key := id(_home_of(debt))]
+    ]
+
+
+def _months_held(person: "Person", debt: "Debt") -> range:
+    """The months of this year in which ``person`` held the home that secures ``debt``, with or without a debt on it."""
+    home, starts = _home_of(debt), _secured_by(debt).month_starts
+    bought = home.purchase_period
+    first = bought[1] if bought is not None and bought[0] == debt.model.year else 1
+    if not starts:
+        return range(first, 13)
+    left = home.sold or person.is_deceased
+    return range(min(first, starts[0].month), (starts[-1].month if left else 12) + 1)
+
+
+def _interest_in_periods(
+    debts: "list[tuple[Person, Debt]]", status: FilingStatus, of: "Person | None", home: "Home | None"
+) -> float:
+    """The deductible interest of the year on ``debts``, with the debt limit figured apart for months with loans on other
+    homes (:func:`residence_interest`)."""
+    debts = [(person, debt) for person, debt in debts if debt.interest_paid_this_year]
+    total = 0.0
+    for months in _periods([debt for _, debt in debts]):
+        part = debts if months is None else [(person, debt.paid_in(months)) for person, debt in debts]
+        total += _interest_within_limit(part, status, of, home)
+    return total
 
 
 def _periods(debts: "list[Debt]") -> "list[set[int] | None]":
@@ -803,8 +947,8 @@ def _periods(debts: "list[Debt]") -> "list[set[int] | None]":
     liens = [debt.lien for debt in debts if debt.lien is not None]
     homes: dict[int, set[int]] = {}
     for lien in liens:
-        for month, _ in lien.month_starts:
-            homes.setdefault(month, set()).add(id(lien.home))
+        for start in lien.month_starts:
+            homes.setdefault(start.month, set()).add(id(lien.home))
     groups: dict[frozenset[int], set[int]] = {}
     for month, owed_on in homes.items():
         groups.setdefault(frozenset(owed_on), set()).add(month)

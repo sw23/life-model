@@ -196,7 +196,7 @@ cadence:
 | API | Meaning |
 | --- | --- |
 | `LifeModel(start_year=2026)` | Starts in January 2026 (`start_month=1`). |
-| `LifeModel(start="2026-10")` / `start_month=10` | Starts in October: the first year has three months. Only what is paid and received in them counts on that year's return: student loan interest paid from January to September, for example, is not deducted. |
+| `LifeModel(start="2026-10")` / `start_month=10` | Starts in October: the first year has three months. Only what is paid and received in them counts on that year's return: student loan interest and property tax paid from January to September, for example, are not deducted. |
 | `end_year` | The last simulated year (its December is the last month). |
 | `model.year`, `model.month` | The month being simulated during a step; between steps, the next month to simulate. |
 | `model.period` | Months simulated so far (0-based index of the current month). |

@@ -372,6 +372,8 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
     retirement_penalties = r.total_penalties - hsa_penalty
     adjustments = r.adjustments
     nonrefundable = r.credits_nonrefundable
+    home_interest = r.itemized_components.get("mortgage_interest", 0.0)
+    home_interest += r.itemized_components.get("mortgage_insurance", 0.0)
     refundable = r.credits_refundable
     other_8z = sum(amount for source, amount in r.other_income_by_source.items() if source not in ("hsa", NOL_SOURCE))
     schedules: dict[str, dict[str, float]] = {
@@ -425,8 +427,9 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
             "5e": r.itemized_components.get("salt", 0.0),
             "7": r.itemized_components.get("salt", 0.0),  # no "other taxes" (line 6) in the engine
             "8a": r.itemized_components.get("mortgage_interest", 0.0),
-            "8e": r.itemized_components.get("mortgage_interest", 0.0),
-            "10": r.itemized_components.get("mortgage_interest", 0.0),
+            "8d": r.itemized_components.get("mortgage_insurance", 0.0),
+            "8e": home_interest,
+            "10": home_interest,
             "11": r.itemized_components.get("charity", 0.0),
             "12": r.itemized_components.get("charity_noncash", 0.0),
             "14": r.itemized_components.get("charity", 0.0) + r.itemized_components.get("charity_noncash", 0.0),
@@ -792,6 +795,7 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
         tax = getattr(agent, "property_tax_while_owned", None) if agent is not None else None
         return {
             "1": (mortgage.interest_paid_this_year if mortgage is not None else None, "missing_input"),
+            "5": (mortgage.insurance_paid_this_year if mortgage is not None else None, "missing_input"),
             "10": (tax, "missing_input"),
         }
     if form == "1098-E":

@@ -13,6 +13,7 @@ The return's medical and charity inputs are in the currency each agent booked th
 ``cash_currency``, ...); :func:`in_dollars` and :func:`booked_in_dollars` convert them at the year's average rate, the
 rate a foreign home's property tax and mortgage interest convert at."""
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -132,6 +133,19 @@ def salt_cap(filing_status: FilingStatus, magi: float, config: "FinancialConfig"
         return cap * share
     reduced = cap - federal.salt_phaseout_rate / 100 * max(0.0, magi - threshold * share)
     return max(min(cap, federal.salt_cap_floor), reduced) * share
+
+
+def deductible_mortgage_insurance(
+    premiums: float, filing_status: FilingStatus, agi: float, config: "FinancialConfig"
+) -> float:
+    """What a return with ``agi`` deducts of the qualified mortgage insurance ``premiums`` on it (IRC §163(h)(3)(E)(ii);
+    Schedule A line 8d): ``phaseout_rate`` percent less for each ``phaseout_step``, or part of one, of AGI over
+    ``phaseout_start``. Both amounts are half on a separate return."""
+    rules = config.tax.federal.mortgage_insurance
+    share = 0.5 if filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
+    over = round(max(0.0, agi - rules.phaseout_start * share), 2)  # to the cent, so float noise is not a part of a step
+    steps = math.ceil(over / (rules.phaseout_step * share))
+    return premiums * max(0.0, 1 - steps * rules.phaseout_rate / 100)
 
 
 def charitable_cap(agi: float, config: "FinancialConfig") -> float:
