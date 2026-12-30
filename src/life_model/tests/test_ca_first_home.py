@@ -99,6 +99,15 @@ class TestTheRoom(unittest.TestCase):
         self.assertAlmostEqual(lines(pat)["T1:12905"], 5000, places=6)
         self.assertAlmostEqual(room(pat, 2027), 11000, places=6)
 
+    def test_the_opening_room_is_all_that_can_be_carried_forward(self):
+        # Opened in 2025, with nothing contributed in 2026. 3,000 of room carries 3,000: 8,000 + 3,000. Of 11,000, 8,000 is
+        # carried. An excess of 3,000 leaves nothing to carry and takes from the new room: 8,000 - 3,000.
+        for opening, following in ((3000, 11000), (0, 8000), (11000, 16000), (-3000, 5000)):
+            with self.subTest(opening=opening):
+                old = account("fhsa", balance=20000, opening_room=opening, canada={"opened": 2025, "contributed": 5000})
+                _, pat = lived(saver(old, end=2027))
+                self.assertAlmostEqual(room(pat, 2027), following, places=6)
+
     def test_room_given_back_waits_when_it_is_not_used(self):
         # Tony: 14,000 in March, 7,500 out in July: 6,000 over for five months, 5 x 60, and 1,500 back. In 2027 9,000 goes
         # into 9,500 of room, the 8,000 first, so 500 waits for 2028.
