@@ -361,6 +361,7 @@ class _SpecChecker:
         self.check_country_hooks()
         self.check_situs()
         self.check_registered_accounts()
+        self.check_opening_rooms()
         self.check_foreign_accounts()
         self.check_economy_blocks()
         self.check_correlations()
@@ -919,6 +920,35 @@ class _SpecChecker:
                     "currency_not_allowed",
                 )
 
+    def check_opening_rooms(self) -> None:
+        """A person's accounts that share a contribution room have one ``opening_room``, on any of those they start with. An
+        account opened later finds the room there already."""
+        from ..account.rules import shared_room
+
+        opened: dict[tuple, str] = {}
+        given: dict[tuple, float] = {}
+        for path, owner, account, _ in sorted(self._accounts_entered(), key=lambda entry: entry[3]):
+            room = shared_room(account.country, account.kind) if isinstance(account, s.RegisteredAccount) else None
+            if room is None:
+                continue
+            key, figure = (owner, *room), account.opening_room
+            later = path.startswith("events[")
+            if figure is not None and later and key in opened:
+                self.warn(
+                    f"{path}.opening_room",
+                    f"the room is shared with {opened[key]}, which is there first: this figure is not used.",
+                    f"give the room of the first year on {opened[key]}, and leave it out here.",
+                    "opening_room_not_used",
+                )
+            elif figure is not None and given.setdefault(key, figure) != figure:
+                self.error(
+                    f"{path}.opening_room",
+                    f"{figure:,.0f} here and {given[key]:,.0f} on another account of the same owner, which share one room.",
+                    "give the owner's whole room on one of the accounts.",
+                    "opening_room_conflict",
+                )
+            opened.setdefault(key, path)
+
     def _taxing_countries(self, index: int) -> set[str]:
         """The countries whose tax systems may tax ``people[index]`` during the run: their residences (the start, dated
         entries and every move event, which moves a spouse along) and the citizenships whose country taxes citizens
@@ -1180,15 +1210,12 @@ class _SpecChecker:
                 "missing_fixed_income_series",
             )
 
-    def check_acquired(self) -> None:
-        """What an account holds was acquired by the month the account enters the run in: the first simulated month, or
-        its event's (``acquired_after_start``)."""
-        from ..account.brokerage import acquisition_date
-        from ..model import parse_year_month
-
+    def _accounts_entered(self) -> list[tuple[str, str, Any, tuple[int, int]]]:
+        """Every account with its path, its owner's id and the month it enters the run in: the first simulated month, or that
+        of its ``add_account`` event."""
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
-        entered = [
-            (f"people[{i}].accounts[{k}]", account, (self.start, self.start_month))
+        entered: list[tuple[str, str, Any, tuple[int, int]]] = [
+            (f"people[{i}].accounts[{k}]", p.id, account, (self.start, self.start_month))
             for i, p in enumerate(self.spec.people)
             for k, account in enumerate(p.accounts)
         ]
@@ -1197,8 +1224,17 @@ class _SpecChecker:
             if year is not None:
                 first = self.start_month if year == self.start else 1
                 month = self.event_month(event, by_id) or first
-                entered.append((f"events[{i}].account", cast(s.AddAccountEvent, event).account, (year, month)))
-        for path, account, now in entered:
+                added = cast(s.AddAccountEvent, event)
+                entered.append((f"events[{i}].account", added.person, added.account, (year, month)))
+        return entered
+
+    def check_acquired(self) -> None:
+        """What an account holds was acquired by the month the account enters the run in: the first simulated month, or
+        its event's (``acquired_after_start``)."""
+        from ..account.brokerage import acquisition_date
+        from ..model import parse_year_month
+
+        for path, _, account, now in self._accounts_entered():
             dates = []
             if isinstance(account, s.BrokerageAccount):
                 for k, lot in enumerate(account.lots or ()):

@@ -314,5 +314,56 @@ class TestASpousalRRSP(unittest.TestCase):
         self.assertAlmostEqual(pat.profile("CA").attributed[2027], minimum / 12 + 3000 - minimum, places=6)
 
 
+class TestTheOpeningRoom(unittest.TestCase):
+    """``opening_room`` is the owner's, and shared by their accounts of the kind: it can be given on any one of them."""
+
+    def rooms(self, *accounts) -> list[float]:
+        model = build(yaml.safe_dump(retiree(1980, *accounts)), seed=1)
+        return [built(model, one["id"]).remaining_contribution_room() for one in accounts]
+
+    def findings(self, *accounts, events=()) -> list:
+        spec = retiree(1980, *accounts, end=2028, events=list(events))
+        return [(f.code, f.level, f.path) for f in validate_spec(spec) if f.code.startswith("opening_room")]
+
+    def test_on_either_account(self):
+        for kind in ("tfsa", "rrsp"):
+            for first, second in (({"opening_room": 20000}, {}), ({}, {"opening_room": 20000})):
+                with self.subTest(kind=kind, first=first):
+                    accounts = account(kind, **first) | {"id": "a"}, account(kind, **second) | {"id": "b"}
+                    self.assertEqual(self.rooms(*accounts), [20000, 20000])
+                    self.assertEqual(self.findings(*accounts), [])
+
+    def test_an_fhsa_beside_the_one_with_the_history(self):
+        block = {"opened": 2024, "contributed": 1000}
+        old = account("fhsa", balance=1000, canada=block) | {"id": "a"}
+        self.assertEqual(self.rooms(old, account("fhsa", opening_room=15000) | {"id": "b"}), [15000, 15000])
+
+    def test_an_rrsp_and_a_spousal_one_share_it(self):
+        self.assertEqual(self.rooms(account("rrsp"), account("spousal_rrsp", opening_room=20000)), [20000, 20000])
+
+    def test_each_kind_has_its_own(self):
+        self.assertEqual(self.rooms(account("rrsp", opening_room=20000), account("tfsa")), [20000, 7000])
+
+    def test_the_same_figure_twice(self):
+        both = account("tfsa", opening_room=20000) | {"id": "a"}, account("tfsa", opening_room=20000) | {"id": "b"}
+        self.assertEqual(self.rooms(*both), [20000, 20000])
+        self.assertEqual(self.findings(*both), [])
+
+    def test_two_figures_are_refused(self):
+        found = self.findings(account("rrsp", opening_room=20000), account("spousal_rrsp", opening_room=5000))
+        self.assertEqual(found, [("opening_room_conflict", "error", "people[0].accounts[2].opening_room")])
+
+    def test_a_figure_on_a_later_account_is_not_used(self):
+        def opened(name, year):
+            new = account("tfsa", opening_room=20000) | {"id": name}
+            return {"action": "add_account", "at": {"year": year}, "person": "pat", "account": new}
+
+        late = [("opening_room_not_used", "warning", "events[0].account.opening_room")]
+        self.assertEqual(self.findings(account("tfsa"), events=[opened("new", 2027)]), late)
+        # The first account of the kind to be opened has the room, whatever the order of the events.
+        self.assertEqual(self.findings(events=[opened("second", 2028), opened("first", 2027)]), late)
+        self.assertEqual(self.findings(events=[opened("new", 2027)]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
