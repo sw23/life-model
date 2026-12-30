@@ -3,6 +3,9 @@ import { type ReactNode, useId, useState } from "react";
 /**
  * Keeps browsers and password managers from offering to fill a field: the household's names and numbers are not the
  * visitor's sign-in or address. Password managers ignore `autoComplete`, and each has an attribute of its own.
+ *
+ * LastPass still shows its icon in a field whose label reads like the visitor's own details, such as "Name" or
+ * "Birth year", so labels say whose name it is.
  */
 export const noAutofill = {
   autoComplete: "off",

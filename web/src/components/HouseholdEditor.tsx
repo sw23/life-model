@@ -104,7 +104,7 @@ export function HouseholdEditor(props: Props) {
     <div className="editor">
       <section className="card">
         <h2>Household</h2>
-        <TextField label="Name" required value={meta.name} onChange={(name) => onChange({ ...household, meta: { ...meta, name } })} />
+        <TextField label="Household name" required value={meta.name} onChange={(name) => onChange({ ...household, meta: { ...meta, name } })} />
         <div className="row">
           <YearField
             label="First year"
@@ -204,7 +204,7 @@ function PersonCard({
           </button>
         )}
       </header>
-      <TextField label="Name" value={person.name} onChange={(name) => set({ name })} />
+      <TextField label="Person's name" value={person.name} onChange={(name) => set({ name })} />
       <div className="row">
         <NumberField
           label={`Age in ${household.meta.start_year}`}
@@ -373,9 +373,9 @@ function PersonCard({
           onRemove={() => drop("children", c, child.name || "this child")}
         >
           <div className="row">
-            <TextField label="Name" value={child.name} onChange={(name) => update("children", c, { name })} />
+            <TextField label="Child's name" value={child.name} onChange={(name) => update("children", c, { name })} />
             <YearField
-              label="Birth year"
+              label="Born in"
               value={child.birth_year}
               onChange={(birth_year) => update("children", c, { birth_year })}
             />
