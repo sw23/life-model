@@ -62,6 +62,25 @@ HYPOTHETICAL_KEYWORDS: dict[IncomeType, str] = {
     IncomeType.SHORT_TERM_CAPITAL_GAIN: "additional_short_term",
 }
 
+#: The first ``(year, month)`` of pension payments that the config's Simplified Method tables are for: those of an annuity
+#: starting date after November 18, 1996. Earlier dates have a table of their own, which the config does not hold.
+# vintage: statutory, source: Pub. L. 104-188 §1403(b); IRS Pub. 575 (2025), Worksheet A, Table 1
+FIRST_SIMPLIFIED_METHOD_MONTH = (1996, 12)
+
+#: The first month from which two lives count by their combined ages (Table 2); before it, by the pensioner's age alone.
+# vintage: statutory, source: Pub. L. 105-34 §1075, which added IRC §72(d)(1)(B)(iv); IRS Pub. 575 (2025),
+# "Multiple-lives annuity": "if your annuity starting date is before 1998, don't use Table 2"
+FIRST_COMBINED_AGES_MONTH = (1998, 1)
+
+
+def older_table_message(payout_start: str) -> str:
+    """Why a pension's after-tax contributions are refused with a ``payout_start`` before the tables' first month."""
+    return (
+        f"payout_start {payout_start} is before December 1996: after-tax contributions are then recovered over an older "
+        "table (IRS Pub. 575), which the model does not have. It gives 300 payments at most: leave employee_basis out "
+        "if they are over, else give what is left of it without payout_start."
+    )
+
 
 @dataclass(frozen=True)
 class USReturn:
@@ -466,14 +485,22 @@ class USTaxSystem(TaxSystemDefaults):
 
     def pension_exclusion(self, pension: Any) -> float:
         """The Simplified Method (IRS Pub. 575): the employee's basis over the number of anticipated payments, by the
-        pensioner's age (Table 1), or the two ages added together for a benefit with a survivor (Table 2)."""
+        pensioner's age (Table 1), or the two ages added together for a benefit with a survivor (Table 2), both at the
+        ``payout_start`` of a pension that has one (IRC §72(d)(1)(B): "as of the annuity starting date")."""
+        from ...model import parse_year_month
+
         cfg = pension.model.config.insurance.pension
         person, spouse = pension.person, pension.person.spouse
-        if pension.survivor_percent and spouse is not None:
-            combined = person.age + spouse.age
+        started = None if pension.payout_start is None else parse_year_month(pension.payout_start)
+        if started is not None and started < FIRST_SIMPLIFIED_METHOD_MONTH:
+            raise ValueError(older_table_message(pension.payout_start))
+        age = pension.age_at_payout_start(person)
+        two_lives = started is None or started >= FIRST_COMBINED_AGES_MONTH
+        if pension.survivor_percent and spouse is not None and two_lives:
+            combined = age + pension.age_at_payout_start(spouse)
             payments = next(n for limit, n in cfg.simplified_method_joint if combined <= limit)
         else:
-            payments = next(n for limit, n in cfg.simplified_method_single if person.age <= limit)
+            payments = next(n for limit, n in cfg.simplified_method_single if age <= limit)
         return pension.employee_basis / payments
 
     def load_return(self, data: dict) -> TaxReturn:

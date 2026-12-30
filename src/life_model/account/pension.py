@@ -2,6 +2,7 @@
 #
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
+import copy
 import html
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from ..base_classes import Benefit
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from ..model import snap_money
+from ..model import month_index, parse_year_month, snap_money
 from ..people.person import Person
 from ..tax.income import UNTAXED_PENSION_PAYMENTS, IncomeType
 
@@ -77,6 +78,7 @@ class Pension(Benefit):
         lump_sum_amount: float | None = None,
         lump_sum_rate_pct: float | None = None,
         rollover_account=None,
+        payout_start: str | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
     ):
@@ -108,16 +110,17 @@ class Pension(Benefit):
             final_average_years: Length of the final-average-pay window (3 or 5 are common).
             normal_retirement_age: The plan's normal retirement age, for the early-retirement reduction.
             early_reduction_pct_per_year: Reduction of the benefit per year it starts before the normal
-                retirement age (prorated by month), e.g. 6. A pension already paying started at its ``start_age``.
+                retirement age (prorated by month), e.g. 6. A pension already paying started at its ``payout_start``,
+                else at its ``start_age``.
             survivor_reduction: How a survivor election (``survivor_percent``) reduces the retiree's
                 own benefit (not a lump sum): a percent (the plan's joint-and-survivor factor, e.g. 10 for 90%), or
                 ``"actuarial"`` (equal present value at ``insurance.pension.lump_sum_interest_rate``
                 with the spouse's age, the ``cola_pct`` increases included). None keeps the full benefit (no reduction).
             employee_basis: After-tax employee contributions: recovered tax-free by the rule of the pension's
                 country's tax system (the U.S.: over the Simplified Method's number of payments, IRS Pub. 575), then
-                the benefit is fully taxable. For a pension already paying at the start of the run: the part not
-                recovered yet, over the number of payments for the age then (the law keeps the monthly amount
-                fixed when the payments began).
+                the benefit is fully taxable. For a pension already paying at the start of the run: all of them with a
+                ``payout_start``, else the part not recovered yet, over the number of payments for the age at the start
+                of the run (the law keeps the monthly amount fixed when the payments began).
             lump_sum: Take the benefit as a lump sum at the start age instead of an annuity.
             lump_sum_amount: The plan's stated lump sum (else the present value of the benefit for life, with its
                 ``cola_pct`` increases, at ``lump_sum_rate_pct``, default the configured rate, on the life table of the
@@ -125,10 +128,16 @@ class Pension(Benefit):
                 interest rates (IRC §417(e)(3)), which the model does not hold.
             rollover_account: A traditional IRA or 401(k) the lump sum is rolled into (not taxed);
                 otherwise it is paid to the bank and taxed as a pension distribution.
+            payout_start: For a pension already paying: the month of its first payment, ``"YYYY-MM"`` (the annuity
+                starting date, on which the law fixes the tax-free part of each payment: IRC §72(d)(1)(B)).
+                ``employee_basis`` is then the whole contribution, and what the payments before the run recovered of it
+                is worked out. It also dates the start for the reductions, so ``start_age`` can be left out; one that is
+                a year or more off is refused. Not after the current month, nor with ``lump_sum``. For a pension continued
+                to a survivor leave it out: the law goes by the ages of both when the retiree's payments began.
 
         Raises:
             ValueError: If only one of ``benefit_multiplier_pct`` / ``final_salary_annual`` (or
-                ``salary_history``) is given.
+                ``salary_history``) is given, or ``payout_start`` does not fit the pension.
         """
         person, benefit_amount, cola_percent, survivor_percent = owner, benefit_annual, cola_pct, survivor_pct
         benefit_multiplier, final_salary = benefit_multiplier_pct, final_salary_annual
@@ -182,7 +191,14 @@ class Pension(Benefit):
         self._unrecovered = self.employee_basis
         # The years a pension that is already paying when it enters the run has been paid (0: payments begin in it).
         self._years_paid = 0.0
-        if start_age is not None and self.is_vested and not lump_sum:
+        #: The month of the first payment of a pension already paying, when stated.
+        self.payout_start = payout_start
+        # The month of the first payment, as an absolute month number (None: not known, or still to come).
+        self._first_payment: int | None = None
+        if payout_start is not None:
+            self._first_payment = self._stated_first_payment(payout_start)
+            self._years_paid = (self.model.month_index - self._first_payment) / 12
+        elif start_age is not None and self.is_vested and not lump_sum:
             self._years_paid = max(0.0, person.age_years_fractional - start_age)
         #: True once a lump sum has been paid (the plan owes nothing more).
         self.paid_out = False
@@ -191,6 +207,40 @@ class Pension(Benefit):
 
         # Register so the owner (and estate/death handling) can find this pension.
         self.model.registries.pensions.register(person, self)
+
+    def _stated_first_payment(self, payout_start: str) -> int:
+        """The month of ``payout_start``, checked against the rest of the pension."""
+        if self.lump_sum:
+            raise ValueError("payout_start is for a pension that pays monthly, not for a lump sum")
+        if not self.is_vested:
+            raise ValueError("payout_start is for a pension already paying, which is vested (years_of_service)")
+        first = month_index(*parse_year_month(payout_start))
+        if first > self.model.month_index:
+            raise ValueError(f"payout_start {payout_start} is after the current month")
+        age = self._age_in(first)
+        if age < 0:
+            raise ValueError(f"payout_start {payout_start} is before {self.person.name} was born")
+        if not self.start_age_fits(self.start_age, age):
+            raise ValueError(
+                f"start_age {self.start_age:g} does not fit payout_start {payout_start}, when {self.person.name} was "
+                f"{int(age)}: leave start_age out"
+            )
+        return first
+
+    def _age_in(self, month: int) -> float:
+        """The owner's age in the month with the absolute number ``month``."""
+        return (month - month_index(self.person.birth_year, self.person.birth_month)) / 12
+
+    @property
+    def started_age(self) -> float | None:
+        """The owner's age in the month of the first payment (None: still to come)."""
+        return None if self._first_payment is None else self._age_in(self._first_payment)
+
+    @staticmethod
+    def start_age_fits(start_age: float | None, age: float) -> bool:
+        """Whether payments that began at ``age`` can have the ``start_age``: less than a year apart, since a start age is
+        often given in whole years and a birth month assumed."""
+        return start_age is None or abs(age - start_age) < 1
 
     @staticmethod
     def _final_average(history: "dict[int, float]", window: int | None) -> float:
@@ -215,10 +265,12 @@ class Pension(Benefit):
         """Check if the person is currently eligible to receive benefits.
 
         Requires vesting. Then eligible once the person reaches ``start_age`` when set, otherwise
-        once retired.
+        once retired. A pension with a ``payout_start`` is already paying.
         """
         if not self.is_vested or self.paid_out:
             return False
+        if self.payout_start is not None:
+            return True
         if self.start_age is not None:
             return self.person.age_years_fractional >= self.start_age
         return self.person.is_retired
@@ -261,7 +313,12 @@ class Pension(Benefit):
         """The cost-of-living adjustment's terms for :func:`~life_model.insurance.annuity.calculate_annuity_factor`: the
         benefit rises after each December's payment (:meth:`on_year_end`). The adjustment is part of the accrued benefit
         whose present value a lump sum must be worth (IRC §417(e)(3), §411(a)(7))."""
-        return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - self.model.month}
+        month = self.model.month if self._first_payment is None else self._first_payment % 12 + 1
+        return {"cola_percent": self.cola_percent, "payments_before_increase": 13 - month}
+
+    def _age_at_start(self, person: Person) -> float:
+        """The age of ``person`` when the payments begin, or began for a pension already paying when it entered the run."""
+        return round(person.months_old - 12 * self._years_paid, 6) / 12
 
     def survivor_factor(self) -> float:
         """The retiree's benefit factor for the survivor election (1 without one), at the ages when payments start."""
@@ -278,7 +335,7 @@ class Pension(Benefit):
         gender = getattr(self.person, "gender", None)
         country = residence_country(self.person)
         cola = self._cola_terms()
-        age, spouse_age = (int(p.age_years_fractional - self._years_paid) for p in (self.person, spouse))
+        age, spouse_age = (int(self._age_at_start(p)) for p in (self.person, spouse))
         single = calculate_annuity_factor(
             age,
             rate,
@@ -341,10 +398,47 @@ class Pension(Benefit):
             code = systems[0].country if systems else None
         return code
 
-    def _ask_exclusion(self, system) -> None:
-        """Fix ``system``'s tax-free part of each monthly payment and start its basis to recover."""
-        self.monthly_exclusions[system.country] = system.pension_exclusion(self)
-        self.remaining_bases[system.country] = self._unrecovered
+    def _ask_exclusion(self, system, first: int | None = None) -> None:
+        """Fix ``system``'s tax-free part of each monthly payment and start its basis to recover: less what the payments
+        since ``first`` (the month of the first one, when it was before the run) recovered."""
+        monthly = system.pension_exclusion(self)
+        recovered = 0.0 if first is None else self._recovered_since(first, monthly)
+        self.monthly_exclusions[system.country] = monthly
+        self.remaining_bases[system.country] = max(0.0, self._unrecovered - recovered)
+
+    def _recovered_since(self, first: int, monthly: float) -> float:
+        """What the payments from the month ``first`` to the last month recovered, ``monthly`` of each: no more than the
+        payment, which has risen by the ``cola_pct`` after each December since."""
+        year, payment, growth = self.model.year, self.get_annual_benefit() / 12, 1 + self.cola_percent / 100
+        return sum(
+            min(monthly, payment / growth ** (year - month // 12)) for month in range(first, self.model.month_index)
+        )
+
+    def age_at_payout_start(self, person: Person) -> int:
+        """The age of ``person`` (the owner or their spouse) in completed years at the ``payout_start``; without one, their
+        age now: what a tax system's rule for the tax-free part of each payment goes by."""
+        if self.payout_start is None or self._first_payment is None:
+            return person.age
+        return max(0, person.months_old - (self.model.month_index - self._first_payment)) // 12
+
+    def started_terms(self) -> tuple[str, float | None] | None:
+        """The ``payout_start`` and ``start_age`` with which this pension, entered now with its whole ``employee_basis``,
+        has the tax-free part of each payment and the basis left that it has here, under every system. None when it has not
+        started, or when no month gives them (the ages counted were those of a couple of whom one has died since)."""
+        first = self._first_payment
+        if first is None or not self.monthly_exclusions:
+            return None
+        entered = copy.copy(self)  # the same pension, for the systems to look at
+        entered.payout_start = self.payout_start or f"{first // 12}-{first % 12 + 1:02d}"
+        for system in self._taxing_systems():
+            monthly = self.monthly_exclusions.get(system.country, 0.0)
+            left = max(0.0, self.employee_basis - self._recovered_since(first, monthly))
+            if abs(self.remaining_bases.get(system.country, 0.0) - left) >= 0.005:
+                return None
+            if abs(system.pension_exclusion(entered) - monthly) >= 1e-6:
+                return None
+        fits = self.start_age_fits(self.start_age, self._age_in(first))
+        return entered.payout_start, self.start_age if fits else None
 
     def _taxing_systems(self) -> list:
         from .classes import taxing_systems
@@ -352,19 +446,22 @@ class Pension(Benefit):
         return taxing_systems(self.person, self.model.year)
 
     def _commence(self) -> None:
-        """Fix the benefit when payments start (at the ``start_age`` of a pension already paying): early-retirement and
+        """Fix the benefit when payments start (for a pension already paying, as they did then): early-retirement and
         survivor reductions, the tax-free part of each payment under each system taxing the owner, or the lump sum. A
         lump sum is worth the benefit for one life, with no survivor's reduction: the accrued benefit it must be worth
         is a single life annuity (IRC §417(e)(3), §411(a)(7); Treas. Reg. §1.417(e)-1(d)(1))."""
         factor = 1.0
         if not self.is_survivor_stream:
-            age = self.person.age_years_fractional - self._years_paid
-            factor = self.early_retirement_factor(age) * (1.0 if self.lump_sum else self.survivor_factor())
+            factor = self.early_retirement_factor(self._age_at_start(self.person)) * (
+                1.0 if self.lump_sum else self.survivor_factor()
+            )
         self.commencement_factor = factor
         if self.employee_basis > 0:
             self.monthly_exclusions, self.remaining_bases = {}, {}
             for system in self._taxing_systems():
-                self._ask_exclusion(system)
+                self._ask_exclusion(system, self._first_payment)
+        if self._first_payment is None:
+            self._first_payment = self.model.month_index
         if self.lump_sum:
             self._pay_lump_sum()
 
@@ -504,6 +601,8 @@ class Pension(Benefit):
         desc += f"<li>Benefit Amount: ${self.benefit_amount:,.2f}</li>"
         if self.start_age is not None:
             desc += f"<li>Start Age: {self.start_age}</li>"
+        if self.payout_start is not None:
+            desc += f"<li>Payout Start: {self.payout_start}</li>"
         if self.cola_percent:
             desc += f"<li>COLA: {self.cola_percent}%</li>"
         if self.survivor_percent:

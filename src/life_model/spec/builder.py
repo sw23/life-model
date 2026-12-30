@@ -969,6 +969,7 @@ class _Builder:
                 rollover_account=self.built.items[account.rollover_account]
                 if account.rollover_account is not None
                 else None,
+                payout_start=account.payout_start,
                 **_situs(account),
             )
             pension.accrues_service = account.accrues_service

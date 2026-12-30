@@ -1960,6 +1960,7 @@ class Person(LifeModelAgent):
                 # against the survivor's own retirement status (a working 50-year-old widow still
                 # receives the joint-and-survivor benefit from the year of death).
                 pension.start_age = spouse.age
+                pension.payout_start = None  # what the retiree's payments recover goes on as fixed then
                 # The survivor's stream is a fixed benefit: it accrues no further service.
                 pension.accrues_service = False
                 pension.is_survivor_stream = True
