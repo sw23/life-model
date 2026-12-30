@@ -13,7 +13,7 @@ import unittest
 import warnings
 
 from ..account.bank import BankAccount
-from ..insurance.social_security import SocialSecurity
+from ..countries.us.agents.social_security import SocialSecurity
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending

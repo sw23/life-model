@@ -103,7 +103,7 @@ class TestUSShapeIsUnchanged(unittest.TestCase):
                     self.assertAlmostEqual(n["Tax-Deferred Balance"] + n["Tax-Free Balance"], registered, delta=0.02)
 
     def test_a_401ks_roth_bucket_is_tax_free(self):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..frame_columns import class_balances
 
         model, _ = _us_result("married_homeowners")
@@ -445,7 +445,7 @@ class TestOneRecordForEverySystem(unittest.TestCase):
     def test_the_two_part_keys_belong_to_the_pack_that_asks_for_them(self):
         from .. import tax_returns
         from ..countries import get_country
-        from ..tax.return_record import TaxReturns as old_path
+        from ..countries.us.tax.return_record import TaxReturns as old_path
 
         self.assertIs(old_path, tax_returns.TaxReturns)
         self.assertTrue(get_country("US").legacy_return_keys)
@@ -530,7 +530,7 @@ class TestSupportedTools(unittest.TestCase):
         self.assertNotIn("reconcile", supported_tools(spec))
 
     def test_reconcile_refuses_another_jurisdiction(self):
-        from ..reconciliation import run_for_reconciliation
+        from ..countries.us.reconcile.reconciliation import run_for_reconciliation
         from .spec_helpers import minimal, spec_of
         from .stub_residence import register_stubland
 

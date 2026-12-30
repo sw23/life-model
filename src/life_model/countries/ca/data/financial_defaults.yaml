@@ -770,7 +770,10 @@ tax_years:
 # The CPP's figures for the years before the table: what a contributory record is figured on.
 # vintage: 2025, source: CRA, "CPP contribution rates, maximums and exemptions" (1966 to 2025: maximum pensionable
 #   earnings and basic exemption); CRA, "Second additional CPP contribution (CPP2) rates and maximums" (additional maximum);
-#   Canada Pension Plan, s.51(1.1) (the part of a year's earnings the first additional benefit counts)
+#   Canada Pension Plan, s.51(1.1) (the part of a year's earnings the first additional benefit counts);
+#   Canada Pension Plan Regulations, ss.78.3 and 78.4 (early and late adjustment of a pension by the year it started, from
+#   2011); before that, Office of the Superintendent of Financial Institutions, "Actuarial Report (32nd) on the Canada
+#   Pension Plan": 0.5% a month both ways. The first adjusted pensions are 1987's (Canada Pension Plan, s.46(3)).
 cpp_history:
   ympe: {
     1966: 5000, 1967: 5000, 1968: 5100, 1969: 5200, 1970: 5300, 1971: 5400, 1972: 5500, 1973: 5600, 1974: 6600,
@@ -793,6 +796,8 @@ cpp_history:
   }
   yampe: {2024: 73200, 2025: 81200}
   first_additional_counted_pct: {2019: 15, 2020: 30, 2021: 50, 2022: 75}
+  early_reduction_pct_per_month: {1987: 0.5, 2012: 0.52, 2013: 0.54, 2014: 0.56, 2015: 0.58, 2016: 0.6}
+  late_increase_pct_per_month: {1987: 0.5, 2011: 0.57, 2012: 0.64, 2013: 0.7}
 
 # What is indexed past the last published year, and the multiple each amount is rounded to: the amounts that T4127
 # (124th edition, Tables 8.2 and 8.23) and the CRA's indexation page show growing by the year's indexing factor, each

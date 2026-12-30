@@ -9,7 +9,7 @@ currencies."""
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.traditional_IRA import TraditionalIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..currency import UnknownCurrencyError
 from ..debt.car_loan import CarLoan
 from ..housing.home import Home, HomeExpenses, Mortgage

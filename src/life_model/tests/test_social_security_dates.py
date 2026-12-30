@@ -12,7 +12,7 @@ entitlement (42 U.S.C. 402(w); 20 CFR 404.313), up to age 70. Without a day of b
 import unittest
 
 from ..account.bank import BankAccount
-from ..insurance.social_security import SocialSecurity
+from ..countries.us.agents.social_security import SocialSecurity
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending

@@ -24,10 +24,10 @@ import warnings
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.inherited import InheritedPretaxAccount
 from ..account.registered import RegisteredAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation
+from ..countries.us.agents.inherited import InheritedPretaxAccount
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.person_rules import distribute_inherited_pretax
 from ..jurisdiction import Jurisdiction
 from ..ledger import debt_label

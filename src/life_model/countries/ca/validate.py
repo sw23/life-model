@@ -27,6 +27,8 @@ reports each one that is not filled in:
   ``pension_in_payment_mismatch`` (an error) for a CPP entry that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
 * ``cpp_statement_above_maximum``, ``cpp_record_not_given`` and ``cpp_child_credit_not_modeled`` (warnings) for a CPP
   pension that is too high, or that lacks something the pension is figured on;
+* ``cpp_record_year_out_of_range`` (an error) for earnings of a year before the plan or after the run's first, and
+  ``cpp_record_counted_twice`` (a warning) for those of a first year the run simulates whole;
 * ``oas_residence_not_given`` and ``oas_residence_too_short`` (warnings) for an OAS claim without the years lived in Canada
   before the run, or with too few for a pension;
 * ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming.
@@ -38,6 +40,7 @@ same in words, and the two should change together. A spec with no Canadian resid
 finding and costs one pass over its people.
 """
 
+import math
 from collections.abc import Iterator
 from functools import lru_cache
 from typing import Any
@@ -698,6 +701,9 @@ def _cpp_findings(spec, config) -> Iterator:
     if law is None or law.cpp_latest_age is None:
         return
     first, last = _run_months(spec)
+    # The start year's values, or the last ones published before it.
+    current = max((year for year in published if year <= spec.meta.start_year), default=published[0])
+    most = canada.tax_years[current].pensions.cpp_maximum_monthly_at_65
     claims = _claims(spec)
     for i, person in _residents(spec):
         entry = person.public_pension("ca_cpp")
@@ -725,7 +731,12 @@ def _cpp_findings(spec, config) -> Iterator:
                 "give the age it was claimed at, or statement_at_65_monthly for a pension to come.",
                 "pension_in_payment_mismatch",
             )
-        if entry.earnings_history is not None and paid:
+        # A record gives a pension whose first payment, the month after the claim age is reached, is in the run.
+        if (
+            entry.earnings_history is not None
+            and paid
+            and born + math.ceil(round(entry.claim_age * MONTHS, 9)) + 1 < first
+        ):
             yield Finding(
                 ERROR,
                 f"{path}.claim_age",
@@ -733,12 +744,13 @@ def _cpp_findings(spec, config) -> Iterator:
                 "give pension_paid_monthly, what is paid when the run starts, instead of earnings_history.",
                 "pension_in_payment_mismatch",
             )
-        if (entry.statement_at_65_monthly or 0) > law.cpp_maximum_monthly_at_65:
+        yield from _record_findings(spec, canada, person, entry, path)
+        if (entry.statement_at_65_monthly or 0) > most:
             yield Finding(
                 WARNING,
                 f"{path}.statement_at_65_monthly",
                 f"{entry.statement_at_65_monthly:,.2f} a month is more than the most CPP pays a new pensioner at 65 in "
-                f"{published[0]}, {law.cpp_maximum_monthly_at_65:,.2f}.",
+                f"{current}, {most:,.2f}.",
                 "give the retirement pension at 65 alone, a month, in the first year's money.",
                 "cpp_statement_above_maximum",
             )
@@ -759,6 +771,33 @@ def _cpp_findings(spec, config) -> Iterator:
         sourced = entry.statement_at_65_monthly is not None or entry.earnings_history is not None
         if unclaimed and sourced and born + ages[1] * MONTHS <= last:
             yield _not_claimed(person, path, "the Canada Pension Plan", ages[1], "ca_cpp")
+
+
+def _record_findings(spec, canada, person, entry, path: str) -> Iterator:
+    """The years of ``earnings_history`` the plan or the run has no place for."""
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    if not entry.earnings_history or canada.cpp_history is None:
+        return
+    start, plan = spec.meta.start_year, min(canada.cpp_history.ympe)
+    outside = [str(year) for year in sorted(entry.earnings_history) if not plan <= year <= start]
+    if outside:
+        yield Finding(
+            ERROR,
+            f"{path}.earnings_history",
+            f"{person.name}'s earnings of {', '.join(outside)} are not from {plan} (the plan's first year) to {start} (the "
+            "run's).",
+            "leave those years out: the run adds its own work.",
+            "cpp_record_year_out_of_range",
+        )
+    if entry.earnings_history.get(start) and _run_months(spec)[0] == start * MONTHS:
+        yield Finding(
+            WARNING,
+            f"{path}.earnings_history",
+            f"{person.name}'s earnings of {start} are added to the work the run simulates from January of that year.",
+            f"leave {start} out, unless it is work the run does not simulate.",
+            "cpp_record_counted_twice",
+        )
 
 
 def _claim_age_findings(entry, path: str, name: str, ages: tuple[int, int]) -> Iterator:

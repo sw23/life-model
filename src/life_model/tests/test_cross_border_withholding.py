@@ -150,7 +150,7 @@ class TestWithholdingInAOneCountryModel(unittest.TestCase):
 
 class TestAJobInAnotherCurrency(unittest.TestCase):
     def test_the_pension_contributions_are_recorded_in_the_systems_currency(self):
-        from ..work.payroll import PayrollDeductions
+        from ..countries.us.payroll_deductions import PayrollDeductions
 
         register_stub_countries(self)
         model = _model()

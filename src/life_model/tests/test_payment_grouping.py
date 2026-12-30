@@ -22,13 +22,13 @@ import warnings
 
 from ..account.bank import BankAccount
 from ..account.pension import Pension
-from ..account.traditional_IRA import TraditionalIRA
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.tax.federal import FilingStatus
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeEntry, IncomeType
 from .stub_countries import ZYTaxSystem, register_stub_countries, stub_fx_config
 

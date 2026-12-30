@@ -9,13 +9,13 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.pension import Pension
-from ..account.traditional_IRA import TraditionalIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.tax.federal import FilingStatus
 from ..housing.home import Home, HomeExpenses, Mortgage
 from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import GenderAtBirth, MortalityMode, Person, Spending
-from ..tax.federal import FilingStatus
 from ..work.job import Job, Salary
 
 

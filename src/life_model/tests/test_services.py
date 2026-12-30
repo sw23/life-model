@@ -8,14 +8,14 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 from ..account.bank import BankAccount
-from ..account.job401k import Job401kAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.services.payment_service import PaymentService
+from ..countries.us.services.tax_calculation_service import TaxCalculationService
+from ..countries.us.tax.federal import FilingStatus
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..services.payment_service import PaymentService
-from ..services.tax_calculation_service import TaxCalculationService
-from ..tax.federal import FilingStatus
 from ..work.job import Job, Salary
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
@@ -131,7 +131,7 @@ class TestPaymentService(unittest.TestCase):
         self.assertEqual(self.bank.balance, 0)
 
     def test_roth_ira_drawn_after_roth_401k(self):
-        from ..account.roth_IRA import RothIRA
+        from ..countries.us.agents.roth_ira import RothIRA
 
         self.bank.balance = 0
         self.job401k.roth_balance = 1000

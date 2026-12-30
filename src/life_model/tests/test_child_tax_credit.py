@@ -15,13 +15,13 @@ from pathlib import Path
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.tax.credits import child_tax_credit
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.tax import TaxesDue, compute_taxes
 from ..dependents.child import Child
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..tax.credits import child_tax_credit
-from ..tax.federal import FilingStatus
-from ..tax.tax import TaxesDue, compute_taxes
 from ..work.job import Job, Salary
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")

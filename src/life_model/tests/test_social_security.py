@@ -7,8 +7,8 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig, default_financial_config
-from ..config.models import EarningsTestConfig
-from ..insurance.social_security import Income, SocialSecurity
+from ..countries.us.agents.social_security import Income, SocialSecurity
+from ..countries.us.config import EarningsTestConfig
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -300,7 +300,7 @@ class TestSocialSecurityBenefitsAndWageBase(unittest.TestCase):
 
     def test_cost_of_living_adj_uses_long_run_beyond_table(self):
         """COLA beyond the published table uses the configured long-run assumption."""
-        from ..insurance.social_security import get_cost_of_living_adj
+        from ..countries.us.agents.social_security import get_cost_of_living_adj
 
         last_year = default_financial_config().social_security.last_cost_of_living_adj_year
         long_run = default_financial_config().social_security.long_run_cost_of_living_adj
@@ -334,7 +334,7 @@ class TestSocialSecurityPerModelConfig(unittest.TestCase):
         self.assertEqual(default_financial_config().social_security.normal_retirement_age, 67)
 
     def test_module_helpers_honor_explicit_config(self):
-        from ..insurance.social_security import get_cost_of_living_adj, get_normal_retirement_age
+        from ..countries.us.agents.social_security import get_cost_of_living_adj, get_normal_retirement_age
 
         custom = FinancialConfig()
         custom.apply_scenario("low_cola", {"social_security": {"long_run_cost_of_living_adj": 1.0}})
@@ -355,7 +355,7 @@ class TestPublishedAmountsFor2027(unittest.TestCase):
         self.ss = self.config.social_security
 
     def test_amounts_of_the_notice(self):
-        from ..insurance.social_security import (
+        from ..countries.us.agents.social_security import (
             get_avg_wage_index,
             get_bend_points,
             get_cost_of_living_adj,
@@ -529,7 +529,7 @@ class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
         self.ss = self.model.config.social_security
 
     def test_cola_uses_realized_inflation_then_the_long_run_assumption(self):
-        from ..insurance.social_security import get_cost_of_living_adj
+        from ..countries.us.agents.social_security import get_cost_of_living_adj
 
         economy = self.model.economy
         self.assertEqual(get_cost_of_living_adj(2027, self.model.config, economy=economy), 4.0)
@@ -540,7 +540,7 @@ class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
         self.assertNotIn(2030, economy._rates_by_year)
 
     def test_wage_index_uses_realized_wage_growth(self):
-        from ..insurance.social_security import get_avg_wage_index
+        from ..countries.us.agents.social_security import get_avg_wage_index
 
         last = self.ss.last_avg_wage_index_year
         base = self.ss.avg_wage_index[last]
@@ -552,7 +552,7 @@ class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
         )
 
     def test_bend_points_scale_with_the_wage_index(self):
-        from ..insurance.social_security import get_avg_wage_index, get_bend_points
+        from ..countries.us.agents.social_security import get_avg_wage_index, get_bend_points
 
         economy = self.model.economy
         # 42 U.S.C. 415(a)(1)(B): $180 and $1,085 of 1979 by the index two years before, to the nearest dollar.
@@ -562,7 +562,7 @@ class TestSocialSecurityFollowsTheEconomy(unittest.TestCase):
             self.assertEqual(projected, (int(180 * index + 0.5), int(1085 * index + 0.5)))
 
     def test_bend_points_without_an_economy_grow_from_the_last_published(self):
-        from ..insurance.social_security import get_bend_points
+        from ..countries.us.agents.social_security import get_bend_points
 
         config = FinancialConfig()
         self.assertEqual(get_bend_points(2030, config), (1340, 8077))

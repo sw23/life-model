@@ -13,7 +13,7 @@ import unittest
 import warnings
 
 from ..account.bank import BankAccount
-from ..account.job401k import Job401kAccount
+from ..countries.us.agents.job401k import Job401kAccount
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family

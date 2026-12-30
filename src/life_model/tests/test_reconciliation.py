@@ -18,7 +18,14 @@ import yaml
 
 from .. import api, cli, mcp
 from ..countries.us.reconcile.actuals import FORM_1040_LINES
-from ..reconciliation import GREEN, NOT_MODELED, RED, form_1040_lines, reconcile, run_for_reconciliation
+from ..countries.us.reconcile.reconciliation import (
+    GREEN,
+    NOT_MODELED,
+    RED,
+    form_1040_lines,
+    reconcile,
+    run_for_reconciliation,
+)
 from ..spec import ERROR, HouseholdSpec, build_model, dumps, load_example, loads, to_data, validate_spec
 from ..spec.actuals import ActualRecords
 from .test_cli import invoke, invoke_json

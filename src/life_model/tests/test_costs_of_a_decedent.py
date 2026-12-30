@@ -25,12 +25,12 @@ import unittest
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.agents.hsa import HealthSavingsAccount
-from ..countries.us.agents.medicare import medicare_annual_premium
+from ..countries.us.agents.medicare import Medicare, medicare_annual_premium
 from ..countries.us.person_rules import unreimbursed_medical_expenses
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.deductions import deductible_insurance_premiums
 from ..countries.us.tax.ptc import MarketplaceCoverage
-from ..healthcare import LongTermCare, MedicalCosts, Medicare
+from ..healthcare import LongTermCare, MedicalCosts
 from ..insurance.coverage import DisabilityCoverage, HealthCoverage, LongTermCareCoverage
 from ..insurance.general_insurance import Insurance, InsuranceType
 from ..lifeevents import LifeEvent, LifeEvents

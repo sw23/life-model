@@ -32,6 +32,7 @@ from ..countries.us.aliases import (
     US_ALIASES,
 )
 from ..countries.us.profile import USProfile, us_profile, us_record
+from ..countries.us.tax.federal import FilingStatus
 from ..dependents.dependent import Dependent
 from ..healthcare.long_term_care import LongTermCare
 from ..housing.home import Mortgage
@@ -43,7 +44,6 @@ from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
 from ..tax import income
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeLedger, IncomeType
 from .stub_countries import register_stub_countries, stub_fx_config, zy_country, zz_country
 from .stub_currency_household import stub_config
@@ -162,9 +162,6 @@ class TestTheUSTable(unittest.TestCase):
         self.assertIs(income.NON_TAXABLE_TYPES, income_rules.NON_TAXABLE_TYPES)
         self.assertEqual(income.US_TAX_CURRENCY, "USD")
         self.assertIs(income.entry_in_usd, income_rules.entry_in_usd)
-        from ..tax.income import PREFERENTIAL_TYPES
-
-        self.assertIs(PREFERENTIAL_TYPES, income_rules.PREFERENTIAL_TYPES)
         with self.assertRaises(AttributeError):
             income.NOT_A_NAME  # noqa: B018
 

@@ -22,11 +22,11 @@ from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.agents.hsa import HealthSavingsAccount
 from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.medicare import Medicare
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.tax.household import _round_ira_limit
 from ..countries.us.tax.self_employment import self_employed_plan_contribution, self_employment_tax
-from ..healthcare import Medicare
 from ..invariants import check_model
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel

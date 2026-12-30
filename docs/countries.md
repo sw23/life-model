@@ -1505,7 +1505,10 @@ of both spouses:
   the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
   with it. A pension from the record is figured when it starts and again the next January, without back pay. The death benefit
-  goes to whoever inherits, and is not paid when nobody does.
+  goes to whoever inherits, and is not paid when nobody does. For a pension already paid (`pension_paid_monthly`), give the
+  post-retirement benefits in it as `post_retirement_paid_monthly` when the person is married or has a survivor's pension. They
+  come from work done while receiving the pension, and a survivor's pension is not figured on them; without the field the
+  whole amount is taken as the retirement pension. It is taken back to age 65 at the early or late rate of the year it started.
 - *Old Age Security.* The full pension changes each quarter: the published amounts, then a quarter of a year's CAD inflation at a
   time. The recovery tax is withheld from the payments of July to June by the return of the year before, so none is in a
   run's first eighteen months, and the return settles it. The Guaranteed Income Supplement and the Allowances are not paid:

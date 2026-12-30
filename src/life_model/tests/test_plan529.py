@@ -6,8 +6,8 @@
 import unittest
 from unittest.mock import Mock
 
+from ..countries.us.agents.plan529 import Plan529
 from ..dependents.child import Child
-from ..dependents.plan529 import Plan529
 from ..model import LifeModel
 from ..people.person import Person
 from .helpers import run_months

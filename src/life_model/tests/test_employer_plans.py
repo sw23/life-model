@@ -16,14 +16,14 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from ..account.bank import BankAccount
-from ..account.hsa import HealthSavingsAccount
-from ..account.job401k import Job401kAccount
 from ..account.registered import RegisteredAccount
 from ..account.rules import PayrollContribution
-from ..account.traditional_IRA import TraditionalIRA
 from ..countries.ca.accounts import CA_ACCOUNT_KINDS
 from ..countries.ca.employer_plans import CAGroupPlan
 from ..countries.ca.features import CountryFeatureMissing
+from ..countries.us.agents.hsa import HealthSavingsAccount
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.employer_plans import US401kPlan, USSelfEmployedPlan
 from ..countries.us.payroll_deductions import PayrollDeductions, USPayrollBenefits
 from ..ledger import FlowKind

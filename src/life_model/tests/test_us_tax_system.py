@@ -24,8 +24,8 @@ from ..countries import get_country
 from ..countries.us import filing_unit as filing_unit_module
 from ..countries.us.calendar import US_TAX_CALENDAR
 from ..countries.us.tax_system import US_TAX_SYSTEM, USTaxSystem
+from ..countries.us.tax_unit import TaxUnit
 from ..people.family import Family
-from ..people.tax_unit import TaxUnit
 from ..spec import build_model, load
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_system import FilingUnit, TaxInputs, TaxResult, TaxSystem

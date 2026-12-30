@@ -9,7 +9,7 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.job401k import Job401kAccount
+from ..countries.us.agents.job401k import Job401kAccount
 from ..ledger import household_balance_sheet
 from ..model import EventKind, LifeModel
 from ..people.family import Family
@@ -142,7 +142,7 @@ class TestOutputsDoc(unittest.TestCase):
         import typing
         from pathlib import Path
 
-        from ..tax.return_record import StateReturn
+        from ..countries.us.tax.return_record import StateReturn
 
         script = Path(__file__).resolve().parents[3] / "scripts" / "generate_outputs_doc.py"
         spec = importlib.util.spec_from_file_location("generate_outputs_doc", script)

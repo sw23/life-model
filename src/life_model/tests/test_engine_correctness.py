@@ -14,13 +14,13 @@ refreshed.
 import unittest
 
 from ..account.bank import BankAccount
+from ..countries.us.tax.federal import FilingStatus, get_federal_standard_deduction
+from ..countries.us.tax.tax import compute_taxes, get_income_taxes_due
+from ..countries.us.tax_unit import TaxUnit
 from ..housing.home import Home, HomeExpenses, Mortgage
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..tax.federal import FilingStatus, get_federal_standard_deduction
-from ..tax.tax import compute_taxes, get_income_taxes_due
 from ..work.job import Job, Salary
 
 

@@ -13,11 +13,12 @@ import warnings
 from unittest import mock
 
 from ..checks import assert_conservation
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax_unit import TaxUnit
 from ..insurance.life_insurance import PremiumIncreaseType
 from ..lifeevents import LifeEvents
 from ..model import LifeModel
 from ..people.person import Person
-from ..people.tax_unit import TaxUnit
 from ..people.types import MortalityMode
 from ..spec import (
     SpecValidationError,
@@ -31,7 +32,6 @@ from ..spec import (
     populate_model,
     spec_from_model,
 )
-from ..tax.federal import FilingStatus
 from .spec_helpers import fixture_config, minimal, not_yet_supported, spec_of
 
 

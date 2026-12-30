@@ -24,11 +24,11 @@ from hypothesis import strategies as st
 
 from ..account.brokerage import BrokerageAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.tax.federal import FilingStatus, federal_income_tax, max_tax_rate
 from ..housing.home import Mortgage
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..tax.federal import FilingStatus, federal_income_tax, max_tax_rate
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
 
@@ -140,8 +140,8 @@ class TestFederalAndStateBracketEnginesAgree(unittest.TestCase):
 
         from hypothesis import assume
 
+        from ..countries.us.tax.state import state_income_tax_for_unit
         from ..tax.income import IncomeType
-        from ..tax.state import state_income_tax_for_unit
 
         thresholds = sorted(thresholds)
         assume(all(b > a + 1 for a, b in pairwise(thresholds)))
