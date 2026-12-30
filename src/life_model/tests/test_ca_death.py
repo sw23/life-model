@@ -6,19 +6,25 @@
 """A death in Ontario: the final return, what a spouse takes over, and the Estate Administration Tax, by hand."""
 
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
 
+from ..account.bank import BankAccount
 from ..api import build
+from ..countries import Jurisdiction
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.estate import estate_administration_tax
 from ..countries.ca.facts import age_on_return
 from ..countries.ca.t1 import SINGLE, T1Facts, federal_return
+from ..people.family import Family
+from ..people.person import Person, Spending
 from .test_ca_acb import BANK, fund, pools
 from .test_ca_accounts import account
 from .test_ca_payroll import employee
 
+GOLDENS = Path(__file__).parent / "goldens" / "households"
 LAW = CAConfigModel.load_defaults().for_year(2026).this_year
 
 
@@ -101,29 +107,120 @@ class TestAnHeir(unittest.TestCase):
         self.assertAlmostEqual(pools(model, "robin").cost(model.household.items["fund"]), 68500, places=6)
 
     def test_a_home_is_exempt_and_passes_at_its_value(self):
-        house = {
-            "kind": "home",
-            "id": "house",
-            "purchase_price": 300000,
-            "current_value": 500000,
-            "purchase_year": 2016,
-        }
-        house |= {"value_growth_pct": 0, "expenses": {"property_tax_pct": 0, "insurance_pct": 0}}
-        model, pat, _ = ran(household(married=False, housing=[house]))
+        model, pat, _ = ran(household(married=False, housing=[house("house", 500000, 300000)]))
         self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
         self.assertAlmostEqual(model.household.items["house"].cost_basis, 500000, places=6)
 
 
+def alone(*accounts, **options):
+    """Pat of :func:`household`, with nobody to inherit."""
+    spec = household(*accounts, married=False, **options)
+    del spec["people"][1]
+    model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+    return model, model.household.people["pat"]
+
+
+def house(key: str, value: float, cost: float) -> dict:
+    home = {"kind": "home", "id": key, "purchase_price": cost, "current_value": value, "purchase_year": 2016}
+    return {**home, "value_growth_pct": 0, "expenses": {"property_tax_pct": 0, "insurance_pct": 0}}
+
+
 class TestNoOneToInherit(unittest.TestCase):
-    def test_no_last_return_is_made(self):
-        """One without the RRSP and the deemed sales would be far too low."""
-        spec = household(*ESTATE, married=False)
+    """The last return is figured at the death, and the estate pays it."""
+
+    def test_the_return_is_the_one_an_heir_would_settle(self):
+        """Pat of the golden ``ca_final_return_2026``, without Robin."""
+        spec = yaml.safe_load((GOLDENS / "ca_final_return_2026" / "spec.yaml").read_text(encoding="utf-8"))
         del spec["people"][1]
         model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        result = model.run()
+        lines = final_return(model.household.people["pat"]).detail.lines
+        self.assertAlmostEqual(lines["T1:12900"], 60000, places=6)
+        self.assertAlmostEqual(lines["T1:12700"], 10000, places=6)
+        self.assertAlmostEqual(lines["T1:43500"], 11440.42, delta=0.01)
+        # The bank's 90,000, the RRSP, the TFSA and the fund, less the tax. There is no Estate Administration Tax.
+        entries = model.ledger.entries
+        self.assertAlmostEqual(
+            sum(e.amount for e in entries if e.sink == "dissolved estate"), 220000 - 11440.42, delta=0.01
+        )
+        self.assertTrue(all(record.ok for record in result.conservation()))
+
+    def test_a_tfsa_is_not_taxed(self):
+        model, pat = alone(account("tfsa", balance=20000))
         model.run()
-        pat = model.household.people["pat"]
-        self.assertTrue(pat.is_deceased)
-        self.assertNotIn(2026, pat.profile("CA").returns)
+        self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
+
+    def test_a_rrif_is_income(self):
+        model, pat = alone(account("rrif", balance=50000), birth="1950-06")
+        model.run()
+        lines = final_return(pat).detail.lines
+        self.assertAlmostEqual(lines["T1:15000"], 50000, places=6)
+
+    def test_a_holding_in_another_currency_is_valued_in_cad(self):
+        spec = household(fund("fund", 50000, 30000, currency="USD"), married=False)
+        del spec["people"][1]
+        spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.run()
+        lines = final_return(model.household.people["pat"]).detail.lines
+        self.assertAlmostEqual(lines["T1:12700"], 13700, places=6)
+
+    def test_the_exemption_covers_one_home(self):
+        # Both owned for the 11 years from 2016. The first (by id) takes ten of them, and one more is given: exempt in
+        # full. The second has the one left and the one given: 2/11 of 198,000 is exempt, and half of 162,000 is taxed.
+        model, pat = alone(housing=[house("a", 520000, 300000), house("b", 498000, 300000)])
+        model.run()
+        self.assertAlmostEqual(final_return(pat).detail.lines["T1:12700"], 81000, places=6)
+
+    def test_a_spouse_who_died_the_same_year(self):
+        """Pat's plan and fund passed to Robin untaxed in June, and are taxed on Robin's last return in September."""
+        spec = household(*ESTATE, married=True)
+        spec["events"].append({"action": "die", "person": "robin", "at": {"year": 2026, "month": 9}})
+        _, pat, robin = ran(spec)
+        self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
+        self.assertAlmostEqual(final_return(robin).detail.lines["T1:15000"], 110000, places=6)
+
+    def test_an_account_named_for_somebody_is_taxed_once(self):
+        """The RRSP is paid to Lee, of another family, and is income of Pat's return; so is the gain on the fund."""
+        model, pat = alone(*ESTATE)
+        lee = Person(Family(model), "Lee", 40, 100, Spending(model, 0), jurisdiction=Jurisdiction("CA", "ON"))
+        cash = BankAccount(lee, company="Bank", balance=0, interest_pct=0)
+        model.household.items["rrsp"].beneficiary = lee
+        model.run()
+        self.assertAlmostEqual(cash.balance + lee.cash, 100000, places=2)
+        lines = final_return(pat).detail.lines
+        self.assertAlmostEqual(lines["T1:12900"], 100000, places=6)
+        self.assertAlmostEqual(lines["T1:12700"], 10000, places=6)
+
+
+class TestOneSecurityInTwoAccounts(unittest.TestCase):
+    """Worth 50,000 and 10,000, of a security that cost 39,000: a gain of 21,000."""
+
+    HELD = (fund("a", 50000, 30000, security="XYZ"), fund("b", 10000, 9000, security="XYZ"))
+
+    def cost(self, model, *keys) -> float:
+        return sum(pools(model, "robin").cost(model.household.items[key]) for key in keys)
+
+    def test_to_an_heir(self):
+        model, pat, _ = ran(household(*self.HELD, married=False))
+        self.assertAlmostEqual(final_return(pat).detail.lines["T1:12700"], 10500, places=6)
+        self.assertAlmostEqual(self.cost(model, "a", "b"), 60000, places=6)
+
+    def test_to_an_heir_who_holds_it(self):
+        spec = household(*self.HELD, married=False)
+        spec["people"][1]["accounts"].append(fund("theirs", 10000, 4000, security="XYZ"))
+        model, _, _ = ran(spec)
+        self.assertAlmostEqual(self.cost(model, "a", "b", "theirs"), 64000, places=6)
+
+    def test_to_a_spouse(self):
+        model, pat, _ = ran(household(*self.HELD, married=True))
+        self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
+        self.assertAlmostEqual(self.cost(model, "a", "b"), 39000, places=6)
+
+    def test_to_nobody(self):
+        model, pat = alone(*self.HELD)
+        model.run()
+        self.assertAlmostEqual(final_return(pat).detail.lines["T1:12700"], 10500, places=6)
 
 
 class TestASpouse(unittest.TestCase):

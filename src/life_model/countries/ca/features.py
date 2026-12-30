@@ -301,6 +301,7 @@ FEATURES: tuple[Feature, ...] = (
             "CATaxSystem.on_death",
             "CATaxSystem.basis_at_death",
             "CATaxSystem.inherit_deferred",
+            "CATaxSystem.end_deferred",
             "CAPropertyRules.probate",
         ),
         DONE,
