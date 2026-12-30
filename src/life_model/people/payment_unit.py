@@ -1471,8 +1471,22 @@ class PaymentUnit:
         self.members[0].add_debt(shortfall, to_account=payer, cause=f"unpaid {year} taxes")
         _finish(settlements)
 
+    def settle_last_return(self) -> None:
+        """Figure the year's returns now, at the death of a member with no one to inherit (the unit holds only people
+        who died this year), and accrue the balance due or refund to the head, whose estate settles it
+        (``Person._dissolve_estate``). There is no waterfall draw: nothing the estate sells to pay is income here."""
+        self.coordinator.prepare_year_end()
+        paid_as_you_go = self.pays_during_year
+        if not paid_as_you_go:
+            self.coordinator.realize_gains()
+        self._accrue_returns(paid_as_you_go=paid_as_you_go)
+
     def _settle_year_paid_as_you_go(self) -> None:
-        """December settlement of a unit that pays as it goes: each system figures its return without a waterfall
+        """December settlement of a unit that pays as it goes (:meth:`_accrue_returns`)."""
+        self._accrue_returns(paid_as_you_go=True)
+
+    def _accrue_returns(self, *, paid_as_you_go: bool) -> None:
+        """Accrue the year's returns: each system figures its return without a waterfall
         draw (nothing is paid now) and hands back what is still owed on each of its lines, net of what was paid
         during the year. Each system's balance due (or refund) is accrued to the head's balance on that system's
         return (:meth:`TaxSystem.balance_labels <life_model.tax_system.TaxSystem.balance_labels>`, in its
@@ -1480,11 +1494,15 @@ class PaymentUnit:
         from ..countries import get_country
 
         head = self.members[0]
-        settlements = self.coordinator.settle(paid_as_you_go=True)
+        settlements = self.coordinator.settle(paid_as_you_go=paid_as_you_go)
         by_system: dict = {}
         for settlement in settlements:
             by_system.setdefault(settlement.system, []).extend(settlement.lines)
         for code, lines in by_system.items():
+            if paid_as_you_go:
+                # Remainders to the cent (withholding was computed exactly; float residue is not a balance).
+                for line in lines:
+                    line.amount = round(line.amount, 2)
             self._accrue(get_country(code).tax_system, head, lines)
         _finish(settlements)
 
@@ -1493,11 +1511,8 @@ class PaymentUnit:
         labels are in the system's currency; the person's own bare labels register none in a one-currency model."""
         model = self.members[0].model
         ledger = model.ledger
-        # Remainders to the cent (withholding was computed exactly; float residue is not a balance).
-        for line in lines:
-            line.amount = round(line.amount, 2)
         lines = [line for line in lines if line.amount != 0.0]
-        net = round(sum(line.amount for line in lines), 2)
+        net = snap_money(sum(line.amount for line in lines))
         due_label, refund_label = system.balance_labels(head)
         label = due_label if net >= 0 else refund_label
         own = due_label == tax_due_label(head)

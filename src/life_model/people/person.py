@@ -314,6 +314,9 @@ class Person(LifeModelAgent):
         # End-of-life costs the decedent's bank could not cover; the estate (via the inheritor)
         # pays them in the death year. See _charge_end_of_life_costs.
         self._unpaid_final_expenses = 0.0
+        #: Set at a death with no one to inherit: what the estate paid from each of its balance-sheet lines, by label
+        #: (negative for a balance due that was paid).
+        self._estate_paid: dict[str, float] = {}
         #: Set at the person's death: each annuity others are paid from after it, its value then and who gets it.
         self._annuities_left: list[tuple[Any, float, Person]] = []
         # Year this person was widowed (used to switch filing status to SINGLE the following year).
@@ -323,7 +326,8 @@ class Person(LifeModelAgent):
         #: The people who died this year whose year of income this person settles, as the surviving spouse or the heir
         #: their estate passed to (each on the survivor's joint return, or on a final return of their own).
         self.final_returns: list[Person] = []
-        #: Who settles this person's final return (set at death), or None: alive, or with no one to inherit.
+        #: Who settles this person's final return (set at death), or None: alive, or with no one to inherit (their
+        #: estate settles it at the death).
         self.settled_by: Person | None = None
         self.debt = unpaid_bills_debt
         if self.debt:
@@ -1753,7 +1757,7 @@ class Person(LifeModelAgent):
             child lives with them, else single or head of household).
           * The spouse or heir the estate passes to settles the year's income received before the death: on a surviving
             spouse's joint return, else on a final return of the deceased's own (:attr:`final_returns`). With no one
-            to inherit no return is made, and it goes untaxed.
+            to inherit, the return is figured at once and the estate pays it (:meth:`_settle_last_returns`).
           * Insurance on the deceased's own health, care or pay ends; a policy on property or liability goes on for the
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
           * Recurring gifts end with the giver, or go on with a surviving spouse, never with another heir
@@ -1830,6 +1834,7 @@ class Person(LifeModelAgent):
         self._settle_trusts_on_death(inheritor)
 
         if inheritor is None:
+            self._settle_last_returns()
             self._dissolve_estate()
 
         if spouse is not None:
@@ -1847,6 +1852,40 @@ class Person(LifeModelAgent):
             decedent.settled_by = inheritor
             inheritor.final_returns.append(decedent)
         self.final_returns = []
+
+    def _settle_last_returns(self) -> None:
+        """With no one to inherit, figure this person's last return now, with those of the people they were settling
+        for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it).
+
+        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first, then its rule for the
+        accounts left to the estate (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes
+        them has no last return yet (``TaxSystem.last_return_at_death``), no system's return is made.
+        """
+        from .payment_unit import PaymentUnit
+
+        members = [self, *self.final_returns]
+        self.final_returns = []
+        systems = PaymentUnit(members, household=self.family).coordinator.systems()
+        if not all(getattr(system, "last_return_at_death", True) for system in systems):
+            return
+        # The estate's other assets pay the end-of-life costs the bank could not. A medical cost they cannot pay either is
+        # no cost of the year (the funeral is paid first).
+        unpaid = self._unpaid_final_expenses
+        if unpaid > 0:
+            self._unpaid_final_expenses = unpaid = self._pay_from_estate(
+                unpaid, FlowKind.SPENDING, f"{self.name}'s end-of-life costs", sink="end-of-life costs"
+            )
+        for medical in self.medical_costs:
+            cost, currency = medical.final_cost
+            left = min(cost, unpaid)
+            medical.final_cost = (cost - left, currency)
+            unpaid -= left
+        for system in self._death_tax_systems():
+            system.on_death(self, (self.model.year, self.model.month))
+        for system, accounts in self._accounts_by_system(self._owned_financial_agents()):
+            system.end_deferred(self, accounts)
+        # A new unit: the death rules may have booked income that brings in another system.
+        PaymentUnit(members, household=self.family).settle_last_return()
 
     def _settle_joint_accounts(self) -> None:
         """Joint bank and brokerage accounts at this person's death: one titled to this person passes to the
@@ -1916,8 +1955,8 @@ class Person(LifeModelAgent):
         is valued/transferred; whatever the bank can't cover is a debt of the estate: it is excluded
         from the estate-tax base and charged to the inheritor as a death-year bill, which settlement
         pays from the inherited assets through the household waterfall (see
-        :meth:`_settle_unpaid_final_expenses`). With no inheritor the estate is dissolved and the
-        remainder goes unpaid.
+        :meth:`_settle_unpaid_final_expenses`). With no inheritor what the
+        estate holds in other assets pays (:meth:`_settle_last_returns`), and the remainder goes unpaid.
 
         The deceased's healthcare agents then stop, with this month's charges, which the deceased's bills of the month
         no longer pay, taken off. They stay the deceased's: what was paid is a cost of theirs on the return of the year.
@@ -2214,15 +2253,19 @@ class Person(LifeModelAgent):
         """Pass ``accounts`` (the decedent's, going to ``beneficiary``, who is not the surviving spouse) through each
         account kind's country's successor rule (:meth:`~life_model.tax_system.TaxSystem.inherit_deferred`), each
         country's accounts together in the order given."""
+        for system, group in self._accounts_by_system(accounts):
+            system.inherit_deferred(self, beneficiary, group)
+
+    @staticmethod
+    def _accounts_by_system(accounts: list) -> "list[tuple[Any, list]]":
+        """``accounts`` grouped by their kind's country, with its tax system, in the order first found."""
         by_country: dict[str, list] = {}
         for account in accounts:
             country = getattr(getattr(account, "kind", None), "country", None)
             if isinstance(country, str):
                 by_country.setdefault(country, []).append(account)
-        for country, group in by_country.items():
-            system = get_country(country).tax_system
-            if system is not None:
-                system.inherit_deferred(self, beneficiary, group)
+        found = [(get_country(country).tax_system, group) for country, group in by_country.items()]
+        return [(system, group) for system, group in found if system is not None]
 
     def _reassign_owned_agents(self, inheritor: "Person"):
         """Reassign ownership of every owned agent (accounts, homes, jobs, insurance, debts) to
@@ -2290,18 +2333,21 @@ class Person(LifeModelAgent):
             )
 
     def _dissolve_estate(self) -> None:
-        """With no one to inherit, whatever the decedent still holds leaves the household: assets are
-        dissolved and debts discharged (posted so the books still balance)."""
+        """With no one to inherit, the estate pays the tax it owes (:meth:`_pay_tax_from_estate`) and whatever the
+        decedent still holds leaves the household: assets are dissolved and debts, unpaid tax included, discharged
+        (posted so the books still balance)."""
         from ..base_classes import FinancialAccount
         from ..ledger import owned_lines
 
         cause = f"estate of {self.name} dissolved (no beneficiary)"
+        self._pay_tax_from_estate()
         for label, value, agent in owned_lines(self.model, self):
+            value = snap_money(value - self._estate_paid.get(label, 0.0))
             if value > 0:
                 self.model.ledger.post(
                     value, FlowKind.FORFEIT, from_account=label, sink="dissolved estate", cause=cause, agent=self
                 )
-            else:
+            elif value < 0:
                 self.model.ledger.post(
                     -value,
                     FlowKind.FORFEIT,
@@ -2327,6 +2373,58 @@ class Person(LifeModelAgent):
             if tax_balance(self, label):
                 set_tax_balance(self, label, 0.0)
         self.tax_balances.clear()
+
+    def _pay_from_estate(self, amount: float, kind: FlowKind, cause: str, *, sink=None, to_label=None) -> float:
+        """Pay ``amount`` out of what the estate holds: cash first, then the accounts, and what a home is worth over the
+        loans it secures last. It goes to ``sink`` (in the person's currency) or to one of their balances due
+        (``to_label``, in its currency). Nothing is taxed: what is sold is worth its basis (stepped up at the death), and
+        the tax on retirement money is the estate's or its takers', who are not followed. Returns what could not be paid.
+
+        The accounts keep their balances: ``_estate_paid`` holds what comes off each line when the estate is dissolved.
+        """
+        from ..account.bank import BankAccount
+        from ..housing.home import Home
+        from ..ledger import owned_lines
+
+        ledger = self.model.ledger
+        target = to_label or cash_label(self)
+        lines = owned_lines(self.model, self)
+        assets = []
+        for label, value, agent in lines:
+            rank = 0 if isinstance(agent, (Person, BankAccount)) else 1
+            if isinstance(agent, Home):
+                rank = 2
+                value += sum(v for _, v, debt in lines if getattr(getattr(debt, "lien", None), "home", None) is agent)
+            assets.append((rank, label, value - self._estate_paid.get(label, 0.0)))
+        for _, label, value in sorted(assets, key=lambda asset: asset[0]):
+            taken = min(value, ledger.source_amount_for(amount, label, target))
+            if taken < 0.005:
+                continue
+            arrived = ledger.received_for(taken, label, target)
+            ledger.post_transfer(taken, label, to_label, kind, sink=sink, cause=cause, agent=self)
+            self._estate_paid[label] = self._estate_paid.get(label, 0.0) + taken
+            amount = snap_money(amount - arrived)
+        return amount
+
+    def _pay_tax_from_estate(self) -> None:
+        """Pay the tax balances due from the estate, ahead of its other debts (31 U.S.C. §3713(a)(1)(B)). What it cannot
+        pay is never paid: no one takes it over, so it is no unpaid bill of the household."""
+        from ..ledger import owned_lines
+
+        total = unpaid = 0.0
+        for label, value, _ in owned_lines(self.model, self):
+            if value < 0 and label.startswith("TaxDue:"):
+                # The tax was posted when it was accrued: this moves the money to the balance due.
+                left = self._pay_from_estate(-value, FlowKind.TRANSFER, f"{self.name}'s last return", to_label=label)
+                self._estate_paid[label] = value + left
+                currency = self.model.ledger.currency_of(label)
+                total += self.in_reporting(-value - left, currency)
+                unpaid += self.in_reporting(left, currency)
+        if total or unpaid:
+            message = f"{self.name}'s estate paid {self.model.format_money(total)} of tax"
+            if unpaid >= 0.005:
+                message += f"; it could not pay {self.model.format_money(unpaid)} more"
+            self.model.event_log.add(Event(message))
 
     def _settle_trusts_on_death(self, inheritor: Optional["Person"]):
         """Settle this person's trusts at death: revocable trusts pay out to their beneficiaries

@@ -242,9 +242,20 @@ too much.
 
 ### The last return of a household
 
-When the last person dies, or one with nobody left in the household to inherit, no return is made for that year: the tax
-on the income of its months (or the refund of tax withheld) is in no total, and the estate that leaves the books has not
-paid it. The year's `Taxes` are 0, whatever the income was.
+When the last person dies, or one with nobody left in the household to inherit, their return for the year is figured at the
+death, and the estate pays it (or takes the refund) before it leaves the books. The tax is in the year's `Taxes`.
+
+- **Two spouses who die in one year** are on one joint return, unless they file separately.
+- **The estate pays with what it holds**: cash first, then accounts, and last what a home is worth over its loans. First
+  come the funeral and the final medical costs, then the tax, then other debts. Selling to pay is not taxed: what the
+  person owned has its value at the death as its basis.
+- **What the estate cannot pay** is never paid. It still counts in `Taxes`, and an event says how much it was, but it is no
+  unpaid bill of the household: it does not lower the success rate of a Monte Carlo run.
+- **An HSA** left to nobody is income of the last return, without the 20% tax (IRC §223(f)(8)(B) and (f)(4)(B)).
+- **Not modeled**: the income tax that an estate, or whoever takes from it, owes on 401(k)s, traditional IRAs and savings
+  bond interest left to nobody, and federal estate tax when nobody inherits.
+- **Outside the U.S.** a country whose pack has no rules for a death yet makes no last return: the year's `Taxes` are 0. For
+  somebody taxed by two countries, that holds for both. [Canada](countries.md) is one.
 
 ### Accounts left to someone other than a spouse
 

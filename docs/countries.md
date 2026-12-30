@@ -345,7 +345,8 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `adjusted_income` | The student loan's country's system, for the Repayment Assistance Plan's payment. In the system's currency, converted into the loan's at this month's rate; a loan whose country reports None raises a `ValueError` naming it. | None: no such measure. |
 | `return_household` | The same, with `adjusted_income`: whose income that is (a couple on a joint return share the plan's payment by their federal student debt) and the dependents who reduce the payment. | `ReturnHousehold((person,))`: the borrower alone, no dependents. |
 | `on_emigrate`, `on_immigrate` | The old and the new residence country, at a move. | Nothing. |
-| `on_death`, `basis_at_death` | Every system taxing the decedent as a resident or citizen in the death month (`death.death_tax_systems`). | Nothing; None (basis carried over). |
+| `on_death`, `basis_at_death` | Every system taxing the decedent as a resident or citizen in the death month (`death.death_tax_systems`); `basis_at_death` only when someone inherits. | Nothing; None (basis carried over). |
+| `end_deferred` | The account kind's country, at a death with no one to inherit. | Nothing. |
 | `estate_tax` | The same, then each system with `taxes_nonresident_estates` whose country holds part of the estate. | None. |
 | `capital_gain` | A system's own deemed disposition. | Required. |
 | `record_basis` | Each involved system with `keeps_basis` (`basis_keepers`) connected that year to the account's owner or joint owner (`keepers_taxing`). | Nothing recorded. |
@@ -355,7 +356,8 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `load_return` | The system whose pack sets `legacy_return_keys`, when a saved result is loaded. | Raises `NotImplementedError`. |
 
 Flags a system may set: `payroll_on_return` (False: the contributions withheld for it are added to the neutral
-`Payroll Contributions` column), `keeps_basis` (False), `credits_foreign_tax` (True), `taxes_citizens_abroad` (False)
+`Payroll Contributions` column), `keeps_basis` (False), `credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
+`last_return_at_death` (True: it can figure a last return at the death; see [Death and estate](#health-mortality-death-and-property))
 and `taxes_nonresident_estates` (read with a False default). The other protocols have defaults too:
 `HealthSystemDefaults` (no coverage, premium, curve, care program or subsidy, `reimburse_medical` 0, no waiting
 period, `covers_abroad` False), `PropertyRulesDefaults` (nothing charged, and `mortgage_insurance_ltv` None: mortgage
@@ -512,6 +514,7 @@ the optional methods.
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
 | `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s and a traditional IRA's pre-tax and after-tax money under `estate.inherited_pretax_mode`, Roth money into an inherited Roth account, the rest of the year's required minimum and an HSA's value as the heir's income). Default: nothing. |
+| `end_deferred(decedent, accounts)` | The rule for the decedent's accounts of the country's kinds when no one inherits: it books what is income of the last return (the U.S.: an HSA). Default: nothing. |
 | `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (`Pension.employee_basis`), in the pension's currency (the U.S.: the Simplified Method), by the ages at its `payout_start` when it has one (`Pension.age_at_payout_start`). Default: 0, every payment taxable. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)`, in the system's currency; `home` None figures them over every home the person owns (the U.S.: §163(h)(3) and §121). |
 | `dependent_income_limit(dependent, year)` | The gross income, in the system's currency, at or above which a dependent is not a qualifying relative (the U.S.: §152(d)(1)(B)). Default: None, no income test. |
@@ -1042,6 +1045,19 @@ order:
    `PropertyRules.probate(estate_in_country)`.
 
 The inheritor's payment unit pays each charge in its own currency, carrying any shortfall as debt.
+
+At a death with no one to inherit there is no transfer, estate tax or probate. The last return is made at once, for the
+decedent and anybody whose final return they were settling (`Person._settle_last_returns`):
+
+1. the estate pays the end-of-life costs the bank could not;
+2. each death tax system's `on_death(person, month)`;
+3. each account kind's country's `end_deferred(decedent, accounts)`;
+4. the year's settlement, as in December but with no waterfall draw (`PaymentUnit.settle_last_return`), whose balance due or
+   refund goes to the decedent's tax balances, and no benefit is scheduled from it;
+5. the estate pays the balances due from what it holds, and is dissolved.
+
+A system that cannot do this yet sets `last_return_at_death` to False. While one that taxes any of them does, no system
+makes a last return. The Canadian system does so until its `death` feature is filled in.
 
 ### Property
 

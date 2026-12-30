@@ -170,6 +170,8 @@ class Home(LifeModelAgent):
         #: The last housing payment by line (see :meth:`make_monthly_payment` and
         #: :meth:`make_yearly_payment`).
         self.year_payment: dict[str, float] = {}
+        #: The property tax paid with this year's monthly payments so far.
+        self.property_tax_paid_this_year = 0.0
 
         # Bind the mortgage to this owner (a Mortgage is constructed before its Home, so it defers
         # agent registration until the Home adopts it).
@@ -519,7 +521,11 @@ class Home(LifeModelAgent):
                 lines["mortgage_principal_before"] = before
             total += paid
         self.year_payment = lines
+        self.property_tax_paid_this_year += lines.get("property_tax", 0.0)
         return total
+
+    def on_year_start(self):
+        self.property_tax_paid_this_year = 0.0
 
     def make_yearly_payment(self, extra_to_principal: float = 0) -> float:
         """Pay a year of housing costs at once: home expenses, PMI, and the mortgage (twelve

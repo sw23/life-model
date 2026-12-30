@@ -175,8 +175,9 @@ def salt_paid(person: "Person", state_income_tax_paid: float = 0.0) -> float:
 
 def _property_tax_in_dollars(home: "Home") -> float:
     """``home``'s property tax for the year in dollars: a home in another currency has it converted at the year's
-    average rate (the rate the qualified residence interest converts a debt's interest at)."""
-    tax = home.property_tax_for_year
+    average rate (the rate the qualified residence interest converts a debt's interest at). The last return of an owner
+    with no one to inherit has what they paid before the death."""
+    tax = home.property_tax_paid_this_year if home.person.is_deceased else home.property_tax_for_year
     currency = getattr(home, "currency", US_TAX_CURRENCY)
     if currency == US_TAX_CURRENCY:
         return tax

@@ -848,14 +848,31 @@ class RunResult:
         refunded_rows = transfers[
             (transfers["kind"] == "tax") & transfers["from_account"].fillna("").str.startswith("TaxRefund:")
         ]
+        # With no one to inherit, the estate closes the balances of the last return at the death.
+        to_label, from_label = (rows[column].fillna("") for column in ("to_account", "from_account"))
+        paid_by_estate = rows[(rows["kind"] == "transfer") & to_label.str.startswith("TaxDue:")]
+        written_off = rows[(rows["kind"] == "forfeit") & to_label.str.startswith("TaxDue:")]
+        left_to_estate = rows[(rows["kind"] == "forfeit") & from_label.str.startswith("TaxRefund:")]
+        closed = {*paid_by_estate["to_account"], *written_off["to_account"], *left_to_estate["from_account"]}
         accrued = accrued_rows["amount"].sum()
         settled = settled_rows["amount"].sum()
-        paid_total = bills["amount"].sum() + taxes["amount"].sum() + principal["amount"].sum() - accrued + settled
+        by_estate = paid_by_estate["amount"].sum()
+        paid_total = (
+            bills["amount"].sum() + taxes["amount"].sum() + principal["amount"].sum() - accrued + settled + by_estate
+        )
+        accrued_rows = accrued_rows[~accrued_rows["from_account"].isin(closed)]
         new_debt = borrowed["amount"].sum()
         cash = paid_total - drawn - new_debt
         lines.append(f"- from cash on hand (income and bank balances): {money(cash)}")
         if new_debt:
             lines.append(f"- carried as new debt: {money(new_debt)}")
+        for what, closing in (
+            ("tax due, paid by the estate", paid_by_estate),
+            ("tax due that the estate could not pay", written_off),
+            ("tax refund, left to the estate", left_to_estate),
+        ):
+            if not closing.empty:
+                lines.append(f"- {what}: {money(closing['amount'].sum())}")
         by_system = {
             "accrued": _sum_by_system(accrued_rows, "from_account"),
             "settled": _sum_by_system(settled_rows, "to_account"),

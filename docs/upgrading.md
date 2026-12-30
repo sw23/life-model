@@ -585,6 +585,11 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   spouse's last year. An heir reported an unmarried person's last year as their own income, at their own rates, without
   credit for the tax already withheld from it, and without its incentive stock option and dependent care adjustments.
   Joint returns do not change.
+- **The last return of a household** is made. When the last person died, or one with nobody to inherit, the tax on that
+  year's income was never figured, and a refund of withheld tax was lost. Now the return is figured at the death, and the
+  estate pays it before it is dissolved. A single person of 70 who drew $80,000 from an IRA before dying in September owes
+  $7,065 of federal tax for 2026; it was 0. Lifetime tax totals are higher in every run in which everybody dies.
+  See "The last return of a household" in the [modeling guide](modeling-a-household.md).
 - **Short- and long-term capital gains and losses** of one year are netted against each other. In a year with a net gain,
   a short-term loss came off ordinary income while the whole long-term gain got the lower rates, so the tax was too low
   ($1,400 on a $20,000 loss and a $50,000 gain, in a 22% bracket). A long-term loss came off qualified dividends instead

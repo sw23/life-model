@@ -712,6 +712,10 @@ class ZZTaxSystem(TaxSystemDefaults):
             (decedent.unique_id, beneficiary.unique_id, tuple(account.kind.code for account in accounts))
         )
 
+    def end_deferred(self, decedent, accounts):
+        """Record the call: the estate keeps ZZ's accounts as they are."""
+        self.inherited.append((decedent.unique_id, None, tuple(account.kind.code for account in accounts)))
+
     def payroll_checks(self, model, year):
         """Each person's ZZ pension contribution: exactly :data:`ZZ_PENSION_CONTRIBUTION_PCT` of the wages it was
         taken from (not checked with a payroll maximum, whose excess the return refunds)."""
