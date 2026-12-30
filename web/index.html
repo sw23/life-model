@@ -8,6 +8,14 @@
     <meta http-equiv="origin-trial" content="ApVdfx59EjQLRzDPIZ0s7XkbsQtn4iTECbJVxeq/jcqFO7qcQ/jx9CXu1D/h/J1VZYVx9P4Dn9yfmgbNBpKbUwQAAABOeyJvcmlnaW4iOiJodHRwczovL3N3MjMuZ2l0aHViLmlvOjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MDYzNjQ4MDB9" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <title>life-model</title>
+    <script>
+      // Before the first paint, so that a dark page does not flash light. See src/theme.ts.
+      try {
+        if (localStorage.getItem("life-model.theme") === "dark") document.documentElement.dataset.theme = "dark";
+      } catch {
+        // Without storage, the page is light.
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -11,8 +11,17 @@
       if (/^[\w./-]+\.html$/.test(page))
         location.replace(`https://life-model.readthedocs.io/en/latest/${page}${location.hash}`);
     </script>
+    <script>
+      // Before the first paint, so that a dark page does not flash light. See src/theme.ts.
+      try {
+        if (localStorage.getItem("life-model.theme") === "dark") document.documentElement.dataset.theme = "dark";
+      } catch {
+        // Without storage, the page is light.
+      }
+    </script>
     <style>
-      :root { color-scheme: light dark; }
+      :root { color-scheme: light; }
+      :root[data-theme="dark"] { color-scheme: dark; }
       body { max-width: 34rem; margin: 15vh auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; }
     </style>
   </head>
