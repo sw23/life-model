@@ -144,11 +144,11 @@ class FHSARoom(_Room):
 
     def _next_year(self, state: FHSAState, person: Any) -> None:
         law = _law(person, state.year)
-        limit = law.annual_limit + state.carry_forward
         self._settle_deduction(state, person, law)
         # The room the year used: the regular room first, then what taxable withdrawals restored.
         taken = state.contributed + state.over
         regular = min(taken, state.regular)
+        unused = state.regular - regular
         again = min(taken - regular, state.restored)
         state.over = taken - regular - again
         state.restored += state.withdrawn - again
@@ -157,7 +157,7 @@ class FHSARoom(_Room):
         state.year += 1
         law = _law(person, state.year)
         if state.year <= last_year(state, person, law):
-            state.carry_forward = min(law.carry_forward_max, max(0.0, limit - taken))
+            state.carry_forward = min(law.carry_forward_max, unused)
             left = max(0.0, law.lifetime_limit - state.used)
             state.accrued = law.annual_limit
             state.regular = min(law.annual_limit + state.carry_forward, left)
