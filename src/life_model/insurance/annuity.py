@@ -739,6 +739,14 @@ class Annuity(LifeModelAgent):
         for system in taxing_systems(self.person, self.model.year):
             system.annuity_withdrawal(self, taxable)
 
+    @property
+    def second_life_ended(self) -> bool:
+        """Whether the second life of a JOINT_AND_SURVIVOR contract has died: the joint annuitant, or with none named
+        the owner's spouse. A contract that has not started paying then pays for the owner's life only."""
+        if self.joint_annuitant is not None:
+            return self.joint_annuitant.is_deceased
+        return self.person.spouse is None and self.person.spouse_death_year is not None
+
     def _joint_life(self) -> Person:
         """The joint annuitant for a JOINT_AND_SURVIVOR contract (defaults to the living spouse)."""
         joint = self.joint_annuitant or self.person.spouse
@@ -765,7 +773,10 @@ class Annuity(LifeModelAgent):
 
         gender = getattr(self.person, "gender", None)
         if self.payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
-            self.joint_annuitant = self._joint_life()
+            if self.second_life_ended:
+                self.payout_type, self.joint_annuitant = AnnuityPayoutType.LIFE_ONLY, None
+            else:
+                self.joint_annuitant = self._joint_life()
 
         # Calculate monthly payout if not specified
         if self.monthly_payout is None:

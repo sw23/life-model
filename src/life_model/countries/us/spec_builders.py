@@ -375,8 +375,13 @@ def build_convert_to_roth(context: Any) -> list:
 
 
 def _convert_to_roth(context: Any, person: Any, event: Any) -> None:
+    from ...model import Event
     from .policies import convert_to_roth
 
+    if person.is_deceased:
+        # An IRA the event names may be the heir's by now: converting it is up to them.
+        person.model.event_log.add(Event(f"Roth conversion skipped: {person.name} has died"))
+        return
     convert_to_roth(
         person,
         event.amount,

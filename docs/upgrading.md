@@ -173,9 +173,38 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The $750,000 limit on mortgage debt** is one for a joint return. Each spouse had their own. A couple with $300,000 of
   income and a mortgage of $700,000 at 6% each deducts $45,000 of interest in place of $82,472, and pays $40,636 of federal
   tax for 2026 in place of $32,000. Loans on two homes that a move puts one after the other no longer count together.
+- **Mortgage insurance premiums** are deducted from 2026, as the law now allows, for those who itemize: 10% less for each
+  $1,000, or part of it, of income over $100,000, so nothing above $109,000 (half of these amounts on a separate return).
+  With an income of $90,000, a mortgage of $300,000 at 6%, a property tax of $12,000 and $200 a month of insurance, the
+  federal tax for 2026 is $7,456 in place of $7,984. A return for an earlier year does not change.
+- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
+  the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
+  in place of $43,592. The property tax of every home still counts.
+- **A home loan that changes during the year.** The interest of each month is deducted for what was owed in that month. The
+  loan as it was in December counted for the whole year. So a home equity line of $50,000 for improvements, paid off in six
+  months, deducts its $839 of interest, where it deducted nothing. A draw or a refinance for cash late in the year no longer
+  lowers the deduction for the months before it.
+- **The property tax of a first year that starts mid-year** is that of the months simulated, like everything else on that
+  return: $6,000 of $12,000 a year for a run that starts in July. All of the year's was deducted.
 - **Capital losses carried forward** stay with the spouse whose they are for as long as they last. After a second joint return
   the first spouse on it had all of them. Of a loss of $50,000 in 2026 by somebody who dies in 2027, the surviving spouse
   could still deduct $44,000 from 2028 on. That is now nothing, and a survivor keeps all of their own.
+- **The minimum tax credit** stays with the spouse whose incentive stock options it comes from. After a joint return the first
+  spouse on it had all of it. Of a credit of $50,000 of somebody who dies in 2025, a surviving spouse with $200,000 of
+  income could still use $8,160 in 2026. Their federal tax for that year is now $36,734 in place of $28,574, and a survivor
+  keeps all of their own.
+- **Life insurance paid to an heir** counts in the federal estate of the person who was insured. With an estate of
+  $14,000,000 and a policy of $3,000,000 for a child, the estate tax is $800,000 in place of $0. What a spouse gets is
+  deducted. Cash held outside a bank account counts too.
+- **A household saved after a death** (`spec_from_model`) can be loaded again when an event still to come, a life insurance
+  policy or a joint annuity names the person who died. It was refused as an "unknown person", or could not be saved. The
+  events the rest of the run would skip are left out, and one on a home, a loan or a bank account names whoever has it now.
+- **Events of somebody who has died** no longer change what the living have. A `convert_to_roth` with a `source` emptied the
+  heir's IRA into the account of the deceased. A marriage dated after the death gave the survivor joint tax brackets: with
+  $70,000 a year, $9,741 of federal tax for 2032 in place of $12,393. A `change_contribution` stopped the run. All are
+  skipped now.
+- **A joint annuity whose second person dies before the payments begin** pays for the owner's life alone. The run stopped with
+  an error.
 - **Shares in another currency given to charity**: what is above the yearly limit is carried forward in dollars. The gift
   was counted in its own currency, so of shares worth $100,000 in a currency at four to the dollar, $370,000 was carried in
   place of $70,000 (with an income of $100,000).

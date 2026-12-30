@@ -274,7 +274,7 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
         if marriage.year is not None and marriage.year > start:
             head, spouse = (builder.person(pid) for pid in marriage.spouses)
             name = f"{head.name} and {spouse.name} marry"
-            le = _life_event(marriage.year, name, marriage, builder.marry, head, spouse, marriage)
+            le = _life_event(marriage.year, name, marriage, _marry, builder, head, spouse, marriage)
             compiled.append(((marriage.year, 0, 1, 0, -1, index), le))
 
     for index, event in enumerate(spec.events):
@@ -306,7 +306,7 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
     if action == "marry":
         spouse = builder.person(event.spouse)
         name = _name(event, f"{person.name} and {spouse.name} marry")
-        return [_life_event(year, name, event, builder.marry, person, spouse, event)]
+        return [_life_event(year, name, event, _marry, builder, person, spouse, event)]
 
     if action == "retire":
         return [_life_event(year, _name(event, f"{person.name} retires"), event, _retire, person)]
@@ -447,6 +447,15 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
 
 
 # --- Event effects (called when the LifeEvent fires) ---------------------------------------------
+
+
+def _marry(builder: "_Builder", head, spouse, marriage: Any) -> None:
+    """Marry two people, unless one has died before the date."""
+    for person in (head, spouse):
+        if person.is_deceased:
+            builder.model.event_log.add(Event(f"marriage of {head.name} and {spouse.name} skipped: {person.name} died"))
+            return
+    builder.marry(head, spouse, marriage)
 
 
 def _retire(person) -> None:
@@ -657,6 +666,9 @@ def _change_spending(person, amount_annual: float | None, change_pct: float | No
 
 def _add_account(builder: "_Builder", event: s.AddAccountEvent) -> None:
     person = builder.person(event.person)
+    if person.is_deceased:
+        builder.model.event_log.add(Event(f"new {event.account.kind} account skipped: {person.name} has died"))
+        return
     agent = builder.build_account(person, builder.spec.person(event.person), event.account)
     if event.account.id is not None:
         builder.built.items[event.account.id] = agent
@@ -727,7 +739,10 @@ def _contribute(builder: "_Builder", person, account_id: str, amount: float) -> 
     from ..charity.daf import DonorAdvisedFund
     from ..policies import move_from_bank
 
-    account = builder.built.items[account_id]
+    account = builder.built.items.get(account_id)
+    if account is None:  # an account of somebody who died before opening it
+        builder.model.event_log.add(Event(f"contribution skipped: {account_id} was never opened"))
+        return
     if isinstance(account, DonorAdvisedFund):
         available = min(amount, sum(a.balance for a in person.usable_bank_accounts))
         if available > 0:
@@ -750,6 +765,8 @@ def _elective_payroll(account) -> Any:
 
 
 def _stop_contribution(builder: "_Builder", person, event: s.StopContributionEvent) -> None:
+    if person.is_deceased:
+        return  # their contributions ended with them
     account = builder.built.items[event.account]
     person.remove_contribution_plan(account, bucket=event.bucket)
     payroll = _elective_payroll(account)
@@ -762,6 +779,8 @@ def _stop_contribution(builder: "_Builder", person, event: s.StopContributionEve
 def _change_contribution(builder: "_Builder", person, event: s.ChangeContributionEvent) -> None:
     from ..policies import MAX, ContributionPlan
 
+    if person.is_deceased:
+        return  # the account is the heir's now, and nobody contributes for the deceased
     account = builder.built.items[event.account]
     payroll = _elective_payroll(account)
     elective = payroll is not None

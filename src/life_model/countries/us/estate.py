@@ -16,7 +16,12 @@ valued in dollars at the death month's rate. Anyone else is taxed only on the es
 U.S. (:func:`nonresident_estate_tax`): the tax of IRC §2001(c) less a credit of $13,000 (§2102(b)(1), which shelters
 $60,000), or under a treaty with a prorated credit (``Treaty.estate``, :func:`prorated_unified_credit`) the citizen's
 credit times the U.S. share of the gross estate (§2102(b)(3)) when that is larger. The U.S. taxes a non-resident's
-estate as the country of the property (``taxes_nonresident_estates``).
+estate as the country of the property (``taxes_nonresident_estates``). Insurance on a non-resident's life is not property
+in the U.S. (§2105(a)); it counts in the whole estate that the prorated credit is measured by (§2103).
+
+**Life insurance** on the decedent is in the gross estate, whoever gets it: paid to the estate it is part of what the
+estate holds (§2042(1)), and paid to somebody else it is the insured's while they own the policy (§2042(2)), as they
+always do here.
 
 **The marital deduction** is allowed only for a surviving spouse who is a U.S. citizen at the death (IRC §2056(d)(1),
 and through §2106(a)(3) for a non-resident's estate): the value passing to a spouse who is not (a green-card holder,
@@ -154,11 +159,15 @@ def nonresident_estate_tax(estate: Estate) -> Charge | None:
     situs = estate.by_country.get("US", 0.0)
     if situs <= 0:
         return None
-    gross = estate.gross_value
-    if estate.currency not in (None, "USD"):
-        gross = model.fx.convert(gross, estate.currency, "USD", when=estate.month)
-    share = min(1.0, situs / gross) if gross > 0 else 1.0
-    taxable = _taxable_base(estate) * share
+
+    def share_of(gross: float) -> float:
+        """The U.S. property's share of ``gross``."""
+        if estate.currency not in (None, "USD"):
+            gross = model.fx.convert(gross, estate.currency, "USD", when=estate.month)
+        return min(1.0, situs / gross) if gross > 0 else 1.0
+
+    uninsured = estate.without_insurance()
+    taxable = _taxable_base(uninsured) * share_of(uninsured.gross_value)
     credit = NONRESIDENT_ESTATE_CREDIT
     from ..treaties import treaty_for
 
@@ -166,7 +175,7 @@ def nonresident_estate_tax(estate: Estate) -> Charge | None:
     treaty = treaty_for("US", decedent.residence_at(year, month).country)
     if treaty is not None and prorated_unified_credit(treaty):
         exemption = getattr(model.config_for_year(year).tax.federal, "estate_tax_exemption", 15000000)
-        credit = max(credit, tentative_tax(exemption) * share)
+        credit = max(credit, tentative_tax(exemption) * share_of(estate.gross_value))
     tax = max(0.0, tentative_tax(taxable) - credit)
     if tax > 0:
         return Charge(tax, "USD", ESTATE_TAX_SINK, "estate tax")

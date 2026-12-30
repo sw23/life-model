@@ -256,6 +256,10 @@ class _Extractor:
     def pid(self, person) -> str:
         return self.person_ids[person.unique_id]
 
+    def is_written(self, person) -> bool:
+        """Whether ``person`` is in the spec: somebody alive."""
+        return person is not None and person.unique_id in self.person_ids
+
     def assign_person_ids(self, people) -> None:
         used: set[str] = set()
         for person in people:
@@ -952,7 +956,7 @@ class _Extractor:
                     kind="trust",
                     id=self.item_id(trust),
                     trust_type=trust.trust_type.value,
-                    beneficiaries=[self.pid(b) for b in trust.beneficiaries if b.unique_id in self.person_ids],
+                    beneficiaries=[self.pid(b) for b in trust.beneficiaries if self.is_written(b)],
                     name=trust.name,
                     balance=trust.balance,
                     growth_pct=_growth(trust._growth_rate_override),
@@ -982,10 +986,8 @@ class _Extractor:
             balance = annuity.balance + annuity.annuitized_reserve
             payout_type, payout = annuity.payout_type, annuity.monthly_payout
             joint, survivor_pct = annuity.joint_annuitant, annuity.survivor_percent
-            if (
-                annuity.insurer_funded
-                and payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR
-                and (annuity.survivor_phase or joint.is_deceased)
+            if payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR and (
+                annuity.survivor_phase or annuity.second_life_ended
             ):
                 if annuity.survivor_phase:
                     payout *= survivor_pct / 100
@@ -1147,8 +1149,8 @@ class _Extractor:
                 )
             )
         for line in person.home_equity_lines:
-            if isinstance(line, DatedBridgeLine) and line.home.sold:
-                continue
+            if line.home.sold:
+                continue  # the sale paid it off
             home_id = getattr(line.home, "spec_id", None) or self.item_ids.get(id(line.home))
             if home_id is None:
                 continue  # its home has no id to reference (or was sold)
@@ -1306,7 +1308,8 @@ class _Extractor:
                     ),
                     loan_interest_pct=_none_if(policy.loan_interest_rate, life_cfg.default_loan_interest_rate),
                     max_missed_payments=_none_if(policy.max_missed_payments, life_cfg.default_max_missed_payments),
-                    beneficiary=self.pid(policy.beneficiary) if policy.beneficiary is not None else None,
+                    # One who has died is no beneficiary: the policy pays whom it would without one.
+                    beneficiary=self.pid(policy.beneficiary) if self.is_written(policy.beneficiary) else None,
                     issue_year=_none_if(policy.policy_start_year, self.start),
                     issue_month=getattr(policy, "issue_month", None),
                     cash_value=policy.cash_value or None,
@@ -1430,7 +1433,7 @@ class _Extractor:
         from ..lifeevents import LifeEvents
 
         dates: dict[int, list[tuple[int, int | None, int | None]]] = {}
-        sources: list = []
+        written: list = []
         for agent in self.model.agents:
             if isinstance(agent, LifeEvents):
                 for life_event in agent.life_events:
@@ -1439,8 +1442,14 @@ class _Extractor:
                         continue
                     if id(source) not in dates:
                         dates[id(source)] = []
-                        sources.append(source)
+                        written.append(source)
                     dates[id(source)].append((life_event.year, life_event.month, life_event.day))
+        # What still happens after the deaths so far, each source under its own dates.
+        sources = []
+        for source, left in zip(written, self.after_deaths(written), strict=True):
+            if left is not None:
+                dates[id(left)] = dates[id(source)]
+                sources.append(left)
         if not self.stepped:
             return sources
         first_pending = {
@@ -1462,12 +1471,62 @@ class _Extractor:
             update: dict[str, Any] = {"at": at}
             if isinstance(source, s.RecurringExpenseEvent):
                 update["until"] = s.At(year=max(when[0] for when in dates[id(source)]))
-            if isinstance(source, s.MortgageMaturityEvent | s.MortgagePrepaymentEvent):
-                owner = next((p for p in self.people() if any(self.item_id(h) == source.home for h in p.homes)), None)
-                if owner is not None:
-                    update["person"] = self.pid(owner)
             retimed.append(source.model_copy(update=update))
         return retimed
+
+    def deceased(self) -> set[str]:
+        """The spec ids of the people of the source spec who have died."""
+        built = getattr(self.model, "household", None)
+        return set() if built is None else {pid for pid, person in built.people.items() if person.is_deceased}
+
+    def after_deaths(self, sources: list) -> list:
+        """Each of the pending ``sources`` as the rest of the run carries it out once somebody has died, None for one that
+        then does nothing.
+
+        What the deceased were to do themselves is left out (``EventBase.ACTS_ON``), and so is a marriage to them. An
+        event on something they had (a home, a loan, a bank account) names whoever has it now. A move of the deceased
+        takes the surviving spouse along, so it is theirs."""
+        from .validate import _event_items
+
+        built = getattr(self.model, "household", None)
+        gone = self.deceased()
+        if built is None or not gone:
+            return sources
+        renters = {id(rental): person for person in self.people() for rental in person.apartments}
+        # What the living are still to buy, open or rent is theirs; the same event of the deceased makes nothing.
+        makers = {made.id: event.person for event in sources for _, made in _event_items(event) if made.id is not None}
+
+        def holder(item_id: str | None) -> str | None:
+            item = built.items.get(item_id)
+            if item is None:
+                maker = makers.get(item_id)
+                return None if maker in gone else maker
+            owner = getattr(item, "person", None) or renters.get(id(item))
+            if owner is None or owner.is_deceased or getattr(item, "sold", False):
+                return None
+            return self.pid(owner)
+
+        def left(source):
+            if isinstance(source, s.Marriage):
+                return None if gone.intersection(source.spouses) else source
+            if isinstance(source, s.MarryEvent) and source.spouse in gone:
+                return None
+            target = None if source.ACTS_ON is None else getattr(source, source.ACTS_ON)
+            if source.person not in gone:
+                if isinstance(source, s.ContributeEvent):
+                    target = source.account
+                return source if target is None or holder(target) is not None else None
+            if isinstance(source, s.MoveEvent):
+                spouse = built.people[source.person].spouse
+                update = (
+                    {"person": self.pid(spouse), "new_spending": None} if spouse and not spouse.is_deceased else None
+                )
+            else:
+                owner = None if target is None else holder(target)
+                update = None if owner is None else {"person": owner}
+            return None if update is None else source.model_copy(update=update)
+
+        return [left(source) for source in sources]
 
     def dated_death(self, person) -> "tuple[int, int] | None":
         """The year and month of a ``die`` event still to come in a model that has been stepped, None for a death in
@@ -1480,26 +1539,18 @@ class _Extractor:
         from ..debt.bridge import DatedBridgeLine
 
         lines = {self.item_id(line): line for line in self.model.agents if isinstance(line, DatedBridgeLine)}
-        skipped = getattr(getattr(self.model, "household", None), "skipped_homes", set())
         pending = self.pending_sources()
-        living = set(self.person_ids.values())
         # Who has each rental to end: the renter or their heir now, or whoever starts it later.
-        renters = {e.rental.id: e.person for e in pending if isinstance(e, s.StartRentalEvent) and e.person in living}
+        renters = {e.rental.id: e.person for e in pending if isinstance(e, s.StartRentalEvent)}
         for person in self.people():
             renters.update((self.item_id(rental), self.pid(person)) for rental in person.apartments)
         events: list[s.Event] = []
         for source in pending:
             if isinstance(source, s.Marriage):
                 continue
-            # A home whose purchase was skipped (the buyer had died) never exists: drop later events on it.
-            if _home_target(source) in skipped:
-                continue
-            # Nor does a rental whose renter had died before it started; one that has ended has no end to come.
-            if isinstance(source, s.StartRentalEvent) and source.person not in living:
-                continue
             if isinstance(source, s.EndRentalEvent):
                 if source.rental not in renters:
-                    continue
+                    continue  # one that has ended has no end to come
                 source = source.model_copy(update={"person": renters[source.rental]})
             if isinstance(source, s.BridgeEvent) and (line := lines.get(source.bridge)) is not None:
                 if line.home.sold or line.person.is_deceased:
@@ -1510,22 +1561,12 @@ class _Extractor:
                 if bridge is not None and bridge.home.sold:
                     source = source.model_copy(update={"bridge": None})
             events.append(source)
-        events += [record["event"] for record in self.build_time]
+        gone = self.deceased()
+        events += [record["event"] for record in self.build_time if record["event"].person not in gone]
         for person in self.people():
             if (when := self.dated_death(person)) is not None:
                 events.append(s.DieEvent(action="die", person=self.pid(person), at=s.At(year=when[0], month=when[1])))
         return _sorted(events)
-
-
-def _home_target(event) -> str | None:
-    """The home id an event acts on (a refinance's ``debt`` when it names a home), else None."""
-    if isinstance(
-        event, s.SellHomeEvent | s.MortgageRenewalEvent | s.MortgageMaturityEvent | s.MortgagePrepaymentEvent
-    ):
-        return event.home
-    if isinstance(event, s.RefinanceEvent):
-        return event.debt
-    return None
 
 
 _DEFAULT_FIXED_NAMES = {"cd": "CD", "treasury": "Treasury", "i_bond": "I bond", "bond_fund": "Bond fund"}
