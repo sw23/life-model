@@ -218,6 +218,11 @@ class RoomModel(Protocol):
         """The room left this year (never negative)."""
         ...
 
+    def remaining_for_another(self, state: RoomState, person: Any, year: int) -> float:
+        """The room left this year for ``person``'s contribution to somebody else's account of the kind: :meth:`remaining`,
+        less any room that only their own accounts can use."""
+        ...
+
     def excess(self, state: RoomState, person: Any, year: int) -> float:
         """The over-contribution beyond the room (and any allowance): what a country's rule may penalize. With the
         model's ``withdrawals_reduce_excess``, the year's withdrawals reduce it (they restore no room until the
@@ -287,6 +292,9 @@ class _Room:
 
     def remaining(self, state: RoomState, person: Any, year: int) -> float:
         return max(0.0, state.available - state.contributed)
+
+    def remaining_for_another(self, state: RoomState, person: Any, year: int) -> float:
+        return self.remaining(state, person, year)
 
     def excess(self, state: RoomState, person: Any, year: int) -> float:
         withdrawn = state.withdrawn if self.withdrawals_reduce_excess else 0.0

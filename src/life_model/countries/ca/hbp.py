@@ -9,9 +9,12 @@
   person, in one calendar year and the January after it. Somebody can take part again once the balance is zero on a
   January 1. What does not qualify is an ordinary withdrawal from the RRSP
   (:func:`~life_model.countries.ca.events.hbp_withdraw`).
-* **The 89-day rule.** What was contributed to that RRSP in the 89 days before the withdrawal, and is not left in it
-  just after, can never be deducted. In a model of months those days are the withdrawal's month so far and the two
-  months before it. A contribution of the calendar year before stays deducted: that year is settled.
+* **The 89-day rule.** What was contributed to that RRSP in the 89 days before the withdrawal, and is withdrawn by it,
+  can never be deducted. The money leaves in the order it came in, the oldest first (s.146(5)(a)(iv.1)). Events happen
+  at the start of a month, so a withdrawal reaches the contributions made by events in its own month so far and in the
+  two months before it. A contribution plan pays at the end of a month: the third month back is in the 89 days too,
+  because its end is 59 to 62 days before. A contribution of the calendar year before stays deducted: that year is
+  settled.
 * **The repayments** start in the second year after the first withdrawal, or in the fifth for one in the years of the
   temporary relief, and take fifteen years. Each year's share is the balance over the years left. The person's own
   RRSP contributions are designated as repayments up to that share, or up to the ``hbp_repayment`` election's amount:
@@ -21,8 +24,9 @@
   share.
 * **After 71** no contribution to an RRSP is possible, so each year's share is income.
 * **A death.** A spouse resident in Canada is taken to elect to go on with the repayments (over the years the decedent
-  had left, or with their own participation's): nothing is income, and no share is due from them in the year of the
-  death. With no such spouse, the balance is income of the last return.
+  had left, or over their own participation's): nothing is income, and what they take over counts from the year after the
+  death (s.146.01(4), A, and (7)). What the decedent repaid is not counted: the spouse has received only the balance.
+  With no such spouse, the balance is income of the last return.
 """
 
 from typing import Any
@@ -31,6 +35,9 @@ from ...ledger import FlowKind, account_label
 from .first_home import DAYS_IN_MONTH, has_started, month_number
 
 __all__ = ["HomeBuyersPlan"]
+
+#: The stages that come after a month's events: what they contribute is contributed at the end of the month.
+_MONTH_END = ("step", "post_step", "on_year_end")
 
 
 class HomeBuyersPlan:
@@ -46,13 +53,15 @@ class HomeBuyersPlan:
         self.early = 0.0
         #: Contributions the 89-day rule keeps from being deducted, by the year they were made.
         self.not_deductible: dict[int, float] = {}
-        #: The first month of each of those years that the rule reached back to.
+        #: The part of them made to a spouse's plan.
+        self.lost_in_spouses: dict[int, float] = {}
+        #: The month of the first of them in each of those years.
         self.lost_from: dict[int, int] = {}
         #: What was designated as a repayment, and what was income, in the years that are settled.
         self.repaid: dict[int, float] = {}
         self.missed: dict[int, float] = {}
-        #: The year a spouse's balance was taken over (no share of it is due then).
-        self._taken_over: int | None = None
+        #: What was taken over from a spouse who died, by the year of the death (no share of it is due then).
+        self.taken_over: dict[int, float] = {}
         self._closed: set[int] = set()
         self._history_read = False
 
@@ -98,7 +107,7 @@ class HomeBuyersPlan:
     def withdraw(self, account: Any, amount: float) -> float:
         """Take ``amount`` out of ``account`` into the owner's bank. Returns what was taken."""
         year = self.person.model.year
-        recent = self._recent_contributions(account)
+        before = account.balance
         taken = account.withdraw(amount)
         if taken <= 0:
             return 0.0
@@ -106,34 +115,52 @@ class HomeBuyersPlan:
             self.first_year, self.withdrawn, self.early = year, 0.0, 0.0
         self.withdrawn += taken
         self.balance += taken
-        lost = max(0.0, sum(recent.values()) - account.balance)
-        if lost > 0:
-            # Those of an earlier year were deducted on a return that is settled.
-            for who, given in recent.items():
-                hbp = who.profile("CA").hbp
-                already = hbp.not_deductible.get(year, 0.0)
-                first = max(1, self.person.model.month - self._law(year).recent_contribution_days // DAYS_IN_MONTH)
-                hbp.lost_from[year] = min(first, hbp.lost_from.get(year, first))
-                share = lost * given / sum(recent.values())
-                hbp.not_deductible[year] = min(already + share, self._given_this_year(account, who))
+        self._lose_recent_contributions(account, before)
         self.person.receive_cash(taken, kind=FlowKind.WITHDRAWAL, from_account=account, cause="Home Buyers' Plan")
         return taken
 
-    def _recent_contributions(self, account: Any) -> dict:
-        """The contributions to ``account`` in the 89 days before now, by contributor."""
+    def _lose_recent_contributions(self, account: Any, before: float) -> None:
+        """Take the year's recent contributions that a withdrawal from ``account`` took out, which held ``before``, off what
+        its contributors can deduct. What is in the account is its latest contributions."""
+        year = self.person.model.year
+        later = lost = 0.0
+        first = 0
+        for month, amount in self._recent_contributions(account):
+            gone = min(amount, max(0.0, before - later)) - min(amount, max(0.0, account.balance - later))
+            later += amount
+            if gone > 0:
+                lost, first = lost + gone, month
+        if lost <= 0:
+            return
+        for who, given in self._shares(account, later).items():
+            hbp = who.profile("CA").hbp
+            already = hbp.not_deductible.get(year, 0.0)
+            hbp.lost_from[year] = min(first, hbp.lost_from.get(year, first))
+            hbp.not_deductible[year] = min(already + lost * given / later, self._given_this_year(account, who))
+            if who is not self.person:
+                more = hbp.not_deductible[year] - already
+                hbp.lost_in_spouses[year] = hbp.lost_in_spouses.get(year, 0.0) + more
+
+    def _recent_contributions(self, account: Any) -> list[tuple[int, float]]:
+        """This year's contributions to ``account`` in the 89 days before now, the latest first: their months and amounts."""
         model = self.person.model
         now = month_number(model.year, model.month)
         first = now - self._law(model.year).recent_contribution_days // DAYS_IN_MONTH
         label = account_label(account)
-        total = 0.0
+        found = []
         for entry in reversed(model.ledger.entries):
-            if entry.month is None or month_number(entry.year, entry.month) < first:
+            if entry.year < model.year:
                 break
             if entry.kind == FlowKind.CONTRIBUTION and entry.to_account == label:
-                total += entry.amount
-        if total <= 0:
-            return {}
-        others = {who: by.get(model.year, 0.0) for who, by in account.contributions_by.items() if by.get(model.year)}
+                made = month_number(entry.year, entry.month) + (entry.stage in _MONTH_END)
+                if made >= first:
+                    found.append((entry.month, entry.amount))
+        return found
+
+    def _shares(self, account: Any, total: float) -> dict:
+        """Who made the latest ``total`` of the year's contributions to ``account``: a spouse's are taken to be among them."""
+        year = self.person.model.year
+        others = {who: by[year] for who, by in account.contributions_by.items() if by.get(year)}
         spouse, given = next(iter(others.items()), (None, 0.0))
         theirs = min(given, total)
         shares = {spouse: theirs, self.person: total - theirs} if spouse is not None else {self.person: total}
@@ -154,15 +181,17 @@ class HomeBuyersPlan:
         return self.first_year + (law.relief_start_delay_years if relief else law.repayment_start_delay_years)
 
     def share_due(self, year: int) -> float:
-        """The least to repay in ``year``."""
-        if self.balance <= 0 or self.first_year is None or self._taken_over == year:
+        """The least to repay in ``year``: a share of what was received before it."""
+        taken_over = self.taken_over.get(year, 0.0)
+        balance = self.balance - taken_over
+        if balance <= 0 or self.first_year is None:
             return 0.0
         years, start = self._law(year).repayment_years, self.repayment_start(year)
         if year < start:
             return 0.0
         if year == start:
-            return min(self.balance, max(0.0, self.withdrawn / years - self.early))
-        return self.balance / max(1, years - (year - start))
+            return min(balance, max(0.0, (self.withdrawn - taken_over) / years - self.early))
+        return balance / max(1, years - (year - start))
 
     def most_designated(self, year: int) -> float:
         """The most of ``year``'s contributions that are repayments: the share due, or what the election says."""
@@ -181,7 +210,11 @@ class HomeBuyersPlan:
         state = self.person.profile("CA").rooms.get("rrsp")
         if state is None or state.year != year:
             return 0.0
-        return max(0.0, state.contributed - self.given_to_others(year) - self.not_deductible.get(year, 0.0))
+        return max(0.0, state.contributed - self.given_to_others(year) - self.lost_in_own(year))
+
+    def lost_in_own(self, year: int) -> float:
+        """The part of :attr:`not_deductible` that was contributed to the person's own plans."""
+        return self.not_deductible.get(year, 0.0) - self.lost_in_spouses.get(year, 0.0)
 
     def given_to_others(self, year: int) -> float:
         """The person's contributions of ``year`` to plans that are not theirs."""
@@ -230,7 +263,6 @@ class HomeBuyersPlan:
         if theirs.balance > 0:
             theirs.withdrawn += left
         else:
-            theirs.first_year, theirs.withdrawn = self.first_year, self.withdrawn
-            theirs.early = self.withdrawn - left
-            theirs._taken_over = year
+            theirs.first_year, theirs.withdrawn, theirs.early = self.first_year, left, 0.0
         theirs.balance += left
+        theirs.taken_over[year] = theirs.taken_over.get(year, 0.0) + left

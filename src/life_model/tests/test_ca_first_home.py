@@ -18,6 +18,7 @@ from ..api import build
 from ..countries.ca.accounts import taxable_withdrawal
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.first_home import Owned, month_number, owned_recently, purchase_in_time
+from ..spec import HouseholdSpec, build_model
 from ..spec.validate import validate_spec
 from .test_ca_accounts import BANK, account, built
 from .test_ca_death import final_return, house, household
@@ -131,7 +132,9 @@ class TestTheRoom(unittest.TestCase):
     def test_the_lifetime_limit(self):
         # 32,000 went in before the run and 8,000 in 2026: nothing is left.
         old = account("fhsa", balance=32000, opening_room=8000, canada={"opened": 2023, "contributed": 32000})
-        _, pat = lived(saver(old, end=2027), {(2026, 5): give(8000)})
+        spec = saver(old, end=2027)
+        spec["meta"]["accepted_warnings"].append("fhsa_contributed_above_limits")
+        _, pat = lived(spec, {(2026, 5): give(8000)})
         self.assertAlmostEqual(room(pat, 2027), 0, places=6)
         # Without a statement's room it is the year's limit within the lifetime's: 40,000 - 35,000.
         del old["opening_room"]
@@ -139,6 +142,25 @@ class TestTheRoom(unittest.TestCase):
         model = build(yaml.safe_dump(saver(old)), seed=1)
         model.step()
         self.assertAlmostEqual(built(model, "fhsa").remaining_contribution_room(), 5000, places=6)
+
+    def test_contributions_waiting_to_be_deducted_use_the_room_that_would_carry_forward(self):
+        # 8,000 in and out in 2026 leaves 16,000 of room for 2027, all used in March: 8,000 is deductible then, and 8,000 waits.
+        # In 2028 it uses that year's limit, so nothing carries into 2029: of 16,000 in March, 8,000 is over for ten months.
+        moves = {(2026, 3): give(8000), (2026, 9): take(8000), (2027, 3): give(16000), (2029, 3): give(16000)}
+        _, pat = lived(saver(FHSA, end=2029), moves)
+        self.assertEqual([round(lines(pat, year).get("T1:20805", 0), 6) for year in range(2026, 2030)], [8000] * 4)
+        self.assertEqual([round(lines(pat, year).get("RC728", 0), 6) for year in range(2026, 2030)], [0, 0, 0, 800])
+        self.assertAlmostEqual(room(pat, 2029), 8000, places=6)
+
+    def test_an_excess_withdrawn_still_uses_the_next_years_deduction_limit(self):
+        # 10,000 in September and 5,000 out in November: 2,000 was over for three months, 3 x 20. It is no excess any more, but
+        # it is deducted in 2027 with that year's 1,000. Of the limit of 8,000, 5,000 carries: 13,000 of 2028's 18,000 is
+        # deductible. The room is larger, 8,000 + 7,000 and the other 3,000 withdrawn, so nothing is over.
+        moves = {(2026, 9): give(10000), (2026, 11): take(5000), (2027, 3): give(1000), (2028, 3): give(18000)}
+        _, pat = lived(saver(FHSA, end=2028), moves)
+        found = [round(lines(pat, year).get("T1:20805", 0), 6) for year in (2026, 2027, 2028)]
+        self.assertEqual(found, [8000, 3000, 13000])
+        self.assertEqual([round(lines(pat, year).get("RC728", 0), 6) for year in (2026, 2027, 2028)], [60, 0, 0])
 
     def test_a_planned_contribution_stops_at_the_room(self):
         spec = saver(FHSA, end=2027, contribution_plans=[{"account": "fhsa", "max_out": True}])
@@ -155,6 +177,18 @@ class TestTheDeduction(unittest.TestCase):
         _, pat = lived(spec, {(2026, 5): give(8000), (2027, 5): give(5000)})
         self.assertEqual(lines(pat).get("T1:20805", 0), 0)
         self.assertAlmostEqual(lines(pat, 2027)["T1:20805"], 13000, places=6)
+
+    def test_an_excess_from_before_the_run_is_deducted_within_the_next_limits(self):
+        # 11,000 in 2025, the first year: 3,000 above its limit, which is deducted in 2026. Stated by the room, 3,000 below
+        # nothing, or by the field beside the 5,000 that it leaves of 2026's 8,000.
+        for opening, contributed, said in ((-3000, 11000, {}), (5000, 8000, {"above_limits": 3000})):
+            with self.subTest(opening=opening):
+                block = {"opened": 2025, "contributed": contributed, **said}
+                spec = saver(account("fhsa", balance=11000, opening_room=opening, canada=block), end=2027)
+                spec["meta"]["accepted_warnings"].append("fhsa_contributed_above_limits")
+                _, pat = lived(spec)
+                self.assertAlmostEqual(lines(pat)["T1:20805"], 3000, places=6)
+                self.assertEqual(lines(pat, 2027).get("T1:20805", 0), 0)
 
     def test_a_transfer_from_an_rrsp_uses_the_limit_and_is_not_deductible(self):
         # Janella: 5,000 put in and 5,000 moved from an RRSP: 8,000 - 5,000 is deductible, and 2,000 is over the limit.
@@ -303,6 +337,44 @@ class TestAHome(unittest.TestCase):
                 self.assertAlmostEqual(lines(pat)["T1:20800"], deducted, places=6)
                 self.assertAlmostEqual(room(pat, 2027, "rrsp"), 10000 - deducted, places=6)
 
+    def test_contributions_are_withdrawn_in_the_order_they_were_made(self):
+        # 5,000 from before, 5,000 in January and 5,000 in February. In April 15,000 comes out, at once or in two withdrawals:
+        # February's 5,000 is lost, once, and January's is deducted. With 11,000 out as income in March, 4,000 of February's is
+        # left for April, and 6,000 is deducted.
+        for amounts, taxed, deducted in (
+            ((15000,), 0, 5000),
+            ((12000, 3000), 0, 5000),
+            ((3000, 12000), 0, 5000),
+            ((4000,), 11000, 6000),
+        ):
+            with self.subTest(amounts=amounts, taxed=taxed):
+                rrsp = account("rrsp", balance=5000, opening_room=10000)
+                moves = {(2026, 1): give(5000, "rrsp"), (2026, 2): give(5000, "rrsp")}
+                if taxed:
+                    moves[(2026, 3)] = take(taxed, "rrsp")
+                _, pat = lived(saver(rrsp, events=[*(hbp(4, one) for one in amounts), buy()]), moves)
+                self.assertAlmostEqual(lines(pat)["T1:20800"], deducted, places=6)
+
+    def test_a_monthly_contribution_is_made_at_the_end_of_its_month(self):
+        # 1,000 at the end of each month from January. The withdrawal on May 1 comes 62 days after February's and 91 after
+        # January's. It leaves 500 of the 3,000 of February to April: 2,500 is lost of the year's 12,000.
+        spec = saver(
+            account("rrsp", balance=50000, opening_room=20000),
+            events=[hbp(5, 53500), buy() | {"at": {"year": 2026, "month": 5, "day": 9}}],
+            contribution_plans=[{"account": "rrsp", "amount_annual": 12000}],
+        )
+        _, pat = lived(spec)
+        self.assertAlmostEqual(lines(pat)["T1:20800"], 9500, places=6)
+
+    def test_a_contribution_of_the_year_before_is_withdrawn_first(self):
+        # 1,000 in December and 1,000 in January. In February all but 1,000 comes out: December's is gone, which was deducted
+        # in its own year, and January's is left.
+        rrsp = account("rrsp", balance=5000, opening_room=10000)
+        later = buy() | {"at": {"year": 2027, "month": 2, "day": 9}}
+        moves = {(2026, 12): give(1000, "rrsp"), (2027, 1): give(1000, "rrsp")}
+        _, pat = lived(saver(rrsp, end=2027, events=[hbp(2, 6000, 2027), later]), moves)
+        self.assertEqual([lines(pat, year)["T1:20800"] for year in (2026, 2027)], [1000, 1000])
+
     def test_the_first_share_is_five_years_later(self):
         # 15,000 in 2026: 1,000 a year from 2031, which is income without a repayment.
         spec = saver(account("rrsp", balance=70000), end=2032, events=[hbp(4, 15000), buy()])
@@ -358,6 +430,40 @@ class TestTheRepayments(unittest.TestCase):
         _, pat = lived(spec, {(2026, 5): give(1500, "rrsp")})
         found = [lines(pat, year).get("T1:12900", 0) for year in range(2026, 2030)]
         self.assertEqual([round(one, 6) for one in found], [0, 0, 500, 2000])
+
+    def couple(self, **fields) -> dict:
+        """Pat, who owes 13,200 since 2021 and has an RRSP, and Robin, with a spousal RRSP that Pat pays into."""
+        spec = household(owing(13200, 2021, **fields), married=True)
+        spec["people"][1]["accounts"].append(account("spousal_rrsp") | {"id": "robins"})
+        spec["events"] = []
+        return spec
+
+    def test_a_contribution_to_a_spouses_plan_is_no_repayment(self):
+        # Pat puts 5,000 in Robin's plan and 1,100 in their own, which repays the year's share. Robin then withdraws the 5,000
+        # for a home, so it is not deductible and uses no room: 20,000 is left.
+        spec = self.couple(opening_room=20000)
+        spec["meta"]["end_year"] = 2027
+        spec["events"] = [hbp(4, 5000) | {"person": "robin", "account": "robins"}, buy() | {"person": "robin"}]
+
+        def pay(model):
+            built(model, "robins").contribute(5000, contributor=model.household.people["pat"])
+            built(model, "rrsp").contribute(1100)
+
+        _, pat = lived(spec, {(2026, 3): pay})
+        self.assertEqual((lines(pat).get("T1:12900", 0), lines(pat).get("T1:20800", 0)), (0, 0))
+        self.assertNotIn("T1-OVP", lines(pat))
+        self.assertAlmostEqual(room(pat, 2027, "rrsp"), 20000, places=6)
+
+    def test_a_share_due_makes_no_room_for_a_spouses_plan(self):
+        # Without room nothing planned goes into Robin's plan. Pat's own takes the share of 1,100.
+        found = {}
+
+        def pay(model):
+            found["robin"] = built(model, "robins").contribute(4000, contributor=model.household.people["pat"])
+            found["pat"] = built(model, "rrsp").contribute(4000)
+
+        lived(self.couple(opening_room=0), {(2026, 3): pay})
+        self.assertEqual(found, {"robin": 0, "pat": 1100})
 
     def test_after_71_the_share_is_income(self):
         spec = saver(owing(13200, 2021), birth="1953-06", retirement_age=60)
@@ -418,6 +524,23 @@ class TestADeath(unittest.TestCase):
         self.assertEqual((lines(pat)["T1:15000"], lines(robin)["T1:15000"]), (0, 0))
         self.assertAlmostEqual(lines(robin, 2027)["T1:12900"], 1200, places=6)
 
+    def test_a_spouse_who_owes_too_pays_on_both_from_the_next_year(self):
+        # Each owes 13,200 since 2021. Robin's share of 2026 is on their own: 1,100. Then 12,100 and Pat's 13,200 over the 11
+        # years Robin has left.
+        spec = household(owing(13200, 2021), married=True, end=2027)
+        spec["people"][1]["accounts"].append(owing(13200, 2021) | {"id": "robins"})
+        model, _ = lived(spec)
+        robin = model.household.people["robin"]
+        found = [lines(robin, year)["T1:12900"] for year in (2026, 2027)]
+        self.assertEqual([round(one, 6) for one in found], [1100, 2300])
+
+    def test_what_the_one_who_died_repaid_early_lowers_the_balance_alone(self):
+        # 30,000 in 2023 with 1,500 repaid early. Robin takes over 28,500: a fifteenth in 2028, 1,900, and then the same.
+        block = {"hbp_first_withdrawal": 2023, "hbp_balance": 28500, "hbp_withdrawn": 30000}
+        _, _, robin = self.dead(account("rrsp", balance=50000, canada=block), married=True, end=2029)
+        found = [lines(robin, year).get("T1:12900", 0) for year in range(2026, 2030)]
+        self.assertEqual([round(one, 6) for one in found], [0, 0, 1900, 1900])
+
     def test_with_no_spouse_the_balance_is_income(self):
         _, pat, _ = self.dead(owing(13200, 2021), married=False)
         self.assertAlmostEqual(lines(pat)["T1:12900"], 13200 + 50000, places=6)
@@ -443,6 +566,79 @@ class TestAFirstTimeBuyer(unittest.TestCase):
         for bought, expected in (((2026, 3), False), ((2026, 4), True), ((2027, 9), True), ((2027, 10), False)):
             with self.subTest(bought=bought):
                 self.assertEqual(purchase_in_time((2026, 5), bought, LAW.hbp), expected)
+
+
+class TestTheHomeQualifies(unittest.TestCase):
+    """The home is in Canada, and the person who withdraws gets a share of it."""
+
+    CODE = "first_home_withdrawal_not_qualifying"
+
+    def couple(self, joint: bool, buyer: str = "robin") -> dict:
+        """Pat withdraws 60,000 and 20,000 in April, and ``buyer`` buys in May."""
+        spec = household(account("rrsp", balance=70000), OLD_FHSA, married=True)
+        bought = buy() | {"person": buyer}
+        bought["home"] = bought["home"] | {"joint": joint}
+        spec["events"] = [hbp(4, 60000), qualifying(4), bought]
+        return spec
+
+    def income(self, spec) -> tuple[float, float]:
+        """Lines 12900 and 12905 of 2026, in a run that does not ask the validator."""
+        model = build_model(HouseholdSpec.model_validate(spec), seed=1, check=False)
+        model.run()
+        found = lines(model.household.people["pat"])
+        return round(found.get("T1:12900", 0), 6), round(found.get("T1:12905", 0), 6)
+
+    def refused(self, spec) -> list:
+        return [finding for finding in validate_spec(spec) if finding.code == self.CODE]
+
+    def test_a_joint_home_qualifies_for_both(self):
+        for joint, buyer in ((True, "pat"), (True, "robin"), (False, "pat")):
+            with self.subTest(joint=joint, buyer=buyer):
+                spec = self.couple(joint, buyer)
+                self.assertEqual(self.refused(spec), [])
+                self.assertEqual(self.income(spec), (0, 0))
+
+    def test_a_home_of_the_spouse_alone_does_not(self):
+        spec = self.couple(False)
+        found = self.refused(spec)
+        self.assertEqual([one.path for one in found], ["events[0]", "events[1]"])
+        self.assertIn("no share", found[0].message)
+        self.assertEqual(self.income(spec), (60000, 20000))
+
+    def test_a_home_abroad_does_not(self):
+        bought = buy()
+        del bought["canada"]
+        bought["home"] = bought["home"] | {"country": "US"}
+        spec = saver(account("rrsp", balance=70000), OLD_FHSA, events=[hbp(4, 60000), qualifying(4), bought])
+        spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
+        found = self.refused(spec)
+        self.assertEqual([one.path for one in found], ["events[0]", "events[1]"])
+        self.assertIn("not in Canada", found[0].message)
+        self.assertEqual(self.income(spec), (60000, 20000))
+
+    def test_a_home_that_is_bought_already_is_asked_about_too(self):
+        # Bought on May 1, and the money withdrawn on May 9.
+        for joint, expected in ((True, (0, 0)), (False, (60000, 20000))):
+            spec = self.couple(joint)
+            for event in spec["events"][:2]:
+                event["at"] = {"year": 2026, "month": 5, "day": 9}
+            with self.subTest(joint=joint):
+                self.assertEqual(self.income(spec), expected)
+
+    def test_a_couple_has_to_be_married_when_one_of_them_buys(self):
+        spec = self.couple(True)
+        del spec["relationships"]
+        for month, refusals in ((3, 0), (7, 2)):
+            wedding = {"action": "marry", "person": "pat", "spouse": "robin", "at": {"year": 2026, "month": month}}
+            with self.subTest(month=month):
+                self.assertEqual(len(self.refused(spec | {"events": [*spec["events"], wedding]})), refusals)
+
+    def test_a_spouses_home_from_before_the_run_counts(self):
+        # Robin sold their own home in 2024: that counts for Pat's Home Buyers' Plan, but not for Pat's FHSA.
+        spec = self.couple(True)
+        spec["people"][1]["accounts"].append(account("tfsa", canada={"last_lived_in_own_home": 2024}))
+        self.assertEqual([one.path for one in self.refused(spec)], ["events[0]"])
+        self.assertEqual(self.income(spec), (60000, 0))
 
 
 class TestTheValidator(unittest.TestCase):
@@ -479,6 +675,13 @@ class TestTheValidator(unittest.TestCase):
         self.assertIn("not bought in time", self.found(saver(rrsp, events=[hbp(7, 1000), buy()]))[code].message)
         owner = saver(rrsp, events=[hbp(4, 1000), buy()], housing=[house("house", 500000, 300000)])
         self.assertIn("lived in an owned home", self.found(owner)[code].message)
+
+    def test_contributions_above_the_limits_have_their_own_field(self):
+        # Three years of 8,000 at most from 2023 to 2025.
+        for contributed, warned in ((24000, False), (24001, True)):
+            old = account("fhsa", balance=30000, opening_room=0, canada={"opened": 2023, "contributed": contributed})
+            with self.subTest(contributed=contributed):
+                self.assertEqual("fhsa_contributed_above_limits" in codes(saver(old)), warned)
 
     def test_the_warnings(self):
         rrsp = account("rrsp", balance=70000)

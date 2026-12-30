@@ -10,11 +10,14 @@ carry-forward maximum of last year's unused room, inside the lifetime limit. It 
 first FHSA: nothing accrues before. A contribution and a transfer from an RRSP use it, and a transfer above it is as
 much an excess as a contribution. A taxable withdrawal takes back an excess of its year, whichever came first, and what
 is left of it is added to the next year's room (it can go in again without using the lifetime limit); a qualifying
-withdrawal and a transfer to an RRSP or a RRIF add nothing. An excess uses the next January's room first.
+withdrawal and a transfer to an RRSP or a RRIF add nothing. An excess uses the next January's room first. What is put in
+again in the place of a withdrawal can be more than the year's limit without being an excess: it is still to be deducted
+under a later year's limit, and nothing of that limit carries forward until it is (s.146.6(1), "FHSA carryforward").
 
 **The deduction** (:func:`fhsa_deduction`, line 20805). Contributions are deductible within the year's limit (the annual
 limit and carry-forward, less transfers from an RRSP), and in any later year when not claimed. Those above the
-limit wait for a later year's. A contribution made after the first qualifying withdrawal is never deductible, a transfer
+limit wait for a later year's. An excess withdrawn as income waits too, though it is no excess any more: so the
+carry-forward in the deduction limit can be less than the room's. A contribution made after the first qualifying withdrawal is never deductible, a transfer
 from an RRSP never is, and the lifetime limit holds for both together. Everything deductible is claimed at once,
 unless the ``fhsa_deduction`` election gives the year a maximum.
 
@@ -25,7 +28,8 @@ taken to go to the holder's RRSP, or to a RRIF once they are too old for one, wh
 so no excess any more. One that the accounts do not hold stays, and the later years' limits take from it.
 
 What the household had before the run is on the account's ``canada`` block (``opened``, ``contributed`` and so on),
-read the first time the room is asked for after the account is built.
+read the first time the room is asked for after the account is built. Accounts that have closed leave it on the RRSP or
+RRIF they became: what was not deducted still can be, and no other FHSA can be opened.
 """
 
 import math
@@ -45,6 +49,7 @@ __all__ = [
     "count_passed",
     "fhsa_deduction",
     "fhsa_eligible",
+    "fhsa_record",
     "fhsa_state",
     "last_year",
     "opening_refusal",
@@ -90,13 +95,17 @@ class FHSAState(RoomState):
     #: Whether the account's ``canada`` block was read, and whether the statement gave the first year's room.
     history_read: bool = False
     given: bool = False
-    #: The year's carry-forward, its regular room (within the lifetime limit), the room earlier taxable withdrawals restored
-    #: and the excess carried into the year.
+    #: The carry-forward in the year's deduction limit (the CRA's figure).
     carry_forward: float = 0.0
+    #: The year's room for contributions before the lifetime limit and within it, the room earlier taxable withdrawals
+    #: restored and the excess carried into the year.
+    before_lifetime: float = 0.0
     regular: float = 0.0
     restored: float = 0.0
     over: float = 0.0
-    #: What the lifetime limit counts, before this year.
+    #: Contributions above earlier years' limits that were no excess: they were put in where a withdrawal had restored room.
+    refilled: float = 0.0
+    #: What the lifetime limit counts, before this year: what was within each year's deduction limit.
     used: float = 0.0
     #: The year of the first qualifying withdrawal, and whether the withdrawal being made is one.
     first_qualifying: int | None = None
@@ -134,34 +143,46 @@ class FHSARoom(_Room):
         available = room if opening is None else float(opening)
         state = FHSAState(year, available=available, accrued=room, opened=(year, person.model.month))
         state.given = opening is not None
-        state.history_read = has_started(person.model)  # an account opened in the run has none
-        state.regular = max(0.0, available)
-        state.over = max(0.0, -available)
+        # An account opened in the run has none, unless earlier ones have closed.
+        state.history_read = has_started(person.model) and history_block(person) is None
+        state.regular = state.before_lifetime = max(0.0, available)
+        state.over = state.waiting = max(0.0, -available)
         state.carry_forward = max(0.0, state.regular - room)
         state.excess_now = state.excess_carried = state.over
         return state
 
     def _read_history(self, state: FHSAState, person: Any) -> None:
         """Take what the accounts' ``canada`` block says of the years before the run."""
-        from .. import item_block
-
-        for account in fhsa_accounts(person):
-            block = item_block(account, "CA")
-            if block is None or block.opened is None:
-                continue
-            law = _law(person, state.year)
-            state.history_read = True
-            state.opened = (block.opened, 1)
-            state.refusal = None
-            state.used = block.contributed
-            state.transferred_before = block.transferred_from_rrsp
-            state.undeducted = block.undeducted
-            state.deducted = max(0.0, block.contributed - block.transferred_from_rrsp - block.undeducted)
-            state.first_qualifying = block.first_qualifying_withdrawal
-            if not state.given:
-                state.regular = min(state.regular, max(0.0, law.lifetime_limit - state.used))
-                state.available = state.regular
+        block = history_block(person)
+        if block is None:
             return
+        law = _law(person, state.year)
+        state.history_read = True
+        state.opened = (block.opened, 1)
+        state.refusal = None
+        state.used = block.contributed
+        state.undeducted = block.undeducted
+        state.deducted = max(0.0, block.contributed - block.transferred_from_rrsp - block.undeducted)
+        state.first_qualifying = block.first_qualifying_withdrawal
+        state.restored = block.restored_room
+        left = max(0.0, law.lifetime_limit - state.used)
+        if not state.given:
+            carried = block.carry_forward or 0.0
+            excess = max(0.0, (block.above_limits or 0.0) - block.above_limits_withdrawn)
+            state.available = min(law.annual_limit + carried, left) + state.restored - excess
+        room = state.available - state.restored
+        state.regular = state.before_lifetime = max(0.0, room)
+        state.over = max(0.0, -room)
+        derived = max(0.0, state.regular - law.annual_limit)
+        state.carry_forward = derived if block.carry_forward is None else block.carry_forward
+        above = state.over if block.above_limits is None else block.above_limits
+        state.transfers_waiting = min(above, block.above_limits_transferred)
+        state.transferred_before = block.transferred_from_rrsp + state.transfers_waiting
+        state.waiting = above - state.transfers_waiting
+        # The room given is already less the excess in ``above``: what it lacks of a year's room.
+        lacking = min(above, max(0.0, min(law.annual_limit, left) - room))
+        state.refilled = max(0.0, above - lacking - block.above_limits_withdrawn)
+        state.excess_now = state.excess_carried = self.excess(state, person, state.year)
 
     def roll(self, state: RoomState, person: Any, year: int) -> None:
         assert isinstance(state, FHSAState)
@@ -174,39 +195,44 @@ class FHSARoom(_Room):
         count_passed(self, state, person)
 
     def _next_year(self, state: FHSAState, person: Any) -> None:
-        law = _law(person, state.year)
-        self._settle_deduction(state, person, law)
+        self._settle_deduction(state, person, _law(person, state.year))
         # The room the year used: the regular room first, then what taxable withdrawals restored.
         taken = state.contributed + state.over
         regular = min(taken, state.regular)
-        unused = state.regular - regular
         again = min(taken - regular, state.restored)
         # A withdrawal takes back an excess of its own year, one made after it too, and is not restored for that part.
         taken_back = min(taken - regular - again, state.withdrawn)
         state.over = taken - regular - again - taken_back
         state.restored += state.withdrawn - taken_back - again
-        state.used += regular
+        # What carries forward is the room that neither the year's contributions nor those above earlier limits used.
+        counted = taken + state.refilled
+        unused = max(0.0, state.before_lifetime - counted)
+        state.refilled = max(0.0, counted - state.before_lifetime - state.over)
 
         state.year += 1
         # The room goes on after the accounts closed, for an excess that is still there (s.207.01(1), "excess FHSA amount", D
         # has no end); nothing can be put in.
         law = _law(person, state.year)
-        state.carry_forward = min(law.carry_forward_max, unused)
-        left = max(0.0, law.lifetime_limit - state.used)
         state.accrued = law.annual_limit
-        state.regular = min(law.annual_limit + state.carry_forward, left)
+        state.before_lifetime = law.annual_limit + min(law.carry_forward_max, unused)
+        state.regular = min(state.before_lifetime, max(0.0, law.lifetime_limit - state.used))
         state.available = state.regular + state.restored - state.over
         state.contributed = state.withdrawn = 0.0
         state.excess_by_month, state.excess_after = {}, {}
         state.excess_now = state.excess_carried = self.excess(state, person, state.year)
 
     def _settle_deduction(self, state: FHSAState, person: Any, law: Any) -> None:
-        """Close the year's deduction: what was not claimed, and what was above the limit, wait."""
-        within, transfer_limit = _year_limit(state, person, law)
+        """Close the year's deduction: what was not claimed, and what was above the limit, wait, and what neither used of the
+        limit carries forward."""
+        within, limit = _year_limit(state, person, law)
         claimed = fhsa_deduction(state, person, state.year)
+        contributions = state.fresh + state.waiting
+        transfers = state.transferred + state.transfers_waiting
+        state.used += within + min(transfers, limit)
+        state.carry_forward = min(law.carry_forward_max, max(0.0, limit - contributions - transfers))
         state.undeducted += within - claimed
-        state.waiting += state.fresh - within
-        state.transfers_waiting = max(0.0, state.transferred + state.transfers_waiting - transfer_limit)
+        state.waiting = contributions - within
+        state.transfers_waiting = max(0.0, transfers - limit)
         state.transferred_before += state.transferred
         state.deducted += claimed
         state.fresh = state.transferred = 0.0
@@ -240,9 +266,28 @@ def fhsa_accounts(person: Any) -> list:
     return [one for one in accounts if one.kind.country == "CA" and one.kind.code == "fhsa"]
 
 
+def history_block(person: Any) -> Any:
+    """The ``canada`` block that says what ``person``'s FHSAs had before the run, or None."""
+    from .. import item_block
+
+    for account in person.model.registries.registered_accounts.get_items(person):
+        block = item_block(account, "CA")
+        if block is not None and block.opened is not None:
+            return block
+    return None
+
+
+def fhsa_record(person: Any) -> FHSAState | None:
+    """``person``'s FHSA record as it is, also of accounts that closed before the run; None for somebody who never had one."""
+    state = person.profile("CA").rooms.get("fhsa")
+    if state is None and history_block(person) is not None:
+        state = room_state(person, kind_for("CA", "fhsa"), person.model.start_year)
+    return state
+
+
 def fhsa_state(person: Any, year: int) -> FHSAState | None:
     """``person``'s FHSA record in ``year``; None for somebody who never had an account."""
-    state = person.profile("CA").rooms.get("fhsa")
+    state = fhsa_record(person)
     if state is None:
         return None
     if state.year <= year:

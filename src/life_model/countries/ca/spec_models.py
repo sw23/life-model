@@ -292,8 +292,9 @@ def models() -> CASpecModels:
 
     class CanadaAccount(s.SpecModel):
         """Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give
-        each on one account of the person. The fhsa fields go on an fhsa account, the hbp fields on an rrsp or
-        spousal_rrsp account, and last_lived_in_own_home on any of them."""
+        each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the
+        FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and last_lived_in_own_home on any of
+        them. A household saved during a run has them."""
 
         opened: s.Year | None = s.spec_field(
             None,
@@ -303,7 +304,7 @@ def models() -> CASpecModels:
         contributed: s.NonNegativeMoney = s.spec_field(
             0,
             description="Contributions and transfers from an RRSP to the owner's FHSAs before the run that count against the "
-            "lifetime limit.",
+            "lifetime limit: those within each year's limit. The rest is above_limits.",
             unit="money",
         )
         transferred_from_rrsp: s.NonNegativeMoney = s.spec_field(
@@ -312,6 +313,34 @@ def models() -> CASpecModels:
         undeducted: s.NonNegativeMoney = s.spec_field(
             0,
             description="The part of contributed that was within the limits and has not been deducted yet.",
+            unit="money",
+        )
+        above_limits: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="What was put in above the limits of the years before the run, contributions and transfers, and is not in "
+            "contributed. It uses the next years' limits, and the contributions are deducted then. Unset: the excess of a "
+            "negative opening_room.",
+            unit="money",
+        )
+        above_limits_transferred: s.NonNegativeMoney = s.spec_field(
+            0, description="The part of above_limits that was transferred from an RRSP.", unit="money"
+        )
+        above_limits_withdrawn: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="The part of above_limits that was withdrawn again as income. It is still deducted, but uses no more "
+            "room.",
+            unit="money",
+        )
+        carry_forward: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The FHSA carryforward in the first year's deduction limit (Schedule 15). Unset: what opening_room has "
+            "above a year's limit, less restored_room.",
+            unit="money",
+        )
+        restored_room: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="The part of opening_room that taxable withdrawals before the run gave back. It does not raise the "
+            "deduction limit.",
             unit="money",
         )
         first_qualifying_withdrawal: s.Year | None = s.spec_field(
@@ -334,7 +363,7 @@ def models() -> CASpecModels:
         last_lived_in_own_home: s.Year | None = s.spec_field(
             None,
             description="The last year the owner lived in a home they owned that is not in the spec (one sold before the "
-            "run). Read by the tests of a first-time buyer. Unset: none.",
+            "run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none.",
         )
 
     class ConvertRrspToRrifEvent(s.EventBase):

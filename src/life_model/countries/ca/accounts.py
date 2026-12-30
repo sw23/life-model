@@ -58,7 +58,7 @@ from ...account.rules import (
 )
 from ...tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 from .features import missing
-from .fhsa import FHSARoom, PassedExcess, closing_excess, count_passed, fhsa_eligible, take_from_rrsp
+from .fhsa import FHSARoom, PassedExcess, closing_excess, count_passed, fhsa_eligible, fhsa_record, take_from_rrsp
 from .payroll import MONTHS
 from .spousal import spousal_attribution, spousal_transfer
 
@@ -189,6 +189,11 @@ class RRSPRoom(EarnedIncomeRoom):
         outside = plan.most_designated(year) + plan.not_deductible.get(year, 0.0)
         return max(0.0, state.available - state.contributed + outside)
 
+    def remaining_for_another(self, state: RoomState, person: Any, year: int) -> float:
+        """Without the share of the Home Buyers' Plan still to be repaid: only the person's own plans can repay it."""
+        outside = person.profile("CA").hbp.outside_room(year)
+        return max(0.0, state.available - state.contributed + outside)
+
     def excess(self, state: RoomState, person: Any, year: int) -> float:
         """The excess now, above the allowance."""
         month = person.model.month if year == person.model.year else MONTHS
@@ -204,11 +209,13 @@ class RRSPRoom(EarnedIncomeRoom):
         assert isinstance(state, RRSPState)
         plan = person.profile("CA").hbp
         contributed, own = _latest(state.given, month)
-        lost = plan.not_deductible.get(year, 0.0)
-        if lost:
+        lost = lost_in_own = 0.0
+        if plan.not_deductible.get(year):
             # They are those of the 89 days before the withdrawal.
-            lost = min(lost, contributed - _latest(state.given, plan.lost_from[year] - 1)[0])
-        repaid = min(plan.designated(year), max(0.0, own - lost))
+            before, own_before = _latest(state.given, plan.lost_from[year] - 1)
+            lost = min(plan.not_deductible[year], contributed - before)
+            lost_in_own = min(plan.lost_in_own(year), own - own_before)
+        repaid = min(plan.designated(year), max(0.0, own - lost_in_own))
         if month == MONTHS:
             contributed += closing_excess(person, year)
         withdrawn = sum(amount for when, amount in income.items() if when <= month) + plan.income(year)
@@ -253,7 +260,7 @@ def plan_income(person: Any, year: int, income: Any = None) -> dict[int, float]:
 def room_in(person: Any, key: str, year: int) -> RoomState | None:
     """``person``'s room under the kind ``key`` in ``year``, moved on to it when nothing was put in or taken out in it yet;
     None for somebody without one."""
-    state = person.profile("CA").rooms.get(key)
+    state = fhsa_record(person) if key == "fhsa" else person.profile("CA").rooms.get(key)
     if state is None:
         return None
     if year <= person.model.year:
@@ -530,6 +537,9 @@ class MissingRoom:
         raise missing(self.feature)
 
     def remaining(self, state: RoomState, person: Any, year: int) -> float:
+        raise missing(self.feature)
+
+    def remaining_for_another(self, state: RoomState, person: Any, year: int) -> float:
         raise missing(self.feature)
 
     def excess(self, state: RoomState, person: Any, year: int) -> float:

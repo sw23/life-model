@@ -842,19 +842,24 @@ Builds: `RegisteredAccount`.
 
 ## CanadaAccount
 
-Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account, the hbp fields on an rrsp or spousal_rrsp account, and last_lived_in_own_home on any of them.
+Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and last_lived_in_own_home on any of them. A household saved during a run has them.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `opened` | integer (optional) |  | — |  | The year the owner opened their first FHSA, for one opened before the run. Unset: it opens when the run starts, or in an add_account event. Read by the fhsa feature. |
-| `contributed` | number | CAD | `0` |  | Contributions and transfers from an RRSP to the owner's FHSAs before the run that count against the lifetime limit. |
+| `contributed` | number | CAD | `0` |  | Contributions and transfers from an RRSP to the owner's FHSAs before the run that count against the lifetime limit: those within each year's limit. The rest is above_limits. |
 | `transferred_from_rrsp` | number | CAD | `0` |  | The part of contributed that was transferred from an RRSP. |
 | `undeducted` | number | CAD | `0` |  | The part of contributed that was within the limits and has not been deducted yet. |
+| `above_limits` | number (optional) | CAD | — |  | What was put in above the limits of the years before the run, contributions and transfers, and is not in contributed. It uses the next years' limits, and the contributions are deducted then. Unset: the excess of a negative opening_room. |
+| `above_limits_transferred` | number | CAD | `0` |  | The part of above_limits that was transferred from an RRSP. |
+| `above_limits_withdrawn` | number | CAD | `0` |  | The part of above_limits that was withdrawn again as income. It is still deducted, but uses no more room. |
+| `carry_forward` | number (optional) | CAD | — |  | The FHSA carryforward in the first year's deduction limit (Schedule 15). Unset: what opening_room has above a year's limit, less restored_room. |
+| `restored_room` | number | CAD | `0` |  | The part of opening_room that taxable withdrawals before the run gave back. It does not raise the deduction limit. |
 | `first_qualifying_withdrawal` | integer (optional) |  | — |  | The year of the owner's first qualifying FHSA withdrawal, when it was before the run. |
 | `hbp_first_withdrawal` | integer (optional) |  | — |  | The year of the first withdrawal of a Home Buyers' Plan participation still being repaid. Read by the hbp feature. |
 | `hbp_balance` | number | CAD | `0` |  | What is still to be repaid to the Home Buyers' Plan at the start of the run. |
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
-| `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer. Unset: none. |
+| `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none. |
 
 ## CarLoan
 
