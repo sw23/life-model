@@ -1024,7 +1024,7 @@ payment is untaxed in place of 60.2%.
 ### Death and estate
 
 At a death with an inheritor the estate is valued first (`Estate` in `life_model/death.py`: the gross value, with what
-the decedent's annuities pay others after the death but without a pension's survivor benefit or life insurance, and the
+the decedent's annuities and life insurance pay others after the death but without a pension's survivor benefit, and the
 taxable base in the reporting currency, each asset, the marital share and the debts converted at the death month's
 rate, and the value by the country of each asset's situs in that country's currency), and the hooks run in a fixed
 order:

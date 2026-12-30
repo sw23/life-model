@@ -164,6 +164,9 @@ class Person(LifeModelAgent):
         them ``age`` now), :attr:`age` is their completed years in the current month and
         :attr:`age_years_fractional` drives thresholds such as 59.5.
 
+        Give everyone who earns or spends money a :class:`~life_model.account.bank.BankAccount`: without one their income
+        is held as :attr:`cash`, which pays no bills, and the bills become debt (``LifeModel.validate`` says so).
+
         Args:
             family (Family): Family of which the person is a part.
             name (str): Person's name.

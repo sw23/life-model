@@ -234,6 +234,10 @@ too much.
   joint return with a surviving spouse, or their final return. So do the final medical costs the estate pays (IRC §213(c)),
   unless the estate owes federal estate tax, which they lower already. The funeral is not deductible.
 
+- **Life insurance on the person** counts in their estate for the federal estate tax, whoever gets it (IRC §2042), but what
+  goes to a spouse is deducted. This matters only above the exemption ($15,000,000 in 2026). The model takes the insured
+  to own the policy. For one that a trust or somebody else owns, which the law leaves out, the tax is too high.
+
 ### Recurring gifts at a death
 
 - **A person's recurring gifts** (`giving`) end when they die, whether they go to a charity or, with
@@ -260,10 +264,15 @@ too much.
   paying it, but does not deduct the interest, a surviving spouse included. (A co-signer could; the model does not know of
   one. In a household saved part way through a run, an inherited loan counts as the heir's own.)
 
-### Losses carried forward at a death
+### Losses and credits carried forward at a death
 
 - **Capital losses and business losses** of earlier years stay with the spouse who had them. The deceased's can be used on the
   return of the year of the death, and end with it (Rev. Rul. 74-175). A surviving spouse goes on with their own.
+- **The minimum tax credit** (Form 8801) works in the same way (*Vichich v. Commissioner*, 146 T.C. 163). When both spouses
+  have incentive stock options, no rule says how to divide it. The model goes by the gain each had at exercise, and takes
+  what a joint return uses from both in proportion.
+- **The foreign tax credit** carried forward from a joint return goes to the first spouse on it, though the law divides it
+  between the two (26 CFR §1.904-3). It matters only in a model with more than one country.
 
 ### Rent and dependents at a death
 
@@ -277,6 +286,13 @@ too much.
 - **The support of a dependent** and the costs of a child pass to whoever inherits, and so does the claim of them as a
   dependent. That does not keep the home they lived in: the rent of the deceased ends beside a dependent child too, unless
   `kept_by_heir` is set.
+
+### Events after a death
+
+- **What the deceased were to do themselves** (spend, contribute, convert to a Roth account, buy a home, marry) is skipped.
+- **An event on a home, a loan or a bank account** happens all the same, for whoever has it now. If the heir would not
+  refinance, sell or pay it off, take the event out.
+- **A move** takes the surviving spouse along.
 
 ### The last return of a household
 
