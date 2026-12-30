@@ -13,6 +13,7 @@ the home is sold. What the borrowed money bought decides whether its interest co
 * :class:`HomeLien` itself does not track it (:attr:`HomeLien.tracks_use`): a bridge.
 """
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from ..countries import get_country
@@ -29,11 +30,25 @@ __all__ = ["EquityLien", "HomeLien", "MonthStart", "PurchaseLien"]
 
 class MonthStart(NamedTuple):
     """What a home secured at the start of a month, before its payment: the ``balance``, and the part of it that bought,
-    built or improved the home (``home_debt``)."""
+    built or improved the home (``home_debt``). ``kept`` is what a tax system could keep under an earlier limit then."""
 
     month: int
     balance: float
     home_debt: float
+    kept: "KeptBalance | None" = None
+
+
+class KeptBalance(NamedTuple):
+    """What the grandfathered part of a loan is figured from (:meth:`PurchaseLien.grandfathered_cap_for`)."""
+
+    #: The balance a system that grandfathers the loan keeps: the principal at origination or the carried
+    #: ``grandfathered_debt``, at most the acquisition debt last refinanced. None: no balance.
+    balance: float | None = None
+    #: The month the debt was incurred. None with a balance: a carried one, which every system with a grandfather month
+    #: keeps.
+    since: tuple[int, int] | None = None
+    #: The balances set for a country directly, by its code.
+    by_country: Mapping[str, float] = {}
 
 
 class HomeLien:
@@ -42,6 +57,9 @@ class HomeLien:
     #: Whether the lien knows how much of the debt bought, built or improved the home. A tax system can only count the
     #: interest of one that does as home mortgage interest.
     tracks_use: ClassVar[bool] = False
+
+    #: What a tax system can keep under an earlier limit now.
+    _kept: KeptBalance | None = None
 
     #: The debt secured (any :class:`~life_model.debt.base.Debt`).
     debt: Any
@@ -68,7 +86,7 @@ class HomeLien:
     def start_month(self) -> None:
         """Note the balance before the month's payment."""
         if self.debt.principal > 0:
-            self.month_starts.append(MonthStart(self.debt.model.month, self.debt.principal, self.home_debt))
+            self.month_starts.append(MonthStart(self.debt.model.month, self.debt.principal, self.home_debt, self._kept))
 
     @property
     def home_debt(self) -> float:
@@ -156,15 +174,8 @@ class PurchaseLien(HomeLien):
         #: The most of the balance that is acquisition debt (None: all of it); a refinance's cash-out
         #: beyond the old balance is not, unless it paid for improvements (IRC §163(h)(3)(B)).
         self.acquisition_cap = acquisition_debt
-        # What a tax system's grandfathered balance is figured from (grandfathered_cap_for): the balance a system
-        # that grandfathers the loan keeps (the principal at origination, or the carried ``grandfathered_debt``; a
-        # refinance lowers it to the refinanced acquisition debt; None: no balance), the month the debt was incurred
-        # (None with a balance: a carried one, which every system with a grandfather month keeps), and caps set
-        # for a country directly.
         self._carried_in = grandfathered_debt
-        self._grandfathered_balance: float | None = None
-        self._grandfathered_since: tuple[int, int] | None = None
-        self._caps_set: dict[str, float] = {}
+        self._kept: KeptBalance = KeptBalance()
 
     @property
     def home_debt(self) -> float:
@@ -174,46 +185,57 @@ class PurchaseLien(HomeLien):
     def opened(self, borrowed: tuple[int, int] | None) -> None:
         """The loan's terms are known: ``borrowed`` is the month the debt was incurred, when known."""
         if self._carried_in is not None:
-            self._grandfathered_balance, self._grandfathered_since = self._carried_in, None
+            self._kept = self._kept._replace(balance=self._carried_in, since=None)
         elif borrowed is not None:
-            self._grandfathered_balance, self._grandfathered_since = self.debt.principal, borrowed
+            self._kept = self._kept._replace(balance=self.debt.principal, since=borrowed)
 
     def refinanced(self, old_principal: float, new_principal: float, *, for_improvements: bool = False) -> None:
         """A new loan replaced the old one: refinanced acquisition debt stays acquisition debt, and keeps a grandfathered
-        date, up to the refinanced balance (IRC §163(h)(3)(B)(i) and (F)(ii)). The cash-out joins it when it paid
-        ``for_improvements``."""
+        date, up to the refinanced balance (IRC §163(h)(3)(B)(i) and (F)(ii)(I)). The cash-out joins it when it paid
+        ``for_improvements``. The months before it keep what they had (:attr:`month_starts`).
+
+        Not modeled: refinanced debt loses its date when the term of the original loan ends (§163(h)(3)(F)(ii)(II))."""
         acquisition_before = old_principal if self.acquisition_cap is None else min(old_principal, self.acquisition_cap)
-        if self._grandfathered_balance is not None:
-            self._grandfathered_balance = min(self._grandfathered_balance, acquisition_before)
-        self._caps_set = {code: min(cap, acquisition_before) for code, cap in self._caps_set.items()}
+        kept = self._kept
+        self._kept = kept._replace(
+            balance=None if kept.balance is None else min(kept.balance, acquisition_before),
+            by_country={code: min(cap, acquisition_before) for code, cap in kept.by_country.items()},
+        )
         if not for_improvements:
             self.acquisition_cap = acquisition_before
         elif self.acquisition_cap is not None:
             self.acquisition_cap += new_principal - old_principal
 
     def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
-        """See :meth:`HomeLien.acquisition_split`; the grandfathered part is :meth:`grandfathered_cap_for` (the U.S.:
-        incurred on or before 2017-12-15). ``country`` None is the system with the two-part return keys."""
+        """See :meth:`HomeLien.acquisition_split`; the grandfathered part of each month's home debt is what
+        :meth:`grandfathered_cap_for` was then (the U.S.: incurred on or before 2017-12-15). ``country`` None is the system
+        with the two-part return keys."""
         from ..tax_returns import legacy_return_system
 
         acquisition = self.average_home_debt_this_year
         code = legacy_return_system() if country is None else country
-        return acquisition, (0.0 if code is None else min(acquisition, self.grandfathered_cap_for(code)))
+        if code is None:
+            return acquisition, 0.0
+        starts = self.month_starts
+        if not starts:
+            return acquisition, min(acquisition, self.grandfathered_cap_for(code))
+        kept = {id(start.kept): start.kept for start in starts}  # one, and one more for each refinance this year
+        caps = {key: self._grandfathered_by(code, balance) or 0.0 for key, balance in kept.items()}
+        return acquisition, sum(min(start.home_debt, caps[id(start.kept)]) for start in starts) / len(starts)
 
-    def _grandfathered_by(self, country: str) -> float | None:
+    def _grandfathered_by(self, country: str, kept: KeptBalance | None = None) -> float | None:
         """The balance ``country``'s tax system grandfathers, or None when it does not grandfather the loan: a cap
         set for it, else the grandfathered balance when the debt was incurred on or before the system's grandfather
-        month (asked now)."""
-        if country in self._caps_set:
-            return self._caps_set[country]
-        balance = self._grandfathered_balance
+        month (asked now). It is figured from ``kept`` (None: today's)."""
+        balance, since, by_country = self._kept if kept is None else kept
+        if country in by_country:
+            return by_country[country]
         if balance is None:
             return None
         system = get_country(country).tax_system
         month = None if system is None else system.mortgage_grandfather_month(self.debt)
         if month is None:
             return None
-        since = self._grandfathered_since
         return balance if since is None or since <= month else None
 
     def grandfathered_cap_for(self, country: str) -> float:
@@ -228,7 +250,7 @@ class PurchaseLien(HomeLien):
 
     def set_grandfathered_cap(self, country: str, value: float) -> None:
         """Set ``country``'s grandfathered balance (:meth:`grandfathered_cap_for`) to ``value``."""
-        self._caps_set[country] = value
+        self._kept = self._kept._replace(by_country={**self._kept.by_country, country: value})
 
     @property
     def grandfathered_caps(self) -> dict[str, float]:
@@ -251,8 +273,8 @@ class PurchaseLien(HomeLien):
         if (
             self._carried_in is None
             and self.debt.original_schedule is None
-            and not self._caps_set
-            and self._grandfathered_since == self.debt.origination
+            and not self._kept.by_country
+            and self._kept.since == self.debt.origination
         ):
             return None
         return max(self.grandfathered_caps.values(), default=0.0)

@@ -156,6 +156,10 @@ most interest (spouses who file separately have two together). The deduction is 
 those two: one without a mortgage, or an apartment you rent. From 2026 the premiums of a mortgage's `pmi` are deducted
 with the interest, up to an income of $109,000.
 
+A mortgage from before December 16, 2017 keeps the $1,000,000 limit when it is refinanced, up to the balance it had. By law
+that ends with the term of the original loan (IRC §163(h)(3)(F)(ii)(II)); the model lets it go on as long as the new loan,
+so in those later years the deduction can be too large on a balance over $750,000.
+
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
 loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.

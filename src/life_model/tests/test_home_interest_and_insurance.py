@@ -10,6 +10,8 @@
   or refinancing it later in the year changes nothing for the months before.
 * The interest of the main home and one other home counts (§163(h)(4)(A)). A couple with separate returns has two homes
   together.
+* A loan from before December 16, 2017 keeps its $1,000,000 limit when it is refinanced, up to the old balance
+  (§163(h)(3)(F)(ii)(I)). The months before keep all of it.
 * From 2026, mortgage insurance premiums count like the interest (§163(h)(3)(E) and (F)(i)(III)), less 10% for each $1,000
   or part of it of adjusted gross income over $100,000 (separate returns: $500 and $50,000).
 
@@ -239,6 +241,51 @@ class TestTwoHomes(_Homes):
         self.homes((kim, 300_000), (kim, 200_000))
         self.insured(kim, 100_000, name="Small")
         self.assertEqual(self.part("mortgage_insurance"), {"Kim": 0})
+
+
+class TestALoanFromBefore2018(_Homes):
+    """1,100,000 borrowed in December 2016 at 6%: about 930,000 is owed in 2026, all of it under the old limit."""
+
+    def loan(self, **options):
+        kim = self.people(income=300_000)
+        return kim, self.home(kim, 1_100_000, origination="2016-12", **options).mortgage
+
+    def test_refinanced_without_cash(self):
+        _, loan = self.loan()
+        self.at(7, lambda: loan.refinance(6, term_years=30))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(loan.interest_paid_this_year, 2)})
+
+    def test_refinanced_after_a_large_payment(self):
+        # What is left after a payment of more than 200,000 is refinanced. All of the year's debt is from 2016.
+        kim, loan = self.loan()
+        cash = kim.bank_accounts[0]
+        self.at(
+            5,
+            lambda: loan.prepay_surplus(date(2026, 5, 31), cash_floor=cash.balance - 400_000),
+            stage="post_step",
+        )
+        self.at(7, lambda: loan.refinance(6, term_years=30))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(loan.interest_paid_this_year, 2)})
+        self.assertLess(loan.principal, 700_000)
+
+    def test_refinanced_with_cash_for_improvements(self):
+        # The cash of 200,000 is new debt, with no room under $750,000 beside the old: six months of it are over the limit.
+        _, loan = self.loan()
+        old = {}
+
+        def refinance():
+            old["balance"] = loan.principal
+            loan.refinance(6, term_years=30, cash_out=200_000, cash_out_for_improvements=True)
+
+        self.at(7, refinance)
+        (deducted,) = self.part("mortgage_interest").values()
+        balances = [start.balance for start in loan.lien.month_starts]
+        allowed = sum(balances[:6]) + 6 * old["balance"]
+        self.assertAlmostEqual(deducted, loan.interest_paid_this_year * allowed / sum(balances), places=2)
+
+    def test_not_refinanced(self):
+        _, loan = self.loan()
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(loan.interest_paid_this_year, 2)})
 
 
 class TestThePhaseOut(unittest.TestCase):

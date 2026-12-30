@@ -203,6 +203,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
   the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
   in place of $43,592. The property tax of every home still counts.
+- **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the
+  refinance. They went by the balance at the refinance, so a large payment before it, or a balance over $750,000, lowered the
+  deduction. A loan of $1,100,000 from December 2016 at 6%, refinanced without cash in July 2026, deducts $56,068 of
+  interest in place of $55,937.
 - **A home loan that changes during the year.** The interest of each month is deducted for what was owed in that month. The
   loan as it was in December counted for the whole year. So a home equity line of $50,000 for improvements, paid off in six
   months, deducts its $839 of interest, where it deducted nothing. A draw or a refinance for cash late in the year no longer
