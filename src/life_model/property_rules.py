@@ -50,11 +50,13 @@ class HousingItems:
 
     * ``deductible_interest``: the year's deductible mortgage interest (the U.S. §163(h)(3) qualified residence
       interest);
+    * ``deductible_insurance``: the year's deductible mortgage insurance premiums (the U.S. §163(h)(3)(E), from 2026);
     * ``sale_exclusion``: the gain a sale now excludes (the U.S. §121 exclusion).
     """
 
     deductible_interest: float = 0.0
     sale_exclusion: float = 0.0
+    deductible_insurance: float = 0.0
 
 
 @dataclass(frozen=True)

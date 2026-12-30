@@ -88,7 +88,8 @@ def run_ca_golden(directory: Path) -> "list[tuple[str, float | None, float, floa
     ``expected.json`` holds ``year``, ``lines`` (``{person id: {"<form>:<line>": amount}}``, CAD), ``tolerance``
     (``default`` and per-line overrides keyed ``<person id>/<form>:<line>``) and ``xfail`` (``{key: reason}``). Returns
     ``(key, engine value or None, golden value, tolerance, xfail reason or None)`` for every stated line; the engine's
-    value is that line of the person's Canadian return for the year (``CAReturn.lines``)."""
+    value is that line of the person's Canadian return for the year (``CAReturn.lines``). ``benefits`` states what the year's
+    returns schedule for later months, as ``{person id: {"<kind> <YYYY-MM>": amount}}``."""
     from ..api import build
 
     expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
@@ -106,6 +107,14 @@ def run_ca_golden(directory: Path) -> "list[tuple[str, float | None, float, floa
             key = f"{person_id}/{line}"
             tolerance = tolerances.get(key, tolerances.get("default", 0.01))
             rows.append((key, engine.get(line), value, tolerance, xfail.get(key)))
+    for person_id, payments in expected.get("benefits", {}).items():
+        for payment, value in payments.items():
+            kind, _, month = payment.partition(" ")
+            due = model.scheduled_benefits.get(tuple(int(part) for part in month.split("-")), [])
+            paid = [p.amount for _, p, who in due if p.kind == kind and who is people[person_id]]
+            key = f"{person_id}/{payment}"
+            tolerance = tolerances.get(key, tolerances.get("default", 0.01))
+            rows.append((key, sum(paid) if paid else None, value, tolerance, xfail.get(key)))
     return rows
 
 

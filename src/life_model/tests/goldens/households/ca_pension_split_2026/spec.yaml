@@ -1,5 +1,5 @@
 # A retired Ontario couple electing to split 40% of a pension: the split, the pension income amounts and the withholding.
-meta: {name: ca-pension-split-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+meta: {name: ca-pension-split-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, public_pension_not_claimed]}
 people:
   - id: pat
     name: Pat

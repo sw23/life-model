@@ -9,6 +9,9 @@
 #   * tax_years is appended to, never overwritten: a new tax year is a new key.
 #   * A value not yet published is left out (the feature stays partial), never guessed.
 #
+# earlier_years has the years before the first in tax_years, with only the sections that a run still reads: the benefits
+# their returns determine (tax year Y's are paid from July of Y+1 to June of Y+2).
+#
 # The sections of one year, with the source of each (see the refresh-financial-data skill, "Canada"):
 #
 # tax_years:
@@ -25,12 +28,134 @@
 #       fhsa:    # source: CRA, First Home Savings Account guide
 #       hbp:     # source: CRA, Guide RC4135 (Home Buyers' Plan)
 #     pensions:  # source: ESDC / Service Canada, CPP and OAS payment amounts (OAS each quarter)
-#     benefits:  # source: CRA, Canada Child Benefit and GST/HST credit calculation sheets (each July)
+#     benefits:  # source: CRA, "Adjustment of the personal income tax and benefit amounts" (each December: the
+#                #   amounts of the next July); the Canada Child Benefit and GST/HST credit pages and guides
+#     ontario_benefits: # source: CRA, "Province of Ontario" and the Ontario energy and property tax credit
+#                #   calculation sheets (each July)
 #     housing:   # source: CMHC, mortgage loan insurance premiums; Ontario Ministry of Finance, land transfer
 #                #   tax; City of Toronto, municipal land transfer tax
 #     death:     # source: Ontario Ministry of Finance, Estate Administration Tax
 #     health:    # source: Ontario Ministry of Health, Ontario Drug Benefit; Ontario Ministry of Long-Term Care,
 #                #   co-payment rates
+
+earlier_years:
+  2024:
+    # vintage: 2024, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14, the
+    #   column of July 2025); CRA, "Canada child benefit - How much you can get" (page of 2026-10-22: the rates and the
+    #   smallest payment); Guide RC4210 (the credit); Income Tax Act, s. 122.5, as
+    #   amended by Bill C-19 (S.C. 2026, c. 1)
+    benefits:
+      ccb_under_6_max: 7997
+      ccb_6_to_17_max: 6748
+      ccb_school_age: 6
+      ccb_end_age: 18
+      ccb_first_threshold: 37487
+      ccb_second_threshold: 81222
+      ccb_phase_out: [[1, 7.0, 3061, 3.2], [2, 13.5, 5904, 5.7], [3, 19.0, 8310, 8.0], [4, 23.0, 10059, 9.5]]
+      ccb_least_monthly: 20
+      gst_adult_amount: 349
+      gst_child_amount: 184
+      gst_single_supplement: 184
+      gst_single_supplement_threshold: 11337
+      gst_single_supplement_rate_pct: 2.0
+      gst_phase_out_threshold: 45521
+      gst_phase_out_rate_pct: 5.0
+      gst_adult_age: 19
+      gst_least_quarterly: 50
+      # Bill C-19's one-time payment, on the return and the family that set January 2026's: CRA, "Canada Groceries and
+      # Essentials Benefit" (paid June 5, 2026).
+      gst_top_up_pct: 50.0
+      gst_top_up_month: [2026, 6]
+    # vintage: 2024, source: CRA, "Province of Ontario" (July 2025 amounts) and Guide T4114 (2025); CRA, Ontario energy and property tax credit
+    #   calculation sheet (July 2025). The Ontario Child Benefit's 8% is from the OECD's "Tax and benefit policy
+    #   descriptions for Canada 2024", section 4.2.4 (ontario.ca refuses automated reading).
+    ontario_benefits:
+      child_benefit: 1727
+      child_benefit_threshold: 26364
+      child_benefit_reduction_pct: 8.0
+      child_benefit_end_age: 18
+      sales_tax_credit: 371
+      sales_tax_credit_threshold: 28506
+      sales_tax_credit_family_threshold: 35632
+      sales_tax_credit_senior_family_threshold: 36497
+      sales_tax_credit_reduction_pct: 4.0
+      child_age: 19
+      senior_age: 64
+      energy_amount: 285
+      property_tax_pct: 10.0
+      property_tax_max: 927
+      property_tax_flat: 71
+      senior_property_tax_max: 570
+      senior_property_tax_flat: 606
+      rent_pct: 20.0
+      property_credit_threshold: 28506
+      property_credit_family_threshold: 35632
+      property_credit_senior_family_threshold: 42758
+      property_credit_reduction_pct: 2.0
+      single_payment_max: 360
+      least_payment: 2
+      smallest_payment: 10
+  2025:
+    # vintage: 2025, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14, the
+    #   column of July 2026); CRA, "Canada child benefit - How much you can get" (page of 2026-10-22: the rates and the
+    #   smallest payment); Guide RC4210 (the credit); Income Tax Act, s. 122.5, as
+    #   amended by Bill C-19 (S.C. 2026, c. 1)
+    benefits:
+      ccb_under_6_max: 8157
+      ccb_6_to_17_max: 6883
+      ccb_school_age: 6
+      ccb_end_age: 18
+      ccb_first_threshold: 38237
+      ccb_second_threshold: 82847
+      ccb_phase_out: [[1, 7.0, 3123, 3.2], [2, 13.5, 6022, 5.7], [3, 19.0, 8476, 8.0], [4, 23.0, 10260, 9.5]]
+      ccb_least_monthly: 20
+      gst_adult_amount: 445
+      gst_child_amount: 234
+      gst_single_supplement: 234
+      gst_single_supplement_threshold: 11564
+      gst_single_supplement_rate_pct: 2.0
+      gst_phase_out_threshold: 46432
+      gst_phase_out_rate_pct: 5.0
+      gst_adult_age: 19
+      gst_least_quarterly: 50
+      # Income Tax Act, s. 122.5 (Bill C-19): the amounts above are 25% higher for the 2025 to 2029 returns.
+      gst_increase_pct: 25.0
+      gst_increase_last_base_year: 2029
+    # vintage: 2025, source: CRA, "Province of Ontario" (page of 2026-07-30); CRA, Ontario energy and property tax credit
+    #   calculation sheet (July 2026). The Ontario Child Benefit's 8% is from the OECD's "Tax and benefit policy
+    #   descriptions for Canada 2024", section 4.2.4 (ontario.ca refuses automated reading).
+    ontario_benefits:
+      child_benefit: 1760
+      child_benefit_threshold: 26865
+      child_benefit_reduction_pct: 8.0
+      child_benefit_end_age: 18
+      sales_tax_credit: 378
+      sales_tax_credit_threshold: 29047
+      sales_tax_credit_family_threshold: 36309
+      sales_tax_credit_senior_family_threshold: 37273
+      sales_tax_credit_reduction_pct: 4.0
+      child_age: 19
+      senior_age: 64
+      energy_amount: 290
+      property_tax_pct: 10.0
+      property_tax_max: 944
+      property_tax_flat: 73
+      senior_property_tax_max: 581
+      senior_property_tax_flat: 617
+      rent_pct: 20.0
+      property_credit_threshold: 29047
+      property_credit_family_threshold: 36309
+      property_credit_senior_family_threshold: 43571
+      property_credit_reduction_pct: 2.0
+      single_payment_max: 500
+      least_payment: 2
+      smallest_payment: 10
+
+# The ages of a child's cost bands (feature cost_levels): modeling conventions, not published figures. A child's yearly cost
+# ends at 18, when the Canada Child Benefit does, and a degree takes four years from there. There are no costs here:
+# Statistics Canada's estimates of what parents spend on a child count the family's housing and do not follow these bands,
+# so the household spec enters each child's (children[].cost_override_annual and college_cost_annual).
+cost_bands: {adult_age: 18, college_start_age: 18, college_years: 4}
 
 tax_years:
   2026:
@@ -84,6 +209,12 @@ tax_years:
       amt_charitable_credit_pct: 80.0
       # Form T691 (2025), Part 8: the carryover from 2018 to 2024.
       amt_carryforward_years: 7
+      # CRA, "Line 30400 - Amount for an eligible dependant" (under 18 at some time in the year). The amount is the basic
+      # personal amount.
+      eligible_dependant_age: 18
+      # Form T778 (2025), Parts A and B: not indexed.
+      child_care_limits: [[6, 8000], [16, 5000]]
+      child_care_income_fraction: [2, 3]
     # vintage: 2026, source: CRA, T4127 (124th edition, Tables 8.22 and 8.23: brackets, surtax), Form TD1ON (2026: basic, age,
     #   spouse and pension amounts), T4127, factor S (the tax reduction)
     ontario:
@@ -131,6 +262,14 @@ tax_years:
       non_eligible_dividend_credit_pct: 2.9863
       # Form ON428 (2025), line 59, and Worksheet ON428, line 72.
       amt_pct_of_federal: 24.63
+      # Schedule ON479-A (2025), the rate chart: not indexed.
+      child_care_credit_rates: [
+          [0, 75], [20000, 73], [22500, 71], [25000, 69], [27500, 67], [30000, 65], [32500, 63], [35000, 61],
+          [37500, 59], [40000, 57], [45000, 55], [50000, 53], [55000, 51], [60000, 49], [63600, 47], [67200, 45],
+          [70800, 43], [74400, 41], [78000, 39], [81600, 37], [85200, 35], [88800, 33], [92400, 31], [96000, 29],
+          [99600, 27], [103200, 25], [106800, 23], [110400, 21], [114000, 19], [117600, 17], [121200, 15], [124800, 13],
+          [128400, 11], [132000, 9], [135600, 7], [139200, 5], [142800, 3], [146400, 1], [150000, 0]
+        ]
     # vintage: 2026, source: CRA, T4127 (124th edition, Tables 8.3 to 8.7: CPP, CPP2 and EI rates and maximums); Schedule 8
     #   (5000-S8, 2025), Part 2: the ages; Guide RC4157: lump sums; CRA, "Required tax instalments": the threshold.
     payroll:
@@ -175,6 +314,62 @@ tax_years:
         annual_limit: 7000
         eligibility_age: 18
         over_contribution_tax_pct_per_month: 1.0
+      # CRA, First Home Savings Account pages: "Participating in your FHSAs" (limits and carryforward; its examples use
+      #   the same amounts for 2026 and 2027, and the law does not index them), "Opening your FHSAs" (page of 2026-02-10),
+      #   "Closing your FHSAs" (page of 2026-02-02), "What happens if you contribute or transfer too much to your FHSAs"
+      #   and "Withdrawals and transfers out of your FHSAs" (the conditions of a qualifying withdrawal)
+      fhsa:
+        annual_limit: 8000
+        lifetime_limit: 40000
+        carry_forward_max: 8000
+        opening_age: 18
+        maximum_participation_years: 15
+        closing_age: 71
+        closing_years_after_withdrawal: 1
+        over_contribution_tax_pct_per_month: 1.0
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
+      # CRA, Home Buyers' Plan pages (of 2026-01-20 and 2026-02-17) and Guide T4040 (2026), "Temporary repayment relief for
+      #   HBP": the relief covers first withdrawals from 2022 to 2028 (Bill C-30, Royal Assent June 2026: Finance Canada,
+      #   Explanatory Notes, April 2026, ITA 146.01). The limit is not indexed.
+      hbp:
+        withdrawal_limit: 60000
+        repayment_years: 15
+        repayment_start_delay_years: 2
+        relief_first_year: 2022
+        relief_last_year: 2028
+        relief_start_delay_years: 5
+        recent_contribution_days: 89
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
+    # vintage: 2026, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14, the
+    #   column of July 2027); CRA, "Canada child benefit - How much you can get" (page of 2026-10-22: the rates and the
+    #   smallest payment); Guide RC4210 (the credit); Income Tax Act, s. 122.5, as
+    #   amended by Bill C-19 (S.C. 2026, c. 1)
+    benefits:
+      ccb_under_6_max: 8369
+      ccb_6_to_17_max: 7062
+      ccb_school_age: 6
+      ccb_end_age: 18
+      ccb_first_threshold: 39231
+      ccb_second_threshold: 85001
+      ccb_phase_out: [[1, 7.0, 3204, 3.2], [2, 13.5, 6179, 5.7], [3, 19.0, 8696, 8.0], [4, 23.0, 10527, 9.5]]
+      ccb_least_monthly: 20
+      gst_adult_amount: 457
+      gst_child_amount: 240
+      gst_single_supplement: 240
+      gst_single_supplement_threshold: 11865
+      gst_single_supplement_rate_pct: 2.0
+      gst_phase_out_threshold: 47639
+      gst_phase_out_rate_pct: 5.0
+      gst_adult_age: 19
+      gst_least_quarterly: 50
+      # Income Tax Act, s. 122.5 (Bill C-19): the amounts above are 25% higher for the 2025 to 2029 returns.
+      gst_increase_pct: 25.0
+      gst_increase_last_base_year: 2029
+    # The Ontario amounts of July 2027 are not published yet: they are projected from the 2025 return's.
     # vintage: 2026, source: CMHC, "CMHC Purchase" (premiums, down payment, price cap); Ontario, 2016 Fall Statement,
     #   Chapter 5, Section B (land transfer tax rates and first-time buyer refund from January 1, 2017); City of Toronto,
     #   "Municipal Land Transfer Tax Rates and Fees" (page of 2026-12-22)
@@ -227,6 +422,65 @@ tax_years:
       estate_administration_tax_exempt: 50000
       estate_administration_tax_pct: 1.5
       estate_administration_tax_step: 1000
+    # vintage: 2026, source: ESDC, "Maximum Benefit Amounts and Related Figures - Canada Pension Plan (2026) and Old Age
+    #   Security" (January to December 2026: maximums, flat rate, death benefit, increase); Canada Pension Plan,
+    #   ss.42, 44, 46, 48, 48.1, 57, 58 and 59.1 (rates and months); Canada Pension Plan Regulations, ss.78.3 and 78.4
+    #   (early and late adjustment). The lower base contribution rate of 2027 (SI/2026-62) leaves the benefit rates alone.
+    #   OAS: the same ESDC page for each quarter of 2026 (full pension, income cut-offs, earnings exemption); Canada.ca, "Old
+    #   Age Security pension recovery tax" (threshold of income year 2026); Old Age Security Act, ss.2, 3, 7, 7.1, 9 and 19
+    #   (ages, years, months, increases); Income Tax Act, s.180.2 (recovery rate).
+    pensions:
+      cpp_maximum_monthly_at_65: 1507.65
+      cpp_indexation_pct: 2.0
+      cpp_base_benefit_pct: 25
+      cpp_first_additional_benefit_pct: 8.33
+      cpp_second_additional_benefit_pct: 33.33
+      cpp_earnings_average_years: 5
+      cpp_drop_out_pct: 17
+      cpp_basic_months: 120
+      cpp_basic_months_at_death: 36
+      cpp_additional_months: 480
+      cpp_child_rearing_age: 7
+      cpp_earliest_age: 60
+      cpp_normal_age: 65
+      cpp_latest_age: 70
+      cpp_early_reduction_pct_per_month: 0.6
+      cpp_late_increase_pct_per_month: 0.7
+      cpp_post_retirement_pct: [0.625, 0.208, 0.833]
+      cpp_survivor_flat_monthly: 238.17
+      cpp_survivor_pct_before_65: 37.5
+      cpp_survivor_pct_from_65: 60
+      cpp_combined_reduction_pct: 40
+      cpp_qualifying_years: 10
+      cpp_qualifying_years_minimum: 3
+      cpp_qualifying_years_one_in: 3
+      cpp_death_benefit: 2500
+      cpp_death_benefit_top_up: 2500
+      # Old Age Security: each quarter's full pension from 65 to 74 (from 75: 10% more).
+      oas_full_monthly_by_quarter: {1: 742.31, 2: 743.05, 3: 751.97, 4: 762.50}
+      oas_earliest_age: 65
+      oas_latest_age: 70
+      oas_residence_from_age: 18
+      oas_full_years: 40
+      oas_minimum_years: 10
+      oas_deferral_increase_pct_per_month: 0.6
+      oas_deferral_from: [2013, 7]
+      oas_later_age: 75
+      oas_later_age_increase_pct: 10
+      oas_abroad_years: 20
+      oas_abroad_months: 6
+      oas_recovery_threshold: 95323
+      oas_recovery_rate_pct: 15
+      # The annual income from which the income-tested benefits stop (January to March 2026); they are not paid here, and a
+      # household under them is warned.
+      gis_income_limit_single: 22488
+      gis_income_limit_spouse_without_oas: 53904
+      gis_income_limit_spouse_with_oas: 29712
+      allowance_income_limit: 41616
+      survivor_allowance_income_limit: 30312
+      allowance_earliest_age: 60
+      gis_earnings_exempt: 5000
+      gis_earnings_half_exempt_max: 5000
   2027:
     # vintage: 2027, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14:
     #   brackets, basic personal amount, age amount, medical ceiling), T4127 Payroll Deductions Formulas (124th edition,
@@ -279,6 +533,12 @@ tax_years:
       amt_charitable_credit_pct: 80.0
       # Form T691 (2025), Part 8: the carryover from 2018 to 2024.
       amt_carryforward_years: 7
+      # CRA, "Line 30400 - Amount for an eligible dependant" (under 18 at some time in the year). The amount is the basic
+      # personal amount.
+      eligible_dependant_age: 18
+      # Form T778 (2025), Parts A and B: not indexed.
+      child_care_limits: [[6, 8000], [16, 5000]]
+      child_care_income_fraction: [2, 3]
     # vintage: 2027, source: CRA, T4127 (124th edition, Tables 8.1 and 8.2: brackets, surtax), Form TD1ON (2027: basic, age,
     #   spouse and pension amounts), T4127, factor S (the tax reduction)
     ontario:
@@ -325,6 +585,14 @@ tax_years:
       non_eligible_dividend_credit_pct: 1.9863
       # Form ON428 (2025), line 59, and Worksheet ON428, line 72.
       amt_pct_of_federal: 24.63
+      # Schedule ON479-A (2025), the rate chart: not indexed.
+      child_care_credit_rates: [
+          [0, 75], [20000, 73], [22500, 71], [25000, 69], [27500, 67], [30000, 65], [32500, 63], [35000, 61],
+          [37500, 59], [40000, 57], [45000, 55], [50000, 53], [55000, 51], [60000, 49], [63600, 47], [67200, 45],
+          [70800, 43], [74400, 41], [78000, 39], [81600, 37], [85200, 35], [88800, 33], [92400, 31], [96000, 29],
+          [99600, 27], [103200, 25], [106800, 23], [110400, 21], [114000, 19], [117600, 17], [121200, 15], [124800, 13],
+          [128400, 11], [132000, 9], [135600, 7], [139200, 5], [142800, 3], [146400, 1], [150000, 0]
+        ]
     # vintage: 2027, source: CRA, T4127 (124th edition, Tables 8.3 to 8.7: CPP, CPP2 and EI rates and maximums); Schedule 8
     #   (5000-S8, 2025), Part 2: the ages; Guide RC4157: lump sums; CRA, "Required tax instalments": the threshold.
     #   The lower CPP base rate from 2027 is law: Canada Gazette, Part II, November 18, 2026, SI/2026-62.
@@ -370,6 +638,36 @@ tax_years:
         annual_limit: 7500
         eligibility_age: 18
         over_contribution_tax_pct_per_month: 1.0
+      # CRA, First Home Savings Account pages: "Participating in your FHSAs" (limits and carryforward; its examples use
+      #   the same amounts for 2026 and 2027, and the law does not index them), "Opening your FHSAs" (page of 2026-02-10),
+      #   "Closing your FHSAs" (page of 2026-02-02), "What happens if you contribute or transfer too much to your FHSAs"
+      #   and "Withdrawals and transfers out of your FHSAs" (the conditions of a qualifying withdrawal)
+      fhsa:
+        annual_limit: 8000
+        lifetime_limit: 40000
+        carry_forward_max: 8000
+        opening_age: 18
+        maximum_participation_years: 15
+        closing_age: 71
+        closing_years_after_withdrawal: 1
+        over_contribution_tax_pct_per_month: 1.0
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
+      # CRA, Home Buyers' Plan pages (of 2026-01-20 and 2026-02-17) and Guide T4040 (2026), "Temporary repayment relief for
+      #   HBP": the relief covers first withdrawals from 2022 to 2028 (Bill C-30, Royal Assent June 2026: Finance Canada,
+      #   Explanatory Notes, April 2026, ITA 146.01). The limit is not indexed.
+      hbp:
+        withdrawal_limit: 60000
+        repayment_years: 15
+        repayment_start_delay_years: 2
+        relief_first_year: 2022
+        relief_last_year: 2028
+        relief_start_delay_years: 5
+        recent_contribution_days: 89
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
     # vintage: 2027, source: CMHC, "CMHC Purchase" (premiums, down payment, price cap); Ontario, 2016 Fall Statement,
     #   Chapter 5, Section B (land transfer tax rates and first-time buyer refund from January 1, 2017); City of Toronto,
     #   "Municipal Land Transfer Tax Rates and Fees" (page of 2026-12-22)
@@ -408,6 +706,93 @@ tax_years:
       estate_administration_tax_exempt: 50000
       estate_administration_tax_pct: 1.5
       estate_administration_tax_step: 1000
+    # vintage: 2027, source: ESDC, "Maximum Benefit Amounts and Related Figures - Canada Pension Plan (2027) and Old Age
+    #   Security" (page of 2026-12-29: maximums, flat rate, death benefit, increase); Canada Pension Plan,
+    #   ss.42, 44, 46, 48, 48.1, 57, 58 and 59.1 (rates and months); Canada Pension Plan Regulations, ss.78.3 and 78.4
+    #   (early and late adjustment). The lower base contribution rate of 2027 (SI/2026-62) leaves the benefit rates alone.
+    #   OAS: the same ESDC page (January to March 2027: full pension, income cut-offs, earnings exemption); Canada.ca, "Old Age
+    #   Security pension recovery tax" (threshold of income year 2027); Old Age Security Act, ss.2, 3, 7, 7.1, 9 and 19
+    #   (ages, years, months, increases); Income Tax Act, s.180.2 (recovery rate).
+    pensions:
+      cpp_maximum_monthly_at_65: 1578.42
+      cpp_indexation_pct: 2.7
+      cpp_base_benefit_pct: 25
+      cpp_first_additional_benefit_pct: 8.33
+      cpp_second_additional_benefit_pct: 33.33
+      cpp_earnings_average_years: 5
+      cpp_drop_out_pct: 17
+      cpp_basic_months: 120
+      cpp_basic_months_at_death: 36
+      cpp_additional_months: 480
+      cpp_child_rearing_age: 7
+      cpp_earliest_age: 60
+      cpp_normal_age: 65
+      cpp_latest_age: 70
+      cpp_early_reduction_pct_per_month: 0.6
+      cpp_late_increase_pct_per_month: 0.7
+      cpp_post_retirement_pct: [0.625, 0.208, 0.833]
+      cpp_survivor_flat_monthly: 244.60
+      cpp_survivor_pct_before_65: 37.5
+      cpp_survivor_pct_from_65: 60
+      cpp_combined_reduction_pct: 40
+      cpp_qualifying_years: 10
+      cpp_qualifying_years_minimum: 3
+      cpp_qualifying_years_one_in: 3
+      cpp_death_benefit: 2500
+      cpp_death_benefit_top_up: 2500
+      # Old Age Security: each quarter's full pension from 65 to 74 (from 75: 10% more).
+      # January to March 2027. ESDC sets each later quarter's shortly before it starts: the run projects those.
+      oas_full_monthly_by_quarter: {1: 765.55}
+      oas_earliest_age: 65
+      oas_latest_age: 70
+      oas_residence_from_age: 18
+      oas_full_years: 40
+      oas_minimum_years: 10
+      oas_deferral_increase_pct_per_month: 0.6
+      oas_deferral_from: [2013, 7]
+      oas_later_age: 75
+      oas_later_age_increase_pct: 10
+      oas_abroad_years: 20
+      oas_abroad_months: 6
+      oas_recovery_threshold: 97801
+      oas_recovery_rate_pct: 15
+      # The annual income from which the income-tested benefits stop (January to March 2027); they are not paid here, and a
+      # household under them is warned.
+      gis_income_limit_single: 23208
+      gis_income_limit_spouse_without_oas: 55632
+      gis_income_limit_spouse_with_oas: 30672
+      allowance_income_limit: 42960
+      survivor_allowance_income_limit: 31272
+      allowance_earliest_age: 60
+      gis_earnings_exempt: 5000
+      gis_earnings_half_exempt_max: 5000
+
+# The CPP's figures for the years before the table: what a contributory record is figured on.
+# vintage: 2025, source: CRA, "CPP contribution rates, maximums and exemptions" (1966 to 2025: maximum pensionable
+#   earnings and basic exemption); CRA, "Second additional CPP contribution (CPP2) rates and maximums" (additional maximum);
+#   Canada Pension Plan, s.51(1.1) (the part of a year's earnings the first additional benefit counts)
+cpp_history:
+  ympe: {
+    1966: 5000, 1967: 5000, 1968: 5100, 1969: 5200, 1970: 5300, 1971: 5400, 1972: 5500, 1973: 5600, 1974: 6600,
+    1975: 7400, 1976: 8300, 1977: 9300, 1978: 10400, 1979: 11700, 1980: 13100, 1981: 14700, 1982: 16500,
+    1983: 18500, 1984: 20800, 1985: 23400, 1986: 25800, 1987: 25900, 1988: 26500, 1989: 27700, 1990: 28900,
+    1991: 30500, 1992: 32200, 1993: 33400, 1994: 34400, 1995: 34900, 1996: 35400, 1997: 35800, 1998: 36900,
+    1999: 37400, 2000: 37600, 2001: 38300, 2002: 39100, 2003: 39900, 2004: 40500, 2005: 41100, 2006: 42100,
+    2007: 43700, 2008: 44900, 2009: 46300, 2010: 47200, 2011: 48300, 2012: 50100, 2013: 51100, 2014: 52500,
+    2015: 53600, 2016: 54900, 2017: 55300, 2018: 55900, 2019: 57400, 2020: 58700, 2021: 61600, 2022: 64900,
+    2023: 66600, 2024: 68500, 2025: 71300,
+  }
+  basic_exemption: {
+    1966: 600, 1967: 600, 1968: 600, 1969: 600, 1970: 600, 1971: 600, 1972: 600, 1973: 600, 1974: 700,
+    1975: 700, 1976: 800, 1977: 900, 1978: 1000, 1979: 1100, 1980: 1300, 1981: 1400, 1982: 1600, 1983: 1800,
+    1984: 2000, 1985: 2300, 1986: 2500, 1987: 2500, 1988: 2600, 1989: 2700, 1990: 2800, 1991: 3000, 1992: 3200,
+    1993: 3300, 1994: 3400, 1995: 3400, 1996: 3500, 1997: 3500, 1998: 3500, 1999: 3500, 2000: 3500, 2001: 3500,
+    2002: 3500, 2003: 3500, 2004: 3500, 2005: 3500, 2006: 3500, 2007: 3500, 2008: 3500, 2009: 3500, 2010: 3500,
+    2011: 3500, 2012: 3500, 2013: 3500, 2014: 3500, 2015: 3500, 2016: 3500, 2017: 3500, 2018: 3500, 2019: 3500,
+    2020: 3500, 2021: 3500, 2022: 3500, 2023: 3500, 2024: 3500, 2025: 3500,
+  }
+  yampe: {2024: 73200, 2025: 81200}
+  first_additional_counted_pct: {2019: 15, 2020: 30, 2021: 50, 2022: 75}
 
 # What is indexed past the last published year, and the multiple each amount is rounded to: the amounts that T4127
 # (124th edition, Tables 8.2 and 8.23) and the CRA's indexation page show growing by the year's indexing factor, each
@@ -442,10 +827,48 @@ indexation:
       cpp_ympe: 100
       cpp2_yampe: 100
       ei_max_insurable_earnings: 100
+    pensions:
+      cpp_survivor_flat_monthly: 0.01
+      cpp_maximum_monthly_at_65: 0.01
+      # The recovery threshold to the dollar (ITA s.117.1). The full pension follows prices each quarter in the pension's
+      # own code; the income cut-offs follow it, in steps of $24 and $48.
+      oas_recovery_threshold: 1
+      gis_income_limit_single: 24
+      gis_income_limit_spouse_without_oas: 48
+      gis_income_limit_spouse_with_oas: 48
+      allowance_income_limit: 48
+      survivor_allowance_income_limit: 24
     # The RRSP limit follows average wages too. The TFSA limit moves in steps of 500.
     accounts.rrsp:
       dollar_limit: 10
     accounts.tfsa:
       annual_limit: 500
+    # The benefits are indexed each July by the factor of that year's tax amounts.
+    benefits:
+      ccb_under_6_max: 1
+      ccb_6_to_17_max: 1
+      ccb_first_threshold: 1
+      ccb_second_threshold: 1
+      ccb_phase_out: 1
+      gst_adult_amount: 1
+      gst_child_amount: 1
+      gst_single_supplement: 1
+      gst_single_supplement_threshold: 1
+      gst_phase_out_threshold: 1
+    ontario_benefits:
+      child_benefit: 1
+      child_benefit_threshold: 1
+      sales_tax_credit: 1
+      sales_tax_credit_threshold: 1
+      sales_tax_credit_family_threshold: 1
+      sales_tax_credit_senior_family_threshold: 1
+      energy_amount: 1
+      property_tax_max: 1
+      property_tax_flat: 1
+      senior_property_tax_max: 1
+      senior_property_tax_flat: 1
+      property_credit_threshold: 1
+      property_credit_family_threshold: 1
+      property_credit_senior_family_threshold: 1
   fixed_brackets:
     ontario: [150000, 220000]

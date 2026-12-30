@@ -1,0 +1,33 @@
+# A retired Ontario couple on OAS and CPP: one gives back part of the OAS pension, the other turns 65 with 24 years in Canada.
+meta: {name: ca-oas-recovery-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
+people:
+  - id: pat
+    name: Pat
+    age: 68
+    birth: '1957-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    prior_residence: [{country: CA, years: 50}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    public_pensions:
+      - {program: ca_oas, claim_age: 65}
+      - {program: ca_cpp, pension_paid_monthly: 1200, claim_age: 65}
+    accounts:
+      - {kind: bank, id: pat_bank, company: Community Bank, balance: 50000, interest_pct: 0}
+      - {kind: pension, id: pension, company: Example Consulting LLC, vesting_years: 0, benefit_annual: 120000, start_age: 65}
+  - id: robin
+    name: Robin
+    age: 64
+    birth: '1961-06'
+    retirement_age: 64
+    residency: [{country: CA, province: 'ON'}]
+    prior_residence: [{country: CA, years: 24}]
+    spending: {amount_annual: 0, growth_pct: 0}
+    public_pensions:
+      - {program: ca_oas, claim_age: 65}
+      - {program: ca_cpp, statement_at_65_monthly: 800, claim_age: 65}
+    accounts:
+      - {kind: bank, id: robin_bank, company: Credit Union, balance: 10000, interest_pct: 0}
+relationships: {marriages: [{spouses: [pat, robin]}]}
+tax_elections:
+  - {election: pension_split, person: pat, share: none}

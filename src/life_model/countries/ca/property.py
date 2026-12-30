@@ -193,6 +193,9 @@ def pass_on_designations(person: Any, spouse: Any) -> None:
 def exempt_gain(home: Any, person: Any, gain: float, year: int) -> float:
     """What the exemption covers of ``person``'s ``gain`` on a sale of ``home`` now, their part of it after the selling costs
     (Form T2091(IND), lines 14 to 24). A sale without a gain uses no years."""
+    from .profile import ca_profile
+
+    ca_profile(person).homes[f"{type(home).__name__}:{home.unique_id}"] = home
     if gain <= 0 or is_flipped(home, year, home.model.month):
         return 0.0
     return gain * exempt_share(home, person, year)

@@ -91,8 +91,8 @@ FEATURES: tuple[Feature, ...] = (
         "federal_tax",
         "Federal income tax (T1)",
         "Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal "
-        "amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI), charitable gifts and "
-        "their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion "
+        "amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, CPP and EI), the "
+        "deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion "
         "rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and "
         "pension amounts, pension splitting) and the alternative minimum tax with its carryover.",
         "Every Canadian resident.",
@@ -104,8 +104,8 @@ FEATURES: tuple[Feature, ...] = (
         "ontario_tax",
         "Ontario income tax (ON428)",
         "The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the "
-        "Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit and Ontario's part of the "
-        "minimum tax.",
+        "Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit, the child care tax credit "
+        "(CARE) and Ontario's part of the minimum tax.",
         "Every Ontario resident.",
         ("tax_years.<year>.ontario",),
         ("CATaxSystem.ontario_tax",),
@@ -197,26 +197,28 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "fhsa",
         "First Home Savings Account",
-        "The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying "
-        "withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit.",
-        "An fhsa account.",
+        "The annual and lifetime limits with carry-forward, deductible contributions (at once or later), the monthly "
+        "tax on an excess, the tax-free qualifying withdrawal for a first home, transfers to and from an RRSP, closure at "
+        "the plan's time limit, and what the holder's spouse, heir or estate receives at a death.",
+        "An fhsa account; an fhsa_withdrawal or fhsa_transfer event; an fhsa_deduction election.",
         ("tax_years.<year>.accounts.fhsa",),
         (
-            "accounts: fhsa rules",
-            "the transfers to an RRSP or RRIF and from an RRSP (their allowed conditions)",
-            "the monthly excess tax on RoomState.highest_excess",
-            "CATaxSystem.treatment",
-            "CATaxSystem.withdrawal_withholding",
+            "fhsa: the room, the deduction and the closing",
+            "events.fhsa_withdraw and fhsa_transfer (fhsa_withdrawal, fhsa_transfer)",
+            "accounts.excess_tax",
+            "estate.pass_fhsas, pay_out_plans and leave_plans (a death)",
         ),
+        DONE,
     ),
     Feature(
         "hbp",
         "Home Buyers' Plan",
-        "RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall "
-        "added to income.",
-        "An hbp_withdrawal event.",
+        "RRSP withdrawals for a first home up to the limit, the 89-day rule, repayment over the repayment period, a "
+        "shortfall added to income, and a death.",
+        "An hbp_withdrawal event; an hbp_repayment election; accounts[].canada.hbp_first_withdrawal.",
         ("tax_years.<year>.accounts.hbp",),
-        ("events.hbp_withdraw (hbp_withdrawal)",),
+        ("events.hbp_withdraw (hbp_withdrawal)", "hbp.HomeBuyersPlan"),
+        DONE,
     ),
     Feature(
         "non_registered_acb",
@@ -237,40 +239,62 @@ FEATURES: tuple[Feature, ...] = (
         "The retirement pension from a statement estimate or the contributory record, the early and late "
         "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
         "A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border).",
-        ("tax_years.<year>.pensions.cpp_*",),
-        ("CanadaPensionPlan (ca_cpp)", "CanadaPensionPlan.claim_range", "CanadaPensionPlan.claim_ages"),
+        ("tax_years.<year>.pensions.cpp_*", "cpp_history"),
+        ("CanadaPensionPlan (ca_cpp)", "CPPSurvivorPension", "settle_cpp_at_death (CATaxSystem.on_death)"),
+        DONE,
     ),
     Feature(
         "oas",
         "Old Age Security",
         "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
-        "return, and the residence rule for payment abroad.",
-        "A claim on ca_oas (by a non-resident too, with cross_border).",
-        ("tax_years.<year>.pensions.oas_*",),
+        "return and its withholding, and the residence rule for payment abroad. The Guaranteed Income Supplement and the "
+        "Allowances are not paid: a household whose income would give them is warned.",
+        "A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border).",
+        (
+            "tax_years.<year>.pensions.oas_*",
+            "tax_years.<year>.pensions.gis_*",
+            "tax_years.<year>.pensions.*allowance_*",
+        ),
         (
             "OldAgeSecurity (ca_oas)",
-            "OldAgeSecurity.claim_range",
-            "OldAgeSecurity.claim_ages",
-            "the OAS recovery tax in CATaxSystem.federal_tax",
+            "the OAS recovery tax in federal_return",
             "CATaxSystem.payment_withholding (the recovery tax withheld from OAS)",
+            "supplements.warn_missed (CATaxSystem.household_benefits)",
         ),
+        DONE,
     ),
     Feature(
         "ccb",
         "Canada Child Benefit",
-        "The benefit per child by age band, phased out on adjusted family net income, paid monthly over the "
-        "July-to-June benefit year.",
+        "The benefit per child by age band, phased out on adjusted family net income by the number of children, and the "
+        "Ontario Child Benefit paid with it, monthly over the July-to-June benefit year, for the children of each month; "
+        "figured again when the parents marry or one dies. The child disability benefit and shared custody are left out.",
         "A Canadian resident household with a child.",
-        ("tax_years.<year>.benefits.ccb_*",),
+        ("tax_years.<year>.benefits.ccb_*", "tax_years.<year>.ontario_benefits.child_benefit*", "earlier_years"),
         ("CATaxSystem.ccb", "CATaxSystem.benefit_recipient (after a recipient's death)"),
+        DONE,
     ),
     Feature(
         "gst_credit",
         "GST/HST credit",
-        "The credit on adjusted family net income, paid quarterly over the July-to-June benefit year.",
-        "Every Canadian resident household (a warning: a credit the household may receive is left out).",
-        ("tax_years.<year>.benefits.gst_*",),
+        "The credit on adjusted family net income, with the single supplement, paid quarterly over the July-to-June "
+        "benefit year. From July 2026 it is the Canada Groceries and Essentials Benefit, 25% higher to the 2029 return, "
+        "with a one-time payment in June 2026.",
+        "Every Canadian resident household.",
+        ("tax_years.<year>.benefits.gst_*", "earlier_years"),
         ("CATaxSystem.gst_credit", "CATaxSystem.benefit_recipient (after a recipient's death)"),
+        DONE,
+    ),
+    Feature(
+        "trillium",
+        "Ontario Trillium Benefit",
+        "The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property "
+        "tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once in "
+        "July). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out.",
+        "Every Ontario resident household.",
+        ("tax_years.<year>.ontario_benefits", "earlier_years"),
+        ("CATaxSystem.trillium", "CATaxSystem.benefit_recipient (after a recipient's death)"),
+        DONE,
     ),
     Feature(
         "housing",
@@ -319,12 +343,15 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "cost_levels",
         "Cost levels",
-        "What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their "
-        "ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier.",
+        "What a household in Canada costs unless the spec enters its own, in CAD: the ages of a child's cost bands (their "
+        "costs are the spec's to enter: no official figure follows the bands), the long-term care costs and hazards, and "
+        "the funeral cost and final-year medical multiplier.",
         "A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged "
         "at a death (people[].healthcare).",
-        (),
+        ("cost_bands",),
         ("CAConfigModel.cost_levels",),
+        PARTIAL,
+        "The long-term care costs and hazards, the funeral cost and the final-year medical multiplier are missing.",
     ),
     Feature(
         "life_table",

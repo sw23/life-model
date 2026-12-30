@@ -117,15 +117,18 @@ class CAReturn:
     @property
     def lines(self) -> dict[str, float]:
         """Every form line the parts report (the federal part's first), then the return's own: total payable (43500), tax
-        deducted (43700), instalments (47600) and the balance owing or refund (48500), then the taxes with returns of
-        their own (T1-OVP, RC243)."""
-        payable = self.federal.total + self.provincial.total + self.payroll.other_taxes
-        balance = payable - self.payroll.credits_refundable - self.withheld - self.instalments
+        deducted (43700), instalments (47600), provincial credits (47900) and the balance owing or refund (48500), then the
+        taxes with returns of their own (T1-OVP, RC243)."""
+        credits = self.provincial.credits_refundable
+        payable = self.federal.total + self.provincial.total + credits + self.payroll.other_taxes
+        balance = payable - self.payroll.credits_refundable - self.withheld - self.instalments - credits
         out = {**self.federal.lines, **self.provincial.lines, **self.payroll.lines, "T1:43500": payable}
         if self.withheld:
             out["T1:43700"] = self.withheld
         if self.instalments:
             out["T1:47600"] = self.instalments
+        if credits:
+            out["T1:47900"] = credits
         out["T1:48500"] = balance
         out.update(self.registered.lines)
         return out

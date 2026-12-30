@@ -9,7 +9,7 @@ the 2026 amounts of the CRA's indexation page, T4127 (124th edition) and Form TD
   spouse. Both live in Ontario.
 - Pat has no income before the death. At the death Pat owns 90,000 in a bank, an RRSP of 60,000, a TFSA of 20,000 and a
   fund worth 50,000 that cost 30,000.
-- Left out: CPP and OAS (features not filled in).
+- Left out: CPP and OAS (the spec claims neither).
 
 ## The deemed sales and income at death
 

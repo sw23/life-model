@@ -150,6 +150,12 @@ In the year of a purchase or a sale, the U.S. return deducts the mortgage intere
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.
 
+The U.S. return deducts mortgage interest on two homes at most, the main home and one other. Nothing in the spec says which
+home is the main one, or that a home is rented out, so with more than two mortgaged homes the return takes the two with the
+most interest (spouses who file separately have two together). The deduction is too large when the main home is not one of
+those two: one without a mortgage, or an apartment you rent. From 2026 the premiums of a mortgage's `pmi` are deducted
+with the interest, up to an income of $109,000.
+
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
 loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.

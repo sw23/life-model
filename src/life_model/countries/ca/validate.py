@@ -11,17 +11,27 @@ reports each one that is not filled in:
 * ``country_data_incomplete`` (an error) for a :data:`~life_model.countries.ca.features.MISSING` feature, naming
   the feature and what in the spec needs it;
 * ``country_data_partial`` (a warning) for a :data:`~life_model.countries.ca.features.PARTIAL` one, with its note;
-* ``country_feature_not_modeled`` (a warning) for the GST/HST credit, which any resident household may receive but
-  none has to (so it does not block a run);
+* ``child_cost_not_given`` (an error) for a child of a Canadian resident without a cost entered: Canada publishes none;
+* ``earlier_returns_not_given`` (a warning) for a family with a child without the returns that set the benefits of the
+  first months, and ``earlier_return_year`` (an error) for one of a year that sets none;
 * ``missing_region`` and ``unknown_region`` (errors) for a Canadian residence without a province, or in a province
   without a tax pack;
 * ``country_year_not_published`` (an error) for a run that starts before the first year of the ``tax_years`` table;
-* ``unknown_reference`` (an error) for a ``convert_rrsp_to_rrif`` or ``hbp_withdrawal`` event whose ``account`` is
-  not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person;
-* ``opening_room_not_given`` (a warning) for an RRSP or a TFSA contributed to without its opening room, and
+* ``unknown_reference`` (an error) for a Canadian event whose account is not one of the event's person of the right kind
+  (:data:`_EVENT_ACCOUNTS`);
+* ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
 * ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
-  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase.
+  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase;
+* ``claim_age_out_of_range`` (an error) for a public pension entry whose claim age the program does not allow, and
+  ``pension_in_payment_mismatch`` (an error) for a CPP entry that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
+* ``cpp_statement_above_maximum``, ``cpp_record_not_given`` and ``cpp_child_credit_not_modeled`` (warnings) for a CPP
+  pension that is too high, or that lacks something the pension is figured on;
+* ``oas_residence_not_given`` and ``oas_residence_too_short`` (warnings) for an OAS claim without the years lived in Canada
+  before the run, or with too few for a pension;
+* ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming.
+
+The checks of the first-home plans are in :mod:`~life_model.countries.ca.validate_first_home`.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -33,14 +43,18 @@ from functools import lru_cache
 from typing import Any
 
 from .accounts import KIND_FEATURES
+from .benefits import earlier_years
+from .calendar import benefit_year_months
+from .children import missing_costs
 from .features import DONE, GUIDE, MISSING, PARTIAL, feature
 from .property import is_toronto, minimum_down_payment
 from .provinces import PROVINCES
 
-__all__ = ["check_spec", "needed_features"]
+__all__ = ["check_spec", "first_law", "needed_features"]
 
 CA = "CA"
 US = "US"
+MONTHS = 12
 
 #: Spec account models of U.S. kinds (a Canadian resident holding one needs ``cross_border``).
 _US_ACCOUNT_MODELS = (
@@ -52,15 +66,32 @@ _US_ACCOUNT_MODELS = (
     "InheritedPretaxAccount",
     "InheritedRothAccount",
 )
-#: Features that warn rather than block: a benefit a household may receive, but need not.
-_WARN_ONLY = frozenset({"gst_credit"})
-#: The Canadian events that name an RRSP (``account``), and the kinds it may be.
-_RRSP_EVENTS = ("convert_rrsp_to_rrif", "hbp_withdrawal")
+#: Why a child needs the cost levels: the part of the feature that is filled in.
+_CHILD_COSTS = "a child's cost bands"
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
+#: The accounts each Canadian event names: its fields, and the kinds each may be.
+_EVENT_ACCOUNTS = {
+    "convert_rrsp_to_rrif": {"account": _RRSP_KINDS},
+    "hbp_withdrawal": {"account": _RRSP_KINDS},
+    "fhsa_withdrawal": {"account": ("fhsa",)},
+    "fhsa_transfer": {"account": ("fhsa", "rrsp"), "to": ("fhsa", "rrsp", "rrif")},
+}
 #: The feature a claim on each Canadian public pension needs, by program.
 _PENSION_FEATURES = {"ca_cpp": "cpp", "ca_oas": "oas"}
 #: The feature each Canadian tax election belongs to.
-_ELECTION_FEATURES = {"pension_split": "federal_tax", "rrif_spouse_age": "rrif"}
+_ELECTION_FEATURES = {
+    "pension_split": "federal_tax",
+    "rrif_spouse_age": "rrif",
+    "hbp_repayment": "hbp",
+    "fhsa_deduction": "fhsa",
+}
+#: The feature each Canadian event belongs to.
+_EVENT_FEATURES = {
+    "convert_rrsp_to_rrif": "rrif",
+    "hbp_withdrawal": "hbp",
+    "fhsa_withdrawal": "fhsa",
+    "fhsa_transfer": "fhsa",
+}
 
 
 def _claimed_program(event: Any) -> str | None:
@@ -109,6 +140,8 @@ def _citizenships(person) -> list[tuple[int, str]]:
 def _involves_canada(spec) -> bool:
     from ...spec.residence import residences
 
+    if spec.canada is not None:
+        return True
     for person in spec.people:
         if any(place.country == CA for place in residences(person, spec.meta)):
             return True
@@ -202,6 +235,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         for k, account in enumerate(person.accounts):
             for code, why in _account_features(account):
                 need(code, f"{path}.accounts[{k}]", why)
+            if getattr(getattr(account, "canada", None), "hbp_first_withdrawal", None) is not None:
+                need("hbp", f"{path}.accounts[{k}].canada", "a Home Buyers' Plan balance")
         for k, item in enumerate(person.housing):
             if isinstance(item, s.Home):
                 need("housing", f"{path}.housing[{k}]", "a home")
@@ -228,7 +263,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 need("death", f"{path}.death_age", "a death in the run")
         if person.children:
             need("ccb", f"{path}.children", "a child")
-            need("cost_levels", f"{path}.children", "a child's cost bands")
+            need("cost_levels", f"{path}.children", _CHILD_COSTS)
 
     for i, made in enumerate(spec.tax_elections):
         if made.election in _ELECTION_FEATURES:
@@ -256,10 +291,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 need(_PENSION_FEATURES[program], path, f"a claim on {program}")
             continue
         action = event.action
-        if action == "convert_rrsp_to_rrif":
-            need("rrif", path, "a convert_rrsp_to_rrif event")
-        elif action == "hbp_withdrawal":
-            need("hbp", path, "an hbp_withdrawal event")
+        if action in _EVENT_FEATURES:
+            article = "an" if action[0] == "h" else "a"
+            need(_EVENT_FEATURES[action], path, f"{article} {action} event")
         elif action == "die":
             need("death", path, "a die event")
         elif action == "buy_home":
@@ -274,8 +308,18 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if account is not None and not isinstance(account, str):
             for code, why in _account_features(account):
                 need(code, f"{path}.account", why)
+    for k, one in enumerate(spec.canada.earlier_returns if spec.canada is not None else ()):
+        if one.person not in residents and any(person.id == one.person for person in spec.people):
+            need("cross_border", f"canada.earlier_returns[{k}]", "a non-resident's Canadian return")
+    if "fhsa" in needs and "death" in needs:
+        for i, person in enumerate(spec.people):
+            if person.id not in residents:
+                # What an heir receives from an FHSA is the heir's income, and Canada taxes a non-resident's.
+                need("cross_border", f"people[{i}]", "a non-resident who may inherit an FHSA")
     if residents:
-        need("gst_credit", f"people[{next(i for i, p in enumerate(spec.people) if p.id in residents)}]", "a resident")
+        where = f"people[{next(i for i, p in enumerate(spec.people) if p.id in residents)}]"
+        need("gst_credit", where, "a resident")
+        need("trillium", where, "a resident")
         published = _country_config(config).published_years()
         if published and last // 12 > published[-1]:
             need("indexation", "meta.end_year", f"years after {published[-1]}, the last in tax_years")
@@ -320,11 +364,17 @@ def check_spec(spec, config) -> list:
     from ...spec.validate import ERROR, WARNING, Finding
 
     findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
-    findings += _purchase_findings(spec, config)
+    findings += [*_purchase_findings(spec, config), *_child_findings(spec, config), *_earlier_return_findings(spec)]
+    findings += _cpp_findings(spec, config)
+    findings += _oas_findings(spec, config)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
             continue
+        if code == "cost_levels" and found.status == PARTIAL:
+            uses = [use for use in uses if use[1] != _CHILD_COSTS]
+            if not uses:
+                continue
         path = uses[0][0]
         reasons = "; ".join(dict.fromkeys(f"{why} ({where})" for where, why in uses))
         if found.status == PARTIAL:
@@ -336,17 +386,6 @@ def check_spec(spec, config) -> list:
                     f"{reasons}.",
                     f"Check that the household does not reach what is left; see {GUIDE}.",
                     "country_data_partial",
-                )
-            )
-        elif code in _WARN_ONLY:
-            findings.append(
-                Finding(
-                    WARNING,
-                    path,
-                    f"Canada's {code!r} feature ({found.title}) is not filled in yet: a {found.title} this household "
-                    "may receive is left out.",
-                    f"Accept the warning, or fill the feature in (see {GUIDE}).",
-                    "country_feature_not_modeled",
                 )
             )
         elif found.status == MISSING:
@@ -362,6 +401,12 @@ def check_spec(spec, config) -> list:
                 )
             )
     return findings + references
+
+
+def first_law(config: Any) -> Any:
+    """The first published year's values (None without a table)."""
+    table = _country_config(config).tax_years
+    return table[min(table)] if table else None
 
 
 def _first_year_findings(spec, config) -> Iterator:
@@ -387,7 +432,7 @@ def _room_findings(spec) -> Iterator:
     from ...spec import schema as s
     from ...spec.validate import WARNING, Finding
 
-    groups = {"rrsp": "rrsp", "spousal_rrsp": "rrsp", "tfsa": "tfsa"}
+    groups = {"rrsp": "rrsp", "spousal_rrsp": "rrsp", "tfsa": "tfsa", "fhsa": "fhsa"}
     for i, person in enumerate(spec.people):
         mine = {}
         for account in person.accounts:
@@ -409,6 +454,8 @@ def _room_findings(spec) -> Iterator:
                     "spousal_contributor_not_modeled",
                 )
             group = groups[account.kind]
+            if group == "fhsa" and (account.canada is None or account.canada.opened is None):
+                continue  # opened in the run: the room starts then
             if group not in given:
                 given.add(group)
                 known = "nothing" if group == "rrsp" else "only that year's limit"
@@ -422,14 +469,125 @@ def _room_findings(spec) -> Iterator:
                 )
 
 
+def _child_findings(spec, config) -> Iterator:
+    """A child in Canada needs the costs of the ages they reach in the run: the pack publishes none."""
+    from ...spec.validate import ERROR, Finding
+
+    bands = _country_config(config).cost_bands
+    if bands is None:
+        return
+    first, last = _run_months(spec)
+    for i, person in enumerate(spec.people):
+        if not any(country == CA for _, (country, _) in _residences(spec, person)):
+            continue
+        for k, child in enumerate(person.children):
+            lacks = missing_costs(
+                child,
+                bands,
+                child.cost_override_annual,
+                child.college_cost_annual,
+                (first // 12, first % 12 + 1),
+                (last // 12, last % 12 + 1),
+            )
+            college = f"{bands.college_start_age} to {bands.college_start_age + bands.college_years - 1}"
+            for lack, name, ages in zip(
+                lacks,
+                ("cost_override_annual", "college_cost_annual"),
+                (f"0 to {bands.adult_age - 1}", college),
+                strict=False,
+            ):
+                if lack:
+                    yield Finding(
+                        ERROR,
+                        f"people[{i}].children[{k}].{name}",
+                        f"the Canadian pack has no cost for a child, and {child.name} is {ages} in the run.",
+                        f"give {name}: what the child costs a year at the start year's prices, 0 when {person.name}'s "
+                        "spending already includes it"
+                        + (
+                            " or there is no college."
+                            if name == "college_cost_annual"
+                            else ". Give child care that is deducted as care_expenses_annual, apart from it."
+                        ),
+                        "child_cost_not_given",
+                    )
+
+
+def _earlier_return_findings(spec) -> Iterator:
+    """The returns from before the run: of a year that sets a benefit, once each, and given for both of a couple with a
+    child (or for both when one has them)."""
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    first, _ = _run_months(spec)
+    start = (first // 12, first % 12 + 1)
+    years = earlier_years(*start)
+    end = benefit_year_months(years[-1])[-1]
+    index = {person.id: i for i, person in enumerate(spec.people) if _residences(spec, person)[0][1][0] == CA}
+    given: dict[str, set[int]] = {pid: set() for pid in index}
+    known = {person.id for person in spec.people}
+    for k, one in enumerate(spec.canada.earlier_returns if spec.canada is not None else ()):
+        path = f"canada.earlier_returns[{k}]"
+        if one.person not in known:
+            yield Finding(
+                ERROR,
+                f"{path}.person",
+                f"{one.person!r} is not a person of the household.",
+                "name a person by their id.",
+                "unknown_reference",
+            )
+        seen = given.setdefault(one.person, set())
+        if one.year not in years or one.year in seen:
+            wanted = " and ".join(str(year) for year in years)
+            yield Finding(
+                ERROR,
+                f"{path}.year",
+                f"{one.person}'s {one.year} return is given twice."
+                if one.year in seen
+                else f"the {one.year} return sets no benefit that the run needs from before it.",
+                f"give one entry for each of {wanted}.",
+                "earlier_return_year",
+            )
+        seen.add(one.year)
+    couples = [tuple(m.spouses) for m in spec.relationships.marriages if m.year is None or m.year <= start[0]]
+    married = {pid for couple in couples for pid in couple}
+    families = couples + [(pid,) for pid in index if pid not in married]
+    for family in families:
+        members = [spec.people[index[pid]] for pid in family if pid in index]
+        young = any(
+            child.birth_year * 12 + (child.birth_month or 1) <= end[0] * 12 + end[1]
+            and start[0] * 12 + start[1] <= (child.birth_year + _packaged_child_end()) * 12 + (child.birth_month or 1)
+            for person in members
+            for child in person.children
+        )
+        lacking = {person.name: [year for year in years if year not in given[person.id]] for person in members}
+        lacking = {name: missed for name, missed in lacking.items() if missed}
+        if not lacking or not (young or any(given[person.id] for person in members)):
+            continue
+        what = "; ".join(f"{name}'s for {' and '.join(map(str, missed))}" for name, missed in lacking.items())
+        yield Finding(
+            WARNING,
+            "canada.earlier_returns",
+            "the Canada Child Benefit, the GST/HST credit and the Ontario benefits of the run's first months are set by "
+            f"returns from before it, and some are not given ({what}): what they set is not paid.",
+            "give canada.earlier_returns: the person, the year and the net income of each (line 23600 of the notice of "
+            "assessment).",
+            "earlier_returns_not_given",
+        )
+
+
+def _packaged_child_end() -> int:
+    """The age the Canada Child Benefit ends at."""
+    table = _packaged_config().tax_years
+    return table[min(table)].benefits.ccb_end_age
+
+
 def _purchase_findings(spec, config) -> Iterator:
     """What a home purchase in Canada gets wrong or leaves out: the municipality given where the tax does not read it, a down
     payment too small for a lender, and Toronto's tax with a down payment sized from bank cash."""
     from ...spec import schema as s
     from ...spec.validate import ERROR, WARNING, Finding
 
-    table = _country_config(config).tax_years
-    law = table[min(table)].housing if table else None
+    first = first_law(config)
+    law = None if first is None else first.housing
     residents = {person.id for person in spec.people if _residences(spec, person)[0][1][0] == CA}
     for i, event in enumerate(spec.events):
         if not isinstance(event, s.BuyHomeEvent) or event.person not in residents:
@@ -467,35 +625,223 @@ def _purchase_findings(spec, config) -> Iterator:
             )
 
 
+def _claims(spec) -> "dict[tuple[str, str], Any]":
+    """The claim event of each person on each Canadian program, by ``(person id, program)``."""
+    return {(e.person, _claimed_program(e)): e for e in spec.events if _claimed_program(e) in _PENSION_FEATURES}
+
+
+def _residents(spec) -> Iterator:
+    """``(index, person)`` of the people who live in Canada at the start of the run."""
+    for i, person in enumerate(spec.people):
+        if _residences(spec, person)[0][1][0] == CA:
+            yield i, person
+
+
+def _birth_month(spec, person) -> int:
+    """The person's birth month, counted from year 0 (January without a ``birth``)."""
+    if person.birth is None:
+        return (spec.meta.start_year - person.age) * MONTHS
+    year, month = person.birth.split("-")
+    return int(year) * MONTHS + int(month) - 1
+
+
+def _cpp_findings(spec, config) -> Iterator:
+    """What a CPP entry or claim gets wrong or leaves out (see the module docstring)."""
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    canada = _country_config(config)
+    published = canada.published_years()
+    law = canada.tax_years[published[0]].pensions if published else None
+    if law is None or law.cpp_latest_age is None:
+        return
+    first, last = _run_months(spec)
+    claims = _claims(spec)
+    for i, person in _residents(spec):
+        entry = person.public_pension("ca_cpp")
+        born, claimed = _birth_month(spec, person), claims.get((person.id, "ca_cpp"))
+        path = f"people[{i}].public_pensions"
+        if entry is None:
+            if claimed is not None:
+                yield Finding(
+                    WARNING,
+                    f"events[{spec.events.index(claimed)}]",
+                    f"{person.name} has no ca_cpp entry, so the CPP pension counts the work of the run alone.",
+                    "add a ca_cpp entry to public_pensions with the statement's pension at 65 or the earnings history.",
+                    "cpp_record_not_given",
+                )
+            continue
+        path = f"{path}[{person.public_pensions.index(entry)}]"
+        ages = (law.cpp_earliest_age, law.cpp_latest_age)
+        yield from _claim_age_findings(entry, path, "the Canada Pension Plan", ages)
+        paid = entry.claim_age is not None and claimed is None and born + entry.claim_age * MONTHS < first
+        if entry.pension_paid_monthly is not None and not paid:
+            yield Finding(
+                ERROR,
+                f"{path}.pension_paid_monthly",
+                f"{person.name}'s CPP pension is said to be paid when the run starts, but it is claimed later.",
+                "give the age it was claimed at, or statement_at_65_monthly for a pension to come.",
+                "pension_in_payment_mismatch",
+            )
+        if entry.earnings_history is not None and paid:
+            yield Finding(
+                ERROR,
+                f"{path}.claim_age",
+                f"{person.name} claimed CPP before the run: the record of earnings alone does not say what it pays now.",
+                "give pension_paid_monthly, what is paid when the run starts, instead of earnings_history.",
+                "pension_in_payment_mismatch",
+            )
+        if (entry.statement_at_65_monthly or 0) > law.cpp_maximum_monthly_at_65:
+            yield Finding(
+                WARNING,
+                f"{path}.statement_at_65_monthly",
+                f"{entry.statement_at_65_monthly:,.2f} a month is more than the most CPP pays a new pensioner at 65 in "
+                f"{published[0]}, {law.cpp_maximum_monthly_at_65:,.2f}.",
+                "give the retirement pension at 65 alone, a month, in the first year's money.",
+                "cpp_statement_above_maximum",
+            )
+        additional = min(canada.cpp_history.first_additional_counted_pct, default=0) if canada.cpp_history else 0
+        late = [
+            b for b in entry.children_raised or () if int(b.split("-")[0]) + law.cpp_child_rearing_age >= additional
+        ]
+        if late:
+            yield Finding(
+                WARNING,
+                f"{path}.children_raised",
+                f"the earnings the plan credits from {additional} on for years raising a child ({', '.join(late)}) are "
+                "not modeled, so the additional part of the pension may be a little low; the drop-out is.",
+                "accept the warning.",
+                "cpp_child_credit_not_modeled",
+            )
+        unclaimed = entry.claim_age is None and claimed is None
+        sourced = entry.statement_at_65_monthly is not None or entry.earnings_history is not None
+        if unclaimed and sourced and born + ages[1] * MONTHS <= last:
+            yield _not_claimed(person, path, "the Canada Pension Plan", ages[1], "ca_cpp")
+
+
+def _claim_age_findings(entry, path: str, name: str, ages: tuple[int, int]) -> Iterator:
+    from ...spec.validate import ERROR, Finding
+
+    if entry.claim_age is not None and not ages[0] <= entry.claim_age <= ages[1]:
+        yield Finding(
+            ERROR,
+            f"{path}.claim_age",
+            f"{name} is claimed from age {ages[0]} to {ages[1]}, not {entry.claim_age:g}.",
+            f"give a claim_age from {ages[0]} to {ages[1]}.",
+            "claim_age_out_of_range",
+        )
+
+
+def _oas_findings(spec, config) -> Iterator:
+    """What an OAS entry or claim gets wrong or leaves out (see the module docstring)."""
+    from ...spec.validate import WARNING, Finding
+
+    table = _country_config(config).tax_years
+    law = table[min(table)].pensions if table else None
+    if law is None or law.oas_latest_age is None:
+        return
+    first, last = _run_months(spec)
+    claims = _claims(spec)
+    for i, person in _residents(spec):
+        entry = person.public_pension("ca_oas")
+        born, claimed = _birth_month(spec, person), claims.get((person.id, "ca_oas"))
+        path = f"people[{i}]"
+        if entry is not None:
+            path = f"{path}.public_pensions[{person.public_pensions.index(entry)}]"
+            yield from _claim_age_findings(entry, path, "Old Age Security", (law.oas_earliest_age, law.oas_latest_age))
+        lived = [prior.years for prior in person.prior_residence or () if prior.country == CA]
+        stated = None if entry is None else entry.residence_years_at_claim
+        if claimed is None and (entry is None or entry.claim_age is None):
+            waited = born + law.oas_latest_age * MONTHS
+            too_few = lived and lived[0] + max(0, last - first) / MONTHS < law.oas_minimum_years
+            if waited <= last and not too_few and not _dies_before(spec, person, waited):
+                yield _not_claimed(person, path, "Old Age Security", law.oas_latest_age, "ca_oas")
+            continue
+        if claimed is not None:
+            path = f"events[{spec.events.index(claimed)}]"
+        if stated is None and not lived:
+            yield Finding(
+                WARNING,
+                path,
+                f"{person.name} has no prior_residence in Canada, so the OAS pension counts the years of the run alone.",
+                "give prior_residence: the years lived in Canada after age 18 and before the run.",
+                "oas_residence_not_given",
+            )
+        elif (stated if stated is not None else lived[0] + max(0, last - first) / MONTHS) < law.oas_minimum_years:
+            yield Finding(
+                WARNING,
+                path,
+                f"{person.name} does not reach the {law.oas_minimum_years} years in Canada an OAS pension needs, so none is "
+                "paid.",
+                "check the years lived in Canada after age 18, or remove the claim.",
+                "oas_residence_too_short",
+            )
+
+
+def _dies_before(spec, person, month: int) -> bool:
+    """Whether the spec sets a death of ``person`` before ``month``."""
+    born = _birth_month(spec, person)
+    if person.mortality == "fixed_age" and person.death_age is not None and born + person.death_age * MONTHS < month:
+        return True
+    for event in spec.events:
+        if event.action == "die" and event.person == person.id:
+            year = event.at.year if event.at.year is not None else None
+            if year is None and event.at.age is not None:
+                year = born // MONTHS + int(event.at.age)
+            if year is not None and year * MONTHS < month:
+                return True
+    return False
+
+
+def _not_claimed(person, path: str, name: str, age: int, program: str):
+    from ...spec.validate import WARNING, Finding
+
+    return Finding(
+        WARNING,
+        path,
+        f"{person.name} reaches {age} in the run and never claims {name}, so none is paid.",
+        f"give claim_age on a {program} entry, or a claim_public_pension event with program: {program}.",
+        "public_pension_not_claimed",
+    )
+
+
 def _event_account_findings(spec) -> Iterator:
-    """A Canadian event's ``account`` must be an RRSP of the event's person (one of their accounts, or opened by an
-    ``add_account`` event of theirs)."""
-    if not any(event.action in _RRSP_EVENTS for event in spec.events):
+    """A Canadian event's accounts must be the event's person's, of a kind it takes (:data:`_EVENT_ACCOUNTS`): one of their
+    accounts, or one an ``add_account`` event of theirs opens."""
+    if not any(event.action in _EVENT_ACCOUNTS for event in spec.events):
         return
     from ...spec import schema as s
     from ...spec.validate import ERROR, Finding
 
-    def is_rrsp(account: Any) -> bool:
-        return isinstance(account, s.RegisteredAccount) and account.country == CA and account.kind in _RRSP_KINDS
-
-    owners: dict[str, str] = {}
-    for person in spec.people:
-        for account in person.accounts:
-            if is_rrsp(account) and account.id is not None:
-                owners.setdefault(account.id, person.id)
-    for event in spec.events:
-        if isinstance(event, s.AddAccountEvent) and is_rrsp(event.account) and event.account.id is not None:
-            owners.setdefault(event.account.id, event.person)
+    held: dict[str, tuple[str, str]] = {}
+    opened = ((event.person, event.account) for event in spec.events if isinstance(event, s.AddAccountEvent))
+    for owner, account in (*((person.id, one) for person in spec.people for one in person.accounts), *opened):
+        if isinstance(account, s.RegisteredAccount) and account.country == CA and account.id is not None:
+            held.setdefault(account.id, (owner, account.kind))
     for i, event in enumerate(spec.events):
-        account = getattr(event, "account", None) if event.action in _RRSP_EVENTS else None
-        if account is not None and owners.get(account) != event.person:
-            yield Finding(
-                ERROR,
-                f"events[{i}].account",
-                f"{account!r} is not an rrsp or spousal_rrsp account of {event.person}.",
-                "name one of the person's RRSPs by its id.",
-                "unknown_reference",
-            )
+        fields = _EVENT_ACCOUNTS.get(event.action, {})
+        for name, kinds in fields.items():
+            key = getattr(event, name)
+            if key is None:
+                continue
+            owner, kind = held.get(key, (None, None))
+            if owner != event.person or kind not in kinds:
+                yield Finding(
+                    ERROR,
+                    f"events[{i}].{name}",
+                    f"{key!r} is not an {' or '.join(kinds)} account of {event.person}.",
+                    f"name one of the person's {'RRSPs' if kinds is _RRSP_KINDS else 'accounts of that kind'} by its id.",
+                    "unknown_reference",
+                )
+        if event.action == "fhsa_transfer":
+            pair = [held.get(key, (None, None))[1] for key in (event.account, event.to)]
+            if None not in pair and "fhsa" not in pair or event.account == event.to:
+                yield Finding(
+                    ERROR,
+                    f"events[{i}].to",
+                    "an fhsa_transfer moves money between an fhsa and another account.",
+                    "name an fhsa at one end.",
+                    "unknown_reference",
+                )
 
 
 def _region_findings(spec) -> Iterator:

@@ -38,7 +38,7 @@ from ..countries.ca.calendar import CA_TAX_CALENDAR, benefit_year_months
 from ..countries.ca.config import CAConfigModel, CATaxYear
 from ..countries.ca.features import CountryFeatureMissing
 from ..countries.ca.hooks import CA_HEALTH_SYSTEM, CA_MORTALITY_TABLE, CA_PROPERTY_RULES
-from ..countries.ca.pensions import CA_CPP, CA_OAS, CanadaPensionPlan
+from ..countries.ca.pensions import CA_CPP, CA_OAS
 from ..countries.ca.profile import CAProfile
 from ..countries.ca.provinces import PROVINCE_CODES
 from ..countries.ca.tax_system import CA_TAX_SYSTEM
@@ -173,6 +173,7 @@ class TestTheSpecFragment(unittest.TestCase):
                             "at": {"year": 2027},
                             "account": "rrsp",
                             "amount": 1,
+                            "home": "condo",
                         },
                     ],
                 }
@@ -192,7 +193,7 @@ class TestTheSpecFragment(unittest.TestCase):
         data = minimal()
         self.assertNotIn("canada", loads(yaml.safe_dump(data)).people[0].model_dump(mode="json"))
         found = codes(validate_spec(data))
-        for code in ("country_data_incomplete", "country_feature_not_modeled", "missing_region"):
+        for code in ("country_data_incomplete", "country_data_partial", "missing_region"):
             self.assertNotIn(code, found)
 
 
@@ -213,7 +214,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
             with self.subTest(code), unfilled(code):
                 self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {code})
         self.assertEqual(incomplete(validate_spec(ca_spec())), {})  # both are filled in
-        self.assertIn("country_feature_not_modeled", codes(validate_spec(ca_spec())))  # the GST/HST credit
+        for code in ("gst_credit", "trillium"):
+            with self.subTest(code), unfilled(code):
+                self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {code})
 
     def test_a_run_before_the_first_published_year_is_an_error(self):
         spec = ca_spec()
@@ -342,15 +345,21 @@ class TestCountryDataIncomplete(unittest.TestCase):
                 "program": "ca_cpp",
             }
         ]
-        self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
+        self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+        with unfilled("cpp"):
+            self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
         data["events"][0]["program"] = "ca_oas"
-        self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
+        self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+        with unfilled("oas"):
+            self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
 
     def test_a_residents_oas_claim_needs_oas_and_earlier_years_in_canada_alone_do_not(self):
         data = ca_spec(prior_residence=[{"country": "CA", "years": 20}])
-        self.assertNotIn("oas", incomplete(validate_spec(data)))
         claim = {"action": "claim_public_pension", "person": "rae", "at": {"age": 66}, "program": "ca_oas"}
-        self.assertIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
+        self.assertNotIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
+        with unfilled("oas"):
+            self.assertNotIn("oas", incomplete(validate_spec(data)))
+            self.assertIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
 
     def test_a_filled_feature_is_let_through_and_a_partial_one_warns(self):
         spec = ca_spec(accounts=[{"kind": "tfsa", "country": "CA"}])
@@ -400,19 +409,14 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
     def test_parts_raise(self):
         person = self._person()
         for call, feature in (
-            (lambda: RegisteredAccount(person, "fhsa", country="CA"), "fhsa"),
             (lambda: RegisteredAccount(person, "lira", country="CA"), "group_plans"),
             (lambda: RegisteredAccount(person, "rpp_dc", country="CA"), "group_plans"),
-            (lambda: CA_CPP.claim_range(person), "cpp"),
-            (lambda: CA_OAS.record_for(person), "oas"),
             (lambda: CA_HEALTH_SYSTEM.coverage(person, 2026, 1), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).eligible(None), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).patient_pay(None, 1.0), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).after_month(None), "health"),
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
-            (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
-            (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
         ):
             with self.subTest(feature=feature):
                 with self.assertRaises(CountryFeatureMissing) as caught:
@@ -420,8 +424,8 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
                 self.assertEqual(caught.exception.feature, feature)
 
     def test_a_benefit_is_paid_to_a_resident_at_the_start_of_the_month(self):
-        """A Canadian benefit is paid to a recipient living in Canada that month, nobody abroad; after a recipient's
-        death, who is paid is the benefit's feature's."""
+        """A Canadian benefit is paid to a recipient living in Canada that month, nobody abroad; in the month a recipient
+        dies, to the surviving spouse, or nobody."""
         from ..tax_system import ScheduledPayment
 
         person, american = self._person(), self._person(state="TX")
@@ -429,9 +433,9 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
         self.assertIs(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)), person)
         self.assertIsNone(CA_TAX_SYSTEM.benefit_recipient(payment, american, (2026, 7)))
         person.is_deceased = True
-        with self.assertRaises(CountryFeatureMissing) as caught:
-            CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7))
-        self.assertEqual(caught.exception.feature, "ccb")
+        self.assertIsNone(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)))
+        person.spouse = self._person()
+        self.assertIs(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)), person.spouse)
 
     def test_what_canada_withholds_at_payment(self):
         """Canada is asked about a pension's payment and Old Age Security, not the Canada Pension Plan; what it
@@ -518,9 +522,10 @@ class TestTheData(unittest.TestCase):
         years = config.published_years()
         self.assertEqual(years[0], 2026)
         self.assertEqual(list(years), list(range(years[0], years[-1] + 1)))
+        self.assertEqual(sorted(config.earlier_years), [years[0] - 2, years[0] - 1])
         # Every section of every year has a "# vintage: <year>, source: <document>" comment above it.
-        table = text[text.index("\ntax_years:\n") : text.index("\nindexation:\n")]
-        for year in years:
+        table = text[text.index("\nearlier_years:\n") : text.index("\nindexation:\n")].replace("\ntax_years:\n", "\n")
+        for year in (*sorted(config.earlier_years), *years):
             block = table[table.index(f"\n  {year}:\n") :].split(f"\n  {year + 1}:\n")[0]
             sections = re.findall(r"^    (\w+):$", block, flags=re.MULTILINE)
             self.assertTrue(sections)
@@ -655,24 +660,40 @@ class TestEngineGaps(unittest.TestCase):
         self.assertEqual(chosen, ["auto", "none", "auto"])
 
     def test_a_canadian_event_compiles(self):
-        """The CA fragment's builder compiles hbp_withdrawal into an engine event in the event's month; the withdrawal
-        raises when it fires until the hbp feature is filled in."""
-        fill(self, *MINIMAL_FEATURES, "hbp")
+        """The CA fragment's builder compiles hbp_withdrawal into an engine event in the event's month."""
+        fill(self, *MINIMAL_FEATURES, "housing")
         rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 10000, "growth_pct": 0}
         accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrsp]
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026, "month": 3}}
-        event |= {"account": "rrsp", "amount": 1000}
-        model = build(_minimal(person={"accounts": accounts}, events=[event]), seed=1, checks="strict")
-        (life_event,) = model.household.life_events.life_events
+        event |= {"account": "rrsp", "amount": 1000, "home": "condo"}
+        condo = {"kind": "home", "id": "condo", "name": "Condo", "purchase_price": 20000, "value_growth_pct": 0}
+        condo["expenses"] = {"property_tax_pct": 0, "insurance_pct": 0}
+        purchase = {"action": "buy_home", "person": "rae", "at": {"year": 2026, "month": 4}, "down_payment": 20000}
+        purchase |= {"home": condo, "canada": {"first_time_buyer": False}}
+        model = build(_minimal(person={"accounts": accounts}, events=[event, purchase]), seed=1, checks="strict")
+        life_event = model.household.life_events.life_events[0]
         self.assertEqual(life_event.spec_source.action, "hbp_withdrawal")
         self.assertEqual(
             (life_event.year, life_event.month, life_event.name),
             (2026, 3, "Rae withdraws from an RRSP under the Home Buyers' Plan"),
         )
-        with self.assertRaises(CountryFeatureMissing) as raised:
-            model.run()
-        self.assertEqual(raised.exception.feature, "hbp")
-        self.assertEqual((model.year, model.month), (2026, 3))
+        model.run()
+        self.assertEqual(model.household.items["rrsp"].balance, 9000)
+
+    @unittest.expectedFailure
+    def test_a_registered_accounts_block_is_written_back(self):
+        """``spec_from_model`` writes a country's block on a registered account back, as it does a job's or a home's. The
+        extractor does not ask for one on an account, so what an owner had under the first-home plans before the run
+        is lost (the validator then refuses an FHSA with a balance: ``fhsa_history_not_given``)."""
+        from ..spec import spec_from_model
+
+        fill(self, *MINIMAL_FEATURES)
+        rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 10000, "growth_pct": 0}
+        rrsp["canada"] = {"hbp_first_withdrawal": 2023, "hbp_balance": 15000}
+        accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrsp]
+        spec = spec_from_model(build(_minimal(person={"accounts": accounts}), seed=1, checks="strict"))
+        (written,) = [account for account in spec.people[0].accounts if account.kind == "rrsp"]
+        self.assertEqual(written.canada.hbp_balance, 15000)
 
     @unittest.expectedFailure
     def test_nothing_is_withheld_from_a_withdrawal_within_a_rrifs_minimum(self):
@@ -706,8 +727,24 @@ class TestEngineGaps(unittest.TestCase):
         home = Home(person, "Flat", 500000, expenses=HomeExpenses(), purchase=purchase)
         self.assertEqual(closing_transfer_tax(person, 500000), CA_PROPERTY_RULES.transfer_tax(home, 500000).amount)
 
+    @unittest.expectedFailure
+    def test_a_child_added_in_the_run_has_the_benefits_left_of_the_year(self):
+        """``Person.add_child`` tells no country's record, so the payments already scheduled do not count the child until the
+        next July. A birth the spec plans (``children[]`` with a later ``birth_year``) is counted from its month."""
+        from ..jurisdiction import Jurisdiction
+
+        model = LifeModel(start_year=2026, end_year=2026)
+        ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
+        person = Person(Family(model), "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
+        for year in (2024, 2025):
+            person.connect_country("CA").add_earlier_return(year, 0)
+        model.step()
+        person.add_child("Kit")
+        self.assertTrue([one for _, one, _ in model.scheduled_benefits[(2026, 7)] if one.kind == "ccb"])
+
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}
+        event["home"] = "condo"
         (finding,) = [f for f in validate_spec(loads(_minimal(events=[event]))) if f.code == "unknown_reference"]
         self.assertEqual(finding.path, "events[0].account")
         self.assertIn("'bank' is not an rrsp or spousal_rrsp account of rae", finding.message)
@@ -816,19 +853,14 @@ class TestEngineGaps(unittest.TestCase):
         build(_minimal(meta={"end_year": 2027}), seed=1, checks="strict").run()
 
     def test_a_spec_can_claim_a_canadian_pension(self):
-        """A claim_public_pension of ca_cpp gives the person a claim on it from the event's age; making the claim
-        raises until the cpp feature is filled in (the program's claim ages are the feature's)."""
-        fill(self, *MINIMAL_FEATURES, "cpp")
+        """A claim_public_pension of ca_cpp gives the person a claim on it from the event's age."""
+        fill(self, *MINIMAL_FEATURES)
         event = {"action": "claim_public_pension", "person": "rae", "at": {"year": 2026}, "program": "ca_cpp"}
         spec = _minimal(
             person={"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]}, events=[event]
         )
         self.assertNotIn("unknown_reference", codes(validate_spec(loads(spec))))
-        with self.assertRaises(CountryFeatureMissing) as raised:
-            build(spec, seed=1, checks="strict")
-        self.assertEqual(raised.exception.feature, "cpp")
-        with mock.patch.object(CanadaPensionPlan, "claim_range", lambda self, person: (60.0, 70.0)):
-            model = build(spec, seed=1, checks="strict")
+        model = build(spec, seed=1, checks="strict")
         claim = model.household.people["rae"].public_pension("ca_cpp")
         self.assertIsInstance(claim, PublicPensionClaim)
         self.assertIs(claim.pension, CA_CPP)

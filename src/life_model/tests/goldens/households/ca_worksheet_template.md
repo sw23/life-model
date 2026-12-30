@@ -54,7 +54,9 @@ and its vintage. A golden is reviewed by a person against the forms before it is
 | Benefit | Adjusted family net income | Amount for the benefit year | Payments |
 |---|---|---|---|
 | Canada Child Benefit | | | monthly |
+| Ontario Child Benefit | | | monthly |
 | GST/HST credit | | | quarterly |
+| Ontario Trillium Benefit | | | monthly, or once in July |
 
 ## `expected.json`
 
@@ -62,6 +64,7 @@ and its vintage. A golden is reviewed by a person against the forms before it is
 {
   "year": 2026,
   "lines": {"<person id>": {"T1:15000": 0.0, "T1:26000": 0.0, "T1:42000": 0.0, "ON428:<line>": 0.0}},
+  "benefits": {"<person id>": {"ccb 2027-07": 0.0}},
   "tolerance": {"default": 0.01},
   "xfail": {}
 }

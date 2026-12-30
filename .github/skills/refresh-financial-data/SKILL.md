@@ -75,14 +75,15 @@ for the U.S.: primary sources only, a `# vintage:` stamp per section, years appe
 
 | YAML key (`tax_years.<year>.`) | Feature | Values | Primary source (typical release) |
 |---|---|---|---|
-| `federal` | `federal_tax` | brackets, the lowest rate credits use, the basic personal amount and its phase-down, age, pension, Canada employment amounts, the medical and charitable parameters, dividend gross-ups and credits, the capital-gain inclusion rate, the AMT exemption and rate | CRA indexation release (each November, for the next year); the T1 General and Schedule 1 (January); Finance Canada budget documents for enacted rate changes |
-| `ontario` | `ontario_tax` | Ontario brackets and basic personal amount, surtax tiers, the Ontario Health Premium schedule, the tax reduction, the Ontario dividend credits | CRA ON428 and its worksheet (January); Ontario Ministry of Finance (the indexed amounts each fall, the budget each spring) |
+| `federal` | `federal_tax` | brackets, the lowest rate credits use, the basic personal amount and its phase-down, age, pension, Canada employment amounts, the child care limits (Form T778), the medical and charitable parameters, dividend gross-ups and credits, the capital-gain inclusion rate, the AMT exemption and rate | CRA indexation release (each November, for the next year); the T1 General and Schedule 1 (January); Finance Canada budget documents for enacted rate changes |
+| `ontario` | `ontario_tax` | Ontario brackets and basic personal amount, surtax tiers, the Ontario Health Premium schedule, the tax reduction, the Ontario dividend credits, the child care tax credit's rates (Schedule ON479-A) | CRA ON428 and its worksheet (January); Ontario Ministry of Finance (the indexed amounts each fall, the budget each spring) |
 | `payroll` | `payroll` | the CPP basic exemption, YMPE and rates, CPP2's YAMPE and rate, EI's maximum insurable earnings, rate and employer multiple, the instalment threshold | CRA "CPP contribution rates, maximums and exemptions" and "EI premium rates and maximums" (each November); T4127 Payroll Deductions Formulas (January and July editions) |
 | `accounts.rrsp`, `accounts.tfsa` | `rrsp`, `tfsa` | the RRSP percent of earned income and dollar limit, the over-contribution allowance and tax; the TFSA annual limit, eligibility age and over-contribution tax | CRA "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE" (updated each fall) |
 | `accounts.rrif` | `rrif` | the conversion age and the minimum withdrawal percent by age | CRA RRIF minimum amount factors (changes only with the law) |
 | `accounts.fhsa`, `accounts.hbp` | `fhsa`, `hbp` | FHSA annual and lifetime limits, carry-forward, participation period; the HBP withdrawal limit and repayment period | CRA FHSA guide; Guide RC4135 (change with budgets) |
-| `pensions` | `cpp`, `oas` | the CPP maximum at 65, the early and late adjustments, the death benefit; the full OAS pension by quarter, deferral and later-age increases, the recovery threshold and rate | ESDC / Service Canada CPP payment amounts (each January); OAS payment amounts (each quarter: January, April, July, October); the OAS recovery threshold (CRA, each November) |
-| `benefits` | `ccb`, `gst_credit` | CCB maximums by age band and phase-out; GST/HST credit amounts and phase-out | CRA CCB and GST/HST credit calculation sheets (each July, for the July-to-June benefit year) |
+| `pensions` | `cpp`, `oas` | the CPP maximum at 65, January's increase, the early and late adjustments, the survivor's flat part, the death benefit (`cpp_history` holds the years before the table and does not change); the full OAS pension by quarter, deferral and later-age increases, the recovery threshold and rate, the income limits of the GIS and the Allowances (for a warning: they are not paid) | ESDC / Service Canada CPP payment amounts (each January); OAS payment amounts (each quarter: January, April, July, October); the OAS recovery threshold (CRA, each November) |
+| `benefits` | `ccb`, `gst_credit` | CCB maximums by age band and phase-out; GST/HST credit amounts (with any temporary increase, and its last return year) and phase-out | CRA indexation page (each November or December, the column of the next July); the CCB and GST/HST credit pages and guides |
+| `ontario_benefits` | `ccb`, `trillium` | the Ontario Child Benefit; the Ontario sales tax credit and energy and property tax credit, with their thresholds and payment rules | CRA "Province of Ontario" page and the Ontario energy and property tax credit calculation sheets (each July) |
 | `housing` | `housing` | CMHC premiums by loan-to-value and the insured price cap; Ontario land transfer tax brackets and first-time-buyer refund; Toronto's municipal land transfer tax and rebate | CMHC mortgage loan insurance premiums; Ontario Ministry of Finance land transfer tax; City of Toronto (as changed) |
 | `death` | `death` | the Ontario Estate Administration Tax exemption and rate | Ontario Ministry of Finance (as changed) |
 | `health` | `health` | the Ontario Drug Benefit deductible and co-payment, long-term care co-payments, out-of-pocket bands | Ontario Ministry of Health; Ontario Ministry of Long-Term Care (co-payments each July) |
@@ -91,7 +92,11 @@ for the U.S.: primary sources only, a `# vintage:` stamp per section, years appe
 `Y + 1` to June of `Y + 2`, which the `Y` return (adjusted family net income for `Y`) determines: put them under
 `tax_years.<Y>.benefits`, the year of the return, not the year of the release or of the payments (the release of
 July 2027 goes under `tax_years.2026`). The tax system reads them when it settles year `Y`
-(`CATaxSystem.household_benefits`).
+(`CATaxSystem.household_benefits`). `earlier_years.<Y>` holds the same two sections for the two tax years before the
+first one in `tax_years`, which set the payments of a run's first months. A section not published yet is left out: the
+last one before it is then projected with prices, the federal and the Ontario one each from its own last year. The 25%
+increase of the GST/HST credit ends with the 2029 return, so the amounts of `tax_years.2030` are published without it: leave
+out `gst_increase_pct` there.
 
 Outside the YAML: the Statistics Canada period life table (Table 13-10-0114-01, feature `life_table`, a module like
 `countries/us/mortality.py`); the CAD CPI (Table 18-10-0005-01) for the CAD economy series and the projection past

@@ -111,8 +111,8 @@ people:
       - {country: CA, years: 12}
 ```
 
-Old Age Security has no entry of its own: it counts the years lived in Canada, which are a fact about the person whatever
-program uses them. A person has at most one entry for a program. The claim events (`claim_social_security`, `claim_public_pension`) are
+Old Age Security counts the years lived in Canada, which are a fact about the person whatever program uses them, so they are
+not in its entry: `{program: ca_oas, claim_age: 65}` says only when it is claimed. A person has at most one entry for a program. The claim events (`claim_social_security`, `claim_public_pension`) are
 unchanged.
 
 ### Tax elections

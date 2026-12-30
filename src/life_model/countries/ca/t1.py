@@ -11,11 +11,12 @@ household pass decided for them (:class:`CoupleTerms`) and the year's :class:`~l
 It reads no agent and changes nothing, so the household pass can try elections with it.
 
 Line numbers are the T1's, Schedule 2's (amounts transferred from a spouse), Schedule 9's (gifts), Form T1032's
-(pension splitting) and Form T691's. Amounts are not rounded: the forms work to the cent.
+(pension splitting) and Form T691's. The OAS repayment is a tax of its own beside net federal tax, and is deducted from
+net income; the minimum tax does not add it back (Income Tax Act, s.127.52(1)). Amounts are not rounded: the forms work to the cent.
 
-**Not on the return:** medical expenses (feature ``health``), the amount for an eligible dependant (feature ``ccb``), the
-OAS pension and its recovery tax (feature ``oas``), the disability, caregiver, tuition and student-loan amounts, and
-carrying a net capital loss back to an earlier year. Every dividend from a Canadian source is an eligible one unless its
+**Not on the return:** medical expenses (feature ``health``), the income-tested benefits beside the OAS pension (line 14600;
+none is paid), the disability, caregiver, tuition and student-loan amounts, the Canada workers benefit, and carrying a net
+capital loss back to an earlier year. What a child changes is in :mod:`~life_model.countries.ca.children`. Every dividend from a Canadian source is an eligible one unless its
 entry says otherwise (``attributes={"eligible": False}``); a foreign dividend is taxed like interest.
 """
 
@@ -24,16 +25,19 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ...tax.brackets import apply_brackets
-from .config import CAFederalYear
+from .children import child_care_deduction
+from .config import CAFederalYear, CAPensionsYear
 
 __all__ = [
     "SINGLE",
     "CoupleTerms",
     "T1Facts",
     "T1Return",
+    "claims_dependant",
     "eligible_pension_income",
     "federal_return",
     "pct",
+    "recovery_tax",
     "reduced_amount",
     "rows",
     "statutory_rate",
@@ -65,14 +69,20 @@ class T1Facts:
     age: int
     #: Employment income, after what the pay system leaves out of it (line 10100).
     employment: float = 0.0
+    #: The Old Age Security pension (line 11300).
+    oas_pension: float = 0.0
     #: Canada Pension Plan benefits (line 11400).
     cpp_benefits: float = 0.0
     #: A registered pension plan's lifetime payments: eligible pension income at any age (line 11500).
     pension: float = 0.0
     #: RRIF and life income fund payments: eligible pension income from the senior age (line 11500, before it 13000).
     fund_payments: float = 0.0
-    #: Withdrawals from an RRSP (line 12900).
+    #: Withdrawals from an RRSP, and Home Buyers' Plan repayments not made (line 12900).
     rrsp_income: float = 0.0
+    #: The holder's taxable withdrawals from an FHSA (line 12905), and what a beneficiary receives at a holder's death
+    #: (line 12906).
+    fhsa_income: float = 0.0
+    fhsa_death_income: float = 0.0
     #: Eligible and other than eligible dividends as paid, before the gross-up (lines 12000 and 12010).
     eligible_dividends: float = 0.0
     other_dividends: float = 0.0
@@ -86,6 +96,8 @@ class T1Facts:
     self_employment: float = 0.0
     #: Deductible RRSP contributions (line 20800).
     rrsp_deduction: float = 0.0
+    #: Deductible FHSA contributions (line 20805).
+    fhsa_deduction: float = 0.0
     #: Deductions for CPP: the employer's half on business income (line 22200) and the enhanced contributions (22215).
     self_employed_cpp_deduction: float = 0.0
     enhanced_cpp_deduction: float = 0.0
@@ -101,10 +113,17 @@ class T1Facts:
     minimum_tax_carried: float = 0.0
     #: Children under Ontario's age limit on December 31 (Form ON428, line 75).
     dependants: int = 0
+    #: The net income of the child who can be claimed as an eligible dependant (line 30400); None without one.
+    eligible_dependant_income: float | None = None
+    #: What the household paid for child care, and the most its children allow (Form T778, Parts A and B).
+    child_care_expenses: float = 0.0
+    child_care_limit: float = 0.0
     #: Whether this is the return of the year of death.
     final: bool = False
     #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18).
     split_share: float = 1.0
+    #: Whether the person's spouse died in the year.
+    widowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,6 +145,10 @@ class CoupleTerms:
     spouse_net_income: float | None = None
     #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple).
     claims_dependants: bool = True
+    #: Whether this person claims a child as an eligible dependant (a person without a spouse).
+    claims_eligible_dependant: bool = True
+    #: Whether this person deducts the household's child care expenses (the lower net income of a couple).
+    claims_child_care: bool = True
 
 
 #: The terms of a single person.
@@ -138,6 +161,10 @@ class T1Return:
 
     net_income: float
     taxable_income: float
+    #: Net income before the deduction of the OAS repayment (line 23400), and the repayment (lines 23500 and 42200): the
+    #: recovery tax, which is payable besides :attr:`tax`.
+    net_income_before_repayment: float
+    recovery_tax: float
     #: Eligible pension income after a split (what the pension income amounts are figured on).
     eligible_pension: float
     #: Employment income (the Ontario low-income credit's base).
@@ -154,7 +181,7 @@ class T1Return:
     tax: float
     #: The non-refundable credits, the dividend credit and the carryover that reduced it.
     credits_used: float
-    #: The statutory rate of the next dollar, percent (0 when no tax is payable).
+    #: The statutory rate of the next dollar, percent (0 when no tax is payable), without the OAS recovery tax.
     marginal_rate: float
     #: The minimum tax carryover applied (line 40427), and the additional tax of Form T691: the excess over the regular
     #: tax (Part 5, line 11), which is carried forward.
@@ -162,6 +189,8 @@ class T1Return:
     minimum_tax_excess: float
     #: Net capital losses of earlier years applied, before the inclusion rate.
     capital_losses_applied: float
+    #: Child care expenses deducted (line 21400).
+    child_care: float = 0.0
     lines: Mapping[str, float] = field(default_factory=dict)
 
 
@@ -183,8 +212,26 @@ def eligible_pension_income(facts: T1Facts, law: CAFederalYear) -> float:
     return facts.pension + (facts.fund_payments if facts.age >= law.senior_age else 0.0)
 
 
-def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1Return:
-    """The federal part of the return (see the module docstring)."""
+def claims_dependant(facts: T1Facts, terms: CoupleTerms) -> bool:
+    """Whether the return claims a child as an eligible dependant (T1 line 30400, and Ontario's 58160)."""
+    return terms.claims_eligible_dependant and facts.eligible_dependant_income is not None
+
+
+def recovery_tax(pension: float, income: float, law: CAPensionsYear | None) -> float:
+    """What a year's ``income`` (net income before the repayment) gives back of the OAS ``pension`` received in it (Income
+    Tax Act, s.180.2(1) and (2))."""
+    if not pension:
+        return 0.0
+    if law is None:
+        raise ValueError("a return with an OAS pension needs the year's recovery threshold and rate")
+    return min(pension, pct(law.oas_recovery_rate_pct) * max(0.0, income - law.oas_recovery_threshold))
+
+
+def federal_return(
+    facts: T1Facts, terms: CoupleTerms, law: CAFederalYear, pensions: CAPensionsYear | None = None
+) -> T1Return:
+    """The federal part of the return (see the module docstring). ``pensions`` has the recovery tax's rate and threshold,
+    which the return of someone with an OAS pension needs."""
     senior = facts.age >= law.senior_age
     inclusion = pct(law.capital_gain_inclusion_pct)
     lowest = pct(law.lowest_rate_pct)
@@ -197,6 +244,7 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
     other = facts.other_income + (0.0 if senior else facts.fund_payments)
     income = {
         "10100": facts.employment,
+        "11300": facts.oas_pension,
         "11400": facts.cpp_benefits,
         "11500": pension,
         "11600": terms.split_in,
@@ -205,19 +253,29 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         "12100": facts.interest,
         "12700": gains,
         "12900": facts.rrsp_income,
+        "12905": facts.fhsa_income,
+        "12906": facts.fhsa_death_income,
         "13000": other,
         "13500": facts.self_employment,
     }
     total_income = sum(amount for line, amount in income.items() if line != "12010")
 
     # Net and taxable income
+    child_care = 0.0
+    if terms.claims_child_care:
+        earned = facts.employment + max(0.0, facts.self_employment)
+        child_care = child_care_deduction(facts.child_care_expenses, facts.child_care_limit, earned, law)
     deductions = {
         "20800": facts.rrsp_deduction,
+        "20805": facts.fhsa_deduction,
         "21000": terms.split_out,
+        "21400": child_care,
         "22200": facts.self_employed_cpp_deduction,
         "22215": facts.enhanced_cpp_deduction,
     }
-    net_income = max(0.0, total_income - sum(deductions.values()))
+    before_repayment = max(0.0, total_income - sum(deductions.values()))
+    repayment = recovery_tax(facts.oas_pension, before_repayment, pensions)
+    net_income = before_repayment - repayment
     # An earlier year's net capital loss reduces taxable gains; in the year of death it, and the year's, any income.
     losses = facts.capital_losses_carried + (max(0.0, -facts.capital_gains) if facts.final else 0.0)
     loss_limit = net_income if facts.final else min(gains, net_income)
@@ -232,6 +290,7 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         else 0.0
     )
     spouse = 0.0 if terms.spouse_amount_income is None else max(0.0, basic - terms.spouse_amount_income)
+    dependant = max(0.0, basic - facts.eligible_dependant_income) if claims_dependant(facts, terms) else 0.0
     employment_amount = min(law.canada_employment_amount, max(0.0, facts.employment))
     eligible = pension - terms.split_out + terms.split_in_eligible
     pension_amount = min(law.pension_income_amount, max(0.0, eligible))
@@ -240,6 +299,7 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         "30000": basic,
         "30100": age,
         "30300": spouse,
+        "30400": dependant,
         "30800": facts.cpp_credit_base,
         "31000": facts.self_employed_cpp_credit_base,
         "31200": facts.ei_credit_base,
@@ -277,6 +337,9 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
 
     lines = {"T1:15000": total_income, "T1:23600": net_income, "T1:26000": taxable_income}
     lines.update({f"T1:{line}": amount for line, amount in {**income, **deductions}.items() if amount})
+    if repayment:
+        lines["T1:23400"] = before_repayment
+        lines["T1:23500"] = lines["T1:42200"] = repayment
     if loss_deduction:
         lines["T1:25300"] = loss_deduction
     lines.update({f"T1:{line}": amount for line, amount in amounts.items() if amount})
@@ -299,6 +362,8 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
     return T1Return(
         net_income=net_income,
         taxable_income=taxable_income,
+        net_income_before_repayment=before_repayment,
+        recovery_tax=repayment,
         eligible_pension=max(0.0, eligible),
         employment=facts.employment,
         contribution_credit_base=contributions,
@@ -312,6 +377,7 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         minimum_tax_applied=applied,
         minimum_tax_excess=excess,
         capital_losses_applied=loss_deduction / inclusion if loss_deduction else 0.0,
+        child_care=child_care,
         lines=dict(sorted(lines.items())),
     )
 

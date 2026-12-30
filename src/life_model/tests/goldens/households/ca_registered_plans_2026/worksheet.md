@@ -10,7 +10,7 @@ the 2026 amounts of the CRA's indexation page, T4127 (124th edition) and Form TD
 - Income: Pat's salary of 80,000 in twelve equal paycheques; Robin's RRIF minimum.
 - Pat contributes 10,000 to an RRSP (room: 15,000) and 5,000 to a TFSA (room: 9,000).
 - They elect no pension splitting.
-- Left out: CPP and OAS (features not filled in).
+- Left out: CPP and OAS (the spec claims neither).
 
 ## The registered plans
 

@@ -44,7 +44,7 @@ refused once the claim has started or when it would start before that month.
 
 ## Event actions
 
-`marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `start_rental`, `end_rental`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `expatriate`, `convert_rrsp_to_rrif`, `hbp_withdrawal`.
+`marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `start_rental`, `end_rental`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `expatriate`, `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
 
 ## Countries
 
@@ -69,10 +69,10 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job).
-- Public pensions (`people[].public_pensions`): `ca_cpp`.
-- Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`.
-- Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount).
+- Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
+- Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
+- Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
 
 ## HouseholdSpec
@@ -88,10 +88,11 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
-| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection), [RrifSpouseAgeElection](#rrifspouseageelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
+| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection), [RrifSpouseAgeElection](#rrifspouseageelection), [HbpRepaymentElection](#hbprepaymentelection), [FhsaDeductionElection](#fhsadeductionelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
 | `estimated_payments` | list[[EstimatedPayments](#estimatedpayments)] (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments, one entry for each person who pays them. |
-| `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [StartRentalEvent](#startrentalevent), [EndRentalEvent](#endrentalevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
+| `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [StartRentalEvent](#startrentalevent), [EndRentalEvent](#endrentalevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent), [FhsaWithdrawalEvent](#fhsawithdrawalevent), [FhsaTransferEvent](#fhsatransferevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (the filed return, the forms behind it, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
+| `canada` | [CanadaHousehold](#canadahousehold) (optional) |  | — |  | Canada (CA) fields of this householdspec. |
 
 ## Meta
 
@@ -227,7 +228,7 @@ Builds: `Person`.
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline), [UnpaidBills](#unpaidbills)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
-| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
+| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
@@ -836,6 +837,23 @@ Builds: `RegisteredAccount`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |
+| `canada` | [CanadaAccount](#canadaaccount) (optional) |  | — |  | Canada (CA) fields of this registeredaccount. |
+
+## CanadaAccount
+
+Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account, the hbp fields on an rrsp or spousal_rrsp account, and last_lived_in_own_home on any of them.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `opened` | integer (optional) |  | — |  | The year the owner opened their first FHSA, for one opened before the run. Unset: it opens when the run starts, or in an add_account event. Read by the fhsa feature. |
+| `contributed` | number | CAD | `0` |  | Contributions and transfers from an RRSP to the owner's FHSAs before the run that count against the lifetime limit. |
+| `transferred_from_rrsp` | number | CAD | `0` |  | The part of contributed that was transferred from an RRSP. |
+| `undeducted` | number | CAD | `0` |  | The part of contributed that was within the limits and has not been deducted yet. |
+| `first_qualifying_withdrawal` | integer (optional) |  | — |  | The year of the owner's first qualifying FHSA withdrawal, when it was before the run. |
+| `hbp_first_withdrawal` | integer (optional) |  | — |  | The year of the first withdrawal of a Home Buyers' Plan participation still being repaid. Read by the hbp feature. |
+| `hbp_balance` | number | CAD | `0` |  | What is still to be repaid to the Home Buyers' Plan at the start of the run. |
+| `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
+| `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer. Unset: none. |
 
 ## CarLoan
 
@@ -1247,12 +1265,27 @@ Builds: `SocialSecurity`.
 
 ## CanadaCPP
 
-The person's standing in the Canada Pension Plan (feature cpp).
+The person's standing in the Canada Pension Plan (feature cpp). The pension is figured on one of three: what is paid already (pension_paid_monthly), the statement's estimate (statement_at_65_monthly) or the record of earnings (earnings_history, with the simulated work). It starts the month after the person reaches claim_age, or the month after a claim_public_pension event.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `program` | `"ca_cpp"` |  | **required** |  |  |
-| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
+| `statement_at_65_monthly` | number (optional) | CAD/month | — |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account), in the first year's money. It grows with the average of the yearly maximums until the pension starts, and is adjusted for the claim age. The run's work before the pension starts is taken to be in it already. |
+| `earnings_history` | map[integer → number] (optional) | CAD/year | — |  | Pensionable earnings by year before the run, from the Statement of Contributions, e.g. {2024: 61000, 2025: 63000}; a year left out had none. The simulated work is added, and the pension is figured by the plan's formula. |
+| `children_raised` | list[string] (optional) |  | — |  | Birth months of the children the person received the child benefit or the family allowance for (the child-rearing drop-out). Read with earnings_history. |
+| `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (60 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
+| `pension_paid_monthly` | number (optional) | CAD/month | — |  | The retirement pension already paid when the run starts, before tax, with its post-retirement benefits and without any survivor's pension. Needs claim_age, the age it was claimed at. |
+| `survivor_pension_monthly` | number (optional) | CAD/month | — |  | The CPP survivor's pension already paid when the run starts, before tax. |
+
+## CanadaOAS
+
+The person's Old Age Security pension (feature oas). It is figured on the years they lived in Canada after age 18: those of prior_residence and those of the run. It starts the month after the person reaches claim_age, or the month after a claim_public_pension event.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `program` | `"ca_oas"` |  | **required** |  |  |
+| `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (65 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
+| `residence_years_at_claim` | number (optional) | years | — |  | The years in Canada after age 18 on the claim's date, when prior_residence does not give them: 40 for a pension paid in full. Without it they are counted back from prior_residence, as if the person had lived in Canada since the claim. |
 
 ## Healthcare
 
@@ -1317,7 +1350,13 @@ What a child costs unless the spec says otherwise: the cost levels of the parent
 | school age | 6-17 | $8,000 | replaced by cost_override_annual |
 | college | 18-21 | $28,000 | paid from the child's 529 plans first; replaced by college_cost_annual (0: no college) |
 
-**Canada**: not filled in yet (its `cost_levels` feature).
+**Canada** (CAD):
+
+| Band | Ages | Default cost (CAD/year) | Note |
+|---|---|---|---|
+| childcare | 0-5 | CA$0 | counts as dependent care expenses (credit, dependent-care FSA); replaced by cost_override_annual |
+| school age | 6-17 | CA$0 | replaced by cost_override_annual |
+| college | 18-21 | CA$0 | paid from the child's 529 plans first; replaced by college_cost_annual (0: no college) |
 
 ## Dependent
 
@@ -1466,6 +1505,30 @@ Figure the minimum withdrawals of the person's RRIFs on their spouse's age, when
 | `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
 | `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
 | `election` | `"rrif_spouse_age"` |  | **required** |  |  |
+
+## HbpRepaymentElection
+
+Repay another amount to the Home Buyers' Plan than the year's share: that much of the person's own RRSP contributions is designated as a repayment (Schedule 7), which is not deductible and uses no room. Less than the share leaves the rest as income. Without it the contributions are designated up to the year's share. Read by the hbp feature.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"hbp_repayment"` |  | **required** |  |  |
+| `amount` | number | CAD | **required** |  | The most to designate as a repayment in each of the years. |
+
+## FhsaDeductionElection
+
+Deduct no more than an amount of FHSA contributions in the years, and keep the rest for a later one. Without it everything deductible is deducted at once. Read by the fhsa feature.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"fhsa_deduction"` |  | **required** |  |  |
+| `amount` | number | CAD | **required** |  | The most to deduct in each of the years. |
 
 ## EstimatedPayments
 
@@ -1979,7 +2042,7 @@ Convert an RRSP to a RRIF in the event's month (feature rrif).
 
 ## HbpWithdrawalEvent
 
-Withdraw from an RRSP under the Home Buyers' Plan (feature hbp).
+Withdraw from an RRSP under the Home Buyers' Plan (feature hbp): untaxed, and repaid over fifteen years. The money is in the bank when the event is over: date it before the buy_home event.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1990,7 +2053,37 @@ Withdraw from an RRSP under the Home Buyers' Plan (feature hbp).
 | `action` | `"hbp_withdrawal"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | The rrsp or spousal_rrsp account withdrawn from. |
 | `amount` | number | CAD | **required** |  | The amount withdrawn. |
-| `home` | string (optional) |  | — |  | The qualifying home (the id of the home a buy_home event buys). |
+| `home` | string |  | **required** |  | The qualifying home (the id of the home a buy_home event of the person or their spouse buys). |
+
+## FhsaWithdrawalEvent
+
+Withdraw from an FHSA (feature fhsa): untaxed for a first home, else income with tax withheld. The money is in the bank when the event is over: date it before the buy_home event.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"fhsa_withdrawal"` |  | **required** |  |  |
+| `account` | string |  | **required** |  | The fhsa account withdrawn from. |
+| `amount` | number (optional) | CAD | — |  | The amount withdrawn, before tax. Unset: all of it. |
+| `home` | string (optional) |  | — |  | The qualifying home (the id of the home a buy_home event of the person or their spouse buys). Unset: the withdrawal is taxable. |
+
+## FhsaTransferEvent
+
+Move money directly between an FHSA and another registered account of the person (feature fhsa), untaxed: an FHSA to an RRSP, a RRIF or another FHSA uses no room, and an RRSP to an FHSA uses FHSA room and gives no deduction.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `id` | string (optional) |  | — |  | Event id (needed to anchor relative events). |
+| `at` | [At](#at) |  | **required** |  | When the event happens: {year}, {age} or {relative: {after, years}}. |
+| `person` | string |  | **required** |  | Person the event applies to. |
+| `name` | string (optional) |  | — |  | Description shown in the event list. |
+| `action` | `"fhsa_transfer"` |  | **required** |  |  |
+| `account` | string |  | **required** |  | The account the money leaves: an fhsa or an rrsp. |
+| `to` | string |  | **required** |  | The account it goes to: an rrsp, rrif or fhsa from an fhsa, an fhsa from an rrsp. |
+| `amount` | number (optional) | CAD | — |  | The amount moved. Unset: all of it. |
 
 ## ActualRecords
 
@@ -2078,3 +2171,23 @@ Year totals from bank/card statements, for calibration against the model's assum
 | `medicare_premiums_annual` | number (optional) | money/year | — |  | Medicare premiums. |
 | `dependent_costs_annual` | number (optional) | money/year | — |  | Child and dependent costs. |
 | `housing_annual` | number (optional) | money/year | — |  | Rent / mortgage / property costs. |
+
+## CanadaHousehold
+
+Canadian fields of the household (canada, at the top level).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
+
+## EarlierReturn
+
+What the benefits of the run's first months are figured on, of a person's return from before it (features ccb, gst_credit and trillium), in CAD.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Whose return it is. |
+| `year` | integer |  | **required** |  | The tax year: the one before the run's first year, and the one before that for a run that starts by June. A run that starts after January needs its first year's too (the whole year's, as expected). |
+| `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
+| `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
+| `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |

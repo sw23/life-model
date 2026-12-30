@@ -46,6 +46,28 @@ one that is already owned. `life-model migrate` moves the fields, and turns a ho
 `buy_home` event in the first month. In Python, `Home(purchase=HomePurchase(down_payment=...))` buys the home, and only
 its owner, name and price can be given by position.
 
+### Households in Ontario, Canada
+
+A household that lives in Ontario can be simulated: `residency: [{country: CA, province: 'ON'}]`, with amounts in Canadian
+dollars. In 0.6.0 every Canadian household was refused.
+
+- **What works:** federal and Ontario income tax, payroll, CPP and OAS pensions, RRSPs, RRIFs, TFSAs, the First Home
+  Savings Account, the Home Buyers' Plan, investments, homes, benefits for families, and what a death costs.
+- **What is refused:** the other provinces, group and locked-in plans, healthcare costs, random ages at death, and
+  moves between Canada and another country. The validator names what a household needs that is missing. [Canada](countries.md#canada) lists each feature, and what the finished ones leave out.
+- **The Guaranteed Income Supplement is not paid.** A household whose income would give it is warned when it runs.
+- **Give each child's costs.** Canada publishes none that fit the model's ages, so a child without them is refused.
+
+How far the results have been checked differs by part, so compare them with your own return before you rely on them:
+
+- **Income tax** has been compared with other tax calculators, which stop at 2025 or earlier. The rules were compared on the
+  amounts of those years, and the amounts of 2026 and 2027 were checked against the published ones.
+- **Tax withheld from pay** has been compared with the Canada Revenue Agency's payroll calculator.
+- **Registered accounts, investments, homes and deaths** have been compared with other programs in part. The rest was
+  checked against the official rules only.
+- **CPP and OAS, family benefits and the first-home plans** have not been compared with another calculator. Their
+  tests are worked by hand from the official rules.
+
 ### Social Security amounts for 2027
 
 The amounts SSA published in October 2026 replace projections: the 2025 average wage index ($72,800.33), the 3.6%
@@ -173,6 +195,19 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The $750,000 limit on mortgage debt** is one for a joint return. Each spouse had their own. A couple with $300,000 of
   income and a mortgage of $700,000 at 6% each deducts $45,000 of interest in place of $82,472, and pays $40,636 of federal
   tax for 2026 in place of $32,000. Loans on two homes that a move puts one after the other no longer count together.
+- **Mortgage insurance premiums** are deducted from 2026, as the law now allows, for those who itemize: 10% less for each
+  $1,000, or part of it, of income over $100,000, so nothing above $109,000 (half of these amounts on a separate return).
+  With an income of $90,000, a mortgage of $300,000 at 6%, a property tax of $12,000 and $200 a month of insurance, the
+  federal tax for 2026 is $7,456 in place of $7,984. A return for an earlier year does not change.
+- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
+  the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
+  in place of $43,592. The property tax of every home still counts.
+- **A home loan that changes during the year.** The interest of each month is deducted for what was owed in that month. The
+  loan as it was in December counted for the whole year. So a home equity line of $50,000 for improvements, paid off in six
+  months, deducts its $839 of interest, where it deducted nothing. A draw or a refinance for cash late in the year no longer
+  lowers the deduction for the months before it.
+- **The property tax of a first year that starts mid-year** is that of the months simulated, like everything else on that
+  return: $6,000 of $12,000 a year for a run that starts in July. All of the year's was deducted.
 - **Capital losses carried forward** stay with the spouse whose they are for as long as they last. After a second joint return
   the first spouse on it had all of them. Of a loss of $50,000 in 2026 by somebody who dies in 2027, the surviving spouse
   could still deduct $44,000 from 2028 on. That is now nothing, and a survivor keeps all of their own.

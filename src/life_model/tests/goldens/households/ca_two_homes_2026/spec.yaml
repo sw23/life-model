@@ -1,5 +1,5 @@
 # An Ontario resident who dies in June and leaves two homes with gains, and nobody to inherit them.
-meta: {name: ca-two-homes-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, fixed_growth, country_data_partial, country_feature_not_modeled]}
+meta: {name: ca-two-homes-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, fixed_growth, country_data_partial]}
 people:
   - id: pat
     name: Pat
