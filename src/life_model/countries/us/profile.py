@@ -102,6 +102,8 @@ class USProfile(CountryProfile):
         #: The unified estate-tax exemption used during life by taxable gifts (irrevocable trust funding above the
         #: annual gift exclusion); the estate tax subtracts it from the exemption at death.
         self.estate_exemption_used: float = 0.0
+        #: Whether the person's estate owed federal estate tax (set at the death).
+        self.estate_tax_due: bool = False
         #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
         #: is the person's.
         self.elective_deferrals_ytd: float = 0.0

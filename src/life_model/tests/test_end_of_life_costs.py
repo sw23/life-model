@@ -119,10 +119,12 @@ class TestEndOfLifeCosts(unittest.TestCase):
         self.assertAlmostEqual(child.bank_account_balance, expected_balance, places=2)
 
     def test_healthcare_agents_not_inherited(self):
-        """The deceased's healthcare agents are retired, not transferred to the inheritor."""
+        """The deceased's healthcare agents stop with them: they stay the deceased's, for the year's return."""
         child, model = self._run_death(with_medical=True)
         self.assertEqual(child.medical_costs, [])
-        self.assertEqual(model.registries.medical_costs.get_all_items(), [])
+        self.assertEqual([a for a in model.agents if isinstance(a, MedicalCosts)], [])
+        (costs,) = model.registries.medical_costs.get_all_items()
+        self.assertTrue(costs.person.is_deceased)
 
 
 if __name__ == "__main__":

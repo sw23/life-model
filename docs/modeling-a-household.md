@@ -217,6 +217,19 @@ passes with the rest of the estate to whoever inherits, who goes on paying it; t
 whose `loan_type` is not set. If the private lender's contract cancels the loan at death, the projection charges the heir
 too much.
 
+### Insurance and medical costs at a death
+
+- **A policy on the person** (`health`, `disability`, `ltc`) ends when they die, and so do the benefits it was paying. The
+  year's premium is not refunded for the months after the death.
+- **A policy on property or liability** (`auto`, `home`, `renters`, `umbrella`, `flood`, `earthquake`) goes on for whoever
+  inherits, at the same premium.
+- **Marketplace coverage** (`marketplace`) can be a couple's, so it goes on for a surviving spouse at the same premium,
+  though a plan for one costs less. It ends when the spouse has a health policy too, or when anybody else inherits. Give
+  each spouse a policy of their own if that is what they have.
+- **What the person paid for medical care** that year counts toward the itemized deduction on the return of the year: the
+  joint return with a surviving spouse, or their final return. So do the final medical costs the estate pays (IRC §213(c)),
+  unless the estate owes federal estate tax, which they lower already. The funeral is not deductible.
+
 ### Accounts left to someone other than a spouse
 
 A surviving spouse takes the 401(k)s, IRAs and HSAs over as their own. Anyone else (a child, a sibling, an unmarried

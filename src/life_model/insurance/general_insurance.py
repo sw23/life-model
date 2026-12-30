@@ -47,6 +47,9 @@ class Insurance(LifeModelAgent):
     What the policy insures, and the terms only that type of policy has, is its :attr:`coverage`
     (:mod:`life_model.insurance.coverage`)."""
 
+    #: The category of the owner's spending a premium is charged under.
+    _PREMIUM = "insurance_premium"
+
     @deprecated_arguments({"insurance_type": "coverage"})
     def __init__(
         self,
@@ -109,6 +112,10 @@ class Insurance(LifeModelAgent):
 
         # State tracking
         self.is_active = True
+        #: The year the last annual premium was charged in, and the premium (a monthly one is not recorded here).
+        self.premium_paid_year: tuple[int | None, float] = (None, 0.0)
+        # The last premium charged, as ``(period, amount)``.
+        self._month_charge: tuple[int | None, float] = (None, 0.0)
         self.policy_start_year = self.model.year
         self.claims_history: list[InsuranceClaim] = []
         self.claims_this_year = 0
@@ -158,12 +165,49 @@ class Insurance(LifeModelAgent):
         if not self.is_coverage_active:
             return False
 
-        self.person.spending.add_expense(self.annual_premium, category="insurance_premium", currency=self.currency)
-        self.stat_premiums_paid += self.annual_premium
+        self.charge(self.annual_premium)
         self.premium_paid_year = (self.model.year, self.annual_premium)
-        #: Who was insured then: a policy passes to the survivor with the estate.
-        self.premium_paid_for = self.person
         return True
+
+    def charge(self, amount: float) -> None:
+        """Add ``amount`` of premium to this month's bills of the owner."""
+        self.person.spending.add_expense(amount, category=self._PREMIUM, currency=self.currency)
+        self.stat_premiums_paid += amount
+        self._month_charge = (self.model.period, amount)
+
+    def settle_owner_death(self, heir: Person | None, *, is_spouse: bool = False) -> None:
+        """Pass the policy to ``heir`` at the owner's death, or end it, as its coverage has it
+        (:meth:`~life_model.insurance.coverage.InsuranceCoverage.passes_to`); without an heir it ends.
+
+        A policy that passes is in force for the heir at once. A premium charged this month is not paid by the decedent,
+        whose bills of the month of the death are not: the heir pays it with a policy that passes, and nobody that of
+        one that ends. The rest of a premium paid for the year is not refunded. A policy that ended stays registered to
+        the decedent, so the return of the year finds what they paid.
+        """
+        owner = self.person
+        period, amount = self._month_charge
+        shared = heir is not None and heir.spending is owner.spending  # one budget for two, which the heir still pays
+        unpaid = period == self.model.period and owner.spending.owes(self._PREMIUM) and not shared
+        if heir is not None and self.coverage.passes_to(heir, is_spouse=is_spouse):
+            if owner.age >= self.coverage_start_age:
+                self.coverage_start_age = min(self.coverage_start_age, heir.age)
+            registry = self.model.registries.general_insurance_policies
+            registry.unregister(owner, self)
+            registry.register(heir, self)
+            self.person = heir
+            if unpaid:
+                heir.spending.add_expense(amount, category=self._PREMIUM, currency=self.currency)
+            return
+        if unpaid:
+            self.stat_premiums_paid -= amount
+            self.premium_paid_year = (None, 0.0)
+            self.coverage.drop_unpaid_month()
+        if self.is_active:
+            self.is_active = False
+            self.model.event_log.add(
+                Event(f"{owner.name}'s {self.insurance_type.value} insurance with {self.company} ended at the death")
+            )
+        self.remove()
 
     def file_claim(self, claim_amount: float, description: str, *, charge_loss: bool = True) -> InsuranceClaim | None:
         """File an insurance claim.

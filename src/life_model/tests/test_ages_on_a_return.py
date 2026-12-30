@@ -124,7 +124,7 @@ class TestLongTermCarePremiums(_Household):
                 self.assertAlmostEqual(self.deducted("1965-06", months), expected)
 
     def test_the_premium_of_a_spouse_who_died(self):
-        # The policy passes to the survivor of 70, and the premium was for somebody of 60.
+        # The premium was for somebody of 60, on a joint return with a survivor of 70.
         lee = self.person("Lee", "1956-03")
         kim = self.person("Kim", "1965-06", family=lee.family)
         lee.get_married(kim)
@@ -134,7 +134,8 @@ class TestLongTermCarePremiums(_Household):
         for _ in range(4):
             self.model.step()
         kim.die()
-        self.assertAlmostEqual(deductible_insurance_premiums(lee), 1_860)
+        self.assertAlmostEqual(deductible_insurance_premiums(kim), 1_860)
+        self.assertEqual(deductible_insurance_premiums(lee), 0)
 
     def test_the_rest_of_a_life(self):
         # The band goes by the birthday, for one on January 1 too.

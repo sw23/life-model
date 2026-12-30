@@ -1739,7 +1739,9 @@ class Person(LifeModelAgent):
             child lives with them, else single or head of household).
           * The spouse or heir the estate passes to settles the year's income received before the death: on a surviving
             spouse's joint return, else on a final return of the deceased's own (:attr:`final_returns`). With no one
-            to inherit it goes untaxed.
+            to inherit no return is made, and it goes untaxed.
+          * Insurance on the deceased's own health, care or pay ends; a policy on property or liability goes on for the
+            inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
           * A federal student loan is discharged; every other debt, a private student loan included, passes to the heir
@@ -1779,13 +1781,18 @@ class Person(LifeModelAgent):
         #     when the person has healthcare agents (a household that does not model healthcare has none).
         self._charge_end_of_life_costs()
 
-        # 3c. Settle pensions: a survivor election continues a reduced stream to a surviving
+        # 3c. Insurance: a policy on the decedent's own health or pay ends, after the year's care was claimed against it;
+        #     one on what passes to the inheritor (a car, a home) goes on.
+        for policy in list(self.model.registries.general_insurance_policies.get_items(self)):
+            policy.settle_owner_death(inheritor, is_spouse=spouse is not None)
+
+        # 3d. Settle pensions: a survivor election continues a reduced stream to a surviving
         #     spouse; otherwise the pension terminates. Done BEFORE the estate transfer (so the
         #     generic registry reassignment doesn't move pensions) and before the Benefit sweep in
         #     _remove_from_simulation (which would otherwise delete the survivor's continued stream).
         self._settle_pensions_on_death(spouse)
 
-        # 3d. Debts that end with the borrower (a federal student loan) are discharged, not inherited.
+        # 3e. Debts that end with the borrower (a federal student loan) are discharged, not inherited.
         for loan in list(self.student_loans):
             loan.discharge_at_death()
 
@@ -1892,8 +1899,8 @@ class Person(LifeModelAgent):
         :meth:`_settle_unpaid_final_expenses`). With no inheritor the estate is dissolved and the
         remainder goes unpaid.
 
-        The deceased's healthcare agents are then retired so they are not reassigned to the
-        inheritor (medical costs are personal, not inheritable).
+        The deceased's healthcare agents then stop, with this month's charges, which the deceased's bills of the month
+        no longer pay, taken off. They stay the deceased's: what was paid is a cost of theirs on the return of the year.
         """
         healthcare_agents = [*self.medical_costs, *self.medicare, *self.long_term_care]
         if not healthcare_agents:
@@ -1901,6 +1908,8 @@ class Person(LifeModelAgent):
         # The year's long-term-care months are claimed against insurance before the estate is valued.
         for care in self.long_term_care:
             care.settle_at_death()
+        for coverage in self.medicare:
+            coverage.settle_at_death()
 
         end_of_life = self.model.cost_level(self, "end_of_life")
         cost = end_of_life.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
@@ -1920,9 +1929,6 @@ class Person(LifeModelAgent):
         # Retire the healthcare agents with their owner.
         for agent in healthcare_agents:
             agent.remove()
-        self.model.registries.medical_costs.clear(self)
-        self.model.registries.medicare.clear(self)
-        self.model.registries.long_term_care.clear(self)
 
     def _settle_unpaid_final_expenses(self, inheritor: "Person") -> None:
         """Charge end-of-life costs the decedent's bank couldn't cover to the inheritor this year."""
@@ -2832,6 +2838,10 @@ class Spending(LifeModelAgent):
         self.one_time_expenses += amount
         self.one_time_by_category[category] = self.one_time_by_category.get(category, 0.0) + amount
         self._unpaid_by_category[category] = self._unpaid_by_category.get(category, 0.0) + amount
+
+    def owes(self, category: str) -> bool:
+        """Whether one-time expenses of ``category`` were added and not yet paid."""
+        return self._unpaid_by_category.get(category, 0.0) > 0
 
     @property
     def unpaid_one_time_expenses(self) -> float:

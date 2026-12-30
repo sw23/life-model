@@ -147,7 +147,11 @@ class ModelRegistries:
     homes: PersonRegistry[Home] = field(default_factory=PersonRegistry)
     apartments: PersonRegistry[Apartment] = field(default_factory=PersonRegistry)
     life_insurance_policies: PersonRegistry[LifeInsurance] = field(default_factory=PersonRegistry)
-    general_insurance_policies: PersonRegistry[Insurance] = field(default_factory=PersonRegistry)
+    #: Policies other than life insurance. At a death each passes or ends by what it covers
+    #: (``Insurance.settle_owner_death``); one that ended stays the decedent's, for the return of the year.
+    general_insurance_policies: PersonRegistry[Insurance] = field(
+        default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE
+    )
     annuities: PersonRegistry[Annuity] = field(default_factory=PersonRegistry)
     plan_529s: PersonRegistry[Any] = field(default_factory=PersonRegistry)
     donations: PersonRegistry[Donation] = field(default_factory=PersonRegistry)
@@ -157,9 +161,11 @@ class ModelRegistries:
     student_loans: PersonRegistry[StudentLoan] = field(default_factory=PersonRegistry)
     mortgages: PersonRegistry[Mortgage] = field(default_factory=PersonRegistry)
     home_equity_lines: PersonRegistry[HomeEquityLine | DatedBridgeLine] = field(default_factory=PersonRegistry)
-    medical_costs: PersonRegistry[MedicalCosts] = field(default_factory=PersonRegistry)
-    medicare: PersonRegistry[Any] = field(default_factory=PersonRegistry)
-    long_term_care: PersonRegistry[LongTermCare] = field(default_factory=PersonRegistry)
+    #: A person's medical costs, Medicare and long-term care end with them and stay theirs: the return of the year of a
+    #: death deducts what they paid.
+    medical_costs: PersonRegistry[MedicalCosts] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
+    medicare: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
+    long_term_care: PersonRegistry[LongTermCare] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
     children: PersonRegistry[Child] = field(default_factory=PersonRegistry)
     #: Dependents other than children (a parent).
     qualifying_relatives: PersonRegistry[Dependent] = field(default_factory=PersonRegistry)
