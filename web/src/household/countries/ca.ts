@@ -11,7 +11,7 @@ export const CA: CountryForm = {
   name: "Canada",
   inText: "Canada",
   currency: { code: "CAD", name: "Canadian dollars", symbol: "$" },
-  region: { field: "province", name: "province", start: "ON" },
+  region: { field: "province", name: "province", label: "Province", start: "ON" },
   terms: (age) => ({
     prior_residence: [{ country: "CA", years: adultYears(age) }],
     public_pensions: [

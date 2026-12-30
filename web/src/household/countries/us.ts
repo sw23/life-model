@@ -11,7 +11,7 @@ export const US: CountryForm = {
   name: "United States",
   inText: "the U.S.",
   currency: { code: "USD", name: "U.S. dollars", symbol: "$" },
-  region: { field: "state", name: "state" },
+  region: { field: "state", name: "state", label: "State" },
   terms: () => ({
     healthcare: { medical_costs: true, medicare: true },
     // Without this they would pay Social Security tax and never get a benefit.

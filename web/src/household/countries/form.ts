@@ -30,8 +30,9 @@ export interface CountryForm {
   inText: string;
   /** `code` is the ISO 4217 one, and `symbol` goes before the amounts in the form. */
   currency: { code: string; name: string; symbol: string };
-  /** The part of the country people live in: its field in a spec, its name, and where a new household lives, if anywhere. */
-  region: { field: string; name: string; start?: string };
+  /** The part of the country people live in: its field in a spec, its name in a sentence and on the form, and
+   * where a new household lives, if anywhere. */
+  region: { field: string; name: string; label: string; start?: string };
   /** What someone of an age has because they live there, such as a public pension. */
   terms(age: number): Partial<Person>;
   /** What a child costs, where the simulator has no typical cost and refuses a child without one. */

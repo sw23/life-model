@@ -211,7 +211,6 @@ function RegionField({ household, index, catalog, onChange }: Pick<Props, "house
   const form = formOf(country);
   const region = homeRegion(household, person);
   if (!form || region === undefined) return null;
-  const { name } = form.region;
   const rate = catalog.flatRates[country];
   const { default_state } = household.meta;
   const unset =
@@ -223,7 +222,7 @@ function RegionField({ household, index, catalog, onChange }: Pick<Props, "house
   const codes = new Set([...(catalog.regions[country] ?? []), ...(region ? [region] : [])]);
   return (
     <SelectField
-      label={name.replace(/^./, (first) => first.toUpperCase())}
+      label={form.region.label}
       value={region}
       options={[
         // Without a rate for the others, a region has to be one of these.
