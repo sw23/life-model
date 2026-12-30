@@ -17,10 +17,10 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..checks import assert_conservation
+from ..countries.us import tax_unit
 from ..debt import bridge, terms
 from ..lifeevents import LifeEvent
 from ..model import EVENT_KIND_DOCS
-from ..people import tax_unit
 from ..spec import SpecWarning, build_household, spec_from_model, validate_spec
 from ..spec import events as spec_events
 from ..spec import schema as s

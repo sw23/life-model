@@ -177,7 +177,7 @@ class TestCountryRecords(unittest.TestCase):
 class TestDonation(unittest.TestCase):
     def test_a_gift_straight_from_accounts_is_the_year_s_gift(self):
         """Two accounts share one gift, and the month's own donation then takes nothing from the bank."""
-        from ..account.traditional_IRA import TraditionalIRA
+        from ..countries.us.agents.traditional_ira import TraditionalIRA
 
         model = LifeModel(start_year=2026, end_year=2026)
         person = _person(model, age=75)

@@ -15,14 +15,14 @@ from itertools import pairwise
 from pathlib import Path
 
 from ..account.bank import BankAccount
-from ..account.job401k import Job401kAccount
 from ..checks import assert_conservation, check_conservation, conservation_records
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.mortality import monthly_hazard
 from ..economy import annual_to_monthly, compound_months
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel, LifeModelAgent, ModelSetupException, parse_year_month
 from ..people.family import Family
-from ..people.mortality import monthly_hazard
 from ..people.person import Person, Spending
 from ..people.types import MortalityMode
 from ..work.job import Job, Salary
@@ -344,7 +344,7 @@ class TestMonthlyMortality(unittest.TestCase):
 
 class TestMonthlyBenefits(unittest.TestCase):
     def test_social_security_starts_in_the_claim_month(self):
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.social_security import SocialSecurity
         from .scenarios import EARNINGS_HISTORY
 
         model = LifeModel(start_year=2026, end_year=2027)
@@ -427,8 +427,8 @@ class TestMonthlyInvestments(unittest.TestCase):
         self.assertEqual(dividends, [(3, 500.0), (6, 500.0), (9, 500.0), (12, 500.0)])
 
     def test_rmd_is_set_at_the_year_start_and_paid_in_twelfths(self):
-        from ..account.traditional_IRA import TraditionalIRA
-        from ..limits import required_min_distrib
+        from ..countries.us.accounts import required_min_distrib
+        from ..countries.us.agents.traditional_ira import TraditionalIRA
 
         model = LifeModel(start_year=2026, end_year=2026)
         person = Person(Family(model), "Pat", 80, 65, Spending(model, 0))

@@ -15,9 +15,12 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation, DonationType
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.payroll_deductions import PayrollDeductions
+from ..countries.us.tax.deductions import deductible_insurance_premiums
+from ..countries.us.tax.federal import FilingStatus
 from ..debt.student_loan import StudentLoan, StudentLoanType
 from ..dependents.child import Child
 from ..insurance.general_insurance import Insurance, InsuranceType
@@ -25,12 +28,9 @@ from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..tax.deductions import deductible_insurance_premiums
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 from ..work.pay import BusinessProfit, Wages
-from ..work.payroll import PayrollDeductions
 from ..work.stock import StockOption, StockPlan
 
 
@@ -126,7 +126,7 @@ class TestAppreciatedStockGift(unittest.TestCase):
 class TestIRAPhaseouts(unittest.TestCase):
     def test_covered_worker_deduction_phases_out_and_becomes_basis(self):
         # 2024 single active participant, MAGI 82,000: (87,000 - 82,000) / 10,000 x 7,000 = 3,500 deductible.
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
 
         model = _model(2024)
         alex = _person(model)
@@ -152,7 +152,7 @@ class TestIRAPhaseouts(unittest.TestCase):
         """The IRA's contribution counter resets after the settlement reads it, even when the IRA was built
         before the family that files the return (a spouse married into a later family). 2024 joint, MAGI
         132,000, a covered spouse: part of the 7,000 is nondeductible either way round."""
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
 
         def household(ira_first: bool):
             model = _model(2024)
@@ -466,8 +466,8 @@ class TestValidatorWarnings(unittest.TestCase):
 
 class TestSolo401k(unittest.TestCase):
     def test_deferral_and_profit_sharing_within_the_limits(self):
-        from ..account.job401k import Job401kAccount
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.job401k import Job401kAccount
+        from ..countries.us.agents.social_security import SocialSecurity
 
         model = _model(2024, checks="strict")
         casey = _person(model, "Casey", 45, bank=50000, spending=40000)

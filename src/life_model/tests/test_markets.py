@@ -14,9 +14,9 @@ a dollar account, a ZZD holding loses a fifth of its value in January and gains 
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..base_classes import Investment
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..estate.trust import Trust, TrustType
 from ..markets import ASSET_CLASS_RATES, resolve_asset_class, split_asset_class
 from ..model import LifeModel

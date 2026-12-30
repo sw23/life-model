@@ -25,15 +25,15 @@ from ..checks import (
     conservation_records,
 )
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.social_security import SocialSecurity
+from ..countries.us.tax_unit import _BillLine
 from ..housing.apartment import Apartment
 from ..housing.home import Home, HomeExpenses, Mortgage
-from ..insurance.social_security import SocialSecurity
 from ..ledger import FlowKind, LedgerEntry, account_label, debt_label, household_balance_sheet
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import MortalityMode, Person, Spending
-from ..people.tax_unit import _BillLine
 from ..work.job import Job, Salary
 from .scenarios import (
     EARNINGS_HISTORY,
@@ -432,7 +432,7 @@ class TestMoneyConservationEdgeCases(unittest.TestCase):
     def test_death_with_a_529_plan_passes_it_on(self):
         # A 529 plan's ``beneficiary`` is the student, a Child, not a designated Person: the estate code
         # must not treat it as one (``beneficiary.is_deceased``).
-        from ..dependents.plan529 import Plan529
+        from ..countries.us.agents.plan529 import Plan529
 
         model = LifeModel(start_year=2026, end_year=2027)
         family = Family(model)

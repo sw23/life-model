@@ -18,10 +18,12 @@ from dataclasses import replace
 from unittest import mock
 
 from ..account.bank import BankAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.filing_unit import USFilingUnit
 from ..countries.us.profile import us_profile
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax_unit import TaxUnit
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
 from ..housing.home import Home, HomeExpenses
@@ -29,9 +31,7 @@ from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
 from ..results import RunResult
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
 
 SEPARATE = FilingStatus.MARRIED_FILING_SEPARATELY

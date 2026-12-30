@@ -16,16 +16,7 @@ import yaml
 
 from ..config.config_set import ConfigSet, MissingCountryConfigError
 from ..config.financial_config import FinancialConfig
-from ..config.models import (
-    AccountsConfig,
-    BaseAccountsConfig,
-    BaseFinancialConfigModel,
-    BaseHousingConfig,
-    CountryConfigModel,
-    FinancialConfigModel,
-    HousingConfig,
-    USConfigModel,
-)
+from ..config.models import BaseAccountsConfig, BaseFinancialConfigModel, BaseHousingConfig, CountryConfigModel
 from ..config.scenarios import set_scenario_directory
 from ..countries import (
     Country,
@@ -35,6 +26,7 @@ from ..countries import (
     register_country,
     unregister_country,
 )
+from ..countries.us.config import AccountsConfig, FinancialConfigModel, HousingConfig, USConfigModel
 from ..currency import Currency
 from ..model import LifeModel
 from .spec_helpers import FIXTURE_CONFIG

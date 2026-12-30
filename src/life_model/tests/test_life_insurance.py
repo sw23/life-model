@@ -597,7 +597,7 @@ class TestLifePremiumBillPath(unittest.TestCase):
     """Life premiums settle through the bill path like every other premium."""
 
     def test_cash_poor_retiree_funds_premium_from_401k_instead_of_lapsing(self):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..work.job import Job, Salary
 
         model = LifeModel(start_year=2026, end_year=2026)

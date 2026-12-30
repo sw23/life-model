@@ -14,8 +14,9 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.hsa import HealthSavingsAccount
-from ..account.job401k import Job401kAccount
+from ..countries.us.agents.hsa import HealthSavingsAccount
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.payroll_deductions import PayrollDeductions
 from ..invariants import check_model
 from ..ledger import FlowKind
 from ..model import LifeModel
@@ -23,7 +24,6 @@ from ..people.family import Family
 from ..people.person import Person, Spending
 from ..tax.income import IncomeType
 from ..work.job import Bonus, Job, Salary
-from ..work.payroll import PayrollDeductions
 from ..work.stock import ESPP, StockGrant, StockPlan, VestingSchedule
 
 

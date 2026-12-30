@@ -26,11 +26,11 @@ import unittest
 import warnings
 
 from ..account.bank import BankAccount
+from ..countries.us.payroll_deductions import PayrollDeductions
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 from .stub_countries import register_stub_countries, stub_fx_config
 
 FEDERAL_SINK = "IRS: federal income tax"

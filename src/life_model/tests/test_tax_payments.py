@@ -17,20 +17,10 @@ import unittest
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
 from ..config.financial_config import default_financial_config
-from ..config.models import UnknownStateError
-from ..countries.us.tax.ptc import estimated_advance_monthly
-from ..dependents.child import Child
-from ..dependents.dependent import Dependent
-from ..insurance.coverage import HealthCoverage
-from ..insurance.general_insurance import Insurance
-from ..invariants import check_model
-from ..model import LifeModel
-from ..people.family import Family
-from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..policies import ContributionPlan
-from ..tax.federal import FilingStatus
-from ..tax.payments import (
+from ..countries.us.config import UnknownStateError
+from ..countries.us.payroll_deductions import PayrollDeductions
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.payments import (
     W4,
     EstimatedPayments,
     FlatWithholding,
@@ -40,9 +30,18 @@ from ..tax.payments import (
     underpayment_penalty,
     withholding_table,
 )
-from ..tax.ptc import MarketplaceCoverage, applicable_figure, premium_tax_credit
+from ..countries.us.tax.ptc import MarketplaceCoverage, applicable_figure, estimated_advance_monthly, premium_tax_credit
+from ..countries.us.tax_unit import TaxUnit
+from ..dependents.child import Child
+from ..dependents.dependent import Dependent
+from ..insurance.coverage import HealthCoverage
+from ..insurance.general_insurance import Insurance
+from ..invariants import check_model
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
+from ..policies import ContributionPlan
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 
 
 def _view(year):

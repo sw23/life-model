@@ -28,8 +28,10 @@ from ..countries import get_country
 from ..countries.ca.hooks import CA_LONG_TERM_CARE
 from ..countries.us import estate as us_estate
 from ..countries.us import mortality as us_mortality
+from ..countries.us.agents.medicare import Medicare
 from ..countries.us.health import MEDICARE, US_HEALTH_SYSTEM, US_MEDICAID
 from ..countries.us.medicaid import USMedicaid, medicaid_rules
+from ..countries.us.person_rules import qualified_residence_interest
 from ..countries.us.profile import us_profile
 from ..countries.us.property import US_PROPERTY_RULES, section_121_exclusion
 from ..countries.us.tax_system import US_TAX_SYSTEM
@@ -44,12 +46,10 @@ from ..health_system import (
 )
 from ..healthcare.long_term_care import LongTermCare
 from ..healthcare.medical_costs import MedicalCosts
-from ..healthcare.medicare import Medicare
 from ..healthcare.public_coverage import PublicHealthCoverage
-from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage, qualified_residence_interest
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
 from ..model import LifeModel
 from ..mortality_table import MortalityTable
-from ..people import mortality as legacy_mortality
 from ..people.family import Family
 from ..people.person import GenderAtBirth, MortalityMode, Person, Spending
 from ..property_rules import PropertyRules
@@ -91,17 +91,16 @@ class TestRegistry(unittest.TestCase):
         self.assertIsInstance(us.property_rules, PropertyRules)
         self.assertIsInstance(us.mortality_table, MortalityTable)
 
-    def test_the_ssa_table_moved_and_is_re_exported(self):
-        self.assertIs(legacy_mortality.mortality_rates, us_mortality.mortality_rates)
+    def test_the_ssa_table_gives_the_chances_of_the_modules_functions(self):
         table = us_mortality.US_MORTALITY_TABLE
         for age in (-3, 0, 50, 85, 119, 140):
             for gender in (GenderAtBirth.MALE, GenderAtBirth.FEMALE):
                 self.assertEqual(
-                    table.annual_probability(age, gender), legacy_mortality.get_chance_of_mortality(age, gender)
+                    table.annual_probability(age, gender), us_mortality.get_chance_of_mortality(age, gender)
                 )
             self.assertEqual(
                 table.annual_probability(age, GenderAtBirth.OTHER),
-                legacy_mortality.get_blended_chance_of_mortality(age),
+                us_mortality.get_blended_chance_of_mortality(age),
             )
 
     def test_a_country_without_hooks_has_none(self):
@@ -132,7 +131,7 @@ class TestMortality(unittest.TestCase):
         zy = _person(model, "Dee", country="ZY", gender=GenderAtBirth.MALE)
         self.assertEqual(zz.annual_mortality_chance(), ZZ_MORTALITY_Q)
         self.assertEqual(zz_woman.annual_mortality_chance(), ZZ_MORTALITY_Q / 2)
-        self.assertEqual(us.annual_mortality_chance(), legacy_mortality.get_chance_of_mortality(50, GenderAtBirth.MALE))
+        self.assertEqual(us.annual_mortality_chance(), us_mortality.get_chance_of_mortality(50, GenderAtBirth.MALE))
         self.assertEqual(zy.annual_mortality_chance(), 0.0)
         self.assertEqual(ZZ_MORTALITY_TABLE.annual_probability(80, GenderAtBirth.OTHER), 1.0)
 

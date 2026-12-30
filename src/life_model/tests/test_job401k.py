@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 
 from ..account.bank import BankAccount
-from ..account.job401k import Job401kAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.job401k import Job401kAccount
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending

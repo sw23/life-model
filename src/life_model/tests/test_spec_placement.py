@@ -14,10 +14,10 @@ import warnings
 from pydantic import ValidationError
 
 from .. import api
+from ..countries.us.tax.federal import FilingStatus
 from ..spec import build_household, dumps, spec_from_model, validate_spec
 from ..spec.builder import canonical
 from ..spec.schema import ContributionPlan
-from ..tax.federal import FilingStatus
 from .spec_helpers import fixture_config, minimal, spec_of
 
 BUSINESS = {"kind": "self_employed", "id": "shop", "business": "Alex Shop", "net_profit_annual": 50000}

@@ -8,10 +8,10 @@
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.inherited import InheritedPretaxAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..config.financial_config import FinancialConfig
-from ..limits import required_min_distrib
+from ..countries.us.accounts import required_min_distrib
+from ..countries.us.agents.inherited import InheritedPretaxAccount
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import MortalityMode, Person, Spending
@@ -118,7 +118,7 @@ class TestTenYearInheritance(unittest.TestCase):
         self.assertEqual(useable[2037] - bank[2037], 0)  # fully distributed and removed
 
     def test_401k_pretax_balance_follows_ten_year_rule(self):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..work.job import Job, Salary
 
         cfg = FinancialConfig()

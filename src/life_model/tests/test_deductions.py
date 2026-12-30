@@ -15,12 +15,12 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..charity.donation import Donation
+from ..countries.us.tax.deductions import senior_deduction, settle_charitable_carryforwards
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax_unit import TaxUnit
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..tax.deductions import senior_deduction, settle_charitable_carryforwards
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
 
 
@@ -84,7 +84,7 @@ class TestCharitableLimit(unittest.TestCase):
         self.assertAlmostEqual(person.stat_itemized_deductions, 29750 + person.stat_taxes_paid_state, places=2)
 
     def test_expired_carryforward_is_not_deductible(self):
-        from ..tax.deductions import deductible_charity
+        from ..countries.us.tax.deductions import deductible_charity
 
         model = LifeModel(start_year=2026, end_year=2026)
         person = _person(model, 40)

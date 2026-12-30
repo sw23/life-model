@@ -67,7 +67,7 @@ def render_example(name: str) -> str:
 
 def render_commands() -> str:
     """A CLI ``compare``, a CLI ``montecarlo`` and a ``reconcile`` report with differences of both signs."""
-    from ..reconciliation import form_1040_lines, reconcile, run_for_reconciliation
+    from ..countries.us.reconcile.reconciliation import form_1040_lines, reconcile, run_for_reconciliation
     from ..spec import load_example
     from ..spec.actuals import ActualRecords
 

@@ -13,8 +13,13 @@ values are worked by hand in each test's comment.
 import unittest
 
 from ..config.financial_config import default_financial_config
-from ..tax.amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_allowed, minimum_tax_credit_generated
-from ..tax.credits import (
+from ..countries.us.tax.amt import (
+    AMTInputs,
+    alternative_minimum_tax,
+    minimum_tax_credit_allowed,
+    minimum_tax_credit_generated,
+)
+from ..countries.us.tax.credits import (
     ReturnFacts,
     Student,
     child_tax_credit_parts,
@@ -27,9 +32,9 @@ from ..tax.credits import (
     savers_credit,
     savers_credit_rate,
 )
-from ..tax.federal import FilingStatus
-from ..tax.qbi import qbi_deduction
-from ..tax.self_employment import self_employed_plan_contribution, self_employment_tax
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.qbi import qbi_deduction
+from ..countries.us.tax.self_employment import self_employed_plan_contribution, self_employment_tax
 
 S, J, H, M = (
     FilingStatus.SINGLE,
