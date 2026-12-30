@@ -24,11 +24,13 @@ currency) with any shortfall carried as debt.
 
 At a death with no one to inherit, step 1's ``on_death`` runs and the accounts that name a surviving beneficiary pass to
 them (their basis by step 1, the transfer by step 2), then
-:meth:`~life_model.tax_system.TaxSystem.end_deferred` and the last return, which the estate pays before it is dissolved
-(``Person._settle_last_returns``). There is no estate tax and no probate.
+:meth:`~life_model.tax_system.TaxSystem.end_deferred` and the last return (``Person._settle_last_returns``). Before it is
+dissolved, the estate itself pays step 4's probate, on the same :class:`Estate` (its ``inheritor`` is None), and then the
+last return's tax (``Person._dissolve_estate``): probate is a cost of settling the estate, which comes ahead of its debts.
+What the estate cannot pay is never paid. There is no estate tax.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
@@ -39,8 +41,10 @@ __all__ = [
     "EstateInCountry",
     "PaidThrough",
     "PaidWhileOwned",
+    "charge_cause",
     "death_tax_systems",
     "pay_charge",
+    "probate_charges",
     "situs_estate_systems",
 ]
 
@@ -63,6 +67,7 @@ class Charge:
 class Estate:
     """A decedent's estate, valued before anything is transferred.
 
+    * ``inheritor``: who the rest of the estate passes to, or None for nobody;
     * ``gross_value``: account balances, home equity, revocable trusts and what annuities pay others after the death
       (``Annuity.value_after_owner_death``), each converted into ``currency`` at the death month's rate before it is
       summed. A pension's survivor benefit and life insurance are left out;
@@ -174,6 +179,23 @@ def situs_estate_systems(estate: Estate, systems: list) -> list:
     ]
 
 
+def probate_charges(estate: Estate) -> Iterator[Charge]:
+    """What each country the estate holds assets in charges for probate
+    (:meth:`~life_model.property_rules.PropertyRules.probate`), in the order first found."""
+    from .countries import get_country
+
+    for country in estate.by_country:
+        rules = get_country(country).property_rules
+        charge = None if rules is None else rules.probate(estate.in_country(country))
+        if charge is not None and charge.amount > 0:
+            yield charge
+
+
+def charge_cause(decedent: Any, charge: Charge) -> str:
+    """The ledger cause of ``charge`` on ``decedent``'s estate, whoever pays it."""
+    return f"{charge.label} on {decedent.name}'s estate"
+
+
 def pay_charge(decedent: Any, payer: Any, charge: Charge) -> None:
     """``payer`` (the inheritor) pays ``charge`` on ``decedent``'s estate through their payment unit's bills (in its
     currency), carrying what cannot be paid as debt, and the event log records it."""
@@ -182,7 +204,7 @@ def pay_charge(decedent: Any, payer: Any, charge: Charge) -> None:
     from .people.payment_unit import PaymentUnit
 
     model = decedent.model
-    cause = f"{charge.label} on {decedent.name}'s estate"
+    cause = charge_cause(decedent, charge)
     unit = PaymentUnit.for_member(payer)
     amount = charge.amount
     if charge.currency != unit.currency:

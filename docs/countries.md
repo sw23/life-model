@@ -1046,8 +1046,9 @@ order:
 
 The inheritor's payment unit pays each charge in its own currency, carrying any shortfall as debt.
 
-At a death with no one to inherit there is no estate tax or probate, and only an account that names a surviving
-beneficiary (a person of another family in the model) passes to anybody. The last return is made at once, for the
+At a death with no one to inherit there is no estate tax, and only an account that names a surviving
+beneficiary (a person of another family in the model) passes to anybody. The estate is valued as above (its `inheritor` is
+None). The last return is made at once, for the
 decedent and anybody whose final return they were settling (`Person._settle_last_returns`):
 
 1. each death tax system's `on_death(person, month)`;
@@ -1057,7 +1058,12 @@ decedent and anybody whose final return they were settling (`Person._settle_last
 4. each account kind's country's `end_deferred(decedent, accounts)` on what is left;
 5. the year's settlement, as in December but with no waterfall draw (`PaymentUnit.settle_last_return`), whose balance due or
    refund goes to the decedent's tax balances, and no benefit is scheduled from it;
-6. the estate pays the balances due from what it holds, and is dissolved.
+6. the estate pays probate per property country, on the same value and with the same `Charge` as beside an heir
+   (`Person._pay_probate_from_estate`);
+7. the estate pays the balances due from what it still holds, and is dissolved (`Person._dissolve_estate`).
+
+Probate is a cost of settling the estate, so like the funeral it comes ahead of the tax, and the tax ahead of the other
+debts. What the estate cannot pay is never paid, and an event says how much it was.
 
 `basis_at_death` is asked only for what somebody inherits. A system that taxes a gain at the death books the gains on the rest
 in `on_death`, as the Canadian one does; its `end_deferred` books the value of an RRSP or a RRIF.
@@ -1077,7 +1083,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `mortgage_insurance_ltv(home)` | The loan-to-value percents at which mortgage insurance is cancelled (by the balance) and terminated (on the original schedule), read by `Home.pmi_active()`; None, the default: it runs while the loan does (the U.S.: 80% and 78%). |
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
-| `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country. |
+| `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country, whether or not somebody inherits (`estate.inheritor` is None when nobody does). |
 | `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 
 How a home is taxed is each system's `housing_items`, in that system's currency. At a sale, every system taxing the
@@ -1447,12 +1453,13 @@ another country) cannot be told apart.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
 - *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
-  exemption, and a home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
+  exemption. Homes that pass together at a death to someone other than the spouse, or to nobody, have the years where they
+  exempt the most gain. A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
-  registered account unless its `beneficiary` is set from Python. When no one inherits, the estate pays the tax of
-  the last return at the death, but no Estate Administration Tax.
+  registered account unless its `beneficiary` is set from Python. When no one inherits, the estate pays the Estate
+  Administration Tax and then the tax of the last return, at the death.
 
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 

@@ -1,0 +1,17 @@
+# An Ontario resident who dies in June and leaves two homes with gains, and nobody to inherit them.
+meta: {name: ca-two-homes-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, fixed_growth, country_data_partial, country_feature_not_modeled]}
+people:
+  - id: pat
+    name: Pat
+    age: 65
+    birth: '1960-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 100000, interest_pct: 0}
+    housing:
+      - {kind: home, id: cottage, purchase_price: 300000, current_value: 615000, purchase_year: 2006, value_growth_pct: 0, expenses: {property_tax_pct: 0, insurance_pct: 0}}
+      - {kind: home, id: house, purchase_price: 300000, current_value: 520000, purchase_year: 2016, value_growth_pct: 0, expenses: {property_tax_pct: 0, insurance_pct: 0}}
+events:
+  - {action: die, person: pat, at: {year: 2026}}

@@ -61,7 +61,16 @@ from .accounts import CA_TREATMENTS, KIND_FEATURES, excess_tax
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS, benefit_year_months
 from .config import CATaxYear
 from .couple import settle_couple
-from .estate import heir_of, leave_holdings, leave_plans, pass_holding, pass_home, pay_out_plans, probate_value
+from .estate import (
+    designate_homes,
+    heir_of,
+    leave_holdings,
+    leave_plans,
+    pass_holding,
+    pass_home,
+    pay_out_plans,
+    probate_value,
+)
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import MISSING, feature, missing
 from .on428 import ontario_return
@@ -718,10 +727,12 @@ class CATaxSystem(TaxSystemDefaults):
         return HousingItems(sale_exclusion=exempt * self._cad_rate(home.model, home.currency))
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax). The
-        deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody
-        inherits: when nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans."""
+        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), and settle
+        the years of the principal residence exemption for all the homes at once. The deemed sales are
+        :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
+        nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans."""
         ca_profile(person).probate_value = probate_value(person)
+        designate_homes(person)
         if heir_of(person) is None:
             leave_holdings(person)
 

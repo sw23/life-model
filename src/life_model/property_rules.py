@@ -17,7 +17,8 @@ situs). They cover:
 * :meth:`~PropertyRules.financed_premium`: a mortgage default insurance premium charged once at a purchase and added to
   the mortgage's principal (a Canadian CMHC premium), as a :class:`~life_model.death.Charge`;
 * :meth:`~PropertyRules.probate`: a probate fee or estate administration tax on the part of an estate in the country
-  (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death;
+  (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death, to the inheritor or, when
+  there is none, to the estate;
 * :meth:`~PropertyRules.community_property`: whether what spouses acquire in one of its regions is community property,
   which :func:`is_community_property` asks for a jointly owned account or home that does not say.
 
