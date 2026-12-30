@@ -219,7 +219,7 @@ class TestTheSurvivingSpousesExclusion(unittest.TestCase):
         self.assertEqual(self._widowed(2025, 12, purchase_year=2024), 250_000)
 
     def test_a_new_marriage_ends_it(self):
-        data = _spec(house={}, married=False)
+        data = _spec(house={"joint": False}, married=False)  # not half of it Bob's, with an exclusion of their own
         data["relationships"] = {"widowed": [{"person": "ann", "year": 2025, "month": 12}]}
         model = _build(data)
         ann, bob = (model.household.people[k] for k in ("ann", "bob"))

@@ -25,7 +25,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...property_rules import HomeSaleShare, HousingItems, PropertyRulesDefaults
-from .profile import us_profile
+from .profile import us_filing_status, us_profile, us_record
+from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
     from ...people.person import Person
@@ -113,6 +114,8 @@ def home_sale_exclusion(home: Any, person: Any) -> HomeSaleExclusion:
       (:attr:`Person.main_homes`); the first at the start of the run counts as that since it was bought. A home owned before
       the run with no purchase year passes the ownership test.
     * No other gain was excluded in the two years before (§121(b)(3)).
+    * On separate returns each spouse who owns the home has the exclusion of a single person, on their own part of the gain
+      (26 CFR 1.121-2(a)(2), :func:`_sellers`), and only their own time in the home and their own last sale count.
     * On a joint return it is enough that either spouse owned the home. The couple's maximum needs both to meet the other
       two tests; when one does, the maximum is that of a single person (§121(b)(2), (d)(1)).
     * A surviving spouse who has not married again counts the months the home was the deceased's main one (§121(d)(2)), and
@@ -124,7 +127,7 @@ def home_sale_exclusion(home: Any, person: Any) -> HomeSaleExclusion:
     from .person_rules import _on_return_of
 
     now = _month((home.model.year, home.model.month))
-    members, _ = _on_return_of(person)
+    members = [person] if _files_apart(person) else _on_return_of(person)[0]
     for one in (*members, person.spouse):
         if one is not None:
             one.note_main_home()
@@ -200,27 +203,73 @@ def _qualified_share(home: Any, person: Any, now: int) -> float:
     return 1.0 - len(nonqualified) / (now - bought)
 
 
+def _taxed_on_gains(person: Any) -> bool:
+    """Whether the U.S. taxes ``person`` on a home sold now: not a non-resident alien."""
+    from ...tax_system import NONRESIDENT
+    from .cross_border import us_kinds
+
+    model = person.model
+    return not model.multi_country or us_kinds(person, model.year)[model.month - 1] is not NONRESIDENT
+
+
+def _files_apart(person: Any) -> bool:
+    """Whether ``person`` and their spouse are on separate returns this year: by election, or because one is a non-resident
+    alien. Two people the U.S. does not tax on the sale are not told apart."""
+    from .cross_border import joint_filing_allowed
+
+    spouse = person.spouse
+    if spouse is None:
+        return False
+    if any(us_filing_status(one) != FilingStatus.MARRIED_FILING_JOINTLY for one in (person, spouse) if us_record(one)):
+        return True
+    return (
+        person.model.multi_country
+        and not joint_filing_allowed(person, spouse, person.model.year)
+        and any(_taxed_on_gains(one) for one in (person, spouse))
+    )
+
+
+def _sellers(home: Any, person: Any) -> "list[tuple[Person, float]]":
+    """Whose returns the gain on a sale of ``home`` by ``person`` now is on, with the share of each: all on that of
+    ``person``, or on separate returns each owner's part (``Home.share_of``). The part of a non-resident alien is on
+    none."""
+    if not _files_apart(person):
+        return [(person, 1.0)]
+    owners = [(one, home.share_of(one)) for one in (person, person.spouse) if _taxed_on_gains(one)]
+    return [(one, share) for one, share in owners if share > 0] or [(person, 1.0)]
+
+
 def section_121_exclusion(home: Any, person: Any) -> float:
     """The most a sale of ``home`` by ``person`` now can exclude, in dollars (:func:`home_sale_exclusion`): the maximum of
-    their return, 0 when the tests are not met, or less for a home that became the main one after it was bought, by its gain
+    their return, or of the two when both own it and file separately, and 0 when the tests are not met. It is less for a home
+    that became the main one after it was bought, or when only one of two separate returns has an exclusion, by its gain
     before any selling costs."""
-    exclusion = home_sale_exclusion(home, person)
-    if exclusion.share == 1.0 or not exclusion.limit:
-        return exclusion.limit
+    found = [(home_sale_exclusion(home, seller), part) for seller, part in _sellers(home, person)]
+    limit = sum(exclusion.limit for exclusion, _ in found)
+    if not limit:
+        return 0.0
+    if sum(part for _, part in found) == 1.0 and all(one.limit and one.share == 1.0 for one, _ in found):
+        return limit
     gain = home.home_value - home.cost_basis - home.total_improvements
-    return exclusion.of(home.model.fx.convert(gain, home.currency, "USD"))
+    gain = home.model.fx.convert(gain, home.currency, "USD")
+    return sum(exclusion.of(gain * part) for exclusion, part in found)
 
 
 def us_home_sale_shares(home: Any, gain: float) -> list[HomeSaleShare]:
-    """The ``gain`` on a sale of ``home`` now, in its currency, all on the return of the owner it is listed under, less the
-    exclusion. An exclusion that is used counts against the other sales of the next two years."""
-    exclusion = home_sale_exclusion(home, home.person)
+    """The ``gain`` on a sale of ``home`` now, in its currency, on the return of the owner it is listed under, or on separate
+    returns each owner's part on their own (:func:`_sellers`), less the exclusion of that return. An exclusion that is used
+    counts against the other sales of the next two years."""
     model = home.model
-    excluded = model.fx.convert(exclusion.of(model.fx.convert(gain, home.currency, "USD")), "USD", home.currency)
-    if excluded > 0:
-        for seller in exclusion.sellers:
-            us_profile(seller).last_excluded_home_sale = (model.year, model.month)
-    return [HomeSaleShare(home.person, gain, excluded)]
+    shares = []
+    for owner, part in _sellers(home, home.person):
+        exclusion = home_sale_exclusion(home, owner)
+        theirs = gain * part
+        excluded = model.fx.convert(exclusion.of(model.fx.convert(theirs, home.currency, "USD")), "USD", home.currency)
+        if excluded > 0:
+            for seller in exclusion.sellers:
+                us_profile(seller).last_excluded_home_sale = (model.year, model.month)
+        shares.append(HomeSaleShare(owner, theirs, excluded))
+    return shares
 
 
 def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:

@@ -311,12 +311,12 @@ class TestTheMainHome(_Homes):
         self.assert_interest(year_of(100_000) + year_of(200_000))
 
     def test_a_home_bought_after_a_sale(self):
-        # January to June the old main home and the most of the others; from July the first of the others.
+        # The new main home takes the place of the old one, so the other home is the one with the most interest all year.
         kim = self.people()
         first, *_ = self.homes((kim, 0), (kim, 100_000), (kim, 200_000))
         self.at(7, first.sell)
         self.at(7, lambda: self.home(kim, 0, name="New", purchase=True))
-        self.assert_interest(year_of(200_000) + year_of(100_000, 19, 24))
+        self.assert_interest(year_of(200_000))
 
     def test_stays_when_a_spouse_dies(self):
         for status in (None, FilingStatus.MARRIED_FILING_SEPARATELY):

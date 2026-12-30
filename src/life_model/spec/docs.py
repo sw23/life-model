@@ -79,7 +79,8 @@ loaded goes on without them, and nothing warns about it:
   of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
   credit and the estate tax exemption used by gifts;
 - for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
-  home of the loaded household counts as the main one since its purchase;
+  home of the loaded household counts as the main one since its purchase. That the main home was sold in the last year is
+  not kept either, so a home bought after the load does not take its place;
 - beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
   and 529 plans are written.
 

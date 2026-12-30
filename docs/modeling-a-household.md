@@ -158,6 +158,12 @@ is the one of the rest with the most interest.
   home under the first spouse. Spouses who file separately have the same two homes together, one each or both one spouse's.
 - A home bought or inherited during the run comes after its owner's other homes. When the first home is sold, the next one
   is the main one from that month on. After a death, a surviving spouse's homes keep the couple's order.
+- **A home bought within a year before or after the main home is sold takes its place** as the main one, from its purchase.
+  Of several, the first one bought does, even if it was meant as a second home. In the months between a sale and a later
+  purchase, the next home in the list is the main one. A home that is inherited takes no place.
+- A home that the second spouse buys takes the place only when the first spouse has no other home. So have the first spouse
+  buy it if they own a cabin, say. A household saved between the sale and the purchase does not know of the sale, and it
+  keeps only the year of a purchase, so there the cabin can stay the main one.
 - The deduction is still wrong when the main home is not the first one, when you live in an apartment you rent (the first
   home you own then counts as the main one), and for a home that is let, which has rules of its own.
 
@@ -169,19 +175,22 @@ home only**, the same first home. The gain on any other home is taxed.
 - Once a gain was excluded, no other sale in the next two years has an exclusion.
 - After the first home is sold, the next one needs two years as the main home. The gain is then divided by time: the part for
   the months it was a second home stays taxed. A second home without a `purchase_year` counts as bought when the run starts,
-  so give the year. A home bought up to twelve months before the last one was sold is a move, and counts as the main home
-  from its purchase.
+  so give the year. The home that takes the place of the main one, as above, counts as the main home from its purchase.
 - A couple has $500,000 when both used the home for two years and neither had an exclusion in the last two. When only one of
   them did, it is $250,000. Two people who marry during the run each had a main home of their own until then. From the
   marriage on, the first spouse's first home is the main one of both.
+- Spouses who file separately each have half of the gain on a home that both own (`joint`, as homes are unless you say
+  otherwise) on their own return, and exclude up to $250,000 of it if they meet the tests themselves. The gain on a home with
+  `joint: false` is all its owner's. The half of a non-resident alien is not taxed by the U.S. in the model; by law it is
+  when the home is in the U.S. (§897). The money from the sale all goes to the owner the home is listed under, so the
+  other needs money for the tax on a gain above the limit: a bank account with `joint: true` serves both.
 - A surviving spouse keeps the couple's maximum for two years, and counts the time the home was the deceased's main one.
   For another heir, the two years start at the death.
 
 This is wrong for someone who moves and keeps the first home: the home they left still counts as the main one, and the new
-one never does. The same happens when somebody with a second home sells the first and buys another: the second home, which
-is earlier in the order, becomes the main one. It is also wrong when you live in an apartment you rent and own a home
-elsewhere, and for a home that was let, whose depreciation is taxed too. The smaller exclusion for a move after less than two
-years because of work, health or an unforeseen event (§121(c)) is not modeled, so that gain is taxed in full.
+one never does, unless the old one is sold within a year. It is also wrong when you live in an apartment you rent and own a
+home elsewhere, and for a home that was let, whose depreciation is taxed too. The smaller exclusion for a move after less
+than two years because of work, health or an unforeseen event (§121(c)) is not modeled, so that gain is taxed in full.
 
 From 2026 the premiums of a mortgage's `pmi` are deducted with the interest, on the same two homes, up to an income of
 $109,000.

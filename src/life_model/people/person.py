@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 #: spellings: they name the country whose spec fragment keeps the field for its residences (the U.S.).
 _STATE_FIELD = "state"
 
-#: How long before the sale of the main home the next one can be bought for the two to be one move (:meth:`Person.note_main_home`).
+#: How long before or after the sale of the main home another can be bought to take its place (:meth:`Person.main_home_sold`).
 MOVING_MONTHS = 12
 
 
@@ -336,6 +336,8 @@ class Person(LifeModelAgent):
         #: The homes that were the person's main one, each with the ``(year, month)`` it became that (None: since it was
         #: bought), or None while they had no home (:meth:`note_main_home`).
         self.main_homes: list[tuple[tuple[int, int] | None, Any]] = []
+        #: The month the main home was sold, until a home that is bought takes its place (:meth:`main_home_sold`).
+        self.main_home_sold_in: tuple[int, int] | None = None
         #: The people who died this year whose year of income this person settles, as the surviving spouse or the heir
         #: their estate passed to (each on the survivor's joint return, or on a final return of their own).
         self.final_returns: list[Person] = []
@@ -480,19 +482,54 @@ class Person(LifeModelAgent):
     @property
     def homes_in_order(self) -> list:
         """This person's homes, the main one first: those of the household spec in its order, then each one bought or
-        inherited since. A surviving spouse's follow the order of the couple's (:meth:`_join_homes_of`)."""
+        inherited since. One that takes the place of the main home comes first (:meth:`main_home_sold`). A surviving
+        spouse's follow the order of the couple's (:meth:`_join_homes_of`)."""
         return sorted(self.homes, key=lambda home: home.rank)
 
+    def _couple_in_order(self) -> "list[Person]":
+        """This person and their spouse, as they are in the family."""
+        return [self] if self.spouse is None else [m for m in self.family.members if m in (self, self.spouse)]
+
+    @property
+    def main_home(self) -> Any:
+        """The first of :attr:`homes_in_order`, for both spouses the first of the couple's (those of the first spouse in the
+        family, then the other's); None without a home."""
+        return next((home for member in self._couple_in_order() for home in member.homes_in_order), None)
+
+    def main_home_sold(self) -> None:
+        """The main home was just sold (``Home.sell``). A home bought up to :data:`MOVING_MONTHS` before takes its place, the
+        first of several. Without one, the first that is bought in as many months after does (:meth:`home_bought`), and
+        until then the next home is the main one."""
+        couple = self._couple_in_order()
+        for member in couple:
+            member.main_home_sold_in = (self.model.year, self.model.month)
+        owner = next((member for member in couple if member.homes), None)
+        bought = [] if owner is None else [h for h in owner.homes_in_order if h.bought_within(MOVING_MONTHS)]
+        if owner is not None and bought:
+            owner.home_bought(min(bought, key=lambda home: home.purchase_period))
+
+    def home_bought(self, home: Any) -> None:
+        """``home``, which this person bought, takes the place of the main one if that was sold in the last
+        :data:`MOVING_MONTHS` and nothing has taken it: it becomes the first in the order. The second spouse's homes come
+        after the first spouse's in any household, so theirs does so only when the first spouse has none."""
+        sold = self.main_home_sold_in
+        if sold is None or month_index(self.model.year, self.model.month) - month_index(*sold) > MOVING_MONTHS:
+            return
+        couple = self._couple_in_order()
+        if any(member.homes for member in couple[: couple.index(self)]):
+            return
+        home.rank = min(one.rank for one in (*self.homes, *self.paid_on_sold_homes.homes)) - 1
+        for member in couple:
+            member.main_home_sold_in = None
+
     def note_main_home(self) -> None:
-        """Bring :attr:`main_homes` up to date: the main home is the first of :attr:`homes_in_order`, for both spouses the
-        first of the couple's (those of the first spouse in the family, then the other's).
+        """Bring :attr:`main_homes` up to date with :attr:`main_home`.
 
         The next home is the main one from the month the last was sold. One bought up to :data:`MOVING_MONTHS` before that
         is taken as a move, and is the main one from its purchase."""
         if self.is_deceased:
             return
-        couple = [self] if self.spouse is None else [m for m in self.family.members if m in (self, self.spouse)]
-        main = next((home for member in couple for home in member.homes_in_order), None)
+        main = self.main_home
         if not self.main_homes:
             self.main_homes.append((None, main))
             return
@@ -500,9 +537,8 @@ class Person(LifeModelAgent):
         if main is before:
             return
         since = (self.model.year, self.model.month)
-        bought = None if main is None or before is None or not before.sold else main.purchase_period
-        if bought is not None and month_index(*since) - month_index(*bought) <= MOVING_MONTHS:
-            since = bought
+        if main is not None and before is not None and before.sold and main.bought_within(MOVING_MONTHS):
+            since = main.purchase_period
         self.main_homes.append((since, main))
 
     def next_home_rank(self) -> int:

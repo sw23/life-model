@@ -869,8 +869,10 @@ def _qualified_home_debts(members: "Sequence[Person]", status: FilingStatus) -> 
     A married couple filing separately is "treated as 1 taxpayer" with one home each or, if both agree, both one spouse's
     ((ii)): the two are the couple's main home and one other, and the spouses are taken to agree when one owns both.
 
-    When the first home is sold, the next is the main one from that month on. A home bought or sold in the year can change
-    the other one from that month on too; a loan paid off can not (Pub. 936, "More than one second home")."""
+    When the first home is sold, the next is the main one from that month on, or a home bought within a year of the sale from
+    its purchase (:meth:`Person.main_home_sold`; bought in the year before that of the sale, it is still another home on that
+    year's return). A home bought or sold in the year can change the other one from that month on too; a loan paid off can
+    not (Pub. 936, "More than one second home")."""
     people = list(members)
     if status == FilingStatus.MARRIED_FILING_SEPARATELY:
         spouse = people[0].spouse or getattr(people[0], "deceased_spouse_this_year", None)

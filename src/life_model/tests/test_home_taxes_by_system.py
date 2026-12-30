@@ -17,6 +17,7 @@ import unittest
 from ..account.bank import BankAccount
 from ..countries.us.income_rules import ledger_preferential_income
 from ..countries.us.person_rules import itemized_deduction_components, salt_paid
+from ..countries.us.profile import ElectionTerm, us_profile
 from ..housing.home import Home, HomeExpenses, HomePurchase
 from ..model import LifeModel
 from ..people.family import Family
@@ -128,8 +129,8 @@ class TestAUSCitizenAbroadSellsAHome(unittest.TestCase):
 
 
 class TestASystemThatSplitsTheGain(unittest.TestCase):
-    """ZY puts half of a couple's gain on each return (``TaxSystem.home_sale_shares``); the U.S. puts it on the owner's the home
-    is listed under."""
+    """ZY puts half of a couple's gain on each return (``TaxSystem.home_sale_shares``); the U.S. taxes the citizen, who
+    cannot file jointly with a non-resident alien, on their half."""
 
     def couple(self, citizenships: list[str]) -> tuple[Person, Person]:
         register_stub_countries(self, zy=ZYTaxSystem(home_exemption=True, split_home_gains=True))
@@ -150,13 +151,33 @@ class TestASystemThatSplitsTheGain(unittest.TestCase):
         self.assertEqual(sold.details["taxable_gain"], 1_000_000 - ZY_HOME_EXEMPTION)
 
     def test_beside_a_system_that_does_not(self):
+        self.check_the_us_half(*self.couple(["US", "ZY"]))
+
+    def test_beside_separate_us_returns(self):
+        # Electing them changes nothing: the two cannot file jointly.
         abe, bea = self.couple(["US", "ZY"])
-        # The U.S. taxes Abe on the 8,000,000 ($1,000,000) less a couple's section 121, ZY each of them on their half less
-        # half of the exemption.
-        _sell(abe, 1_000_000, 9_000_000)
-        self.assertAlmostEqual(ledger_preferential_income(abe.income), 1_000_000 - 2 * SECTION_121_SINGLE, places=6)
+        us_profile(abe).elections.append(ElectionTerm("married_filing_separately", True, None, None))
+        self.check_the_us_half(abe, bea)
+
+    def check_the_us_half(self, abe, bea):
+        # The U.S. taxes Abe on half of the 8,000,000 ($500,000) less a single person's section 121 (26 CFR 1.121-2(a)(2)), ZY
+        # each of them on their half less half of the exemption.
+        home = _home(abe, 1_000_000, 9_000_000)
+        self.assertEqual(home.sale_exclusions()["US"], SECTION_121_SINGLE * 8)
+        home.sell(selling_cost_percent=0.0)
+        (sold,) = home.model.event_log.of_kind("home_sold")
+        self.assertEqual(sold.details["taxable_gain"], (500_000 - SECTION_121_SINGLE) * 8)
+        self.assertAlmostEqual(ledger_preferential_income(abe.income), 500_000 - SECTION_121_SINGLE, places=6)
         for one in (abe, bea):
             self.assertAlmostEqual(_taxed_by(one, "ZY", "ZYD"), 4_000_000 - ZY_HOME_EXEMPTION / 2, places=6)
+        (entry,) = _gain_entries(bea)
+        self.assertEqual(entry.taxable_for("US"), 0.0)
+
+    def test_a_home_listed_under_the_non_resident(self):
+        # The citizen's half is on the U.S. return all the same.
+        abe, bea = self.couple(["US", "ZY"])
+        _sell(bea, 1_000_000, 9_000_000)
+        self.assertAlmostEqual(ledger_preferential_income(abe.income), 500_000 - SECTION_121_SINGLE, places=6)
         (entry,) = _gain_entries(bea)
         self.assertEqual(entry.taxable_for("US"), 0.0)
 
