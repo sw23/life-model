@@ -514,6 +514,16 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **A run that starts mid-year** files its first return on part of a year. Medicare, the marketplace, the Repayment
   Assistance Plan and the 529 plan read that return as a full year's income, where they took the part for the whole. The
   return, its tax and `agi_history` do not change.
+- **Deductions and credits in the estimated tax after a mid-year start.** The second year's `safe_harbor` payments go by a
+  full year of mortgage interest, mortgage insurance, property tax, medical, care and college costs and marketplace
+  premiums. They had a full year's income and only the first year's months of these costs, so they were too high for whoever
+  itemizes or has such a credit. In a state without income tax, with a business profit of $200,000 from July, a mortgage of
+  $500,000 at 6% and $10,000 of property tax, the second year pays $53,742 of estimated tax, not $57,955. For a business
+  whose full year's profit is over the Social Security wage base, the deduction for half the self-employment tax is that
+  of a full year too, and the payments are a little higher. The return itself does not change.
+- **Estimated tax of a household saved during a run** (`spec_from_model`) goes by the tax of its last return. The saved
+  household kept the `prior_year_tax` of the year before the run: with $10,000 given and a tax of $37,608 since, the
+  first year after loading paid $10,000 of estimated tax.
 - **Estimated tax after a mid-year start.** The `safe_harbor` policy pays a full year's tax in the second year, where it
   paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
   months simulated, both policies spread the year over the installments due from the start on, and the underpayment

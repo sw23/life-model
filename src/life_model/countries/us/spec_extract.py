@@ -44,9 +44,10 @@ def household_fields(context: Any) -> dict[str, Any]:
 
     paid = []
     for person in context.people:
-        policy = getattr(us_record(person), "estimated_payments", None)
-        if policy is not None:
-            paid.append(estimated_payments_spec(policy, context.extractor.pid(person)))
+        record = us_record(person)
+        if record is not None and record.estimated_payments is not None:
+            last = record.last_year_for_estimates(context.extractor.start)
+            paid.append(estimated_payments_spec(record.estimated_payments, context.extractor.pid(person), last))
     return {"estimated_payments": sorted(paid, key=lambda entry: entry.person) or None}
 
 
@@ -348,19 +349,22 @@ def withholding_spec(policy: Any) -> Any:
     return s.Withholding(wages_pct=policy.pct, amount_monthly=policy.amount_monthly)
 
 
-def estimated_payments_spec(policy: Any, person: str) -> Any:
-    """The ``estimated_payments`` entry of an estimated-payments policy ``person`` (a spec id) pays."""
+def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, float] | None" = None) -> Any:
+    """The ``estimated_payments`` entry of an estimated-payments policy ``person`` (a spec id) pays. ``last_year``: the tax
+    and AGI of the return the run filed for the year before, in place of the ones given for the year before the run."""
     from ...spec import schema as s
 
     quarterly = list(policy.quarterly) if policy.quarterly is not None else None
     if quarterly is not None and len(set(quarterly)) == 1:
         quarterly = quarterly[0]
+    prior_tax, prior_agi = last_year or (policy.prior_year_tax, policy.prior_year_agi)
     return s.EstimatedPayments(
         person=person,
         quarterly=quarterly,
         policy=policy.policy,
-        prior_year_tax=policy.prior_year_tax,
-        prior_year_agi=policy.prior_year_agi,
+        # A refund bigger than the tax asks for no payments, as no tax does.
+        prior_year_tax=None if prior_tax is None else max(0.0, prior_tax),
+        prior_year_agi=prior_agi,
     )
 
 
