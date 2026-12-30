@@ -27,6 +27,7 @@ from ..insurance.general_insurance import Insurance
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
+from ..spec import HouseholdSpec, build_household, spec_from_model
 from ..work.job import Job, Salary
 from ..work.pay import BusinessProfit
 
@@ -144,3 +145,78 @@ class TestAFullYearsCosts(unittest.TestCase):
 
         for part, full in zip(paid(7), paid(1), strict=True):
             self.assertAlmostEqual(part, full, delta=25)
+
+
+class TestASavedHousehold(unittest.TestCase):
+    """``prior_year_tax`` and ``prior_year_agi`` of a household saved during a run are those of its last return."""
+
+    def _spec(self, start: str = "2026-01", profit: float = 150_000, **person) -> HouseholdSpec:
+        business = {"kind": "self_employed", "business": "Shop", "net_profit_annual": profit, "growth_pct": 0}
+        alex = {
+            "id": "alex",
+            "name": "Alex",
+            "age": 46,
+            "birth": "1980-01",
+            "gender": "other",
+            "retirement_age": 70,
+            "spending": {"amount_annual": 0, "growth_pct": "economy"},
+            "jobs": [business],
+            "accounts": [{"kind": "bank", "company": "Bank", "balance": 400_000, "interest_pct": 0}],
+            **person,
+        }
+        policy = {"person": "alex", "policy": "safe_harbor", "prior_year_tax": 10_000, "prior_year_agi": 60_000}
+        return HouseholdSpec.model_validate(
+            {
+                "spec_version": 2,
+                "meta": {"name": "saved", "start_year": 2026, "start": start, "end_year": 2030, "default_state": "TX"},
+                "people": [alex],
+                "estimated_payments": [policy],
+            }
+        )
+
+    def _saved(self, spec: HouseholdSpec, months: int):
+        """The household after ``months``, and the ``estimated_payments`` entry it is saved with."""
+        household = build_household(spec)
+        for _ in range(months):
+            household.model.step()
+        saved = spec_from_model(household.model)
+        assert saved.estimated_payments is not None
+        return household, saved, saved.estimated_payments[0]
+
+    def test_the_payments_go_on(self):
+        for start, months in (("2026-01", 12), ("2026-01", 24), ("2026-01", 15), ("2026-07", 6)):
+            with self.subTest(start=start, months=months):
+                running, saved, entry = self._saved(self._spec(start), months)
+                year = saved.meta.start_year
+                record = us_profile(running.people["alex"])
+                self.assertEqual((entry.prior_year_tax, entry.prior_year_agi), record.last_year_for_estimates(year))
+                loaded = build_household(saved)
+                if saved.meta.start is not None:
+                    continue
+                for household in (running, loaded):
+                    household.model.step_year()
+                paid = [
+                    us_profile(h.people["alex"]).tax_returns[year].estimated_tax_payments for h in (running, loaded)
+                ]
+                self.assertAlmostEqual(paid[1], paid[0], places=2)
+
+    def test_the_tax_of_a_full_first_year(self):
+        (*_, full), (*_, part) = self._saved(self._spec(), 12), self._saved(self._spec("2026-07"), 6)
+        self.assertAlmostEqual(part.prior_year_tax, full.prior_year_tax, places=2)
+        self.assertAlmostEqual(part.prior_year_agi, full.prior_year_agi, places=2)
+
+    def test_before_the_first_return_the_entry_stays(self):
+        for months in (0, 5):
+            with self.subTest(months=months):
+                *_, entry = self._saved(self._spec(), months)
+                self.assertEqual((entry.prior_year_tax, entry.prior_year_agi), (10_000, 60_000))
+
+    def test_a_refund_is_no_tax(self):
+        kids = [{"name": name, "birth_year": 2018, "cost_override_annual": 0} for name in ("Kit", "Kim")]
+        running, _, entry = self._saved(self._spec(profit=15_000, children=kids), 12)
+        self.assertLess(us_profile(running.people["alex"]).tax_returns[2026].tax_for_estimates, 0)
+        self.assertEqual(entry.prior_year_tax, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

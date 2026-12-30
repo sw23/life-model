@@ -42,6 +42,22 @@ by the schema and the validator against the spec with the events applied so far,
 the event dated that month in the spec. `die` and `divorce` cannot be applied live; a public pension claim is
 refused once the claim has started or when it would start before that month.
 
+**Saving a household during a run.** `spec_from_model(model)` writes the household as it is then: its balances, loans,
+jobs, policies and the events still to come. The spec has no field for the following, so a household that is saved and
+loaded goes on without them, and nothing warns about it:
+
+- what earlier returns carry forward: capital losses, net operating losses, the losses of a qualified business, charitable
+  gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
+  and minimum tax);
+- the balance due or the refund of last year's return, until it is settled in April;
+- what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
+  of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
+  credit and the estate tax exemption used by gifts;
+- beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
+  and 529 plans are written.
+
+In Python they can be set again on the people of the loaded model (`person.capital_loss_carryforward`, for example).
+
 ## Event actions
 
 `marry`, `divorce`, `retire`, `change_job`, `move`, `buy_home`, `sell_home`, `start_rental`, `end_rental`, `one_time_expense`, `recurring_expense`, `change_spending`, `add_account`, `reserve_cash`, `contribute`, `stop_contribution`, `change_contribution`, `convert_to_roth`, `claim_social_security`, `claim_public_pension`, `die`, `refinance`, `renew_mortgage`, `pay_mortgage_at_maturity`, `prepay_mortgage`, `heloc_draw`, `draw_bridge`, `repay_bridge`, `disability`, `expatriate`, `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -1542,7 +1558,7 @@ Builds: `EstimatedPayments`.
 | `person` | string |  | **required** |  | Who pays them. |
 | `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
 | `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's projected tax; each less the withholding expected, a quarter per installment. |
-| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year. |
+| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year. A household saved during a run has that of its last return. |
 | `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
 
 ## MarryEvent

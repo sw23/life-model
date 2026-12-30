@@ -514,6 +514,9 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   $500,000 at 6% and $10,000 of property tax, the second year pays $53,742 of estimated tax, not $57,955. For a business
   whose full year's profit is over the Social Security wage base, the deduction for half the self-employment tax is that
   of a full year too, and the payments are a little higher. The return itself does not change.
+- **Estimated tax of a household saved during a run** (`spec_from_model`) goes by the tax of its last return. The saved
+  household kept the `prior_year_tax` of the year before the run: with $10,000 given and a tax of $37,608 since, the
+  first year after loading paid $10,000 of estimated tax.
 - **Estimated tax after a mid-year start.** The `safe_harbor` policy pays a full year's tax in the second year, where it
   paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
   months simulated, both policies spread the year over the installments due from the start on, and the underpayment

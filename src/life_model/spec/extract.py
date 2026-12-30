@@ -26,7 +26,9 @@ Lossy cases (documented, not errors): a value equal to the core/config default e
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
 the state); retired jobs are omitted; a public pension's entry is the one the spec gave; after a step,
-a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made).
+a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made); what tax
+returns carry forward, a tax balance not yet settled and the beneficiaries of accounts have no field either (the spec
+reference lists them, "Saving a household during a run").
 """
 
 import re
