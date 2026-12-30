@@ -71,6 +71,7 @@ from .estate import (
     leave_holdings,
     leave_plans,
     pass_first_home_plans,
+    pass_funds,
     pass_holding,
     pass_home,
     pass_tfsa_excess,
@@ -793,8 +794,8 @@ class CATaxSystem(TaxSystemDefaults):
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), settle the
         years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
-        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`). The deemed sales are
-        :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
+        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over.
+        The deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
         nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
         plans and a TFSA's excess pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`,
         :func:`~life_model.countries.ca.estate.pass_tfsa_excess`), the CPP survivor's pension starts and the death
@@ -803,6 +804,7 @@ class CATaxSystem(TaxSystemDefaults):
         ca_profile(person).probate_value = probate_value(person)
         designate_homes(person)
         settle_at_death(person, month[0])
+        pass_funds(person)
         pass_first_home_plans(person)
         pass_tfsa_excess(person)
         settle_cpp_at_death(person)

@@ -127,7 +127,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         elif kind in _GAINS:
             add("capital_gains", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FUND_KINDS:
-            add("fund_payments", item.amount)
+            add("survivor_fund_payments" if _taken_over(member, item.entry) else "fund_payments", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _RRSP_KINDS:
             add("rrsp_income", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FHSA_LINES:
@@ -162,6 +162,12 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         child_care_limit=child_care_limit(member, year, law.federal),
         **amounts,
     )
+
+
+def _taken_over(member: Any, entry: Any) -> bool:
+    """Whether a fund's payment is from one that ``member`` took over from a spouse who died."""
+    fund = getattr(entry.origin, "account", entry.origin)  # a withdrawal being sized names its account
+    return any(one is fund for one in member.profile("CA").funds_taken_over)
 
 
 def _died_in(member: Any, year: int) -> bool:

@@ -72,6 +72,7 @@ __all__ = [
     "leave_plans",
     "pass_fhsas",
     "pass_first_home_plans",
+    "pass_funds",
     "pass_holding",
     "pass_home",
     "pass_tfsa_excess",
@@ -82,6 +83,9 @@ __all__ = [
 CA = "CA"
 #: Who the tax withheld from a payment is paid to.
 CRA = "CA: Canada Revenue Agency"
+_FUND = "rrif"
+#: The source of a RRIF's value at the holder's death: other income, where a payment is pension income.
+_FUND_AT_DEATH = "rrif_death"
 
 
 def heir_of(person: Any, account: Any = None) -> Any:
@@ -159,6 +163,17 @@ def leave_holdings(person: Any) -> None:
         pass_home(person, home, home.share_of(person))
 
 
+def pass_funds(person: Any) -> None:
+    """Note the RRIFs of ``person``, who died, that go on as their spouse's: what they pay is eligible pension income at any
+    age."""
+    spouse = person.spouse
+    if spouse is None or spouse.is_deceased:
+        return
+    held = person.model.registries.registered_accounts.get_items(person)
+    funds = [one for one in held if one.kind.code == _FUND and heir_of(person, one) is spouse]
+    ca_profile(spouse).funds_taken_over.extend(funds)
+
+
 def pass_tfsa_excess(person: Any) -> None:
     """Leave the excess in the TFSAs of ``person``, who died, to the spouse who becomes their holder: the part that is more
     than the TFSAs that end are worth."""
@@ -225,13 +240,14 @@ def _book_fhsa(receiver: Any, account: Any, amount: float) -> None:
 
 
 def _end_plan(person: Any, account: Any, amount: float) -> None:
-    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income, unless it is a TFSA's or an
-    FHSA's."""
-    if amount > 0 and account.kind.code not in ("tfsa", "fhsa"):
+    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income (an RRSP's on line 12900, a RRIF's on
+    line 13000, which is not pension income), unless it is a TFSA's or an FHSA's."""
+    code = account.kind.code
+    if amount > 0 and code not in ("tfsa", "fhsa"):
         person.income.add(
             IncomeType.PRETAX_DISTRIBUTION,
             amount,
-            source=account.kind.code,
+            source=_FUND_AT_DEATH if code == _FUND else code,
             origin=account,
             attributes={"payment": "lump_sum"},
         )

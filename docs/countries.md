@@ -1538,10 +1538,11 @@ of both spouses:
   `cost_basis`. Prepaid property tax and the costs of the mortgage are no cost of the home, so leave them out of the closing
   costs; the mortgage insurance premium is not counted.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
-  the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
-  registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is owed on its
-  lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of the last
-  return, at the death.
+  the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
+  from a RRIF they took over is, at any age. Every estate pays the Estate Administration Tax on what passes by the will,
+  which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
+  owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
+  the last return, at the death.
 
 **Buying a first home.** An `hbp_withdrawal` and an `fhsa_withdrawal` with a `home` name the home of a `buy_home` event, and
 both can pay for the same one.

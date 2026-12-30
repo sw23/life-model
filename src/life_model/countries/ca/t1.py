@@ -34,6 +34,7 @@ __all__ = [
     "T1Facts",
     "T1Return",
     "claims_dependant",
+    "eligible_at_any_age",
     "eligible_pension_income",
     "federal_return",
     "pct",
@@ -77,6 +78,8 @@ class T1Facts:
     pension: float = 0.0
     #: RRIF and life income fund payments: eligible pension income from the senior age (line 11500, before it 13000).
     fund_payments: float = 0.0
+    #: Payments of a fund taken over from a spouse who died: eligible pension income at any age (line 11500).
+    survivor_fund_payments: float = 0.0
     #: Withdrawals from an RRSP, and Home Buyers' Plan repayments not made (line 12900).
     rrsp_income: float = 0.0
     #: The holder's taxable withdrawals from an FHSA (line 12905), and what a beneficiary receives at a holder's death
@@ -208,8 +211,15 @@ def reduced_amount(amount: float, net_income: float, threshold: float, reduction
 
 
 def eligible_pension_income(facts: T1Facts, law: CAFederalYear) -> float:
-    """Eligible pension income (line 31400's worksheet): a pension plan's payments, and a RRIF's from the senior age."""
-    return facts.pension + (facts.fund_payments if facts.age >= law.senior_age else 0.0)
+    """Eligible pension income (line 31400's worksheet): a pension plan's payments, a RRIF's from the senior age, and at any
+    age those of a RRIF taken over from a spouse who died."""
+    return eligible_at_any_age(facts) + (facts.fund_payments if facts.age >= law.senior_age else 0.0)
+
+
+def eligible_at_any_age(facts: T1Facts) -> float:
+    """The part of a person's pension income that is eligible before the senior age (Income Tax Act, s.118(7), "qualified
+    pension income")."""
+    return facts.pension + facts.survivor_fund_payments
 
 
 def claims_dependant(facts: T1Facts, terms: CoupleTerms) -> bool:

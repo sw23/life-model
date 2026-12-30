@@ -272,6 +272,8 @@ class CAProfile(CountryProfile):
         self.pension_adjustments: dict[int, float] = {}
         #: What the person reported of a spouse's withdrawals from spousal plans, by year (Form T2205).
         self.attributed: dict[int, float] = {}
+        #: The RRIFs the person took over from a spouse who died.
+        self.funds_taken_over: list[Any] = []
         #: The person's RRIFs that a spousal RRIF's money was moved into.
         self.spousal_funds: list[Any] = []
         #: At the person's death: who reports which of the year's withdrawals from their plans, ``(contributor, entry)``.
