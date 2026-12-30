@@ -34,7 +34,7 @@ We use [tox](https://tox.wiki) as the local and CI runner. Common targets:
 
 | Command | What it does |
 | --- | --- |
-| `tox` | Unit tests on the current Python (`py312`–`py314`), excludes notebooks; `py312` also checks coverage |
+| `tox` | Unit tests on the current Python (`py312`–`py314`), excludes notebooks; `py314` also checks coverage |
 | `tox -e lint` | `ruff check` + `ruff format --check` on `src/life_model` |
 | `tox -e type` | `mypy` type check (lenient; non-blocking for now) |
 | `tox -e notebooks` | Executes `ExampleSimulation.ipynb` end-to-end (slow) |
@@ -51,7 +51,7 @@ To run the fast unit suite directly:
 
 ```bash
 pytest src/life_model/tests/ -m "not notebooks" -n auto         # one worker per core
-pytest src/life_model/tests/ -m "not notebooks" -n auto --cov   # with coverage, about twice as slow
+pytest src/life_model/tests/ -m "not notebooks" -n auto --cov   # with coverage; much slower before Python 3.14
 ```
 
 ## Proposing a country

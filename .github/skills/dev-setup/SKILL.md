@@ -69,8 +69,8 @@ a core constructor:
 
 ## CI parity
 
-CI = `.github/workflows/python-tox.yml` → tox `py312`/`py313`/`py314` plus `lint` (ruff), `type`
-(mypy, non-blocking), `notebooks`, `pre-commit`
+CI = `.github/workflows/python-tox.yml` → tox `py312`/`py313`/`py314` (`py314` also checks
+coverage) plus `lint` (ruff), `type` (mypy, non-blocking), `notebooks`, `pre-commit`
 and `build-and-smoke` (builds the wheel, installs it in a clean venv, runs the `life-model` console
 script); `docs.yml` builds Sphinx with `-W`. If tox is unavoidable,
 run it with a fresh interpreter (`.venv/bin/pip install tox && .venv/bin/tox -e py312
