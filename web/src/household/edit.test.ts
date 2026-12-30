@@ -8,11 +8,15 @@ import {
   areMarried,
   canContribute,
   canRemoveAccount,
+  canadaPension,
   contributionTo,
+  countryOf,
   EVENT_ACTIONS,
+  eventChoices,
   type EventAction,
   freeId,
   homeState,
+  householdCountry,
   housingChoices,
   lacksBenefit,
   loanChange,
@@ -22,6 +26,7 @@ import {
   needsInsurance,
   neverPaidOff,
   newHome,
+  newChild,
   newHousehold,
   newJob,
   newRental,
@@ -35,12 +40,15 @@ import {
   setAge,
   setBenefit,
   setBirthMonth,
+  setCanadaPension,
+  setCanadaPensionAge,
   setContribution,
   setHomeState,
   setMarketplace,
   setMarried,
   setMedicalCosts,
   setMedicare,
+  setOldAgeSecurityAge,
   setOwnInsurance,
   setPayrollPremium,
   setPlanJob,
@@ -48,8 +56,10 @@ import {
   setRetirementAge,
   setSavings,
   setYears,
+  setYearsInCanada,
   socialSecurity,
-  startsInUS,
+  updatePerson,
+  yearsInCanada,
 } from "./edit";
 import type { Household, Residence } from "./types";
 
@@ -328,11 +338,79 @@ describe("where a person lives", () => {
   });
 
   it("is in the U.S. unless the first residence is abroad", () => {
-    const starts = (residency?: Residence[]) => startsInUS({ ...couple.people[0], residency });
-    expect(starts()).toBe(true);
-    expect(starts([{ country: "US" }, { from: "2030-01", country: "CA", province: "ON" }])).toBe(true);
-    expect(starts([{ from: "2030-01", country: "CA", province: "ON" }])).toBe(true);
-    expect(starts([{ country: "CA", province: "ON" }])).toBe(false);
+    const starts = (residency?: Residence[], default_country?: string) =>
+      countryOf({ ...couple, meta: { ...couple.meta, default_country } }, { ...couple.people[0], residency });
+    expect(starts()).toBe("US");
+    expect(starts([{ country: "US" }, { from: "2030-01", country: "CA", province: "ON" }])).toBe("US");
+    expect(starts([{ from: "2030-01", country: "CA", province: "ON" }])).toBe("US");
+    expect(starts([{ country: "CA", province: "ON" }])).toBe("CA");
+    expect(starts([{ province: "ON" }])).toBe("CA");
+    expect(starts(undefined, "CA")).toBe("CA");
+    expect(starts([{ state: "TX" }], "CA")).toBe("US");
+  });
+
+  it("is a country of the household only when everyone shares it", () => {
+    expect(householdCountry(couple)).toBe("US");
+    expect(householdCountry(newHousehold(2026, "CA"))).toBe("CA");
+    const [first, second] = couple.people;
+    expect(householdCountry({ ...couple, people: [first, { ...second, residency: [{ country: "CA" }] }] })).toBeUndefined();
+    expect(householdCountry({ ...couple, people: [{ ...first, residency: [{ country: "FR" }] }] })).toBeUndefined();
+  });
+});
+
+describe("a household in Canada", () => {
+  const start = newHousehold(2026, "CA");
+  const pension = (household: Household) => canadaPension(household.people[0]);
+
+  it("adds people and children who live there", () => {
+    const [first, second] = addPerson(start).people;
+    expect(second).toMatchObject({ residency: first.residency, public_pensions: first.public_pensions });
+    expect(second).not.toHaveProperty("healthcare");
+    expect(newChild(start, "CA").cost_override_annual).toBeGreaterThan(0); // the simulator refuses one without
+    expect(newChild(couple)).not.toHaveProperty("cost_override_annual");
+  });
+
+  it("offers no move to another state", () => {
+    expect(eventChoices(start)).not.toHaveProperty("move");
+    expect(eventChoices(couple)).toEqual(EVENT_ACTIONS);
+  });
+
+  it("names a CPP amount for whether it is paid yet", () => {
+    expect(pension(setCanadaPension(start, 0, 1200))).toEqual({ program: "ca_cpp", claim_age: 65, statement_at_65_monthly: 1200 });
+    const older = setAge(start, 0, 70);
+    expect(pension(older)).toEqual({ program: "ca_cpp", claim_age: 65, pension_paid_monthly: 1000 });
+    expect(pension(setCanadaPensionAge(older, 0, 70))).toEqual({ program: "ca_cpp", claim_age: 70, statement_at_65_monthly: 1000 });
+    expect(pension(setAge(older, 0, 35))).toEqual(pension(start));
+  });
+
+  it("keeps an earnings record until an amount replaces it", () => {
+    const pensions = [{ program: "ca_cpp", claim_age: 65, earnings_history: { 2025: 60000 } }];
+    const recorded = updatePerson(start, 0, { public_pensions: pensions });
+    expect(pension(setAge(recorded, 0, 40))).toEqual(pensions[0]);
+    expect(pension(setCanadaPension(recorded, 0, 900))).not.toHaveProperty("earnings_history");
+  });
+
+  it("can do without a CPP or an OAS pension, and get them back", () => {
+    const without = setCanadaPension(start, 0, undefined);
+    expect(pension(without)).toBeUndefined();
+    expect(pension(setCanadaPension(without, 0, 800))).toMatchObject({ claim_age: 65, statement_at_65_monthly: 800 });
+    const neither = updatePerson(without, 0, { public_pensions: undefined });
+    expect(setOldAgeSecurityAge(neither, 0, 67).people[0].public_pensions).toEqual([{ program: "ca_oas", claim_age: 67 }]);
+  });
+
+  it("moves the years in Canada of someone who has always lived there", () => {
+    const years = (household: Household) => yearsInCanada(household.people[0]);
+    expect(years(start)).toBe(17);
+    expect(years(setAge(start, 0, 50))).toBe(32);
+    expect(years(setAge(start, 0, 10))).toBe(0);
+    const immigrant = setYearsInCanada(start, 0, 5);
+    expect(years(setAge(immigrant, 0, 50))).toBe(5);
+    expect(years(setAge(immigrant, 0, 20))).toBe(2);
+  });
+
+  it("stops RRSP contributions by 71", () => {
+    const saving = setContribution(addAccount(setRetirementAge(start, 0, 75), 0, "rrsp"), 0, 2, "limit");
+    expect(saving.people[0].contribution_plans?.[0].until_age).toBe(71);
   });
 });
 

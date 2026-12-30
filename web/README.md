@@ -44,7 +44,7 @@ The page offers tools to an AI agent in the browser through [WebMCP](https://dev
 | `explain_year` | What happened in a year |
 | `get_household_format` | The fields of a household or of one of its sections |
 | `change_household` | Apply a JSON merge patch, and return the new results |
-| `replace_household` | Start from YAML, an example or a new household |
+| `replace_household` | Start from YAML, an example or a new household in the U.S. or Canada |
 
 A change that the simulator would refuse is not made, and the page offers to undo one that is. The tools are only for
 agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
@@ -55,7 +55,8 @@ browsers show the page as usual, without the tools.
 
 ## How it fits together
 
-- `src/household/` holds a household spec and the edits the form makes to it. The form covers people, jobs, common
+- `src/household/` holds a household spec and the edits the form makes to it. `country.ts` moves a household between the
+  U.S. and Canada: it lists what each country has that the other does not, and drops it. The form covers people, jobs, common
   accounts and what goes into them, loans and credit cards, health costs, housing, children, common events and growth
   rates; everything else in a spec is kept as it is, and can be edited as YAML.
 - `src/engine/types.ts` is the interface to the simulator. `browser.ts` implements it with a Web Worker (`worker.ts`)

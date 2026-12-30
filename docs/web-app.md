@@ -16,7 +16,8 @@ The form is on the left, and the results are on the right. Every edit runs the s
 
 ## 2. Fill in the form
 
-**Household** has the years to simulate, and **Yearly growth**: how fast investments, prices, pay and home values rise.
+**Household** has the years to simulate, the **Country** ([Canada](#if-you-live-in-canada) means Ontario), and **Yearly
+growth**: how fast investments, prices, pay and home values rise.
 Small changes to these rates make a large difference over decades.
 
 Each person has a card of their own. Use **+ Add a person** for a spouse or partner, then tick the box under Household
@@ -37,6 +38,29 @@ reload the page.
 
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
+
+(if-you-live-in-canada)=
+
+### If you live in Canada
+
+Set **Country**, under Household, to **Canada (Ontario)**. The simulation then uses federal and Ontario taxes, CPP and Old Age
+Security, and amounts are in Canadian dollars. Ontario is the only province so far, and the first year must be 2026 or later.
+
+Do this first. Changing the country keeps people, jobs, homes, debts and bank accounts with the same numbers, but it does not
+convert them, and it removes what is simulated for the other country only, such as a 401(k). A message says what went, and **Undo** brings
+it back. These fields are Canada's own:
+
+| Field | What to enter |
+|---|---|
+| **Years in Canada since 18** | Old Age Security is paid on these: 40 years for all of it, and at least 10 for any. |
+| **CPP at 65, from their statement** | The monthly amount in your [My Service Canada Account](https://www.canada.ca/en/employment-social-development/services/my-account.html). The 1,000 it starts with is only an example. Someone who gets CPP already enters what they are paid. It does not change with the pay or retirement age you enter. |
+| **Room for the first year** | What you can still put into an RRSP or a TFSA this year, from the CRA's My Account. |
+| **Yearly cost to 18**, **Yearly college cost** | The amounts it starts with are only examples, since there are no official ones. Enter 0 if your spending has them already. |
+
+Health costs are not simulated for Canada, so include drugs, dental care and the like in **Yearly spending**. The first year and
+a half has no family benefits unless the household has your last tax returns. [Edit as text](#go-beyond-the-form) can add those, a
+First Home Savings Account, the Home Buyers' Plan, or a first-time buyer's refund. [Canada](countries.md#canada) lists what is
+simulated and what is not.
 
 ## 3. Read the results
 

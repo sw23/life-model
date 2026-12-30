@@ -1,7 +1,9 @@
 import {
   addEvent,
+  countryOf,
   EVENT_ACTIONS,
   type EventAction,
+  eventChoices,
   housingChoices,
   jobChoices,
   type Named,
@@ -41,7 +43,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
           </Entry>
         );
       })}
-      <AddMenu label="Add an event" choices={EVENT_ACTIONS} onAdd={add} />
+      <AddMenu label="Add an event" choices={eventChoices(household)} onAdd={add} />
     </section>
   );
 }
@@ -138,6 +140,8 @@ function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household
 const asOptions = (choices: Named[]) => choices.map(({ id, label }) => ({ value: id, label }));
 
 function Details({ household, catalog, event, onChange, onEditText }: FieldsProps) {
+  const buyer = household.people.find(({ id }) => id === event.person);
+  const inCanada = buyer !== undefined && countryOf(household, buyer) === "CA";
   switch (event.action as EventAction) {
     case "one_time_expense":
       return <NumberField label="Amount" prefix="$" value={event.amount} onChange={(amount) => onChange({ amount })} />;
@@ -182,7 +186,7 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       return <JobChange {...{ household, event, onChange, onEditText }} />;
     case "buy_home":
       return typeof event.home === "object" ? (
-        <PurchaseFields event={event} home={event.home} onChange={onChange} />
+        <PurchaseFields {...{ event, inCanada, onChange }} home={event.home} />
       ) : null;
     case "sell_home":
       return (
@@ -197,6 +201,7 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       return typeof event.rental === "object" ? (
         <RentalFields
           item={event.rental}
+          inCanada={inCanada}
           onChange={(change) => onChange({ rental: { ...(event.rental as Housing), ...change } })}
         />
       ) : null;

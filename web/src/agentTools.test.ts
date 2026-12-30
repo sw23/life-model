@@ -53,6 +53,15 @@ function page() {
 }
 
 describe("the tools for AI agents", () => {
+  it("start a new household in the page's country, or another", async () => {
+    const { call, shown } = page();
+    await call("replace_household", { start_from: "new" });
+    await call("replace_household", { start_from: "new", country: "CA" });
+    await call("replace_household", { start_from: "new" });
+    expect(shown.map(({ meta }) => meta.default_country)).toEqual([undefined, "CA", "CA"]);
+    expect(await call("replace_household", { start_from: "new", country: "FR" })).toEqual({ errors: ["country must be US or CA."] });
+  });
+
   it("say what the household comes to", async () => {
     expect(await page().call("get_results")).toEqual({
       money: "2026 USD, without inflation",

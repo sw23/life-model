@@ -7,10 +7,14 @@ import {
   birthMonth,
   canRemoveAccount,
   contributionTo,
+  type Country,
+  countryOf,
   freeId,
   homeState,
+  householdCountry,
   lacksBenefit,
   NEW_ACCOUNTS,
+  type NewAccount,
   NEW_DEBTS,
   newChild,
   newDebt,
@@ -30,14 +34,15 @@ import {
   setSavings,
   setYears,
   socialSecurity,
-  startsInUS,
   takesContribution,
   updateItem,
   updatePerson,
 } from "../household/edit";
+import { setCountry } from "../household/country";
 import type { Catalog } from "../engine/types";
 import type { Account, Household, Person, PersonLists } from "../household/types";
 import { money } from "../format";
+import { CanadaFields, CanadaHealthNote, YearsInCanada } from "./CanadaFields";
 import { DebtEntry } from "./DebtEntry";
 import { AddMenu, Entry } from "./Entry";
 import { EventsCard } from "./EventsCard";
@@ -81,7 +86,8 @@ interface Props {
   household: Household;
   catalog: Catalog;
   onChange(household: Household): void;
-  onNotice(message: string): void;
+  /** Say something, and offer to go back to a household if there is one. */
+  onNotice(message: string, undo?: Household): void;
   onEditText(): void;
 }
 
@@ -132,6 +138,7 @@ export function HouseholdEditor(props: Props) {
             {first.name} and {second.name} are married
           </label>
         )}
+        <CountryField {...props} />
         <GrowthFields {...props} />
       </section>
       {people.map((person, index) => (
@@ -142,6 +149,48 @@ export function HouseholdEditor(props: Props) {
       </button>
       <EventsCard {...props} onRemove={onRemove} />
     </div>
+  );
+}
+
+const COUNTRIES: Record<Country, string> = { US: "United States", CA: "Canada (Ontario)" };
+
+/** Where the household lives: its taxes, public pensions, accounts and currency. */
+function CountryField({ household, onChange, onNotice }: Props) {
+  const country = householdCountry(household);
+  const move = (next: Country) => {
+    const { household: moved, lost } = setCountry(household, next);
+    onChange(moved);
+    const names = [
+      ...new Set([
+        ...lost.accounts.map(({ kind }) => ACCOUNT_NAMES[kind] ?? kind),
+        ...(lost.insurance.length > 0 ? ["insurance"] : []),
+        ...(lost.events.length > 0 ? [count(lost.events.length, "event", "events")] : []),
+        ...(lost.randomDeaths ? ["random ages at death"] : []),
+      ]),
+    ];
+    const check = ["public pensions", ...(moved.people.some(({ children = [] }) => children.length > 0) ? ["children's costs"] : [])];
+    onNotice(
+      `Amounts are now in ${next === "CA" ? "Canadian" : "U.S."} dollars, with the same numbers as before.` +
+        (names.length > 0 ? ` Removed, since the simulator has them for ${next === "CA" ? "the U.S." : "Canada"} only: ${names.join(", ")}.` : "") +
+        ` Check the ${check.join(" and ")}.`,
+      household,
+    );
+  };
+  return (
+    <>
+      <SelectField
+        label="Country"
+        value={country ?? ""}
+        options={[
+          ...(country === undefined ? [{ value: "", label: "Set as text" }] : []),
+          ...Object.entries(COUNTRIES).map(([value, label]) => ({ value, label })),
+        ]}
+        onChange={(next) => next !== "" && move(next as Country)}
+      />
+      {country === "CA" && (
+        <p className="note">Amounts are in Canadian dollars. Other provinces cannot be simulated yet.</p>
+      )}
+    </>
   );
 }
 
@@ -163,7 +212,9 @@ function PersonCard({
   const drop = (list: keyof PersonLists, position: number, what: string) =>
     onRemove(what, removeItem(household, index, list, position));
   const state = homeState(person);
-  const inUS = startsInUS(person);
+  const country = countryOf(household, person);
+  const inUS = country === "US";
+  const inCanada = country === "CA";
   const pension = socialSecurity(person);
   const householdState = household.meta.default_state;
   const unsetState =
@@ -177,7 +228,9 @@ function PersonCard({
   /** How many of the other items the form does have fields for. */
   const shown: Record<string, number> = {
     debts: (person.debts ?? []).filter(({ kind }) => kind in NEW_DEBTS).length,
-    public_pensions: Number(pension !== undefined),
+    public_pensions: inCanada
+      ? (person.public_pensions ?? []).filter(({ program }) => program === "ca_cpp" || program === "ca_oas").length
+      : Number(pension !== undefined),
     contribution_plans: contributions,
     insurance: Number(inUS && ownInsurance(person) !== undefined),
   };
@@ -238,8 +291,10 @@ function PersonCard({
             onChange={(claim_age) => onChange(setClaimAge(household, index, claim_age))}
           />
         )}
+        {inCanada && <YearsInCanada {...{ household, index, onChange }} />}
       </div>
       {pension && <BenefitField {...{ household, index, person, onChange }} />}
+      {inCanada && <CanadaFields {...{ household, index, onChange }} />}
       <div className="row">
         <NumberField
           label="Yearly spending"
@@ -249,7 +304,7 @@ function PersonCard({
             set({ spending: person.spending ? { ...person.spending, amount_annual } : { amount_annual, growth_pct: "economy" } })
           }
         />
-        {state !== undefined && (
+        {inUS && state !== undefined && (
           <SelectField
             label="State"
             value={state}
@@ -317,7 +372,7 @@ function PersonCard({
       })}
       <AddMenu
         label="Add an account"
-        choices={NEW_ACCOUNTS}
+        choices={NEW_ACCOUNTS[inCanada ? "CA" : "US"] as Partial<Record<NewAccount, string>>}
         onAdd={(kind) => onChange(addAccount(household, index, kind))}
       />
       <SavingsFields person={person} onChange={(savings) => onChange(setSavings(household, index, savings))} />
@@ -338,6 +393,7 @@ function PersonCard({
       <AddMenu label="Add a debt" choices={NEW_DEBTS} onAdd={(kind) => add("debts", newDebt(household, kind))} />
 
       {inUS && <HealthFields {...{ household, index, onChange, onEditText }} />}
+      {inCanada && <CanadaHealthNote />}
 
       <h3>Housing</h3>
       {(person.housing ?? []).map((item, h) => {
@@ -352,7 +408,7 @@ function PersonCard({
             detail={owned ? money(value) : `${money(item.rent_monthly ?? 0)} a month`}
             onRemove={() => drop("housing", h, title)}
           >
-            <Fields item={item} onChange={(change) => update("housing", h, change)} />
+            <Fields item={item} inCanada={inCanada} onChange={(change) => update("housing", h, change)} />
           </Entry>
         );
       })}
@@ -385,17 +441,17 @@ function PersonCard({
               label="Yearly cost to 18"
               prefix="$"
               value={child.cost_override_annual}
-              placeholder="Typical"
+              placeholder={inCanada ? undefined : "Typical"}
               onChange={(cost_override_annual) => update("children", c, { cost_override_annual })}
-              onClear={() => update("children", c, { cost_override_annual: undefined })}
+              onClear={inCanada ? undefined : () => update("children", c, { cost_override_annual: undefined })}
             />
             <NumberField
               label="Yearly college cost"
               prefix="$"
               value={child.college_cost_annual}
-              placeholder="Typical"
+              placeholder={inCanada ? undefined : "Typical"}
               onChange={(college_cost_annual) => update("children", c, { college_cost_annual })}
-              onClear={() => update("children", c, { college_cost_annual: undefined })}
+              onClear={inCanada ? undefined : () => update("children", c, { college_cost_annual: undefined })}
             />
           </div>
         </Entry>
@@ -403,7 +459,7 @@ function PersonCard({
       <button
         type="button"
         className="link"
-        onClick={() => add("children", newChild(household))}
+        onClick={() => add("children", newChild(household, country))}
       >
         + Add a child
       </button>

@@ -2,6 +2,7 @@ import {
   canContribute,
   type Contribution,
   contributionTo,
+  LAST_CONTRIBUTION,
   setContribution,
   setPlanJob,
   stopsAtRetirement,
@@ -28,6 +29,11 @@ export const ACCOUNT_NAMES: Record<string, string> = {
   cash_reserve: "Cash reserve",
   inherited_pretax: "Inherited IRA",
   inherited_roth: "Inherited Roth IRA",
+  rrsp: "RRSP",
+  spousal_rrsp: "Spousal RRSP",
+  rrif: "RRIF",
+  tfsa: "TFSA",
+  fhsa: "FHSA",
 };
 
 interface Props {
@@ -46,7 +52,7 @@ interface FieldsProps extends Props {
   set(change: Partial<Account>): void;
 }
 
-/** A 401(k), an IRA or an HSA: its balance and what goes into it each year. */
+/** A 401(k), an IRA, an HSA, an RRSP or a TFSA: its balance and what goes into it each year. */
 export function RetirementAccount(props: Props) {
   const { household, index, position, onChange, onRemove } = props;
   const person = household.people[index];
@@ -72,7 +78,7 @@ function describe(person: Person, account: Account): string {
     typeof contribution === "number"
       ? `, saving ${money(contribution)} a year`
       : contribution === "limit"
-        ? ", saving the yearly limit"
+        ? `, saving ${account.country === "CA" ? "all their room" : "the yearly limit"}`
         : "";
   return money(account.balance ?? 0) + saving;
 }
@@ -171,6 +177,8 @@ function YearlyFields({ household, index, position, person, account, set, onChan
   const contribution = contributionTo(person, account);
   const choose = (next: Exclude<Contribution, "other">) => onChange(setContribution(household, index, position, next));
   const hsa = account.kind === "hsa";
+  const canadian = account.kind === "rrsp" || account.kind === "tfsa";
+  const lastAge = LAST_CONTRIBUTION[account.kind];
   return (
     <>
       <div className="row">
@@ -191,6 +199,16 @@ function YearlyFields({ household, index, position, person, account, set, onChan
             onChange={(coverage) => set({ coverage })}
           />
         )}
+        {canadian && (
+          <NumberField
+            label="Room for the first year"
+            prefix="$"
+            value={account.opening_room}
+            placeholder={account.kind === "tfsa" ? "The year's limit" : "None"}
+            onChange={(opening_room) => set({ opening_room })}
+            onClear={() => set({ opening_room: undefined })}
+          />
+        )}
       </div>
       {contribution === "other" ? (
         <p className="note">
@@ -208,7 +226,7 @@ function YearlyFields({ household, index, position, person, account, set, onChan
               options={[
                 { value: "", label: "Nothing" },
                 { value: "amount", label: "An amount" },
-                { value: "limit", label: "The yearly limit" },
+                { value: "limit", label: canadian ? "All their room" : "The yearly limit" },
               ]}
               onChange={(choice) => choose(choice === "" ? undefined : choice === "limit" ? "limit" : 3000)}
             />
@@ -218,12 +236,16 @@ function YearlyFields({ household, index, position, person, account, set, onChan
           </div>
           {contribution !== undefined && (
             <p className="note">
-              Never more than the yearly legal limit.
-              {stopsAtRetirement(person, account) && ` Stops at retirement${hsa ? " or 65, whichever is first" : ""}.`}
+              Never more than {canadian ? "their contribution room" : "the yearly legal limit"}.
+              {stopsAtRetirement(person, account) &&
+                ` Stops at retirement${lastAge ? ` or ${lastAge}, whichever is first` : ""}.`}
             </p>
           )}
         </>
       ) : null}
+      {canadian && (
+        <p className="note">Their room is in the CRA's My Account. Later years add what the law allows.</p>
+      )}
       {hsa && <p className="note">Only a high-deductible health plan allows saving in an HSA.</p>}
     </>
   );

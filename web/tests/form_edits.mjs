@@ -1,17 +1,27 @@
 // Prints what each edit the form offers makes of each household on stdin, as {"household: edit": household}.
 // test_form_edits.py gives the results to the simulator.
+import { setCountry } from "../src/household/country.ts";
 import * as edit from "../src/household/edit.ts";
 
 const examples = JSON.parse(await new Response(process.stdin).text());
 const results = {};
 
-for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...examples })) {
+for (const [name, start] of Object.entries({
+  new: edit.newHousehold(2026),
+  "new in Canada": edit.newHousehold(2026, "CA"),
+  ...examples,
+})) {
   const add = (label, household) => {
     if (typeof household !== "string") results[`${name}: ${label}`] = household; // a string says why it cannot be done
   };
   add("unchanged", start);
   add("starts a year later", edit.setYears(start, { start_year: start.meta.start_year + 1 }));
-  add("starts a year earlier", edit.setYears(start, { start_year: start.meta.start_year - 1 }));
+  const inCanada = edit.householdCountry(start) === "CA";
+  const abroad = setCountry(start, inCanada ? "US" : "CA").household;
+  add("move to the other country", abroad);
+  add("move to the other country and back", setCountry(abroad, inCanada ? "CA" : "US").household);
+  // Canada's tax rules start in 2026.
+  if (!inCanada) add("starts a year earlier", edit.setYears(start, { start_year: start.meta.start_year - 1 }));
   add("add a person", edit.addPerson(start));
   const { id } = edit.addPerson(start).people.at(-1);
   if (start.people.length === 1) add("add a spouse", edit.setMarried(edit.addPerson(start), start.people[0].id, id, true));
@@ -21,7 +31,7 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
       for (const percent of [0, 2.5, 20]) add(`${rate} ${percent}%`, edit.setRate(start, rate, percent));
       add(`usual ${rate}`, edit.setRate(start, rate, undefined));
     }
-  for (const action of Object.keys(edit.EVENT_ACTIONS)) add(`add ${action}`, edit.addEvent(start, action, "CA"));
+  for (const action of Object.keys(edit.eventChoices(start))) add(`add ${action}`, edit.addEvent(start, action, "CA"));
 
   start.people.forEach((person, p) => {
     const addTo = (label, household) => add(`${person.name}: ${label}`, household);
@@ -29,7 +39,7 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
     addTo("three years older", edit.setAge(start, p, person.age + 3));
     addTo("three years younger", edit.setAge(start, p, person.age - 3));
     addTo("born in December", edit.setBirthMonth(start, p, 12));
-    if (edit.homeState(person) !== undefined)
+    if (!inCanada && edit.homeState(person) !== undefined)
       for (const state of ["NY", ""]) addTo(`live in ${state || "the household's state"}`, edit.setHomeState(start, p, state));
     addTo("add a job", edit.addJob(start, p));
     if (edit.socialSecurity(person)) {
@@ -41,10 +51,19 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
       // An event at an age they have passed would be an error.
       if (!start.events) addTo("retired at 68", edit.setAge((person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), stated), p, 68));
     }
+    if (inCanada) {
+      for (const age of [60, 70]) addTo(`CPP at ${age}`, edit.setCanadaPensionAge(start, p, age));
+      for (const age of [66, 70]) addTo(`OAS at ${age}`, edit.setOldAgeSecurityAge(start, p, age));
+      addTo("no CPP", edit.setCanadaPension(start, p, undefined));
+      addTo("new in Canada", edit.setYearsInCanada(start, p, 0));
+      const retired = edit.setAge((person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), start), p, 72);
+      addTo("retired at 72", retired);
+      addTo("retired at 72, CPP from 60", edit.setCanadaPensionAge(retired, p, 60));
+    }
     addTo("add a home", edit.addItem(start, p, "housing", edit.newHome(edit.freeId(start, "home"))));
     addTo("add a rental", edit.addItem(start, p, "housing", edit.newRental(edit.freeId(start, "rental"))));
-    addTo("add a child", edit.addItem(start, p, "children", edit.newChild(start)));
-    for (const kind of Object.keys(edit.NEW_ACCOUNTS)) addTo(`add ${kind}`, edit.addAccount(start, p, kind));
+    addTo("add a child", edit.addItem(start, p, "children", edit.newChild(start, inCanada ? "CA" : "US")));
+    for (const kind of Object.keys(edit.NEW_ACCOUNTS[inCanada ? "CA" : "US"])) addTo(`add ${kind}`, edit.addAccount(start, p, kind));
     for (const kind of Object.keys(edit.NEW_DEBTS)) addTo(`add ${kind} debt`, edit.addItem(start, p, "debts", edit.newDebt(start, kind)));
     (person.debts ?? []).forEach((debt, i) => {
       const change = (label, fields) => addTo(`debt ${i} ${label}`, edit.updateItem(start, p, "debts", i, fields));
@@ -58,7 +77,7 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
       }
     });
     for (const age of [55, 70]) addTo(`retire at ${age}`, age >= person.age ? edit.setRetirementAge(start, p, age) : "no");
-    for (const kind of ["traditional_ira", "roth_ira", "hsa"]) {
+    for (const kind of inCanada ? ["rrsp", "tfsa"] : ["traditional_ira", "roth_ira", "hsa"]) {
       const opened = edit.addAccount(start, p, kind);
       const position = opened.people[p].accounts.length - 1;
       if (!edit.canContribute(opened.people[p], opened.people[p].accounts[position])) continue;
@@ -69,10 +88,10 @@ for (const [name, start] of Object.entries({ new: edit.newHousehold(2026), ...ex
         addTo(`${kind} saving ${amount}, then no jobs`, (person.jobs ?? []).reduce((h) => edit.removeItem(h, p, "jobs", 0), saving));
       }
     }
-    for (const costs of [undefined, "typical", 2000]) addTo(`medical bills ${costs}`, edit.setMedicalCosts(start, p, costs));
-    for (const pays of [true, false]) addTo(`Medicare ${pays}`, edit.setMedicare(start, p, pays));
-    addTo("insurance from pay", edit.setPayrollPremium(start, p, 150));
-    if (person.age < 60) {
+    if (!inCanada) for (const costs of [undefined, "typical", 2000]) addTo(`medical bills ${costs}`, edit.setMedicalCosts(start, p, costs));
+    if (!inCanada) for (const pays of [true, false]) addTo(`Medicare ${pays}`, edit.setMedicare(start, p, pays));
+    if (!inCanada) addTo("insurance from pay", edit.setPayrollPremium(start, p, 150));
+    if (!inCanada && person.age < 60) {
       const early = edit.setRetirementAge(start, p, 60);
       addTo("retire at 60", early);
       const insured = edit.setOwnInsurance(early, p, 9000);

@@ -18,6 +18,8 @@ export interface Meta {
   end_year?: number;
   /** YYYY-MM, when the simulation does not start in January. */
   start?: string;
+  /** Where people live who do not say, and whose currency the results are in: "US" unless given. */
+  default_country?: string;
   [field: string]: unknown;
 }
 
@@ -30,6 +32,8 @@ export interface Person {
   retirement_age: number;
   /** Where the person lives when the simulation starts, then each move. */
   residency?: Residence[];
+  /** Years lived in a country after age 18 and before the simulation, which Canada's Old Age Security counts. */
+  prior_residence?: { country: string; years: number }[];
   spending?: { amount_annual: number; [field: string]: unknown };
   jobs?: Job[];
   accounts?: Account[];
@@ -49,6 +53,7 @@ export interface Residence {
   from?: string;
   country?: string;
   state?: string;
+  province?: string;
   [field: string]: unknown;
 }
 
@@ -87,6 +92,10 @@ export interface Account {
   match_tiers?: { match_pct: number; up_to_pay_pct: number }[];
   /** An HSA's: "individual" or "family". */
   coverage?: string;
+  /** Whose kind of account it is, for an RRSP and the like. */
+  country?: string;
+  /** What may still be put into a Canadian account in the first year. */
+  opening_room?: number;
   [field: string]: unknown;
 }
 
@@ -166,6 +175,9 @@ export interface PublicPension {
   claim_age?: number;
   /** The monthly benefit at full retirement age, in today's money. */
   pia_override_monthly?: number;
+  /** The Canada Pension Plan's: the statement's estimate for 65, or what is paid already. Never both. */
+  statement_at_65_monthly?: number;
+  pension_paid_monthly?: number;
   [field: string]: unknown;
 }
 

@@ -57,6 +57,8 @@ const runs = [year, year + 1].map((startYear) => {
   return { household, outcome };
 });
 ask(first.call, "explain", year + 1); // and what it imports
+const inCanada = ask(first.call, "run", newHousehold(year, "CA")); // imports Canada's rules
+if (inCanada.findings.length > 0) throw new Error(`A new Canadian household has findings: ${JSON.stringify(inCanada.findings)}`);
 const bytecode = first.python.runPython(COMPILE).toJs();
 
 const second = await start(bytecode.slice().buffer);

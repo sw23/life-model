@@ -40,8 +40,15 @@ def _findings(household: Any) -> list[dict[str, Any]]:
 def _summary(result: Any) -> dict[str, Any]:
     """The package's summary, with each year's ``Benefits``: its ``Income`` is only pay. They come from the ledger
     because the model frame has no column for some countries' pensions, and are left out for a household with more
-    than one currency, whose ledger amounts cannot be added up."""
+    than one currency, whose ledger amounts cannot be added up.
+
+    ``Taxes`` is a U.S. column. The frame of a household elsewhere has neutral ones, which together count the same."""
     summary = api.summarize(result)
+    frame = result.model_frame
+    if "Income Tax" in frame:
+        taxes = dict(zip(frame["Year"], frame["Income Tax"] + frame["Payroll Contributions"]))
+        for row in summary["yearly"]:
+            row["Taxes"] = round(float(taxes[row["Year"]]), 2)
     ledger = result.ledger
     if "currency" in ledger:
         return summary

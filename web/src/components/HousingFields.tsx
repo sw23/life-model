@@ -4,6 +4,7 @@ import { NumberField, TextField } from "./fields";
 
 interface Props {
   item: Housing;
+  inCanada: boolean;
   onChange(change: Partial<Housing>): void;
 }
 
@@ -22,7 +23,7 @@ export function RentalFields({ item, onChange }: Props) {
 }
 
 /** A home someone has when the simulation starts. */
-export function OwnedHomeFields({ item, onChange }: Props) {
+export function OwnedHomeFields({ item, inCanada, onChange }: Props) {
   const { mortgage } = item;
   const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
   return (
@@ -84,7 +85,7 @@ export function OwnedHomeFields({ item, onChange }: Props) {
           )}
         </>
       )}
-      <ExpenseFields item={item} onChange={onChange} />
+      <ExpenseFields {...{ item, inCanada, onChange }} />
     </>
   );
 }
@@ -93,11 +94,12 @@ interface PurchaseProps {
   event: LifeEvent;
   /** The home the event buys. */
   home: Housing;
+  inCanada: boolean;
   onChange(change: Partial<LifeEvent>): void;
 }
 
 /** The purchase of a home. The loan is whatever the down payment does not cover. */
-export function PurchaseFields({ event, home, onChange: onChangeEvent }: PurchaseProps) {
+export function PurchaseFields({ event, home, inCanada, onChange: onChangeEvent }: PurchaseProps) {
   const { mortgage, purchase_price: price = 0 } = home;
   const { down_payment: down = 0 } = event;
   const onChange = (change: Partial<Housing>) => onChangeEvent({ home: merge(home, change) });
@@ -133,13 +135,13 @@ export function PurchaseFields({ event, home, onChange: onChangeEvent }: Purchas
           )}
         </div>
       )}
-      <ExpenseFields item={home} onChange={onChange} />
+      <ExpenseFields item={home} {...{ inCanada, onChange }} />
     </>
   );
 }
 
 /** Tax and insurance are percentages of the home's value unless the household gives yearly bills. */
-function ExpenseFields({ item, onChange }: Props) {
+function ExpenseFields({ item, inCanada, onChange }: Props) {
   const expenses = item.expenses ?? {};
   const set = (change: Partial<HomeExpenses>) => onChange({ expenses: merge(expenses, change) });
   return (
@@ -184,7 +186,7 @@ function ExpenseFields({ item, onChange }: Props) {
           onChange={(maintenance_annual) => set({ maintenance_annual })}
         />
         <NumberField
-          label="HOA a month"
+          label={inCanada ? "Condo fees a month" : "HOA a month"}
           prefix="$"
           value={expenses.hoa_monthly ?? 0}
           onChange={(hoa_monthly) => set({ hoa_monthly })}

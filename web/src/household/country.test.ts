@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { setCountry } from "./country";
+import { addAccount, addItem, addPerson, newChild, newHousehold, setContribution, setHomeState, setOwnInsurance, setSavings, updatePerson } from "./edit";
+import type { Household } from "./types";
+
+const american = newHousehold(2026);
+const canadian = newHousehold(2026, "CA");
+
+describe("changing the country", () => {
+  it("makes a new household the other country's new one, and back", () => {
+    expect(setCountry(american, "CA").household).toEqual(canadian);
+    expect(setCountry(canadian, "US").household).toEqual(american);
+    expect(setCountry(american, "CA").lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false });
+  });
+
+  it("moves everyone, from whatever state", () => {
+    const { people, meta } = setCountry(setHomeState(addPerson(american), 1, "TX"), "CA").household;
+    expect(people.map(({ residency }) => residency)).toEqual([[{ country: "CA", province: "ON" }], [{ country: "CA", province: "ON" }]]);
+    expect(meta.default_country).toBe("CA");
+  });
+
+  it("drops what only the old country has, with what depends on it, and says so", () => {
+    let household = addAccount(american, 0, "roth_ira");
+    household = setContribution(household, 0, 2, 3000);
+    household = setSavings(household, 0, { position: 2, cash_floor: 5000 });
+    household = setOwnInsurance(household, 0, 9000);
+    const id = household.people[0].accounts?.[2].id;
+    household.events = [
+      { id: "ny", action: "move", person: "person_1", state: "NY", at: { year: 2030 } },
+      { id: "after", action: "one_time_expense", person: "person_1", amount: 1, at: { relative: { after: "ny", years: 1 } } },
+      { id: "gift", action: "contribute", person: "person_1", account: id, amount: 1, at: { year: 2031 } },
+      { id: "trip", action: "one_time_expense", person: "person_1", amount: 1, at: { year: 2032 } },
+    ];
+    const { household: next, lost } = setCountry(household, "CA");
+    const [person] = next.people;
+    expect(person.accounts?.map(({ kind }) => kind)).toEqual(["bank", "brokerage"]);
+    for (const field of ["contribution_plans", "savings_policy", "insurance", "healthcare"]) expect(person).not.toHaveProperty(field);
+    expect(next.events?.map(({ id }) => id)).toEqual(["trip"]);
+    expect(lost.accounts.map(({ kind }) => kind)).toEqual(["roth_ira"]);
+    expect(lost.insurance).toHaveLength(1);
+    expect(lost.events.map(({ id }) => id)).toEqual(["ny", "after", "gift"]);
+  });
+
+  it("says that random ages at death go, for want of a Canadian life table", () => {
+    const { household, lost } = setCountry(updatePerson(american, 0, { mortality: "stochastic" }), "CA");
+    expect(household.people[0]).not.toHaveProperty("mortality");
+    expect(lost.randomDeaths).toBe(true);
+    const fixed = updatePerson(american, 0, { mortality: "fixed_age", death_age: 90 });
+    expect(setCountry(fixed, "CA")).toMatchObject({ household: { people: [{ death_age: 90 }] }, lost: { randomDeaths: false } });
+  });
+
+  it("gives children the costs the simulator needs, and keeps those they have", () => {
+    const own = { ...newChild(american), id: "child_2", cost_override_annual: 0 };
+    const family = addItem(addItem(american, 0, "children", newChild(american)), 0, "children", own);
+    const children = setCountry(family, "CA").household.people[0].children;
+    expect(children?.map(({ cost_override_annual }) => cost_override_annual)).toEqual([12000, 0]);
+  });
+
+  it("leaves no Canadian fields behind", () => {
+    const { people, ...rest } = addAccount(canadian, 0, "tfsa");
+    const housing = [{ kind: "home", id: "h", canada: { municipality: "Toronto" } }];
+    const household: Household = {
+      ...updatePerson({ people, ...rest }, 0, { housing }),
+      canada: { earlier_returns: [] },
+      tax_elections: [{ election: "rrif_spouse_age", person: "person_1" }],
+      events: [
+        { action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...housing[0], id: "n" }, canada: { first_time_buyer: true } },
+      ],
+    };
+    const text = JSON.stringify(setCountry(household, "US").household);
+    for (const word of ["canada", "CA", "tfsa", "tax_elections"]) expect(text).not.toContain(word);
+  });
+
+  it("does not change its argument", () => {
+    const before = structuredClone(american);
+    setCountry(american, "CA");
+    expect(american).toEqual(before);
+  });
+});
