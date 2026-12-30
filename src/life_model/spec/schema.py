@@ -3652,7 +3652,8 @@ class Person(SpecModel):
     housing: list[Housing] = spec_field(
         default_factory=list,
         description="Homes and rentals. The first home is the main one: the U.S. return excludes the gain on a sale of the "
-        "main home only, and with more than two homes deducts mortgage interest on the main one and one other.",
+        "main home only, and with more than two homes deducts mortgage interest on the main one and one other. A home "
+        "bought within a year before or after the main one is sold takes its place.",
     )
     insurance: list[Insurance] = spec_field(default_factory=list, description="Insurance policies.")
     public_pensions: list["PublicPension"] = spec_field(

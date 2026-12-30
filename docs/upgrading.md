@@ -224,8 +224,9 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The gain on a home sale is excluded for the main home only, and once in two years** (IRC §121). Every home sold had the
   whole exclusion. The main home is the first one listed in `housing`, as for the mortgage interest. A single person with
   a house and a cabin who sells the cabin with a gain of $240,000 in 2026, and has no other income, pays $27,688 of federal
-  tax in place of nothing. When the main home is sold, the next one becomes the main home: after two years its gain is
-  excluded, except the part for the time before. A couple needs both spouses to have used the home for two years for the
+  tax in place of nothing. A home bought within a year before or after the main home is sold takes its place, for the
+  mortgage interest too. Without one, the next home becomes the main home: after two years its gain is excluded, except the
+  part for the time before. A couple needs both spouses to have used the home for two years for the
   $500,000, so a sale soon after a marriage during the run has $250,000. One home sold after two years, and a move from one
   home to the next, are taxed as before. A spec with more than one home should list the main one first.
 - **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the

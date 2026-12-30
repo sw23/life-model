@@ -22,7 +22,7 @@ from ..debt.lien import PurchaseLien
 from ..debt.terms import MortgageRateCompounding, parse_origination, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from ..model import Event, EventKind, LifeModel, LifeModelAgent, round_money, snap_money
+from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, round_money, snap_money
 from ..parts import PartAttribute
 from ..people.country_profile import accepts_aliases
 from ..people.person import Person
@@ -174,6 +174,8 @@ class Home(LifeModelAgent):
         self.purchase_period: tuple[int, int] | None = None if purchase_year is None else (int(purchase_year), 1)
         if purchase is not None:
             self.purchase_period = (self.model.year, self.model.month)
+        #: Whether its owner, or their late spouse, inherited it: :attr:`purchase_period` is then the month of that death.
+        self.inherited = False
         self.expenses._init_assessment()
 
         #: The last housing payment by line (see :meth:`make_monthly_payment` and
@@ -197,6 +199,7 @@ class Home(LifeModelAgent):
         self.model.registries.homes.register(person, self)
 
         if purchase is not None:
+            person.home_bought(self)
             costs = self.buy(purchase)
             if cost_basis is None and self._costs_join_basis():
                 self.cost_basis += costs
@@ -205,6 +208,12 @@ class Home(LifeModelAgent):
             self.model.ledger.post_opening(self, self.home_value)
             if self.mortgage is not None:
                 self.model.ledger.post_opening(self.mortgage, self.mortgage.principal, liability=True)
+
+    def bought_within(self, months: int) -> bool:
+        """Whether the home was bought, not inherited, in the last ``months``."""
+        if self.purchase_period is None or self.inherited:
+            return False
+        return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) <= months
 
     @property
     def value_yearly_increase(self) -> float:
@@ -501,8 +510,11 @@ class Home(LifeModelAgent):
             )
             self.person.add_debt(unpaid, to_account=self, cause=f"{cause}: underwater payoff")
 
+        was_main = self.person.main_home is self
         self.sold = True
         self.model.registries.homes.unregister(self.person, self)
+        if was_main:
+            self.person.main_home_sold()
         self.model.event_log.add(
             Event(
                 EventKind.HOME_SOLD,
@@ -560,6 +572,7 @@ class Home(LifeModelAgent):
         self.joint = False
         self.community_property = None
         self.purchase_period = (self.model.year, self.model.month)
+        self.inherited = True
 
     def pass_on(self) -> "Home":
         """The home is leaving its owner, at their death or a sale: return it as it stands, with the property tax and the

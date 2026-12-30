@@ -143,6 +143,32 @@ class TestTheMainHome(_Sales):
         events = [_sell("House", 2027), _buy("New", 240_000, 2028), _sell("New", 2030)]
         self.assertEqual(self.taxed(self.kim(_home("House", 200_000)), *events), {"House": 0, "New": 0})
 
+    def test_a_new_home_and_a_cabin(self):
+        # The new home takes the place of the one sold within a year of its purchase, although the cabin is older.
+        homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))
+        for bought, taxed in (
+            ((2026, 5), 240_000),
+            ((2026, 6), 0),
+            ((2027, 6), 0),
+            ((2028, 6), 0),
+            ((2028, 7), 240_000),
+        ):
+            events = [_buy("New", 240_000, *bought), _sell("House", 2027, 6), _sell("New", 2032, 6)]
+            with self.subTest(bought=bought):
+                self.assertEqual(self.taxed(homes, *events), {"House": 0, "New": taxed})
+        # In the months between the two, the cabin was the main home.
+        self.taxed(homes, _buy("New", 0, 2028, 1), _sell("House", 2027, 6), end=2029)
+        cabin, new = (self.model.household.items[name] for name in ("Cabin", "New"))
+        (kim,) = self.model.household.people.values()
+        self.assertEqual(kim.main_homes[1:], [((2027, 6), cabin), ((2028, 1), new)])
+        self.assertIs(kim.main_home, new)
+        self.assertEqual(cabin.section_121_exclusion(), 0)
+
+    def test_a_second_move(self):
+        homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))
+        events = [_sell("House", 2027), _buy("B", 240_000, 2027), _sell("B", 2029), _buy("C", 240_000, 2029, 6)]
+        self.assertEqual(self.taxed(homes, *events, _sell("C", 2031, 6)), {"House": 0, "B": 0, "C": 0})
+
     def test_the_sizes_agree(self):
         """What is asked before a sale is what the sale excludes."""
         homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))

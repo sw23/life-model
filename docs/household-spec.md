@@ -55,7 +55,8 @@ loaded goes on without them, and nothing warns about it:
   of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
   credit and the estate tax exemption used by gifts;
 - for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
-  home of the loaded household counts as the main one since its purchase;
+  home of the loaded household counts as the main one since its purchase. That the main home was sold in the last year is
+  not kept either, so a home bought after the load does not take its place;
 - beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
   and 529 plans are written.
 
@@ -245,7 +246,7 @@ Builds: `Person`.
 | `jobs` | list[[Job](#job) \\| [SelfEmployment](#selfemployment)] |  | [] |  | The person's work: W-2 jobs, and a business of their own (kind: self_employed). |
 | `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [InheritedRothAccount](#inheritedrothaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline), [UnpaidBills](#unpaidbills)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt). |
-| `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. The first home is the main one: the U.S. return excludes the gain on a sale of the main home only, and with more than two homes deducts mortgage interest on the main one and one other. |
+| `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. The first home is the main one: the U.S. return excludes the gain on a sale of the main home only, and with more than two homes deducts mortgage interest on the main one and one other. A home bought within a year before or after the main one is sold takes its place. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
 | `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
