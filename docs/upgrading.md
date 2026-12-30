@@ -129,6 +129,9 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   spouse files jointly with them. The heir's return had it. With $120,000 of income, a contribution of $40,000 and a death
   in July, a single person's last federal tax for 2026 is $11,718 in place of $16,393. The fund's balance is no longer in the
   estate: $500,000 in a fund could cost the heir up to $200,000 of estate tax. The heir advises the fund, as before.
+- **Charitable gifts above the yearly limit** are carried forward by the spouse whose they are. After a joint return one spouse
+  had all of them, so a surviving spouse deducted $128,600 of a gift of $200,000 by the deceased in later years. The
+  deceased's part now ends with the return of the year of the death, and each spouse keeps their own after a divorce.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country
