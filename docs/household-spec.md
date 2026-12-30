@@ -70,7 +70,7 @@ Region field: `state`. Currency: USD.
 Region field: `province`. Currency: CAD.
 
 - Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount).
-- Public pensions (`people[].public_pensions`): `ca_cpp`.
+- Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
@@ -228,7 +228,7 @@ Builds: `Person`.
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline), [UnpaidBills](#unpaidbills)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt). |
 | `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
-| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
+| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
@@ -1265,12 +1265,28 @@ Builds: `SocialSecurity`.
 
 ## CanadaCPP
 
-The person's standing in the Canada Pension Plan (feature cpp).
+The person's standing in the Canada Pension Plan (feature cpp). The pension is figured on one of three: what is paid already (pension_paid_monthly), the statement's estimate (statement_at_65_monthly) or the record of earnings (earnings_history, with the simulated work). It starts the month after the person reaches claim_age, or the month after a claim_public_pension event.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `program` | `"ca_cpp"` |  | **required** |  |  |
-| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
+| `statement_at_65_monthly` | number (optional) | CAD/month | — |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account), in the first year's money. It grows with the average of the yearly maximums until the pension starts, and is adjusted for the claim age. The run's work before the pension starts is taken to be in it already. |
+| `earnings_history` | map[integer → number] (optional) | CAD/year | — |  | Pensionable earnings by year before the run, from the Statement of Contributions, e.g. {2024: 61000, 2025: 63000}; a year left out had none. The simulated work is added, and the pension is figured by the plan's formula. |
+| `children_raised` | list[string] (optional) |  | — |  | Birth months of the children the person received the child benefit or the family allowance for (the child-rearing drop-out). Read with earnings_history. |
+| `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (60 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
+| `pension_paid_monthly` | number (optional) | CAD/month | — |  | The retirement pension already paid when the run starts, before tax, with its post-retirement benefits and without any survivor's pension. Needs claim_age, the age it was claimed at. |
+| `post_retirement_paid_monthly` | number (optional) | CAD/month | — |  | The part of pension_paid_monthly that is post-retirement benefits, from work done while receiving the pension. A survivor's pension is not figured on it, so give it for someone who is married or has a survivor's pension. Without it, all of pension_paid_monthly is taken as the retirement pension. |
+| `survivor_pension_monthly` | number (optional) | CAD/month | — |  | The CPP survivor's pension already paid when the run starts, before tax. |
+
+## CanadaOAS
+
+The person's Old Age Security pension (feature oas). It is figured on the years they lived in Canada after age 18: those of prior_residence and those of the run. It starts the month after the person reaches claim_age, or the month after a claim_public_pension event.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `program` | `"ca_oas"` |  | **required** |  |  |
+| `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (65 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
+| `residence_years_at_claim` | number (optional) | years | — |  | The years in Canada after age 18 on the claim's date, when prior_residence does not give them: 40 for a pension paid in full. Without it they are counted back from prior_residence, as if the person had lived in Canada since the claim. |
 
 ## Healthcare
 

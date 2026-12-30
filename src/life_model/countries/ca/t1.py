@@ -11,11 +11,12 @@ household pass decided for them (:class:`CoupleTerms`) and the year's :class:`~l
 It reads no agent and changes nothing, so the household pass can try elections with it.
 
 Line numbers are the T1's, Schedule 2's (amounts transferred from a spouse), Schedule 9's (gifts), Form T1032's
-(pension splitting) and Form T691's. Amounts are not rounded: the forms work to the cent.
+(pension splitting) and Form T691's. The OAS repayment is a tax of its own beside net federal tax, and is deducted from
+net income; the minimum tax does not add it back (Income Tax Act, s.127.52(1)). Amounts are not rounded: the forms work to the cent.
 
-**Not on the return:** medical expenses (feature ``health``), the OAS pension and its recovery tax (feature ``oas``), the
-disability, caregiver, tuition and student-loan amounts, the Canada workers benefit, and carrying a net capital loss back to
-an earlier year. What a child changes is in :mod:`~life_model.countries.ca.children`. Every dividend from a Canadian source is an eligible one unless its
+**Not on the return:** medical expenses (feature ``health``), the income-tested benefits beside the OAS pension (line 14600;
+none is paid), the disability, caregiver, tuition and student-loan amounts, the Canada workers benefit, and carrying a net
+capital loss back to an earlier year. What a child changes is in :mod:`~life_model.countries.ca.children`. Every dividend from a Canadian source is an eligible one unless its
 entry says otherwise (``attributes={"eligible": False}``); a foreign dividend is taxed like interest.
 """
 
@@ -25,7 +26,7 @@ from dataclasses import dataclass, field
 
 from ...tax.brackets import apply_brackets
 from .children import child_care_deduction
-from .config import CAFederalYear
+from .config import CAFederalYear, CAPensionsYear
 
 __all__ = [
     "SINGLE",
@@ -36,6 +37,7 @@ __all__ = [
     "eligible_pension_income",
     "federal_return",
     "pct",
+    "recovery_tax",
     "reduced_amount",
     "rows",
     "statutory_rate",
@@ -67,6 +69,8 @@ class T1Facts:
     age: int
     #: Employment income, after what the pay system leaves out of it (line 10100).
     employment: float = 0.0
+    #: The Old Age Security pension (line 11300).
+    oas_pension: float = 0.0
     #: Canada Pension Plan benefits (line 11400).
     cpp_benefits: float = 0.0
     #: A registered pension plan's lifetime payments: eligible pension income at any age (line 11500).
@@ -157,6 +161,10 @@ class T1Return:
 
     net_income: float
     taxable_income: float
+    #: Net income before the deduction of the OAS repayment (line 23400), and the repayment (lines 23500 and 42200): the
+    #: recovery tax, which is payable besides :attr:`tax`.
+    net_income_before_repayment: float
+    recovery_tax: float
     #: Eligible pension income after a split (what the pension income amounts are figured on).
     eligible_pension: float
     #: Employment income (the Ontario low-income credit's base).
@@ -173,7 +181,7 @@ class T1Return:
     tax: float
     #: The non-refundable credits, the dividend credit and the carryover that reduced it.
     credits_used: float
-    #: The statutory rate of the next dollar, percent (0 when no tax is payable).
+    #: The statutory rate of the next dollar, percent (0 when no tax is payable), without the OAS recovery tax.
     marginal_rate: float
     #: The minimum tax carryover applied (line 40427), and the additional tax of Form T691: the excess over the regular
     #: tax (Part 5, line 11), which is carried forward.
@@ -209,8 +217,21 @@ def claims_dependant(facts: T1Facts, terms: CoupleTerms) -> bool:
     return terms.claims_eligible_dependant and facts.eligible_dependant_income is not None
 
 
-def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1Return:
-    """The federal part of the return (see the module docstring)."""
+def recovery_tax(pension: float, income: float, law: CAPensionsYear | None) -> float:
+    """What a year's ``income`` (net income before the repayment) gives back of the OAS ``pension`` received in it (Income
+    Tax Act, s.180.2(1) and (2))."""
+    if not pension:
+        return 0.0
+    if law is None:
+        raise ValueError("a return with an OAS pension needs the year's recovery threshold and rate")
+    return min(pension, pct(law.oas_recovery_rate_pct) * max(0.0, income - law.oas_recovery_threshold))
+
+
+def federal_return(
+    facts: T1Facts, terms: CoupleTerms, law: CAFederalYear, pensions: CAPensionsYear | None = None
+) -> T1Return:
+    """The federal part of the return (see the module docstring). ``pensions`` has the recovery tax's rate and threshold,
+    which the return of someone with an OAS pension needs."""
     senior = facts.age >= law.senior_age
     inclusion = pct(law.capital_gain_inclusion_pct)
     lowest = pct(law.lowest_rate_pct)
@@ -223,6 +244,7 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
     other = facts.other_income + (0.0 if senior else facts.fund_payments)
     income = {
         "10100": facts.employment,
+        "11300": facts.oas_pension,
         "11400": facts.cpp_benefits,
         "11500": pension,
         "11600": terms.split_in,
@@ -251,7 +273,9 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         "22200": facts.self_employed_cpp_deduction,
         "22215": facts.enhanced_cpp_deduction,
     }
-    net_income = max(0.0, total_income - sum(deductions.values()))
+    before_repayment = max(0.0, total_income - sum(deductions.values()))
+    repayment = recovery_tax(facts.oas_pension, before_repayment, pensions)
+    net_income = before_repayment - repayment
     # An earlier year's net capital loss reduces taxable gains; in the year of death it, and the year's, any income.
     losses = facts.capital_losses_carried + (max(0.0, -facts.capital_gains) if facts.final else 0.0)
     loss_limit = net_income if facts.final else min(gains, net_income)
@@ -313,6 +337,9 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
 
     lines = {"T1:15000": total_income, "T1:23600": net_income, "T1:26000": taxable_income}
     lines.update({f"T1:{line}": amount for line, amount in {**income, **deductions}.items() if amount})
+    if repayment:
+        lines["T1:23400"] = before_repayment
+        lines["T1:23500"] = lines["T1:42200"] = repayment
     if loss_deduction:
         lines["T1:25300"] = loss_deduction
     lines.update({f"T1:{line}": amount for line, amount in amounts.items() if amount})
@@ -335,6 +362,8 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
     return T1Return(
         net_income=net_income,
         taxable_income=taxable_income,
+        net_income_before_repayment=before_repayment,
+        recovery_tax=repayment,
         eligible_pension=max(0.0, eligible),
         employment=facts.employment,
         contribution_credit_base=contributions,

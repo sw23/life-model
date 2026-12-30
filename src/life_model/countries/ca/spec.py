@@ -8,8 +8,8 @@
 Canada contributes:
 
 * the region field ``province`` of a residence, of ``people[]`` and of the ``move`` event;
-* the public pension entry ``ca_cpp`` (the CPP statement), an item of ``people[].public_pensions`` (Old Age Security
-  has none: it counts the person's residence, ``people[].prior_residence`` included);
+* the public pension entries ``ca_cpp`` (the CPP statement, record or pension in payment) and ``ca_oas`` (when it is
+  claimed: it counts the person's residence, ``people[].prior_residence`` included), items of ``people[].public_pensions``;
 * the tax elections ``pension_split``, ``rrif_spouse_age``, ``hbp_repayment`` and ``fhsa_deduction``, items of ``tax_elections``;
 * the household's block (``canada``, ``CanadaHousehold``: the people's returns from before the run, which the benefits of the
   first months are figured on), recorded in each person's profile (:func:`build_earlier_returns`) and written back from it
@@ -22,6 +22,7 @@ Canada contributes:
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
   (:data:`~life_model.countries.ca.events.EVENT_BUILDERS`);
+* the builder of a person's public pensions (:data:`~life_model.countries.ca.spec_builders.PERSON_BUILDERS`);
 * its validator checks (:func:`~life_model.countries.ca.validate.check_spec` and
   :func:`~life_model.countries.ca.validate_first_home.check_first_home`).
 
@@ -83,6 +84,7 @@ def fragment() -> Any:
     """The Canadian :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec.fragments import SpecFragment
     from .events import EVENT_BUILDERS
+    from .spec_builders import PERSON_BUILDERS
     from .spec_models import models
     from .validate import check_spec
     from .validate_first_home import check_first_home
@@ -99,13 +101,13 @@ def fragment() -> Any:
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
         },
-        person_builders={"policies": build_earlier_returns},
+        person_builders={**PERSON_BUILDERS, "policies": build_earlier_returns},
         extractors={"household": earlier_returns},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,
         elections=(m.PensionSplitElection, m.RrifSpouseAgeElection, m.HbpRepaymentElection, m.FhsaDeductionElection),
-        public_pensions=(m.CanadaCPP,),
+        public_pensions=(m.CanadaCPP, m.CanadaOAS),
         checks=(check_spec,),
         check_points={"run:countries": check_first_home},
     )

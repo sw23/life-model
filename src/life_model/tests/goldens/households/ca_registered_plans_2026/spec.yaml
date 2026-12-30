@@ -1,5 +1,5 @@
 # An Ontario couple: an employee's RRSP and TFSA contributions, and a retired spouse's RRIF minimum.
-meta: {name: ca-registered-plans-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
+meta: {name: ca-registered-plans-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, public_pension_not_claimed]}
 people:
   - id: pat
     name: Pat

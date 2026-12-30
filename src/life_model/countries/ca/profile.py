@@ -17,6 +17,8 @@ It holds what Canada keeps about a person across years, and stays with them afte
   ones;
 * :attr:`CAProfile.pension_adjustments` and :attr:`CAProfile.attributed`: what the RRSP room and the spousal RRSP's
   attribution read of earlier years;
+* :attr:`CAProfile.cpp` and :attr:`CAProfile.oas`: what the person's CPP and OAS are figured on besides their records
+  (:class:`CPPStanding`, :class:`OASStanding`);
 * :attr:`CAProfile.earlier_returns` and :attr:`CAProfile.housing`: the returns from before the run and the rent and property
   tax of each year, which the benefits are figured on (:mod:`~life_model.countries.ca.benefits`);
 * :attr:`CAProfile.hbp`: the Home Buyers' Plan's record (:class:`~life_model.countries.ca.hbp.HomeBuyersPlan`);
@@ -50,7 +52,7 @@ from .payroll import MONTHS
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["ACBPools", "CAPayments", "CAProfile", "Withheld", "ca_profile"]
+__all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "OASStanding", "Withheld", "ca_profile"]
 
 
 @dataclass
@@ -214,6 +216,49 @@ class CAPayments:
         return sum(w.wages for w in self.by_employer if w.employer is employer and w.name == name and w.month in months)
 
 
+@dataclass
+class CPPSpouse:
+    """A deceased spouse's CPP, which a survivor's pension is figured on: their pension at the normal age (``parts``, a
+    :class:`~life_model.countries.ca.cpp.Parts`) in the money of ``year``, and the ``first`` month the survivor's pension
+    is paid for (counted from year 0). For one paid since before the run, ``least_maximum`` keeps the maximum on both
+    pensions from lowering what was stated."""
+
+    parts: Any
+    year: int
+    first: int
+    least_maximum: float = 0.0
+
+
+@dataclass
+class CPPStanding:
+    """What a person's Canada Pension Plan benefits are figured on besides their record of earnings."""
+
+    #: The statement's pension at 65, a month, in the money of the run's first year.
+    statement_monthly: float | None = None
+    #: The retirement pension paid since before the run, a month, in the money of the run's first year, without the
+    #: post-retirement benefits paid with it when they were stated apart.
+    paid_monthly: float | None = None
+    #: Those benefits, a month, in the same money.
+    post_retirement_paid_monthly: float = 0.0
+    #: The birth months (counted from year 0) of the children the person raised, for the child-rearing drop-out.
+    children: tuple[int, ...] = ()
+    #: The spouses who died, for the survivor's pension (one is paid: the larger).
+    spouses: list[CPPSpouse] = field(default_factory=list)
+    #: The pension at the normal age, by what it was figured for (``CanadaPensionPlan.at_normal_age``).
+    figured: dict[Any, Any] = field(default_factory=dict)
+
+
+@dataclass
+class OASStanding:
+    """What a person's Old Age Security pension is figured on besides the years they lived in Canada."""
+
+    #: The years in Canada after the counting age when the pension was (or will be) claimed, when stated.
+    years_at_claim: float | None = None
+    #: The month the application was approved (counted from year 0) and the part of the full pension it gave, by the month
+    #: claimed (``OldAgeSecurity.award``).
+    awards: dict[int, tuple[int, float]] = field(default_factory=dict)
+
+
 class CAProfile(CountryProfile):
     """A person's Canadian record (see the module docstring)."""
 
@@ -231,6 +276,10 @@ class CAProfile(CountryProfile):
         self.attributed: dict[int, float] = {}
         #: The years the exemption covered of each home sold or asked about, ``id(home) -> (home, years, settled)``.
         self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
+        #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.
+        self.cpp = CPPStanding()
+        #: Old Age Security: the years stated and the pension awarded.
+        self.oas = OASStanding()
         #: The homes the person sold, by ledger label (whether a home of an earlier year was theirs, and since when).
         self.homes: dict[str, Any] = {}
         #: The person's participation in the Home Buyers' Plan.

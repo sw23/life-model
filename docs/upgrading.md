@@ -52,11 +52,11 @@ its owner, name and price can be given by position.
 A household that lives in Ontario can be simulated: `residency: [{country: CA, province: 'ON'}]`, with amounts in Canadian
 dollars. In 0.6.0 every Canadian household was refused.
 
-- **What works:** federal and Ontario income tax, payroll, RRSPs, RRIFs, TFSAs, the First Home Savings Account, the Home
-  Buyers' Plan, investments, homes, benefits for families, and what a death costs.
-- **What is refused:** the other provinces, CPP and OAS pensions, group and locked-in plans, healthcare costs, random
-  ages at death, and moves between Canada and another country. The validator names what a household needs that is
-  missing. [Canada](countries.md#canada) lists each feature, and what the finished ones leave out.
+- **What works:** federal and Ontario income tax, payroll, CPP and OAS pensions, RRSPs, RRIFs, TFSAs, the First Home
+  Savings Account, the Home Buyers' Plan, investments, homes, benefits for families, and what a death costs.
+- **What is refused:** the other provinces, group and locked-in plans, healthcare costs, random ages at death, and
+  moves between Canada and another country. The validator names what a household needs that is missing. [Canada](countries.md#canada) lists each feature, and what the finished ones leave out.
+- **The Guaranteed Income Supplement is not paid.** A household whose income would give it is warned when it runs.
 - **Give each child's costs.** Canada publishes none that fit the model's ages, so a child without them is refused.
 
 How far the results have been checked differs by part, so compare them with your own return before you rely on them:
@@ -66,8 +66,8 @@ How far the results have been checked differs by part, so compare them with your
 - **Tax withheld from pay** has been compared with the Canada Revenue Agency's payroll calculator.
 - **Registered accounts, investments, homes and deaths** have been compared with other programs in part. The rest was
   checked against the official rules only.
-- **Family benefits and the first-home plans** have not been compared with another calculator. Their tests are worked by
-  hand from the official rules.
+- **CPP and OAS, family benefits and the first-home plans** have not been compared with another calculator. Their
+  tests are worked by hand from the official rules.
 
 ### Social Security amounts for 2027
 

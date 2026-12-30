@@ -35,6 +35,7 @@ __all__ = [
     "BracketRow",
     "CAAccountsYear",
     "CABenefitsYear",
+    "CACPPHistory",
     "CAChildBands",
     "CAConfigModel",
     "CADeathYear",
@@ -301,16 +302,72 @@ class CAPensionsYear(StrictModel):
     amounts; OAS amounts change each quarter)."""
 
     cpp_maximum_monthly_at_65: float | None = _field("The maximum CPP retirement pension at 65, a month.")
+    cpp_indexation_pct: float | None = _field(
+        "The increase of CPP benefits in payment in January of the year, percent."
+    )
+    cpp_base_benefit_pct: float | None = _field("The base pension, percent of average monthly pensionable earnings.")
+    cpp_first_additional_benefit_pct: float | None = _field(
+        "The first additional pension, percent of the average of the earnings up to the YMPE since 2019."
+    )
+    cpp_second_additional_benefit_pct: float | None = _field(
+        "The second additional pension, percent of the average of the earnings above the YMPE since 2024."
+    )
+    cpp_earnings_average_years: int | None = _field("The years whose YMPE a new benefit is figured on (their average).")
+    cpp_drop_out_pct: float | None = _field("The general drop-out: the percent of the months left out, the lowest.")
+    cpp_basic_months: int | None = _field("The fewest months a retirement pension is averaged over.")
+    cpp_basic_months_at_death: int | None = _field("The fewest months a survivor's pension is averaged over.")
+    cpp_additional_months: int | None = _field("The months the additional pensions are averaged over.")
+    cpp_child_rearing_age: int | None = _field("The age a child reaches when the child-rearing drop-out ends.")
+    cpp_earliest_age: int | None = _field("The earliest age of the retirement pension.")
+    cpp_normal_age: int | None = _field("The age of the unadjusted pension.")
+    cpp_latest_age: int | None = _field("The age from which waiting adds nothing.")
     cpp_early_reduction_pct_per_month: float | None = _field("The reduction per month the pension starts early.")
     cpp_late_increase_pct_per_month: float | None = _field("The increase per month it starts late.")
-    cpp_death_benefit: float | None = _field("The CPP death benefit (a lump sum).")
-    oas_full_monthly_by_quarter: dict[int, float] | None = _field(
-        "The full OAS pension a month, by quarter (1-4) of the year."
+    cpp_post_retirement_pct: tuple[float, float, float] | None = _field(
+        "The post-retirement benefit a year of work adds, percent of its earnings: base, first and second additional."
     )
+    cpp_survivor_flat_monthly: float | None = _field("The flat part of a survivor's pension before 65, a month.")
+    cpp_survivor_pct_before_65: float | None = _field("The survivor's share of the contributor's pension before 65.")
+    cpp_survivor_pct_from_65: float | None = _field("The survivor's share of the contributor's pension from 65.")
+    cpp_combined_reduction_pct: float | None = _field(
+        "What a survivor with a retirement pension loses: this percent of the smaller of the two."
+    )
+    cpp_qualifying_years: int | None = _field("Years of contributions that always give a survivor's pension.")
+    cpp_qualifying_years_minimum: int | None = _field("The fewest years of contributions that can.")
+    cpp_qualifying_years_one_in: int | None = _field("The years in the contributory period for each one needed.")
+    cpp_death_benefit: float | None = _field("The CPP death benefit (a lump sum).")
+    cpp_death_benefit_top_up: float | None = _field(
+        "What is added to it for someone who never received a pension and leaves no survivor's pension."
+    )
+    oas_full_monthly_by_quarter: dict[int, float] | None = _field(
+        "The full OAS pension a month before the later age, by quarter (1-4) of the year; a quarter not published yet "
+        "is left out and projected."
+    )
+    oas_earliest_age: int | None = _field("The earliest age of the OAS pension.")
+    oas_latest_age: int | None = _field("The age from which deferring adds nothing.")
+    oas_residence_from_age: int | None = _field("The age from which years lived in Canada count.")
+    oas_full_years: int | None = _field("The years in Canada of a full pension.")
+    oas_minimum_years: int | None = _field("The fewest years in Canada of any pension, for someone living there.")
     oas_deferral_increase_pct_per_month: float | None = _field("The increase per month of deferral.")
+    oas_deferral_from: tuple[int, int] | None = _field("The first month deferring counts from, ``(year, month)``.")
+    oas_later_age: int | None = _field("The age after which the pension is higher.")
     oas_later_age_increase_pct: float | None = _field("The increase from the later age.")
+    oas_abroad_years: int | None = _field("The years in Canada that let the pension be paid abroad for good.")
+    oas_abroad_months: int | None = _field("The months it is paid abroad with fewer, after the month of leaving.")
     oas_recovery_threshold: float | None = _field("Net income above which OAS is recovered.")
     oas_recovery_rate_pct: float | None = _field("The recovery rate on income above the threshold.")
+    gis_income_limit_single: float | None = _field(
+        "The yearly income, without OAS, from which a single pensioner gets no Guaranteed Income Supplement."
+    )
+    gis_income_limit_spouse_without_oas: float | None = _field("The couple's, when the spouse gets no OAS.")
+    gis_income_limit_spouse_with_oas: float | None = _field("The couple's, when both get OAS.")
+    allowance_income_limit: float | None = _field(
+        "The couple's from which no Allowance is paid (and no GIS beside it)."
+    )
+    survivor_allowance_income_limit: float | None = _field("A survivor's from which no Allowance is paid.")
+    allowance_earliest_age: int | None = _field("The earliest age of the Allowance (it ends at the OAS age).")
+    gis_earnings_exempt: float | None = _field("Earnings the income test leaves out in full.")
+    gis_earnings_half_exempt_max: float | None = _field("The most it leaves out of the rest, at half of it.")
 
 
 class CABenefitsYear(StrictModel):
@@ -445,6 +502,28 @@ class CATaxYear(StrictModel):
     health: CAHealthYear | None = None
 
 
+class CACPPHistory(StrictModel):
+    """The CPP's figures of the years before ``tax_years`` starts, by year: what a contributory record is figured on
+    (feature ``cpp``). Source: the CRA (CPP and CPP2 maximums) and the Canada Pension Plan."""
+
+    ympe: dict[int, float] | None = _field("The year's maximum pensionable earnings.")
+    basic_exemption: dict[int, float] | None = _field("The year's basic exemption.")
+    yampe: dict[int, float] | None = _field("The year's additional maximum pensionable earnings.")
+    first_additional_counted_pct: dict[int, float] | None = _field(
+        "The part of the year's earnings the first additional pension counts (all of it in later years)."
+    )
+    early_reduction_pct_per_month: dict[int, float] | None = _field(
+        "The reduction per month of a pension that started early, by the first year each rate is for (none before them)."
+    )
+    late_increase_pct_per_month: dict[int, float] | None = _field(
+        "The increase per month of a pension that started late, by the first year each rate is for (none before them)."
+    )
+
+    def rate_in(self, rates: dict[int, float], year: int) -> float:
+        """The one of ``rates`` (by the first year each is for) in effect in ``year``; 0 before the first."""
+        return rates[max(first for first in rates if first <= year)] if year >= min(rates) else 0.0
+
+
 # --------------------------------------------------------------------------------------------------
 # Indexation
 # --------------------------------------------------------------------------------------------------
@@ -519,6 +598,7 @@ class CAConfigModel(CountryConfigModel):
         "benefits paid from July of the year after.",
     )
     cost_bands: CAChildBands | None = Field(None, description="The ages of a child's cost bands.")
+    cpp_history: CACPPHistory | None = _field("The CPP's figures of the years before the table.")
     indexation: CAIndexation = Field(
         default_factory=lambda: CAIndexation(), description="What is indexed past the last published year, and how."
     )

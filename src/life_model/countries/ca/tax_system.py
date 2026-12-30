@@ -91,11 +91,12 @@ from .payroll import (
     pension_tax,
     pensionable_months,
 )
-from .pensions import CA_CPP, CA_OAS
+from .pensions import CA_CPP, CA_OAS, settle_cpp_at_death
 from .profile import Withheld, ca_profile
 from .property import exempt_gain
 from .provinces import PROVINCES, require_pack
 from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
+from .supplements import warn_missed
 from .t1 import SINGLE, federal_return
 
 __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem"]
@@ -270,17 +271,19 @@ class CATaxSystem(TaxSystemDefaults):
 
     def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
         """The federal part of ``member``'s T1 for ``year`` (:func:`~life_model.countries.ca.t1.federal_return`, on the
-        terms the household pass settled), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`.
+        terms the household pass settled), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`. The
+        OAS pension repaid is its ``other_taxes``.
 
         Raises:
-            CountryFeatureMissing: the income needs a feature that is not filled in (Old Age Security's, ``oas``).
+            CountryFeatureMissing: the income needs a feature that is not filled in (``cross_border``).
             LookupError: ``year`` is before the first one in the year table.
         """
         law = year_law(member, year)
         facts = t1_facts(member, year, income, law, ca_profile(member).carried_into(year))
-        figured = federal_return(facts, inputs.household.get("terms", SINGLE), law.federal)
+        figured = federal_return(facts, inputs.household.get("terms", SINGLE), law.federal, law.pensions)
         return TaxPart(
             tax=figured.tax,
+            other_taxes=figured.recovery_tax,
             credits_nonrefundable=figured.credits_used,
             marginal_rate=figured.marginal_rate,
             lines=figured.lines,
@@ -487,9 +490,13 @@ class CATaxSystem(TaxSystemDefaults):
         )
 
     def covered_earnings(self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"):
-        """The pensionable earnings one payment by a job in Canada adds to the Canada Pension Plan record, in CAD (the
-        record's yearly maximum is the ``cpp`` feature's)."""
-        amount = wages * self._cad_rate(job.model, job.currency)
+        """The pensionable earnings one payment by a job in Canada adds to the Canada Pension Plan record, in CAD: what is
+        paid in a month the plan applies to (the record holds each year to its maximum)."""
+        model, owner = job.model, job.owner
+        law = year_law(owner, model.year).payroll
+        if model.month not in pensionable_months(owner.birth_year, owner.birth_month, model.year, law):
+            return []
+        amount = wages * self._cad_rate(model, job.currency)
         return [CoveredEarnings(CA_CPP.program, amount)] if amount else []
 
     def _cad_rate(self, model: Any, currency: "str | None") -> float:
@@ -528,18 +535,22 @@ class CATaxSystem(TaxSystemDefaults):
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> list[PayrollItem]:
         """What a Canadian payer withholds from a payment to ``person``: a pension plan withholds income tax from each
         monthly payment as if it were the person's only income, with the age and pension amounts they qualify for
-        (:func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum.
+        (:func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum. From the OAS pension
+        the recovery tax is withheld, by an earlier year's return
+        (:meth:`~life_model.countries.ca.pensions.OldAgeSecurity.recovery_withheld`).
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until its feature is filled in:
-        ``cross_border`` for a non-resident (the non-resident tax), ``oas`` for Old Age Security (the recovery tax,
-        withheld over the July-to-June year from the return two years before)."""
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a non-resident (the non-resident tax
+        is the ``cross_border`` feature's)."""
         model = person.model
         if person.residence_at(model.year, model.month).country != self.country:
             raise missing("cross_border")
-        if category == "public_pension":
-            raise missing("oas")
-        law = year_law(person, model.year)
         rate = self._cad_rate(model, getattr(payer, "currency", None))
+        if category == "public_pension":
+            tax = CA_OAS.recovery_withheld(person, amount * rate)
+            label = "OAS recovery tax"
+            item = PayrollItem("oas_recovery_tax", tax / rate, system=self.country, sink=_CRA, description=label)
+            return [item] if tax > 0 else []
+        law = year_law(person, model.year)
         if category == "pension_lump_sum":
             return self._lump_sum_items(payer, person, amount, law, record=True)
         federal, ontario = pension_tax(age=person.age_in(model.year), amount=amount * rate, law=law)
@@ -690,10 +701,14 @@ class CATaxSystem(TaxSystemDefaults):
         (:func:`~life_model.countries.ca.calendar.benefit_year_months`): the Canada Child Benefit with Ontario's, the GST/HST
         credit and the Ontario Trillium Benefit (:mod:`~life_model.countries.ca.benefits`). ``household`` is the payment unit
         (its ``members``). A family that changes before a payment has the rest figured again.
+        A family that would get the income-tested OAS benefits, which are not paid, is warned
+        (:func:`~life_model.countries.ca.supplements.warn_missed`).
 
         Raises:
             MissingCostLevelsError: a child has no cost entered (:func:`~life_model.countries.ca.children.require_costs`).
         """
+        filers = [unit.members[0] for unit in units]
+        warn_missed([who for who in filers if not who.is_deceased], year, year_law(filers[0], year).pensions)
         members = tuple(household.members)
         require_costs(members, year)
         paid = housing_paid(members, year)
@@ -749,11 +764,13 @@ class CATaxSystem(TaxSystemDefaults):
         the years of the principal residence exemption for all the homes at once. The deemed sales are
         :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
         nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
-        plans pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`), and the family's benefits
-        are figured again for who is left."""
+        plans pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`), the CPP survivor's pension
+        starts and the death benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the
+        family's benefits are figured again for who is left."""
         ca_profile(person).probate_value = probate_value(person)
         designate_homes(person)
         pass_first_home_plans(person)
+        settle_cpp_at_death(person)
         heir = heir_of(person)
         leave_children(person)
         after_death(person, heir)

@@ -4,8 +4,8 @@ life-model taxes a household through the tax systems of the countries it is conn
 *pack* under `life_model/countries/<cc>/`, and the engine outside the packs names none of them: it reaches a country
 through the registry, the person's residence, an account's kind or a tax system. The United States is the first and
 most complete pack, on the same footing as any other: everything it does goes through a slot or hook any pack can
-fill (see [The United States pack](#the-united-states-pack)). Canada's pack taxes a household in Ontario, with its
-public pensions still to be filled in (see [Canada](#canada)).
+fill (see [The United States pack](#the-united-states-pack)). Canada's pack taxes a household in Ontario, with
+its health costs, life table and cross-border rules still to be filled in (see [Canada](#canada)).
 
 This page describes what each country supports, how to add a country, the protocols and who owns which rule, the
 tax-system protocol, its result record, how the tax coordinator orders and combines systems, the calendar rule, the
@@ -18,9 +18,9 @@ in `life_model/countries/__init__.py`.
 
 What each registered pack models, and which tools support a household in it (generated from the packs by
 `scripts/generate_country_status.py`). The United States is complete. Canada's law is filled in one feature at a time:
-income tax, payroll, the RRSP, the RRIF, the TFSA, the first-home plans (the FHSA and the Home Buyers' Plan), children's
+income tax, payroll, the CPP and OAS, the RRSP, the RRIF, the TFSA, the first-home plans (the FHSA and the Home Buyers' Plan), children's
 benefits and credits, investments, homes and deaths in Ontario work, and the validator refuses a household that needs a feature not yet
-filled in (`country_data_incomplete`), such as a public pension. "Can be lived in" is `Country.simulated`; "Parts" are the protocol slots the pack fills.
+filled in (`country_data_incomplete`), such as a group pension plan. "Can be lived in" is `Country.simulated`; "Parts" are the protocol slots the pack fills.
 The simulator, `explain`, `compare`, Monte Carlo and the validator support every country; any other tool supports
 the countries whose pack lists it in `Country.supported_tools`, and refuses a household that involves any other
 country, even through one item (see **Tools** under [Outputs](#outputs)).
@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 14 of 22 features done, 2 partial (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 16 of 22 features done, 2 partial (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -1426,8 +1426,9 @@ What is real today:
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
-  entry `ca_cpp` (the CPP statement; Old Age Security has none, its years in Canada before the run are the person's
-  `prior_residence`), the tax elections `pension_split`, `fhsa_deduction` and `hbp_repayment`, the registered account kinds
+  entries `ca_cpp` (the CPP statement, the record of earnings or the pension already paid) and `ca_oas` (the age it is
+  claimed at; its years in Canada before the run are the person's `prior_residence`), the tax elections `pension_split`,
+  `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
   block with the people's returns from before the run (`canada.earlier_returns`). What an owner did with a first-home plan
@@ -1496,6 +1497,21 @@ of both spouses:
   property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
   payment due in the month a person without a spouse dies is not paid to the estate.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
+- *Canada Pension Plan.* Disability and children's benefits, credit splitting after a divorce, pension sharing between spouses and
+  the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
+  maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
+  with it. A pension from the record is figured when it starts and again the next January, without back pay. The death benefit
+  goes to whoever inherits, and is not paid when nobody does. For a pension already paid (`pension_paid_monthly`), give the
+  post-retirement benefits in it as `post_retirement_paid_monthly` when the person is married or has a survivor's pension. They
+  come from work done while receiving the pension, and a survivor's pension is not figured on them; without the field the
+  whole amount is taken as the retirement pension. It is taken back to age 65 at the early or late rate of the year it started.
+- *Old Age Security.* The full pension changes each quarter: the published amounts, then a quarter of a year's CAD inflation at a
+  time. The recovery tax is withheld from the payments of July to June by the return of the year before, so none is in a
+  run's first eighteen months, and the return settles it. The Guaranteed Income Supplement and the Allowances are not paid:
+  a household whose income is under their limits is warned when it runs, and the event log names the year. Also left out are
+  payments for months before the application, the full pension under the rules for people in Canada before July 1977 (state
+  `residence_years_at_claim: 40`) and a pension under a social security agreement for someone short of ten years. The months before the
+  run and after the claim are taken to have been lived in Canada.
 - *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
 - *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
@@ -1555,8 +1571,8 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `fhsa` (First Home Savings Account) | done | The annual and lifetime limits with carry-forward, deductible contributions (at once or later), the monthly tax on an excess, the tax-free qualifying withdrawal for a first home, transfers to and from an RRSP, closure at the plan's time limit, and what the holder's spouse, heir or estate receives at a death. | An fhsa account; an fhsa_withdrawal or fhsa_transfer event; an fhsa_deduction election. |
 | `hbp` (Home Buyers' Plan) | done | RRSP withdrawals for a first home up to the limit, the 89-day rule, repayment over the repayment period, a shortfall added to income, and a death. | An hbp_withdrawal event; an hbp_repayment election; accounts[].canada.hbp_first_withdrawal. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | done | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
-| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
-| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |
+| `cpp` (Canada Pension Plan) | done | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
+| `oas` (Old Age Security) | done | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return and its withholding, and the residence rule for payment abroad. The Guaranteed Income Supplement and the Allowances are not paid: a household whose income would give them is warned. | A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | done | The benefit per child by age band, phased out on adjusted family net income by the number of children, and the Ontario Child Benefit paid with it, monthly over the July-to-June benefit year, for the children of each month; figured again when the parents marry or one dies. The child disability benefit and shared custody are left out. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | done | The credit on adjusted family net income, with the single supplement, paid quarterly over the July-to-June benefit year. From July 2026 it is the Canada Groceries and Essentials Benefit, 25% higher to the 2029 return, with a one-time payment in June 2026. | Every Canadian resident household. |
 | `trillium` (Ontario Trillium Benefit) | done | The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once in July). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out. | Every Ontario resident household. |

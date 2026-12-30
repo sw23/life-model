@@ -227,6 +227,7 @@ expected failure until the engine closes it. The known limitations today:
   year) is counted from the month after it.
 - **A country's child cost bands** come with their costs: a pack that publishes the ages and no costs has to give costs of
   0. The Canadian pack refuses a child without entered costs itself, but the spec reference shows its bands at CA$0.
+- **An estate nobody inherits** has nobody to pay a death benefit to, so the CPP's is left out.
 - **A partial principal residence exemption** is figured before the selling costs, which `housing_items` is not given.
 
 ## Code style

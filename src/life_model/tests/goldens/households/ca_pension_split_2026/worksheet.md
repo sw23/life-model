@@ -9,7 +9,7 @@ the 2026 amounts of the CRA's indexation page, T4127 (124th edition) and Form TD
 - Income: Pat's lifetime pension of 70,000 from a registered pension plan; Robin's 4,000 of interest (100,000 at an
   effective 4%).
 - They elect to split 40% of the pension: 28,000 (Form T1032, line 22; at most 50%).
-- Left out: CPP and OAS (features not filled in).
+- Left out: CPP and OAS (the spec claims neither).
 
 ## T1: federal returns
 

@@ -40,6 +40,8 @@ _GAINS = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAP
 #: account's, paid through its life income fund), and those reported as RRSP income.
 _FUND_KINDS = frozenset({"rrif", "lira"})
 _RRSP_KINDS = frozenset({"rrsp", "spousal_rrsp"})
+#: The fact each public pension's benefits are (another country's needs the ``cross_border`` feature).
+_PENSION_FACTS = {"ca_cpp": "cpp_benefits", "ca_oas": "oas_pension"}
 #: The fact each FHSA payment is: the holder's own withdrawal, or what a beneficiary receives at the holder's death.
 _FHSA_LINES = {"fhsa": "fhsa_income", "fhsa_death": "fhsa_death_income"}
 
@@ -107,9 +109,9 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         elif kind is IncomeType.PENSION:
             add("pension" if _periodic(item.entry) else "other_income", item.amount)
         elif kind is IncomeType.SS_BENEFIT:
-            if source != "ca_cpp":
-                raise missing("oas" if source == "ca_oas" else "cross_border")
-            add("cpp_benefits", item.amount)
+            if source not in _PENSION_FACTS:
+                raise missing("cross_border")
+            add(_PENSION_FACTS[source], item.amount)
         elif kind is IncomeType.QUALIFIED_DIVIDEND:
             if item.entry.source_country not in (None, "CA"):
                 add("interest", item.amount)

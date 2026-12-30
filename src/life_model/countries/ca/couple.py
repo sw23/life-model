@@ -34,7 +34,7 @@ class CoupleReturns:
 
 def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, law: CATaxYear) -> CoupleReturns:
     """The terms of both spouses when the one at index ``giver`` moves ``amount`` of eligible pension income to the
-    other, with the combined federal and Ontario tax."""
+    other, with the combined federal and Ontario tax, OAS repaid included."""
     receiver = 1 - giver
     eligible = amount
     if facts[receiver].age < law.federal.senior_age:
@@ -46,12 +46,12 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
         split[receiver] = CoupleTerms(split_in=amount, split_in_eligible=eligible)
     # Neither claims an eligible dependant, and the lower net income before the deduction claims child care expenses.
     split = [replace(one, claims_eligible_dependant=False, claims_child_care=False) for one in split]
-    first = [federal_return(facts[i], split[i], law.federal) for i in (0, 1)]
+    first = [federal_return(facts[i], split[i], law.federal, law.pensions) for i in (0, 1)]
     higher = 0 if first[0].net_income >= first[1].net_income else 1
     lower = 1 - higher
     if facts[lower].child_care_expenses:
         split[lower] = replace(split[lower], claims_child_care=True)
-        first[lower] = federal_return(facts[lower], split[lower], law.federal)
+        first[lower] = federal_return(facts[lower], split[lower], law.federal, law.pensions)
 
     # Either spouse may claim what the other does not need, whoever has more income. What a spouse needs does not depend
     # on what they receive, so the two do not go around in a circle.
@@ -75,9 +75,10 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
             terms[i] = replace(terms[i], spouse_amount_income=None, claims_eligible_dependant=True)
     tax = 0.0
     for i in (0, 1):
-        federal = federal_return(facts[i], terms[i], law.federal)
+        federal = federal_return(facts[i], terms[i], law.federal, law.pensions)
         ontario = ontario_return(facts[i], terms[i], federal, law.federal.senior_age, law.ontario)
-        tax += federal.tax + ontario.tax + ontario.health_premium - ontario.child_care_credit
+        tax += federal.tax + federal.recovery_tax
+        tax += ontario.tax + ontario.health_premium - ontario.child_care_credit
     return CoupleReturns((terms[0], terms[1]), tax)
 
 

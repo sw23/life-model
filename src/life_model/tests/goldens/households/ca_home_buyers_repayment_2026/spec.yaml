@@ -1,5 +1,5 @@
 # An Ontario employee who repays part of the year's share to the Home Buyers' Plan.
-meta: {name: ca-home-buyers-repayment-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+meta: {name: ca-home-buyers-repayment-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
 people:
   - id: pat
     name: Pat

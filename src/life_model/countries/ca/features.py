@@ -239,23 +239,29 @@ FEATURES: tuple[Feature, ...] = (
         "The retirement pension from a statement estimate or the contributory record, the early and late "
         "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
         "A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border).",
-        ("tax_years.<year>.pensions.cpp_*",),
-        ("CanadaPensionPlan (ca_cpp)", "CanadaPensionPlan.claim_range", "CanadaPensionPlan.claim_ages"),
+        ("tax_years.<year>.pensions.cpp_*", "cpp_history"),
+        ("CanadaPensionPlan (ca_cpp)", "CPPSurvivorPension", "settle_cpp_at_death (CATaxSystem.on_death)"),
+        DONE,
     ),
     Feature(
         "oas",
         "Old Age Security",
         "The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the "
-        "return, and the residence rule for payment abroad.",
-        "A claim on ca_oas (by a non-resident too, with cross_border).",
-        ("tax_years.<year>.pensions.oas_*",),
+        "return and its withholding, and the residence rule for payment abroad. The Guaranteed Income Supplement and the "
+        "Allowances are not paid: a household whose income would give them is warned.",
+        "A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border).",
+        (
+            "tax_years.<year>.pensions.oas_*",
+            "tax_years.<year>.pensions.gis_*",
+            "tax_years.<year>.pensions.*allowance_*",
+        ),
         (
             "OldAgeSecurity (ca_oas)",
-            "OldAgeSecurity.claim_range",
-            "OldAgeSecurity.claim_ages",
-            "the OAS recovery tax in CATaxSystem.federal_tax",
+            "the OAS recovery tax in federal_return",
             "CATaxSystem.payment_withholding (the recovery tax withheld from OAS)",
+            "supplements.warn_missed (CATaxSystem.household_benefits)",
         ),
+        DONE,
     ),
     Feature(
         "ccb",

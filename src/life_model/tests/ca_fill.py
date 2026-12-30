@@ -99,7 +99,7 @@ def fill(case: unittest.TestCase, *codes: str, **parts) -> None:
 MINIMAL_FEATURES = ("federal_tax", "ontario_tax", "gst_credit", "payroll")
 
 MINIMAL_SPEC = """
-meta: {name: ca-minimal, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
+meta: {name: ca-minimal, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, public_pension_not_claimed]}
 people:
   - id: rae
     name: Rae

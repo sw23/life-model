@@ -1,5 +1,5 @@
 # An Ontario employee buys a first home with an FHSA and the Home Buyers' Plan.
-meta: {name: ca-first-home-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled, country_data_partial]}
+meta: {name: ca-first-home-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_data_partial]}
 people:
   - id: pat
     name: Pat

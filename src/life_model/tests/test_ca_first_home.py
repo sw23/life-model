@@ -455,7 +455,7 @@ class TestTheValidator(unittest.TestCase):
             account("rrsp", balance=70000),
             events=[qualifying(4), hbp(4, 60000), buy(first_time_buyer=True)],
         )
-        self.assertEqual(codes(spec) - {"country_feature_not_modeled", "zero_growth", "country_data_partial"}, set())
+        self.assertEqual(codes(spec) - {"zero_growth", "country_data_partial"}, set())
 
     def test_an_fhsa_needs_its_history(self):
         spec = saver(account("fhsa", balance=5000))
