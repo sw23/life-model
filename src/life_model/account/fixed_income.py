@@ -79,10 +79,12 @@ _PENALTY_SOURCE = "early_withdrawal_penalty"
 
 
 class Redemption(NamedTuple):
-    """What an early redemption takes from a holding and books (:meth:`FixedIncomeHolding.quote`)."""
+    """What an early redemption takes from a holding and books (:meth:`FixedIncomeHolding.quote` and
+    :meth:`FixedIncomeHolding.quote_for`)."""
 
     taken: float  #: Off the holding's value.
-    lost: float  #: Of that, the forfeited interest; the rest is the owner's cash.
+    lost: float  #: Of that, the forfeited interest.
+    cash: float  #: The rest: what the owner receives.
     interest: float  #: Off the accrued interest not yet taxed.
     basis: float  #: Off a bond fund's cost basis.
     income: "tuple[tuple[IncomeType, float, str], ...]"  #: ``(income type, amount, source)`` of each entry.
@@ -316,26 +318,47 @@ class FixedIncomeHolding(FinancialAccount):
             return 0.0
         return self.balance
 
+    @property
+    def _forfeited_share(self) -> float:
+        """The part of the value cashed now that is forfeited (0 to 1): a CD's penalty before maturity, an I bond's
+        last three months of interest within five years."""
+        share = 0.0
+        if self.kind == "cd" and not self.is_mature_now:
+            share = self.rate_pct / 12 / 100 * self.early_withdrawal_penalty_months
+        elif self.kind == "i_bond" and self.balance > 0 and self.months_held < I_BOND_PENALTY_YEARS * 12:
+            share = sum(self._recent_interest) / self.balance
+        return min(1.0, max(0.0, share))
+
+    def quote_for(self, cash: float, *, max_value: float | None = None) -> Redemption:
+        """What :meth:`redeem_for` of ``cash`` would do now, without doing it."""
+        share = self._forfeited_share
+        if share >= 1.0:  # cashing it would bring nothing
+            return self.quote(0.0)
+        value = cash / (1.0 - share)
+        limit = self.redeemable if max_value is None else min(self.redeemable, max_value)
+        if value > limit:
+            return self.quote(limit)
+        redemption = self.quote(value)
+        # Exactly what was asked, so that no rounding residue is left to ask of the next holding.
+        return redemption._replace(cash=cash) if redemption.taken > 0 else redemption
+
     def quote(self, amount: float) -> Redemption:
         """What :meth:`redeem` of ``amount`` would do now, without doing it."""
         take = min(amount, self.redeemable)
         if take <= 0:
-            return Redemption(0.0, 0.0, 0.0, 0.0, ())
+            return Redemption(0.0, 0.0, 0.0, 0.0, 0.0, ())
         fraction = take / self.balance if self.balance > 0 else 1.0
-        lost = interest = basis = 0.0
+        lost = take * self._forfeited_share
+        interest = basis = 0.0
         income: list[tuple[IncomeType, float, str]] = []
         if self.kind == "cd" and self.accrued_interest > 0:
             interest = self.accrued_interest * fraction
             income.append((self.income_type, interest, "cd_interest"))
-        if self.kind == "cd" and not self.is_mature_now and self.early_withdrawal_penalty_months:
-            lost = min(take, take * self.rate_pct / 12 / 100 * self.early_withdrawal_penalty_months)
-            if lost > 0:
-                # The forfeited interest is deductible: negative ordinary income.
-                income.append((IncomeType.ORDINARY, -lost, _PENALTY_SOURCE))
+        if self.kind == "cd" and lost > 0:
+            # The forfeited interest is deductible: negative ordinary income.
+            income.append((IncomeType.ORDINARY, -lost, _PENALTY_SOURCE))
         elif self.kind == "i_bond":
             interest = self.accrued_interest * fraction
-            if self.months_held < I_BOND_PENALTY_YEARS * 12:
-                lost = min(take, sum(self._recent_interest) * fraction)
             if interest - lost > 0:
                 income.append((self.income_type, interest - lost, "i_bond_interest"))
         elif self.kind == "bond_fund":
@@ -345,7 +368,7 @@ class FixedIncomeHolding(FinancialAccount):
                 long_term = self.months_held >= 12
                 income_type = IncomeType.LONG_TERM_CAPITAL_GAIN if long_term else IncomeType.SHORT_TERM_CAPITAL_GAIN
                 income.append((income_type, gain, "bond_fund_sale"))
-        return Redemption(take, lost, interest, basis, tuple(income))
+        return Redemption(take, lost, take - lost, interest, basis, tuple(income))
 
     def book_income(self, redemption: Redemption) -> None:
         """Book the income of ``redemption`` on the owner's ledger."""
@@ -359,10 +382,20 @@ class FixedIncomeHolding(FinancialAccount):
         """Cash up to ``amount`` of the holding's value early: posts the CD penalty (and its deduction),
         the I bond's forfeited interest and deferred interest, or the fund's realized gain. Returns the
         cash the owner receives (the caller moves and posts it as a transfer from this holding)."""
-        redemption = self.quote(amount)
+        return self._redeem(self.quote(amount))
+
+    def redeem_for(self, cash: float, *, max_value: float | None = None) -> float:
+        """:meth:`redeem` enough of the holding that the owner receives ``cash`` after what is forfeited, or all of it
+        when it holds less (at most ``max_value`` of its value). Returns the cash the owner receives."""
+        return self._redeem(self.quote_for(cash, max_value=max_value))
+
+    def _redeem(self, redemption: Redemption) -> float:
         take, lost = redemption.taken, redemption.lost
         if take <= 0:
             return 0.0
+        # The part cashed takes its share of the interest that can still be forfeited with it.
+        kept = 1.0 - take / self.balance
+        self._recent_interest = [interest * kept for interest in self._recent_interest]
         self.balance -= take
         self.accrued_interest -= redemption.interest
         self.cost_basis -= redemption.basis
@@ -376,7 +409,7 @@ class FixedIncomeHolding(FinancialAccount):
                 cause=f"{self.name} early withdrawal penalty",
                 agent=self.person,
             )
-        return take - lost
+        return redemption.cash
 
     def step_up_basis_at_death(self, fraction: float = 1.0) -> None:
         """Move a bond fund's basis ``fraction`` of the way to its value at the owner's death (IRC §1014); all the way,

@@ -5,6 +5,7 @@
 
 import math
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..countries import get_country, on_register, region_field_country
@@ -1377,29 +1378,42 @@ class Person(LifeModelAgent):
             key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id),
         )
 
-    def preview_redemption(self, amount: float, *, reserve: bool) -> float:
-        """The cash :meth:`redeem_fixed_income` of ``amount`` would raise. No money moves, but the income it would
-        realize is booked on this person's ledger: call it under :func:`~life_model.tax.income.preserved_income`."""
+    def preview_redemption(
+        self, amount: float, *, reserve: bool, max_reduction: float | None = None
+    ) -> tuple[float, float]:
+        """What :meth:`redeem_fixed_income` with the same arguments would do: the cash it would raise and the value it
+        would take off the holdings. No money moves, but the income it would realize is booked on this person's
+        ledger: call it under :func:`~life_model.tax.income.preserved_income`."""
         ledger, destination = self.model.ledger, self.cash_destination
         holdings = self._redemption_order(reserve)
         if self.model.multi_currency:  # the bank's currency first, as the draw does
             home = ledger.currency_of(destination)
             holdings.sort(key=lambda h: (ledger.currency_of(h) or home) != home)
         remaining = amount
+        taken = 0.0
         for holding in holdings:
-            if remaining <= 0:
+            room = None if max_reduction is None else max_reduction - taken
+            if remaining <= 0 or (room is not None and room < 0.005):
                 break
-            redemption = holding.quote(ledger.source_amount_for(remaining, holding, destination))
+            redemption = holding.quote_for(ledger.source_amount_for(remaining, holding, destination), max_value=room)
             holding.book_income(redemption)
-            remaining -= ledger.received_for(redemption.taken - redemption.lost, holding, destination)
-        return amount - remaining
+            taken += redemption.taken
+            remaining -= ledger.received_for(redemption.cash, holding, destination)
+        return amount - remaining, taken
 
     def redeem_fixed_income(self, amount: float, *, reserve: bool, max_reduction: float | None = None) -> float:
-        """Redeem up to ``amount`` of cash from this person's reserve (or non-reserve) holdings into the
-        bank (shortest maturity first). Returns the cash raised."""
+        """Redeem enough of this person's reserve (or non-reserve) holdings (shortest maturity first) to bring
+        ``amount`` of cash into the bank after any early-withdrawal penalty, up to what they hold; at most
+        ``max_reduction`` comes off their value, the penalty included. Returns the cash raised."""
         holdings = self._redemption_order(reserve)
+        before = sum(h.balance for h in holdings)
+
+        def redeem(holding, cash: float) -> float:
+            taken = before - sum(h.balance for h in holdings)
+            return holding.redeem_for(cash, max_value=None if max_reduction is None else max_reduction - taken)
+
         return self._draw_to_bank(
-            [(h, h.redeem) for h in holdings],
+            [(h, partial(redeem, h)) for h in holdings],
             amount,
             FlowKind.WITHDRAWAL,
             "fixed-income redemption",

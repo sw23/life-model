@@ -617,7 +617,8 @@ statutory additional taxes are settled as federal tax with the year's return:
 
 When a year's bills exceed the bank balance, settlement redeems non-reserve fixed income, sells
 brokerage holdings, then draws pre-tax 401ks and Traditional IRAs, sizing the draw to cover the tax and
-penalty it triggers; emergency reserves come last. A traditional IRA distribution (or Roth conversion) is
+penalty it triggers; emergency reserves come last. A CD or an I bond cashed early is cashed for the bill and the interest
+it forfeits. A traditional IRA distribution (or Roth conversion) is
 tax-free in proportion to the owner's Form 8606 basis (`nondeductible_basis`) over the value of all their
 traditional IRAs (the pro-rata rule); after-tax 401(k) money and Roth 401(k) money before 59.5 are taxed
 on their earnings share.
