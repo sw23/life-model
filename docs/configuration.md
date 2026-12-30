@@ -497,11 +497,7 @@ maximum discount (`work/stock.py`), and the I bond rules from TreasuryDirect (12
 three-month interest forfeiture before five years, 30-year maturity, the composite rate formula;
 `account/fixed_income.py`). Past 2026 the IRA catch-up is rounded down to $100 (§219(b)(5)(C)), the
 health FSA down to $50 (§125(i)(2)) and the commuter limit down to $5 (§132(f)(6)); the 60-63 catch-up
-is rounded to $500 (`TODO(verify)`: its post-2025 rounding rule). The keys
-`accounts.brokerage.default_growth_rate`, `accounts.bank.default_interest_rate`,
-`retirement.ira.default_growth_rate` and `accounts.plan_529.default_growth_rate` are deprecated and
-ignored (growth follows the economy or the account's own rate); they are not in the packaged defaults,
-and an overlay that still sets them is accepted for one release.
+is rounded to $500 (`TODO(verify)`: its post-2025 rounding rule).
 
 ### Projection rule for years outside the table
 

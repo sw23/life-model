@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from .. import __version__
 from .. import mcp as server
 from ..spec import dumps, example_path, load_example, to_data
 
@@ -166,6 +167,8 @@ class TestStdioServer(unittest.TestCase):
                 {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}},
             )
             self.assertIn("tools", init["result"]["capabilities"])
+            info = init["result"]["serverInfo"]
+            self.assertEqual((info["name"], info["version"]), ("life-model", __version__))
             client.send({"method": "notifications/initialized"})
             tools = client.request(2, "tools/list")["result"]["tools"]
             self.assertEqual({tool["name"] for tool in tools}, TOOL_NAMES)

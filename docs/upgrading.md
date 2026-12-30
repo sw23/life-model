@@ -76,6 +76,13 @@ such as `life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. 
 the next minor release. The warning names the new path, and [Moved import paths](#moved-import-paths) lists them all. To
 find each use, run your code with `python -W error::DeprecationWarning your_script.py`. `life_model.FilingStatus` stays.
 
+### Four ignored configuration keys are removed
+
+`accounts.brokerage.default_growth_rate`, `accounts.bank.default_interest_rate`, `retirement.ira.default_growth_rate`
+and `accounts.plan_529.default_growth_rate` had no effect in 0.6.0, and a configuration that sets one of them no longer
+loads. Delete the line: results stay the same. Growth follows the economy or the account's own rate, and cash earns
+`economy.cash_yield` or the account's own rate.
+
 ### The Solara dashboard is removed
 
 The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, with nothing to install.
