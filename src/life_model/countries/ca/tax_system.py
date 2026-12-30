@@ -77,7 +77,7 @@ from .payroll import (
     pension_tax,
     pensionable_months,
 )
-from .pensions import CA_CPP, CA_OAS
+from .pensions import CA_CPP, CA_OAS, settle_cpp_at_death
 from .profile import Withheld, ca_profile
 from .property import exempt_gain
 from .provinces import PROVINCES, require_pack
@@ -469,9 +469,13 @@ class CATaxSystem(TaxSystemDefaults):
         )
 
     def covered_earnings(self, job: Any, wages: float, items: "tuple[PayrollItem, ...]" = (), *, kind: str = "wages"):
-        """The pensionable earnings one payment by a job in Canada adds to the Canada Pension Plan record, in CAD (the
-        record's yearly maximum is the ``cpp`` feature's)."""
-        amount = wages * self._cad_rate(job.model, job.currency)
+        """The pensionable earnings one payment by a job in Canada adds to the Canada Pension Plan record, in CAD: what is
+        paid in a month the plan applies to (the record holds each year to its maximum)."""
+        model, owner = job.model, job.owner
+        law = year_law(owner, model.year).payroll
+        if model.month not in pensionable_months(owner.birth_year, owner.birth_month, model.year, law):
+            return []
+        amount = wages * self._cad_rate(model, job.currency)
         return [CoveredEarnings(CA_CPP.program, amount)] if amount else []
 
     def _cad_rate(self, model: Any, currency: "str | None") -> float:
@@ -718,10 +722,13 @@ class CATaxSystem(TaxSystemDefaults):
         return HousingItems(sale_exclusion=exempt * self._cad_rate(home.model, home.currency))
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax). The
+        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), and start
+        the CPP survivor's pension and pay the death benefit
+        (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`). The
         deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody
         inherits: when nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans."""
         ca_profile(person).probate_value = probate_value(person)
+        settle_cpp_at_death(person)
         if heir_of(person) is None:
             leave_holdings(person)
 

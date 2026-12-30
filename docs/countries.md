@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 9 of 21 features done, 1 partial (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 10 of 21 features done, 1 partial (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -1416,8 +1416,8 @@ What is real today:
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
-  entry `ca_cpp` (the CPP statement; Old Age Security has none, its years in Canada before the run are the person's
-  `prior_residence`), the tax election `pension_split`, the registered account kinds
+  entry `ca_cpp` (the CPP statement, the record of earnings or the pension already paid; Old Age Security has none, its
+  years in Canada before the run are the person's `prior_residence`), the tax election `pension_split`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
   and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
@@ -1445,6 +1445,11 @@ another country) cannot be told apart.
 - *Payroll.* Income tax is withheld on the basic claim only (no spouse amount on the TD1), and tax withheld on pension
   income that a couple splits stays with the spouse who received it. Instalments follow the prior-year option.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
+- *Canada Pension Plan.* Disability and children's benefits, credit splitting after a divorce, pension sharing between spouses and
+  the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
+  maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
+  with it. A pension from the record is figured when it starts and again the next January, without back pay. The death benefit
+  goes to whoever inherits, and is not paid when nobody does.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
 - *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
   exemption, and a home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
@@ -1470,7 +1475,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `fhsa` (First Home Savings Account) | missing | The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit. | An fhsa account. |
 | `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | done | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
-| `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
+| `cpp` (Canada Pension Plan) | done | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
 | `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |

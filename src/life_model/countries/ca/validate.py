@@ -21,7 +21,12 @@ reports each one that is not filled in:
 * ``opening_room_not_given`` (a warning) for an RRSP or a TFSA contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
 * ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
-  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase.
+  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase;
+* ``claim_age_out_of_range`` and ``pension_in_payment_mismatch`` (errors) for a CPP entry whose claim age the plan does
+  not allow, or that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
+* ``cpp_statement_above_maximum``, ``cpp_record_not_given``, ``cpp_child_credit_not_modeled`` and
+  ``public_pension_not_claimed`` (warnings) for a CPP pension that is too high, or that lacks something the pension is
+  figured on.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -41,6 +46,7 @@ __all__ = ["check_spec", "needed_features"]
 
 CA = "CA"
 US = "US"
+MONTHS = 12
 
 #: Spec account models of U.S. kinds (a Canadian resident holding one needs ``cross_border``).
 _US_ACCOUNT_MODELS = (
@@ -312,6 +318,7 @@ def check_spec(spec, config) -> list:
 
     findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
     findings += _purchase_findings(spec, config)
+    findings += _cpp_findings(spec, config)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -456,6 +463,118 @@ def _purchase_findings(spec, config) -> Iterator:
                 "raise the down payment.",
                 "down_payment_below_minimum",
             )
+
+
+def _claims(spec) -> "dict[tuple[str, str], Any]":
+    """The claim event of each person on each Canadian program, by ``(person id, program)``."""
+    return {(e.person, _claimed_program(e)): e for e in spec.events if _claimed_program(e) in _PENSION_FEATURES}
+
+
+def _residents(spec) -> Iterator:
+    """``(index, person)`` of the people who live in Canada at the start of the run."""
+    for i, person in enumerate(spec.people):
+        if _residences(spec, person)[0][1][0] == CA:
+            yield i, person
+
+
+def _birth_month(spec, person) -> int:
+    """The person's birth month, counted from year 0 (January without a ``birth``)."""
+    if person.birth is None:
+        return (spec.meta.start_year - person.age) * MONTHS
+    year, month = person.birth.split("-")
+    return int(year) * MONTHS + int(month) - 1
+
+
+def _cpp_findings(spec, config) -> Iterator:
+    """What a CPP entry or claim gets wrong or leaves out (see the module docstring)."""
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    canada = _country_config(config)
+    published = canada.published_years()
+    law = canada.tax_years[published[0]].pensions if published else None
+    if law is None or law.cpp_latest_age is None:
+        return
+    first, last = _run_months(spec)
+    claims = _claims(spec)
+    for i, person in _residents(spec):
+        entry = person.public_pension("ca_cpp")
+        born, claimed = _birth_month(spec, person), claims.get((person.id, "ca_cpp"))
+        path = f"people[{i}].public_pensions"
+        if entry is None:
+            if claimed is not None:
+                yield Finding(
+                    WARNING,
+                    f"events[{spec.events.index(claimed)}]",
+                    f"{person.name} has no ca_cpp entry, so the CPP pension counts the work of the run alone.",
+                    "add a ca_cpp entry to public_pensions with the statement's pension at 65 or the earnings history.",
+                    "cpp_record_not_given",
+                )
+            continue
+        path = f"{path}[{person.public_pensions.index(entry)}]"
+        ages = (law.cpp_earliest_age, law.cpp_latest_age)
+        if entry.claim_age is not None and not ages[0] <= entry.claim_age <= ages[1]:
+            yield Finding(
+                ERROR,
+                f"{path}.claim_age",
+                f"the Canada Pension Plan is claimed from age {ages[0]} to {ages[1]}, not {entry.claim_age:g}.",
+                f"give a claim_age from {ages[0]} to {ages[1]}.",
+                "claim_age_out_of_range",
+            )
+        paid = entry.claim_age is not None and claimed is None and born + entry.claim_age * MONTHS < first
+        if entry.pension_paid_monthly is not None and not paid:
+            yield Finding(
+                ERROR,
+                f"{path}.pension_paid_monthly",
+                f"{person.name}'s CPP pension is said to be paid when the run starts, but it is claimed later.",
+                "give the age it was claimed at, or statement_at_65_monthly for a pension to come.",
+                "pension_in_payment_mismatch",
+            )
+        if entry.earnings_history is not None and paid:
+            yield Finding(
+                ERROR,
+                f"{path}.claim_age",
+                f"{person.name} claimed CPP before the run: the record of earnings alone does not say what it pays now.",
+                "give pension_paid_monthly, what is paid when the run starts, instead of earnings_history.",
+                "pension_in_payment_mismatch",
+            )
+        if (entry.statement_at_65_monthly or 0) > law.cpp_maximum_monthly_at_65:
+            yield Finding(
+                WARNING,
+                f"{path}.statement_at_65_monthly",
+                f"{entry.statement_at_65_monthly:,.2f} a month is more than the most CPP pays a new pensioner at 65 in "
+                f"{published[0]}, {law.cpp_maximum_monthly_at_65:,.2f}.",
+                "give the retirement pension at 65 alone, a month, in the first year's money.",
+                "cpp_statement_above_maximum",
+            )
+        additional = min(canada.cpp_history.first_additional_counted_pct, default=0) if canada.cpp_history else 0
+        late = [
+            b for b in entry.children_raised or () if int(b.split("-")[0]) + law.cpp_child_rearing_age >= additional
+        ]
+        if late:
+            yield Finding(
+                WARNING,
+                f"{path}.children_raised",
+                f"the earnings the plan credits from {additional} on for years raising a child ({', '.join(late)}) are "
+                "not modeled, so the additional part of the pension may be a little low; the drop-out is.",
+                "accept the warning.",
+                "cpp_child_credit_not_modeled",
+            )
+        unclaimed = entry.claim_age is None and claimed is None
+        sourced = entry.statement_at_65_monthly is not None or entry.earnings_history is not None
+        if unclaimed and sourced and born + ages[1] * MONTHS <= last:
+            yield _not_claimed(person, path, "the Canada Pension Plan", ages[1], "ca_cpp")
+
+
+def _not_claimed(person, path: str, name: str, age: int, program: str):
+    from ...spec.validate import WARNING, Finding
+
+    return Finding(
+        WARNING,
+        path,
+        f"{person.name} reaches {age} in the run and never claims {name}, so none is paid.",
+        f"give claim_age on a {program} entry, or a claim_public_pension event with program: {program}.",
+        "public_pension_not_claimed",
+    )
 
 
 def _event_account_findings(spec) -> Iterator:

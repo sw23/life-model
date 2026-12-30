@@ -1247,12 +1247,17 @@ Builds: `SocialSecurity`.
 
 ## CanadaCPP
 
-The person's standing in the Canada Pension Plan (feature cpp).
+The person's standing in the Canada Pension Plan (feature cpp). The pension is figured on one of three: what is paid already (pension_paid_monthly), the statement's estimate (statement_at_65_monthly) or the record of earnings (earnings_history, with the simulated work). It starts the month after the person reaches claim_age, or the month after a claim_public_pension event.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `program` | `"ca_cpp"` |  | **required** |  |  |
-| `statement_at_65_monthly` | number | CAD/month | **required** |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account). Read by the cpp feature. |
+| `statement_at_65_monthly` | number (optional) | CAD/month | — |  | The CPP retirement pension at 65 on the person's Statement of Contributions (My Service Canada Account), in the first year's money. It grows with the average of the yearly maximums until the pension starts, and is adjusted for the claim age. The run's work before the pension starts is taken to be in it already. |
+| `earnings_history` | map[integer → number] (optional) | CAD/year | — |  | Pensionable earnings by year before the run, from the Statement of Contributions, e.g. {2024: 61000, 2025: 63000}; a year left out had none. The simulated work is added, and the pension is figured by the plan's formula. |
+| `children_raised` | list[string] (optional) |  | — |  | Birth months of the children the person received the child benefit or the family allowance for (the child-rearing drop-out). Read with earnings_history. |
+| `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (60 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
+| `pension_paid_monthly` | number (optional) | CAD/month | — |  | The retirement pension already paid when the run starts, before tax, with its post-retirement benefits and without any survivor's pension. Needs claim_age, the age it was claimed at. |
+| `survivor_pension_monthly` | number (optional) | CAD/month | — |  | The CPP survivor's pension already paid when the run starts, before tax. |
 
 ## Healthcare
 

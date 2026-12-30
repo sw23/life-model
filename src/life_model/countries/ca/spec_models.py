@@ -19,7 +19,7 @@ import, or after it), never at this module's import. Read them as ``models().Can
 from functools import cache
 from typing import Annotated, Any, Literal, NamedTuple
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 __all__ = ["CASpecModels", "PensionSplit", "models"]
 
@@ -46,14 +46,70 @@ def models() -> CASpecModels:
     from ...spec import schema as s
 
     class CanadaCPP(s.SpecModel):
-        """The person's standing in the Canada Pension Plan (feature cpp)."""
+        """The person's standing in the Canada Pension Plan (feature cpp). The pension is figured on one of three: what is
+        paid already (pension_paid_monthly), the statement's estimate (statement_at_65_monthly) or the record of earnings
+        (earnings_history, with the simulated work). It starts the month after the person reaches claim_age, or the month
+        after a claim_public_pension event."""
+
+        _OMIT_WHEN_NONE = (
+            "statement_at_65_monthly",
+            "earnings_history",
+            "children_raised",
+            "claim_age",
+            "pension_paid_monthly",
+            "survivor_pension_monthly",
+        )
 
         program: Literal["ca_cpp"]
-        statement_at_65_monthly: s.NonNegativeMoney = s.spec_field(
+        statement_at_65_monthly: s.NonNegativeMoney | None = s.spec_field(
+            None,
             description="The CPP retirement pension at 65 on the person's Statement of Contributions (My Service "
-            "Canada Account). Read by the cpp feature.",
+            "Canada Account), in the first year's money. It grows with the average of the yearly maximums until the "
+            "pension starts, and is adjusted for the claim age. The run's work before the pension starts is taken to be "
+            "in it already.",
             unit="money/month",
         )
+        earnings_history: dict[int, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="Pensionable earnings by year before the run, from the Statement of Contributions, e.g. "
+            "{2024: 61000, 2025: 63000}; a year left out had none. The simulated work is added, and the pension is "
+            "figured by the plan's formula.",
+            unit="money/year",
+        )
+        children_raised: list[s.YearMonth] | None = s.spec_field(
+            None,
+            description="Birth months of the children the person received the child benefit or the family allowance for "
+            "(the child-rearing drop-out). Read with earnings_history.",
+        )
+        claim_age: s.AgeFloat | None = s.spec_field(
+            None,
+            description="The age the pension is claimed at (60 to 70), past or to come. A claim_public_pension event "
+            "replaces it; without either it is never claimed.",
+            unit="age",
+        )
+        pension_paid_monthly: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The retirement pension already paid when the run starts, before tax, with its post-retirement "
+            "benefits and without any survivor's pension. Needs claim_age, the age it was claimed at.",
+            unit="money/month",
+        )
+        survivor_pension_monthly: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The CPP survivor's pension already paid when the run starts, before tax.",
+            unit="money/month",
+        )
+
+        @model_validator(mode="after")
+        def _one_source(self) -> "CanadaCPP":
+            sources = ("pension_paid_monthly", "statement_at_65_monthly", "earnings_history")
+            given = [name for name in sources if getattr(self, name) is not None]
+            if len(given) > 1:
+                raise ValueError(f"give one of {' and '.join(given)}: the pension is figured on one of them")
+            if not given and self.survivor_pension_monthly is None:
+                raise ValueError("give statement_at_65_monthly, earnings_history or pension_paid_monthly")
+            if self.pension_paid_monthly is not None and self.claim_age is None:
+                raise ValueError("pension_paid_monthly needs claim_age, the age the pension was claimed at")
+            return self
 
     class PensionSplitElection(s.ElectionBase):
         """Split eligible pension income with a spouse (Form T1032). Made by the spouse who received the pension.

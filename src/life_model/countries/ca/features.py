@@ -237,8 +237,9 @@ FEATURES: tuple[Feature, ...] = (
         "The retirement pension from a statement estimate or the contributory record, the early and late "
         "adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation.",
         "A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border).",
-        ("tax_years.<year>.pensions.cpp_*",),
-        ("CanadaPensionPlan (ca_cpp)", "CanadaPensionPlan.claim_range", "CanadaPensionPlan.claim_ages"),
+        ("tax_years.<year>.pensions.cpp_*", "cpp_history"),
+        ("CanadaPensionPlan (ca_cpp)", "CPPSurvivorPension", "settle_cpp_at_death (CATaxSystem.on_death)"),
+        DONE,
     ),
     Feature(
         "oas",

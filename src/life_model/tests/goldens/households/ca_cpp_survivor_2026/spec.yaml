@@ -1,0 +1,31 @@
+# An Ontario couple on the Canada Pension Plan: one dies in September, and the other, who claimed early, gets the survivor's pension.
+meta: {name: ca-cpp-survivor-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+people:
+  - id: pat
+    name: Pat
+    age: 63
+    birth: '1962-09'
+    retirement_age: 60
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    public_pensions:
+      - {program: ca_cpp, pension_paid_monthly: 900, claim_age: 60}
+    accounts:
+      - {kind: bank, id: pat_bank, company: Community Bank, balance: 50000, interest_pct: 0}
+  - id: robin
+    name: Robin
+    age: 61
+    birth: '1964-06'
+    retirement_age: 60
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    public_pensions:
+      - {program: ca_cpp, statement_at_65_monthly: 1000, claim_age: 62}
+    accounts:
+      - {kind: bank, id: robin_bank, company: Community Bank, balance: 50000, interest_pct: 0}
+      - {kind: pension, id: pension, company: Example Consulting LLC, vesting_years: 0, benefit_annual: 30000, start_age: 60}
+relationships: {marriages: [{spouses: [pat, robin]}]}
+tax_elections:
+  - {election: pension_split, person: robin, share: none}
+events:
+  - {action: die, person: pat, at: {year: 2026}}

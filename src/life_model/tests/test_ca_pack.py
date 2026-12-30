@@ -38,7 +38,7 @@ from ..countries.ca.calendar import CA_TAX_CALENDAR, benefit_year_months
 from ..countries.ca.config import CAConfigModel, CATaxYear
 from ..countries.ca.features import CountryFeatureMissing
 from ..countries.ca.hooks import CA_HEALTH_SYSTEM, CA_MORTALITY_TABLE, CA_PROPERTY_RULES
-from ..countries.ca.pensions import CA_CPP, CA_OAS, CanadaPensionPlan
+from ..countries.ca.pensions import CA_CPP, CA_OAS
 from ..countries.ca.profile import CAProfile
 from ..countries.ca.provinces import PROVINCE_CODES
 from ..countries.ca.tax_system import CA_TAX_SYSTEM
@@ -342,7 +342,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
                 "program": "ca_cpp",
             }
         ]
-        self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
+        self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+        with unfilled("cpp"):
+            self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
         data["events"][0]["program"] = "ca_oas"
         self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
 
@@ -403,7 +405,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: RegisteredAccount(person, "fhsa", country="CA"), "fhsa"),
             (lambda: RegisteredAccount(person, "lira", country="CA"), "group_plans"),
             (lambda: RegisteredAccount(person, "rpp_dc", country="CA"), "group_plans"),
-            (lambda: CA_CPP.claim_range(person), "cpp"),
             (lambda: CA_OAS.record_for(person), "oas"),
             (lambda: CA_HEALTH_SYSTEM.coverage(person, 2026, 1), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).eligible(None), "health"),
@@ -816,19 +817,14 @@ class TestEngineGaps(unittest.TestCase):
         build(_minimal(meta={"end_year": 2027}), seed=1, checks="strict").run()
 
     def test_a_spec_can_claim_a_canadian_pension(self):
-        """A claim_public_pension of ca_cpp gives the person a claim on it from the event's age; making the claim
-        raises until the cpp feature is filled in (the program's claim ages are the feature's)."""
-        fill(self, *MINIMAL_FEATURES, "cpp")
+        """A claim_public_pension of ca_cpp gives the person a claim on it from the event's age."""
+        fill(self, *MINIMAL_FEATURES)
         event = {"action": "claim_public_pension", "person": "rae", "at": {"year": 2026}, "program": "ca_cpp"}
         spec = _minimal(
             person={"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]}, events=[event]
         )
         self.assertNotIn("unknown_reference", codes(validate_spec(loads(spec))))
-        with self.assertRaises(CountryFeatureMissing) as raised:
-            build(spec, seed=1, checks="strict")
-        self.assertEqual(raised.exception.feature, "cpp")
-        with mock.patch.object(CanadaPensionPlan, "claim_range", lambda self, person: (60.0, 70.0)):
-            model = build(spec, seed=1, checks="strict")
+        model = build(spec, seed=1, checks="strict")
         claim = model.household.people["rae"].public_pension("ca_cpp")
         self.assertIsInstance(claim, PublicPensionClaim)
         self.assertIs(claim.pension, CA_CPP)
