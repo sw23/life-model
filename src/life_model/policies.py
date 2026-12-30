@@ -29,6 +29,7 @@ changed or removed, so a running model can change it between months:
 
 from typing import TYPE_CHECKING, ClassVar
 
+from ._aliases import warn_moved_name
 from .ledger import FlowKind
 from .model import Event, LifeModelAgent
 
@@ -53,6 +54,7 @@ def __getattr__(name: str):
     if name in _US_POLICIES:
         from .countries.us import policies
 
+        warn_moved_name(__name__, name, "life_model.countries.us.policies")
         return getattr(policies, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

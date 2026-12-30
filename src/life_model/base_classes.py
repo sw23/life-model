@@ -5,6 +5,7 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Optional
 
+from ._aliases import warn_moved_name
 from .debt.base import Debt
 from .debt.interest import MonthlyInterest
 from .debt.repayment import Amortizing
@@ -29,6 +30,7 @@ def __getattr__(name: str):
     if name in _US_BASES:
         from .countries.us.agents import base
 
+        warn_moved_name(__name__, name, "life_model.countries.us.agents.base")
         return getattr(base, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

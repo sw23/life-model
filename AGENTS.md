@@ -153,7 +153,7 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   release with a `DeprecationWarning` (`life_model/deprecated_names.py`); library code uses the canonical
   names. A module that moves keeps its old import path as an *alias module* (`life_model/_aliases.py`: the file
   holds only `alias_module(__name__, "<new path>")`, so the old path is the same module object;
-  `tests/test_alias_modules.py` lists every one). Aliases are silent until `_aliases.DEPRECATED_IN` is set: silent in
+  `tests/test_alias_modules.py` lists every one). `_aliases.DEPRECATED_IN` turns their warnings on: silent in
   the release that moves a module, a `DeprecationWarning` from the next minor release, removed one release after
   that; `docs/upgrading.md` lists each.
 - **Construction.** The recommended path is the household spec (`life_model.spec`):

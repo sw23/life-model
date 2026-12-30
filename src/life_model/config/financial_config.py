@@ -8,6 +8,7 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+from .._aliases import warn_moved_name
 from ..people.country_profile import accepts_aliases
 from .models import (
     BaseDebtConfig,
@@ -37,6 +38,7 @@ def __getattr__(name: str) -> Any:
     if name == "YEAR_ONLY_FEDERAL_FIELDS":
         from ..countries.us.config import YEAR_ONLY_FEDERAL_FIELDS
 
+        warn_moved_name(__name__, name, "life_model.countries.us.config")
         return YEAR_ONLY_FEDERAL_FIELDS
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

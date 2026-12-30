@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .._aliases import warn_moved_name
 from ..correlation import CORRELATION_NAMES, correlation_problem
 
 #: The U.S. config models this module answers under their legacy import path (:mod:`life_model.countries.us.config`).
@@ -108,6 +109,7 @@ def __getattr__(name: str) -> Any:
     if name in _US_MODELS:
         from ..countries.us import config
 
+        warn_moved_name(__name__, name, "life_model.countries.us.config")
         return getattr(config, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
