@@ -291,7 +291,8 @@ def pension_tax(*, age: int, amount: float, law: CATaxYear) -> tuple[float, floa
 
 def lump_sum_tax(amount: float, law: CAPayrollYear, *, earlier: float = 0.0) -> float:
     """The tax withheld from a lump sum: the rate for the year's lump sums from the payer with this one (``earlier``
-    ones included), on this payment."""
-    total = earlier + amount
+    ones included), on this payment. The bands are of whole cents: a payment that a rounding error puts above the edge
+    of one is still in it."""
+    total = round(earlier + amount, 2)
     rate = next(rate for _, high, rate in law.lump_sum_withholding if high is None or total <= high)
     return amount * pct(rate)

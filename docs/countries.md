@@ -1496,6 +1496,10 @@ of both spouses:
 - *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it.
   Instalments follow the prior-year option.
+- *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
+  monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
+  withholds the rate of the whole, 30%, from each, and so does a RRIF with a standing order above its minimum. The
+  return is the same either way: only the month the tax is paid differs.
 - *Benefits.* The child disability benefit, shared custody, the Northern Ontario energy credit and the seniors' homeowners'
   property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
   payment due in the month a person without a spouse dies is not paid to the estate.
