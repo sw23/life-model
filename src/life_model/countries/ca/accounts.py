@@ -18,7 +18,7 @@ Canadian account classes: a spec account is ``{kind: tfsa, country: CA}`` and th
   rest waits for later years' room. An RRSP becomes a RRIF at the end of the year its owner reaches the
   conversion age.
 * **Spousal RRSP**: the contributor's own room is charged, and a withdrawal within two years of the contributions is
-  the contributor's income (Form T2205, :func:`spousal_attribution`).
+  the contributor's income (Form T2205, :mod:`~life_model.countries.ca.spousal`).
 * **RRIF**: takes no contributions, and pays each year at least a percent of its value on January 1, by the owner's age
   then, from the year after it is set up. The owner can elect to use a younger spouse's age
   (the ``rrif_spouse_age`` election).
@@ -60,6 +60,7 @@ from ...tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 from .features import missing
 from .fhsa import FHSARoom, PassedExcess, closing_excess, count_passed, fhsa_eligible, take_from_rrsp
 from .payroll import MONTHS
+from .spousal import spousal_attribution, spousal_transfer
 
 __all__ = [
     "CA_ACCOUNT_KINDS",
@@ -70,7 +71,6 @@ __all__ = [
     "RRSPState",
     "TFSARoom",
     "TFSAState",
-    "attributable",
     "convert",
     "excess_tax",
     "missing_rule",
@@ -78,7 +78,6 @@ __all__ = [
     "room_in",
     "rrsp_deduction",
     "rrsp_eligible",
-    "spousal_attribution",
     "taxable_withdrawal",
 ]
 
@@ -355,53 +354,6 @@ def _spouse_contributes(account: Any, contributor: Any, year: int) -> Eligibilit
     return Eligibility(False, "only the owner's spouse may contribute to a spousal RRSP")
 
 
-def attributable(contributed: Mapping[int, float], attributed: Mapping[int, float], year: int) -> float:
-    """What the contributor still has to report of withdrawals in ``year`` (Form T2205, line 6 less line 7): the
-    contributions ``contributed`` (by year) of ``year`` and the two years before, less the part of those that
-    withdrawals of earlier years (``attributed``, by year) were already applied to, oldest contribution first."""
-    left = dict(contributed)
-    for when in sorted(y for y in attributed if y < year):
-        used = attributed[when]
-        for vintage in range(when - 2, when + 1):
-            taken = min(used, left.get(vintage, 0.0))
-            if taken > 0:
-                left[vintage] -= taken
-                used -= taken
-    return sum(left.get(vintage, 0.0) for vintage in range(year - 2, year + 1))
-
-
-def _attributed_income(contributor: Any, owner: Any) -> float:
-    """What ``contributor`` has already been given this year of ``owner``'s withdrawals, in CAD."""
-    return sum(
-        entry.amount
-        for entry in contributor.income.entries
-        if getattr(entry.origin, "kind", None) is not None and entry.origin.person is owner
-    )
-
-
-def spousal_attribution(account: Any, amount: float, year: int) -> dict:
-    """The part of a withdrawal of ``amount`` that is the contributor's income (Form T2205): up to their contributions to
-    every spousal plan of the owner in the year and the two before that no earlier withdrawal was applied to. From a
-    RRIF only what is above the year's minimum counts. A contributor who has died, is no longer the spouse or
-    lives outside Canada reports nothing."""
-    owner = account.person
-    contributor = owner.spouse
-    if contributor is None or contributor.is_deceased or "CA" not in contributor.profiles:
-        return {}
-    contributed: dict[int, float] = {}
-    for plan in owner.model.registries.registered_accounts.get_items(owner):
-        for when, given in plan.contributions_by.get(contributor, {}).items():
-            contributed[when] = contributed.get(when, 0.0) + given
-    if not contributed or owner.residence.country != "CA" or contributor.residence.country != "CA":
-        return {}
-    this_year = _attributed_income(contributor, owner)
-    available = attributable(contributed, contributor.profile("CA").attributed, year) - this_year
-    if account.kind.code == "rrif":
-        available = min(available, account.withdrawals_ytd - account.minimum.amount - this_year)
-    part = min(amount, available)
-    return {contributor: part} if part > 0 else {}
-
-
 # --------------------------------------------------------------------------------------------------
 # The RRIF
 # --------------------------------------------------------------------------------------------------
@@ -607,7 +559,7 @@ _RRIF = AccountRules(
         spouse_divisor=_rrif_spouse_divisor,
     ),
     attribution=spousal_attribution,
-    transfers=(Transfer("rrif"),),
+    transfers=(Transfer("rrif", allowed=spousal_transfer),),
 )
 
 #: Every Canadian account kind, in the order the spec lists them.

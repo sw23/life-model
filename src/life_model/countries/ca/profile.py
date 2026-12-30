@@ -272,6 +272,10 @@ class CAProfile(CountryProfile):
         self.pension_adjustments: dict[int, float] = {}
         #: What the person reported of a spouse's withdrawals from spousal plans, by year (Form T2205).
         self.attributed: dict[int, float] = {}
+        #: The person's RRIFs that a spousal RRIF's money was moved into.
+        self.spousal_funds: list[Any] = []
+        #: At the person's death: who reports which of the year's withdrawals from their plans, ``(contributor, entry)``.
+        self.reported_by_spouse: list[tuple[Any, Any]] = []
         #: The years the exemption covered of each home sold or asked about, ``id(home) -> (home, years, settled)``.
         self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
         #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.

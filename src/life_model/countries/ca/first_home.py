@@ -101,7 +101,7 @@ def has_started(model: Any) -> bool:
     return model.period > 0 or model.current_stage is not None
 
 
-def _married_since(person: Any) -> int | None:
+def married_since(person: Any) -> int | None:
     """The month ``person`` married their spouse, None when that was before the run."""
     from ...model import EventKind
 
@@ -142,7 +142,7 @@ def owned_homes(person: Any) -> list[Owned]:
         found.append(Owned(None, month_number(max(last_years), _MONTHS)))
     spouse = person.spouse
     if spouse is not None and "CA" in spouse.profiles:
-        married = _married_since(person)
+        married = married_since(person)
         for home in _homes_of(spouse, False):
             since = max((one for one in (home.since, married) if one is not None), default=None)
             if home.until is None or since is None or home.until >= since:

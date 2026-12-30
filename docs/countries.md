@@ -1508,6 +1508,8 @@ of both spouses:
   an RRSP it is on what is over at the month's end, so not in the month of a death, and a withdrawal lowers it whether it
   came before the contribution or after; for a TFSA or an FHSA the month of the death counts, and from the next month the
   excess is the contribution of a spouse who takes the account over.
+  Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions
+  are known, with the marriage and the residence as they were in the month of the withdrawal.
 - *Canada Pension Plan.* Disability and children's benefits, credit splitting after a divorce, pension sharing between spouses and
   the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined

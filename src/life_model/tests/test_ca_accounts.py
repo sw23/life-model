@@ -16,7 +16,8 @@ import yaml
 from ..account.registered import RegisteredAccount
 from ..account.rules import RoomState
 from ..api import build
-from ..countries.ca.accounts import TFSARoom, attributable, rrsp_deduction
+from ..countries.ca.accounts import TFSARoom, rrsp_deduction
+from ..countries.ca.spousal import attributable
 from ..ledger import FlowKind
 from ..model import EventKind
 from ..spec.validate import validate_spec

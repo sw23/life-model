@@ -142,7 +142,8 @@ FEATURES: tuple[Feature, ...] = (
         "An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment.",
         ("tax_years.<year>.accounts.rrsp",),
         (
-            "accounts: rrsp, spousal_rrsp rules (RRSPRoom, spousal_attribution, excess_tax)",
+            "accounts: rrsp, spousal_rrsp rules (RRSPRoom, excess_tax)",
+            "spousal: spousal_attribution, settle_attribution, settle_at_death",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
             "CATaxSystem.registered_plan_taxes",
