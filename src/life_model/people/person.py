@@ -1543,6 +1543,18 @@ class Person(LifeModelAgent):
                 )
                 self._warned_no_bank_account = True
 
+    def receive_for_estate(
+        self, amount: float, *, kind: "FlowKind", source: str, cause: str, currency: str | None
+    ) -> None:
+        """Take ``amount``, payable to this person's estate, before the estate is settled: into their bank, or as cash
+        when the account names a surviving beneficiary, who gets it outside the estate."""
+        if not any(account is self.primary_bank_account for account, _ in self._designated_accounts()):
+            self.receive_cash(amount, source, kind=kind, cause=cause, currency=currency)
+            return
+        ledger, label = self.model.ledger, cash_label(self)
+        ledger.name_label(label, f"{self.name}'s cash")
+        self.cash += ledger.post_inflow(amount, currency, label, kind, source=source, cause=cause, agent=self)
+
     def deposit_into_bank_account(self, amount: float, source: str = "income", **kwargs):
         """Deposits money into the primary bank account (see :meth:`receive_cash`, which takes the
         same keyword-only ledger options).
@@ -1793,8 +1805,8 @@ class Person(LifeModelAgent):
         # 1b. Joint accounts pass to the surviving co-owner by right of survivorship, outside the estate.
         self._settle_joint_accounts()
 
-        # 2. Life-insurance death benefits pay out to the beneficiary; policies then close (a
-        #    whole-life policy's cash value is absorbed by the death benefit).
+        # 2. Life-insurance death benefits pay out to the beneficiary, or to the estate when there is nobody; policies
+        #    then close (a whole-life policy's cash value is absorbed by the death benefit).
         for policy in list(self.life_insurance_policies):
             policy.process_death_benefit()
             policy.close(f"{self.name}'s death: cash value absorbed by the death benefit")

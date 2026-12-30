@@ -2719,7 +2719,10 @@ class LifeInsurance(SpecModel):
         None, description="Missed payments before lapse.", core="LifeInsurance.max_missed_payments", ge=0
     )
     beneficiary: Identifier | None = spec_field(
-        None, description="Person id of the designated beneficiary.", core="LifeInsurance.beneficiary"
+        None,
+        description="Person id of the designated beneficiary. Unset, or if that person died first: the surviving "
+        "spouse, then the first person of the household with a bank account, then the estate.",
+        core="LifeInsurance.beneficiary",
     )
     issue_year: Year | None = spec_field(
         None,

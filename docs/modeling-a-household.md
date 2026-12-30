@@ -272,6 +272,8 @@ death, and the estate pays it (or takes the refund) before it leaves the books. 
 - **The estate pays with what it holds**: cash first, then accounts, and last what a home is worth over its loans. First
   come the funeral and the final medical costs, then the tax, then other debts. Selling to pay is not taxed: what the
   person owned has its value at the death as its basis.
+- **Life insurance** that names nobody who is still alive is paid to the estate too, so it can pay the funeral, the tax and
+  the debts. It is not taxed as income.
 - **What the estate cannot pay** is never paid. It still counts in `Taxes`, and an event says how much it was, but it is no
   unpaid bill of the household: it does not lower the success rate of a Monte Carlo run.
 - **An account that names a beneficiary** is not part of the estate. It goes to that person, and none of it pays the

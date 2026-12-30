@@ -39,6 +39,7 @@ from ..dependents.child import Child
 from ..estate.trust import Trust, TrustType
 from ..healthcare import MedicalCosts
 from ..housing.home import Home, HomeExpenses, Mortgage
+from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import EventKind, LifeModel
 from ..montecarlo import MonteCarlo
@@ -324,6 +325,124 @@ class TestWhatPays(_Case):
         left = [e for e in self.model.ledger.entries if e.source == "debts discharged with the estate"]
         lender = sum(e.amount for e in left if e.to_account.startswith("Mortgage"))
         self.assertAlmostEqual(self.paid(), 300_000 - lender, places=2)
+
+
+class TestLifeInsurance(_Case):
+    """A benefit with nobody to take it is the estate's: it can be used for the funeral and the tax, and is no income
+    (IRC §101(a)(1)). Sam earns 150,000, spends it, has 20,000 in the bank and owes 36,209."""
+
+    def policy(self, person, policy_type=LifeInsuranceType.TERM, **more):
+        return LifeInsurance(person, policy_type, 200_000, 0, 20, **more)
+
+    def sam(self, bank=20_000):
+        return self.person("Sam", 200_000, bank=bank, spending=200_000)
+
+    def check(self, held=20_000, benefit=200_000):
+        self.assertAlmostEqual(self.taxes(), ALONE, places=2)
+        self.assertAlmostEqual(self.paid(), ALONE, places=2)
+        self.assertAlmostEqual(self.flows(kind="benefit"), benefit, places=2)
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), held + benefit - ALONE, places=2)
+        self.assertEqual(float(self.frame.loc[YEAR, "Death Benefits"]), benefit)
+        self.assertAlmostEqual(self.returns()[("Sam",)].agi, 150_000, places=2)
+
+    def test_nobody_inherits(self):
+        sam = self.sam()
+        self.policy(sam)
+        self.dies(sam, 9)
+        self.run_model()
+        self.check()
+        story = self.result.explain(YEAR)
+        self.assertIn("- benefit from life insurer: death benefit (Sam): $200,000\n", story)
+        self.assertIn("- tax due that the estate paid, counted above: $36,209\n", story)
+        self.assertIn("- what was left, with no one to inherit it: $183,791\n", story)
+        self.assertIn("Life insurance death benefit of $200,000 paid to Sam's estate", self.messages())
+
+    def test_without_a_bank_account(self):
+        sam = self.sam(bank=None)
+        self.policy(sam)
+        self.dies(sam, 9)
+        self.run_model()
+        self.assertAlmostEqual(self.paid(), ALONE, places=2)
+
+    def test_the_named_beneficiary_died_first(self):
+        sam, lee = self.sam(), self.person("Lee", bank=0)
+        self.policy(sam, beneficiary=lee)
+        self.dies(lee, 3)
+        self.dies(sam, 9)
+        self.run_model()
+        self.check()
+
+    def test_whole_life(self):
+        # The benefit less the policy loan. The cash value is the insurer's.
+        sam = self.sam()
+        self.policy(sam, LifeInsuranceType.WHOLE, cash_value=30_000, loan_balance=10_000, cash_value_growth_pct=0)
+        self.dies(sam, 9)
+        self.run_model()
+        self.check(benefit=190_000)
+        self.assertAlmostEqual(self.flows(sink="insurer"), 20_000, places=2)
+
+    def test_it_pays_the_funeral(self):
+        sam = self.person("Sam", bank=0)
+        MedicalCosts(sam, annual_cost=0)
+        self.policy(sam)
+        self.dies(sam, 9)
+        funeral = self.model.cost_level(sam, "end_of_life").funeral_cost
+        self.run_model()
+        self.assertGreater(funeral, 5_000)
+        self.assertAlmostEqual(self.flows(sink="end-of-life costs"), funeral, places=2)
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), 200_000 - funeral, places=2)
+
+    def test_an_heir_without_a_bank_account(self):
+        # The money goes to the estate, and to Lee with it.
+        sam, lee = self.sam(), self.person("Lee", bank=None)
+        self.policy(sam)
+        self.dies(sam, 9)
+        LifeEvents(self.model, self.events)
+        result = self.model.run()
+        self.assertTrue(all(record.ok for record in result.conservation()))
+        self.assertAlmostEqual(self.flows(kind="benefit"), 200_000, places=2)
+        self.assertAlmostEqual(float(result.model_frame["Net Worth"].iloc[-1]), 220_000 - ALONE, places=2)
+        self.assertEqual(lee.cash, 0)
+
+    def test_a_bank_account_that_names_somebody(self):
+        # What is payable to the estate does not go to the person the bank account names.
+        sam, other = self.sam(), Family(self.model)
+        lee = Person(other, "Lee", 40, 100, Spending(self.model, 0), state="TX")
+        sam.bank_accounts[0].beneficiary = lee
+        self.policy(sam)
+        self.dies(sam, 9)
+        LifeEvents(self.model, self.events)
+        result = self.model.run()
+        self.assertTrue(all(record.ok for record in result.conservation()))
+        self.assertAlmostEqual(self.paid(), ALONE, places=2)
+        self.assertAlmostEqual(lee.bank_account_balance, 20_000, places=2)
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), 200_000 - ALONE, places=2)
+
+    def test_an_heir_of_another_family(self):
+        # Through the estate, which counts it (IRC §2042(1)).
+        sam, other = self.sam(), Family(self.model)
+        lee = Person(other, "Lee", 40, 100, Spending(self.model, 0), state="TX")
+        BankAccount(lee, company="Bank", balance=0, interest_pct=0)
+        sam.estate_beneficiary = lee
+        self.policy(sam)
+        self.dies(sam, 9)
+        LifeEvents(self.model, self.events)
+        self.model.run()
+        self.assertAlmostEqual(lee.bank_account_balance, 220_000 - ALONE, places=2)
+
+    def test_a_policy_in_another_currency(self):
+        from .stub_countries import register_stub_countries
+
+        register_stub_countries(self)
+        self.start(config=stub_fx_config())
+        sam, kim = self.person("Sam", bank=1_000), self.person("Kim", bank=1_000)
+        sam.get_married(kim)
+        BankAccount(sam, company="Stub", balance=0, interest_pct=0, currency="ZYD")
+        self.policy(sam, jurisdiction="ZY", currency="ZYD")
+        self.dies(sam, 9)
+        LifeEvents(self.model, self.events)
+        self.model.run()
+        self.assertAlmostEqual(kim.usable_bank_balance, 2_000 + self.model.fx.convert(200_000, "ZYD", "USD"), places=2)
 
 
 class TestAccountsLeftToSomebody(_Case):

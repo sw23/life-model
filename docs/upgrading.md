@@ -617,6 +617,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   an IRA) has a line of its own too, and interest added to unpaid bills counts as new debt. After a death before
   April, last year's balance due or refund is named: a refund of $54,846 left to the estate held $43,266 of last year's,
   which no line said.
+- **A life insurance benefit with nobody to take it** is paid to the estate, which can use it for the funeral and the last
+  tax. It was reported in `Death Benefits` but went nowhere: with a benefit of $200,000 and $20,000 in the bank, $16,209 of
+  a last tax of $36,209 stayed unpaid. In Python an heir can be without a bank account: the benefit now reaches them
+  through the estate, where they got nothing. A benefit in another currency than the bank's is converted.
 - **Short- and long-term capital gains and losses** of one year are netted against each other. In a year with a net gain,
   a short-term loss came off ordinary income while the whole long-term gain got the lower rates, so the tax was too low
   ($1,400 on a $20,000 loss and a $50,000 gain, in a 22% bracket). A long-term loss came off qualified dividends instead

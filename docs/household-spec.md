@@ -1109,7 +1109,7 @@ Builds: `LifeInsurance`.
 | `cash_value_growth_pct` | number (optional) | percent | — | `LifeInsurance.cash_value_growth_rate` | Whole-life cash value growth. |
 | `loan_interest_pct` | number (optional) | percent | — | `LifeInsurance.loan_interest_rate` | Policy loan interest. |
 | `max_missed_payments` | integer (optional) |  | — | `LifeInsurance.max_missed_payments` | Missed payments before lapse. |
-| `beneficiary` | string (optional) |  | — | `LifeInsurance.beneficiary` | Person id of the designated beneficiary. |
+| `beneficiary` | string (optional) |  | — | `LifeInsurance.beneficiary` | Person id of the designated beneficiary. Unset, or if that person died first: the surviving spouse, then the first person of the household with a bank account, then the estate. |
 | `issue_year` | integer (optional) | year | — | `LifeInsurance.issue_year` | Year issued (a term policy expires term_years after it; defaults to the start year). |
 | `issue_month` | integer (optional) | month | — | `LifeInsurance.issue_month` | Month issued (1-12). The policy year then runs from it: the year's premium (12 x premium_monthly) is charged on each anniversary instead of every January, and a term policy's coverage ends at the start of its last anniversary month (issue_year + term_years) instead of that December. |
 | `cash_value` | number (optional) | money | — | `LifeInsurance.cash_value` | Existing whole-life cash value. |
