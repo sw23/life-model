@@ -3,8 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the public pension entries, the tax election, the blocks on homes and jobs, and the
-Canadian events.
+"""The Canadian spec models: the public pension entries, the tax elections, the blocks on the household, homes, jobs and
+registered accounts, and the Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
 validator refuses a spec that uses a field or event whose feature is not filled in (``country_data_incomplete``).
@@ -34,11 +34,18 @@ class CASpecModels(NamedTuple):
     CanadaOAS: Any
     PensionSplitElection: Any
     RrifSpouseAgeElection: Any
+    HbpRepaymentElection: Any
+    FhsaDeductionElection: Any
+    EarlierReturn: Any
+    CanadaHousehold: Any
     CanadaHome: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
+    CanadaAccount: Any
     ConvertRrspToRrifEvent: Any
     HbpWithdrawalEvent: Any
+    FhsaWithdrawalEvent: Any
+    FhsaTransferEvent: Any
 
 
 @cache
@@ -153,6 +160,60 @@ def models() -> CASpecModels:
 
         election: Literal["rrif_spouse_age"]
 
+    class HbpRepaymentElection(s.ElectionBase):
+        """Repay another amount to the Home Buyers' Plan than the year's share: that much of the person's own RRSP
+        contributions is designated as a repayment (Schedule 7), which is not deductible and uses no room. Less than
+        the share leaves the rest as income. Without it the contributions are designated up to the year's share. Read by the
+        hbp feature."""
+
+        VALUE_FIELD = "amount"
+
+        election: Literal["hbp_repayment"]
+        amount: s.NonNegativeMoney = s.spec_field(
+            description="The most to designate as a repayment in each of the years.", unit="money"
+        )
+
+    class FhsaDeductionElection(s.ElectionBase):
+        """Deduct no more than an amount of FHSA contributions in the years, and keep the rest for a later one. Without it
+        everything deductible is deducted at once. Read by the fhsa feature."""
+
+        VALUE_FIELD = "amount"
+
+        election: Literal["fhsa_deduction"]
+        amount: s.NonNegativeMoney = s.spec_field(description="The most to deduct in each of the years.", unit="money")
+
+    class EarlierReturn(s.SpecModel):
+        """What the benefits of the run's first months are figured on, of a person's return from before it (features ccb,
+        gst_credit and trillium), in CAD."""
+
+        person: s.Identifier = s.spec_field(description="Whose return it is.")
+        year: int = s.spec_field(
+            description="The tax year: the one before the run's first year, and the one before that for a run that starts "
+            "by June. A run that starts after January needs its first year's too (the whole year's, as expected)."
+        )
+        net_income: s.NonNegativeMoney = s.spec_field(
+            description="Net income, line 23600 of the return (on the notice of assessment).", unit="money"
+        )
+        rent_annual: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it "
+            "on one of the two.",
+            unit="money/year",
+        )
+        property_tax_annual: s.NonNegativeMoney = s.spec_field(
+            0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
+        )
+
+    class CanadaHousehold(s.SpecModel):
+        """Canadian fields of the household (canada, at the top level)."""
+
+        earlier_returns: list[EarlierReturn] = s.spec_field(
+            default_factory=list,
+            description="The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the "
+            "Ontario benefits are paid from July of one year to June of the next on the return of the year before. "
+            "Without these nothing is paid until July of the second year.",
+        )
+
     class CanadaHome(s.SpecModel):
         """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). They describe the home; the
         land transfer tax on a purchase reads the municipality of the event's own canada block."""
@@ -187,6 +248,53 @@ def models() -> CASpecModels:
             unit="money",
         )
 
+    class CanadaAccount(s.SpecModel):
+        """Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give
+        each on one account of the person. The fhsa fields go on an fhsa account, the hbp fields on an rrsp or
+        spousal_rrsp account, and last_lived_in_own_home on any of them."""
+
+        opened: s.Year | None = s.spec_field(
+            None,
+            description="The year the owner opened their first FHSA, for one opened before the run. Unset: it opens when the "
+            "run starts, or in an add_account event. Read by the fhsa feature.",
+        )
+        contributed: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="Contributions and transfers from an RRSP to the owner's FHSAs before the run that count against the "
+            "lifetime limit.",
+            unit="money",
+        )
+        transferred_from_rrsp: s.NonNegativeMoney = s.spec_field(
+            0, description="The part of contributed that was transferred from an RRSP.", unit="money"
+        )
+        undeducted: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="The part of contributed that was within the limits and has not been deducted yet.",
+            unit="money",
+        )
+        first_qualifying_withdrawal: s.Year | None = s.spec_field(
+            None, description="The year of the owner's first qualifying FHSA withdrawal, when it was before the run."
+        )
+        hbp_first_withdrawal: s.Year | None = s.spec_field(
+            None,
+            description="The year of the first withdrawal of a Home Buyers' Plan participation still being repaid. Read "
+            "by the hbp feature.",
+        )
+        hbp_balance: s.NonNegativeMoney = s.spec_field(
+            0, description="What is still to be repaid to the Home Buyers' Plan at the start of the run.", unit="money"
+        )
+        hbp_withdrawn: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the "
+            "first repayment.",
+            unit="money",
+        )
+        last_lived_in_own_home: s.Year | None = s.spec_field(
+            None,
+            description="The last year the owner lived in a home they owned that is not in the spec (one sold before the "
+            "run). Read by the tests of a first-time buyer. Unset: none.",
+        )
+
     class ConvertRrspToRrifEvent(s.EventBase):
         """Convert an RRSP to a RRIF in the event's month (feature rrif)."""
 
@@ -196,13 +304,42 @@ def models() -> CASpecModels:
         )
 
     class HbpWithdrawalEvent(s.EventBase):
-        """Withdraw from an RRSP under the Home Buyers' Plan (feature hbp)."""
+        """Withdraw from an RRSP under the Home Buyers' Plan (feature hbp): untaxed, and repaid over fifteen years. The money is
+        in the bank when the event is over: date it before the buy_home event."""
 
         action: Literal["hbp_withdrawal"]
         account: s.Identifier = s.spec_field(description="The rrsp or spousal_rrsp account withdrawn from.")
         amount: s.NonNegativeMoney = s.spec_field(description="The amount withdrawn.", unit="money")
+        home: s.Identifier = s.spec_field(
+            description="The qualifying home (the id of the home a buy_home event of the person or their spouse buys)."
+        )
+
+    class FhsaWithdrawalEvent(s.EventBase):
+        """Withdraw from an FHSA (feature fhsa): untaxed for a first home, else income with tax withheld. The money is in the
+        bank when the event is over: date it before the buy_home event."""
+
+        action: Literal["fhsa_withdrawal"]
+        account: s.Identifier = s.spec_field(description="The fhsa account withdrawn from.")
+        amount: s.NonNegativeMoney | None = s.spec_field(
+            None, description="The amount withdrawn, before tax. Unset: all of it.", unit="money"
+        )
         home: s.Identifier | None = s.spec_field(
-            None, description="The qualifying home (the id of the home a buy_home event buys)."
+            None,
+            description="The qualifying home (the id of the home a buy_home event of the person or their spouse buys). "
+            "Unset: the withdrawal is taxable.",
+        )
+
+    class FhsaTransferEvent(s.EventBase):
+        """Move money directly between an FHSA and another registered account of the person (feature fhsa), untaxed: an FHSA to an
+        RRSP, a RRIF or another FHSA uses no room, and an RRSP to an FHSA uses FHSA room and gives no deduction."""
+
+        action: Literal["fhsa_transfer"]
+        account: s.Identifier = s.spec_field(description="The account the money leaves: an fhsa or an rrsp.")
+        to: s.Identifier = s.spec_field(
+            description="The account it goes to: an rrsp, rrif or fhsa from an fhsa, an fhsa from an rrsp."
+        )
+        amount: s.NonNegativeMoney | None = s.spec_field(
+            None, description="The amount moved. Unset: all of it.", unit="money"
         )
 
     return CASpecModels(
@@ -210,9 +347,16 @@ def models() -> CASpecModels:
         CanadaOAS,
         PensionSplitElection,
         RrifSpouseAgeElection,
+        HbpRepaymentElection,
+        FhsaDeductionElection,
+        EarlierReturn,
+        CanadaHousehold,
         CanadaHome,
         CanadaHomePurchase,
         CanadaJob,
+        CanadaAccount,
         ConvertRrspToRrifEvent,
         HbpWithdrawalEvent,
+        FhsaWithdrawalEvent,
+        FhsaTransferEvent,
     )

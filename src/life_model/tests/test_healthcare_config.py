@@ -19,9 +19,11 @@ class TestHealthcareConfig(unittest.TestCase):
         hc = cfg.healthcare
         self.assertGreater(len(hc.medical_cost_bands), 0)
         self.assertEqual(hc.medicare.eligibility_age, 65)
-        # Real 2026 CMS Part B standard premium and Part D national base premium.
+        # CMS's Part B standard premium and Part D base beneficiary premium of 2026 and 2027.
         self.assertEqual(hc.medicare.part_b_base_monthly_premium, 202.90)
-        self.assertEqual(hc.medicare.part_d_base_monthly_premium, 34.50)
+        self.assertEqual(hc.medicare.part_d_base_monthly_premium, 38.99)
+        amounts = hc.medicare.years[2027]
+        self.assertEqual((amounts.part_b_base_monthly_premium, amounts.part_d_base_monthly_premium), (209.40, 41.33))
         self.assertEqual(len(hc.medicare.irmaa_tiers), 6)
         self.assertEqual(hc.long_term_care.start_age, 65)
         self.assertEqual(hc.funeral_cost, 8300)

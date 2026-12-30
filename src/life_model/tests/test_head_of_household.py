@@ -75,10 +75,10 @@ class TestHoHConfigFallback(unittest.TestCase):
         self.assertEqual(brackets[0][1], 60000)
 
     def test_defaults_ship_hoh_data(self):
-        # The packaged defaults carry real HoH data (Rev. Proc. 2025-32: $24,150 for 2026).
+        # The packaged defaults carry real HoH data (Rev. Proc. 2026-35: $24,925 for 2027).
         cfg = FinancialConfig()
-        self.assertEqual(get_federal_standard_deduction(FilingStatus.HEAD_OF_HOUSEHOLD, cfg), 24150)
-        self.assertEqual(get_federal_tax_brackets(FilingStatus.HEAD_OF_HOUSEHOLD, cfg)[0][1], 17700)
+        self.assertEqual(get_federal_standard_deduction(FilingStatus.HEAD_OF_HOUSEHOLD, cfg), 24925)
+        self.assertEqual(get_federal_tax_brackets(FilingStatus.HEAD_OF_HOUSEHOLD, cfg)[0][1], 18250)
         # Every tax_years block carries HoH data too.
         for year, params in cfg.model.tax_years.items():
             self.assertIsNotNone(params.standard_deduction.head_of_household, f"missing HoH std ded for {year}")

@@ -252,12 +252,7 @@ def employee(**person) -> dict:
             "start_year": 2026,
             "end_year": 2026,
             "default_country": "CA",
-            "accepted_warnings": [
-                "zero_growth",
-                "country_feature_not_modeled",
-                "country_data_partial",
-                "public_pension_not_claimed",
-            ],
+            "accepted_warnings": ["zero_growth", "country_data_partial", "public_pension_not_claimed"],
         },
         "people": [
             {

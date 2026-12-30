@@ -14,9 +14,9 @@ Line numbers are the T1's, Schedule 2's (amounts transferred from a spouse), Sch
 (pension splitting) and Form T691's. The OAS repayment is a tax of its own beside net federal tax, and is deducted from
 net income; the minimum tax does not add it back (Income Tax Act, s.127.52(1)). Amounts are not rounded: the forms work to the cent.
 
-**Not on the return:** medical expenses (feature ``health``), the amount for an eligible dependant (feature ``ccb``), the
-income-tested benefits beside the OAS pension (line 14600; none is paid), the disability, caregiver, tuition and student-loan amounts, and
-carrying a net capital loss back to an earlier year. Every dividend from a Canadian source is an eligible one unless its
+**Not on the return:** medical expenses (feature ``health``), the income-tested benefits beside the OAS pension (line 14600;
+none is paid), the disability, caregiver, tuition and student-loan amounts, the Canada workers benefit, and carrying a net
+capital loss back to an earlier year. What a child changes is in :mod:`~life_model.countries.ca.children`. Every dividend from a Canadian source is an eligible one unless its
 entry says otherwise (``attributes={"eligible": False}``); a foreign dividend is taxed like interest.
 """
 
@@ -25,6 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ...tax.brackets import apply_brackets
+from .children import child_care_deduction
 from .config import CAFederalYear, CAPensionsYear
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "CoupleTerms",
     "T1Facts",
     "T1Return",
+    "claims_dependant",
     "eligible_pension_income",
     "federal_return",
     "pct",
@@ -75,8 +77,12 @@ class T1Facts:
     pension: float = 0.0
     #: RRIF and life income fund payments: eligible pension income from the senior age (line 11500, before it 13000).
     fund_payments: float = 0.0
-    #: Withdrawals from an RRSP (line 12900).
+    #: Withdrawals from an RRSP, and Home Buyers' Plan repayments not made (line 12900).
     rrsp_income: float = 0.0
+    #: The holder's taxable withdrawals from an FHSA (line 12905), and what a beneficiary receives at a holder's death
+    #: (line 12906).
+    fhsa_income: float = 0.0
+    fhsa_death_income: float = 0.0
     #: Eligible and other than eligible dividends as paid, before the gross-up (lines 12000 and 12010).
     eligible_dividends: float = 0.0
     other_dividends: float = 0.0
@@ -90,6 +96,8 @@ class T1Facts:
     self_employment: float = 0.0
     #: Deductible RRSP contributions (line 20800).
     rrsp_deduction: float = 0.0
+    #: Deductible FHSA contributions (line 20805).
+    fhsa_deduction: float = 0.0
     #: Deductions for CPP: the employer's half on business income (line 22200) and the enhanced contributions (22215).
     self_employed_cpp_deduction: float = 0.0
     enhanced_cpp_deduction: float = 0.0
@@ -105,10 +113,17 @@ class T1Facts:
     minimum_tax_carried: float = 0.0
     #: Children under Ontario's age limit on December 31 (Form ON428, line 75).
     dependants: int = 0
+    #: The net income of the child who can be claimed as an eligible dependant (line 30400); None without one.
+    eligible_dependant_income: float | None = None
+    #: What the household paid for child care, and the most its children allow (Form T778, Parts A and B).
+    child_care_expenses: float = 0.0
+    child_care_limit: float = 0.0
     #: Whether this is the return of the year of death.
     final: bool = False
     #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18).
     split_share: float = 1.0
+    #: Whether the person's spouse died in the year.
+    widowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -130,6 +145,10 @@ class CoupleTerms:
     spouse_net_income: float | None = None
     #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple).
     claims_dependants: bool = True
+    #: Whether this person claims a child as an eligible dependant (a person without a spouse).
+    claims_eligible_dependant: bool = True
+    #: Whether this person deducts the household's child care expenses (the lower net income of a couple).
+    claims_child_care: bool = True
 
 
 #: The terms of a single person.
@@ -170,6 +189,8 @@ class T1Return:
     minimum_tax_excess: float
     #: Net capital losses of earlier years applied, before the inclusion rate.
     capital_losses_applied: float
+    #: Child care expenses deducted (line 21400).
+    child_care: float = 0.0
     lines: Mapping[str, float] = field(default_factory=dict)
 
 
@@ -189,6 +210,11 @@ def reduced_amount(amount: float, net_income: float, threshold: float, reduction
 def eligible_pension_income(facts: T1Facts, law: CAFederalYear) -> float:
     """Eligible pension income (line 31400's worksheet): a pension plan's payments, and a RRIF's from the senior age."""
     return facts.pension + (facts.fund_payments if facts.age >= law.senior_age else 0.0)
+
+
+def claims_dependant(facts: T1Facts, terms: CoupleTerms) -> bool:
+    """Whether the return claims a child as an eligible dependant (T1 line 30400, and Ontario's 58160)."""
+    return terms.claims_eligible_dependant and facts.eligible_dependant_income is not None
 
 
 def recovery_tax(pension: float, income: float, law: CAPensionsYear | None) -> float:
@@ -227,15 +253,23 @@ def federal_return(
         "12100": facts.interest,
         "12700": gains,
         "12900": facts.rrsp_income,
+        "12905": facts.fhsa_income,
+        "12906": facts.fhsa_death_income,
         "13000": other,
         "13500": facts.self_employment,
     }
     total_income = sum(amount for line, amount in income.items() if line != "12010")
 
     # Net and taxable income
+    child_care = 0.0
+    if terms.claims_child_care:
+        earned = facts.employment + max(0.0, facts.self_employment)
+        child_care = child_care_deduction(facts.child_care_expenses, facts.child_care_limit, earned, law)
     deductions = {
         "20800": facts.rrsp_deduction,
+        "20805": facts.fhsa_deduction,
         "21000": terms.split_out,
+        "21400": child_care,
         "22200": facts.self_employed_cpp_deduction,
         "22215": facts.enhanced_cpp_deduction,
     }
@@ -256,6 +290,7 @@ def federal_return(
         else 0.0
     )
     spouse = 0.0 if terms.spouse_amount_income is None else max(0.0, basic - terms.spouse_amount_income)
+    dependant = max(0.0, basic - facts.eligible_dependant_income) if claims_dependant(facts, terms) else 0.0
     employment_amount = min(law.canada_employment_amount, max(0.0, facts.employment))
     eligible = pension - terms.split_out + terms.split_in_eligible
     pension_amount = min(law.pension_income_amount, max(0.0, eligible))
@@ -264,6 +299,7 @@ def federal_return(
         "30000": basic,
         "30100": age,
         "30300": spouse,
+        "30400": dependant,
         "30800": facts.cpp_credit_base,
         "31000": facts.self_employed_cpp_credit_base,
         "31200": facts.ei_credit_base,
@@ -341,6 +377,7 @@ def federal_return(
         minimum_tax_applied=applied,
         minimum_tax_excess=excess,
         capital_losses_applied=loss_deduction / inclusion if loss_deduction else 0.0,
+        child_care=child_care,
         lines=dict(sorted(lines.items())),
     )
 

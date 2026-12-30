@@ -67,19 +67,19 @@ You get a row per year and a summary, shortened here:
 ```text
 Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
 2026  $116,800  $17,633   $36,140  $22,848       $81,117  $241,170    $544,171
-2027  $124,445  $19,239   $37,580  $23,154       $95,463  $228,339    $632,676
-2028  $127,158  $19,591   $39,087  $23,473      $104,794  $214,842    $726,009
+2027  $124,445  $19,129   $37,580  $23,154       $95,573  $228,339    $632,786
+2028  $127,158  $19,581   $39,087  $23,473      $104,914  $214,842    $726,130
 ...
 
 Married homeowners: 2026-2072, seed 1, nominal dollars
-final net worth (2072): $6,749,525
-net worth peak: $6,749,525 in 2072 (nominal); $1,732,850 in 2072 (start-year dollars)
+final net worth (2072): $6,750,992
+net worth peak: $6,750,992 in 2072 (nominal); $1,733,226 in 2072 (start-year dollars)
 shortfall years (bills carried as debt): none
 ```
 
 Two things to know when reading it:
 
-- **Amounts are nominal**: each year is in its own dollars, so later years look large. The $6.7 million of 2072 is worth
+- **Amounts are nominal**: each year is in its own dollars, so later years look large. The $6.8 million of 2072 is worth
   $1.7 million in 2026 dollars. Add `--real-terms` to report everything in the first year's money.
 - **A shortfall year** is one where the household could not pay a bill and carried it as debt. `none` means the plan
   holds under these assumptions.
@@ -104,8 +104,8 @@ The answer lists where the money came from, which bills it paid, and how the tax
 
 ## Tax returns
 ### John, Jane (married filing jointly, DEFAULT)
-- total income $124,263, adjustments $0, AGI $124,263
-- standard deduction $42,000 → taxable income $82,263
+- total income $124,265, adjustments $0, AGI $124,265
+- standard deduction $42,050 → taxable income $82,215
 ...
 - marginal rate 12%, effective federal rate 5.0%
 ```
@@ -120,8 +120,8 @@ life-model compare my-models/h.yaml --seed 1 --set 'people[john].retirement_age=
 
 ```text
 changes (seed 1): set people[john].retirement_age=58
-final net worth: $6,749,525 -> $6,443,191 (-$306,334)
-total taxes: $524,619 -> $455,059 (-$69,559)
+final net worth: $6,750,992 -> $6,444,628 (-$306,363)
+total taxes: $524,145 -> $454,609 (-$69,537)
 ...
 ```
 
@@ -138,7 +138,7 @@ life-model montecarlo my-models/h.yaml --scenario stochastic --n 100 --seed 7
 
 ```text
 success rate: 100.0% (share of trials in which the household never carried unpaid bills as new debt)
-final net worth: p10 $6,304,131, p50 $6,663,662, p90 $7,080,624
+final net worth: p10 $6,304,188, p50 $6,652,417, p90 $7,088,229
 ```
 
 One trial in ten ends below the `p10` figure, and one in ten above `p90`.

@@ -1,5 +1,5 @@
 # An Ontario couple on the Canada Pension Plan: one dies in September, and the other, who claimed early, gets the survivor's pension.
-meta: {name: ca-cpp-survivor-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+meta: {name: ca-cpp-survivor-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
 people:
   - id: pat
     name: Pat

@@ -56,6 +56,23 @@ test amounts ($25,560 and $67,920). Results change for runs that reach 2027:
 - Benefits of people who turn 60 in 2025 or later are up to about 0.6% lower, as wages grew less in 2025 than projected.
 - Pay above $189,900 is taxed, and counts toward benefits, up to the higher wage base.
 
+### IRS and Medicare amounts for 2027
+
+The tax year 2027 has its published amounts, where they were projected from 2026: brackets, the standard deduction,
+credits, withholding tables, contribution limits, the premium tax credit and Medicare premiums. The projections were
+close, so most results that reach 2027 move little. What else changes:
+
+- **Medicare Part D's base premium for 2026** was wrong: it is $38.99 a month, not $34.50. Everyone on Medicare pays about
+  $54 more in 2026.
+- **The estate tax exemption** follows inflation after 2026: $15,480,000 in 2027. It stayed at $15,000,000 in every year.
+- **A scenario that sets a Medicare amount**, such as `healthcare.medicare.part_b_base_monthly_premium`, still sets it for
+  every year of the run. To change one year only, set it under `healthcare.medicare.years`.
+- **Code that reads the config's undated amounts**, such as `config.tax.federal.standard_deduction`, gets 2027's. For the
+  amounts of a year, use `config.tax_year(2026)`.
+- **Goldens and saved results** of your own that reach 2027 need to be made again.
+
+The states' 2027 amounts are still projected from 2026.
+
 ### Cash earns 3% by default
 
 A bank account without an `interest_pct`, and the `cash` part of an allocation, earn 3% a year where they earned
@@ -75,6 +92,13 @@ The U.S. modules and names that moved in 0.6.0 raise a `DeprecationWarning` when
 such as `life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. They still work, and will be removed in
 the next minor release. The warning names the new path, and [Moved import paths](#moved-import-paths) lists them all. To
 find each use, run your code with `python -W error::DeprecationWarning your_script.py`. `life_model.FilingStatus` stays.
+
+### Four ignored configuration keys are removed
+
+`accounts.brokerage.default_growth_rate`, `accounts.bank.default_interest_rate`, `retirement.ira.default_growth_rate`
+and `accounts.plan_529.default_growth_rate` had no effect in 0.6.0, and a configuration that sets one of them no longer
+loads. Delete the line: results stay the same. Growth follows the economy or the account's own rate, and cash earns
+`economy.cash_yield` or the account's own rate.
 
 ### The Solara dashboard is removed
 

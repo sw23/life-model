@@ -239,10 +239,10 @@ people:
         self.assertEqual(self.errors(text), [("missing_fx_pair", "events[0]")])
 
     def test_a_country_projected_past_its_table_needs_its_series(self):
-        self.assertEqual(self.errors(TX_REPORTING_IN_ZZD), [("missing_currency_series", "people[0].residency[0]")])
-        within = TX_REPORTING_IN_ZZD.replace("end_year: 2027", "end_year: 2026")
-        self.assertEqual(self.errors(within), [])
-        fixed = TX_REPORTING_IN_ZZD.replace("economy:\n", "economy:\n  currencies: {USD: {}}\n")
+        past = TX_REPORTING_IN_ZZD.replace("end_year: 2027", f"end_year: {max(FinancialConfig().model.tax_years) + 1}")
+        self.assertEqual(self.errors(past), [("missing_currency_series", "people[0].residency[0]")])
+        self.assertEqual(self.errors(TX_REPORTING_IN_ZZD), [])
+        fixed = past.replace("economy:\n", "economy:\n  currencies: {USD: {}}\n")
         self.assertEqual(self.errors(fixed), [])
         self.runs(fixed)
 

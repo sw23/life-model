@@ -33,7 +33,7 @@ there — don't add live values to it.
 
 | Config path | Values | Primary source (typical release) |
 |---|---|---|
-| `tax_years.<year>` core | standard deduction and brackets per status (separate = joint halved unless set), §63(f) `additional_standard_deduction`, `capital_gains` breakpoints, SS wage base, `gift_exclusion`, `ctc_per_child` / `ctc_refundable_max`, `salt` cap and phase-out threshold, `kiddie_tax`, `ltc_premium_limits`, `student_loan_phaseout`, `amt`, `qbi`, `eitc` | IRS Rev. Proc. inflation adjustments (Oct; e.g. Rev. Proc. 2025-32 for 2026); SSA COLA fact sheet (Oct) for the wage base |
+| `tax_years.<year>` core | standard deduction and brackets per status (separate = joint halved unless set), §63(f) `additional_standard_deduction`, `capital_gains` breakpoints, SS wage base, `gift_exclusion`, `estate_tax_exemption`, `ctc_per_child` / `ctc_refundable_max`, `salt` cap and phase-out threshold, `kiddie_tax`, `ltc_premium_limits`, `student_loan_phaseout`, `amt`, `qbi`, `eitc` | IRS Rev. Proc. inflation adjustments (Oct; e.g. Rev. Proc. 2025-32 for 2026); SSA COLA fact sheet (Oct) for the wage base |
 | `tax_years.<year>` retirement | `limit_401k_base`, `limit_401k_catch_up`, `limit_401k_catch_up_60_63`, `limit_415c`, `limit_ira`, `limit_ira_catch_up`, `ira_phaseouts`, `savers_credit`, `qcd_limit`, `compensation_limit`, `roth_catch_up_wage_threshold`, `rmd_start_age` | IRS retirement-limits notice (Nov; e.g. Notice 2025-67) |
 | `tax_years.<year>` health & payroll | `limit_hsa_self` / `limit_hsa_family` (May Rev. Proc.), `limit_health_fsa`, `limit_commuter_monthly`, `dependent_care`, `foreign_earned_income_exclusion` (§911, Form 2555) | IRS Rev. Procs.; IRC §21/§129 as amended by OBBBA |
 | `tax_years.<year>.withholding` | Pub. 15-T Worksheet 1A amounts and annual percentage-method tables; supplemental rates | IRS Pub. 15-T (Dec), Pub. 15 |
@@ -41,7 +41,7 @@ there — don't add live values to it.
 | `tax.federal.estimated_tax.underpayment_rates` | IRS individual underpayment rate per quarter (append quarters) | IRS quarterly interest-rate news releases (IRC §6621(a)(2)) |
 | static mirrors | `tax.federal.standard_deduction` / `tax_brackets` / `capital_gains`, `tax.fica.social_security_max_income`, `retirement.*`, `accounts.hsa.*` | same as the latest `tax_years` entry |
 | `social_security` | AWI, COLA, bend points — **append** the new year, never overwrite history; the `last_*_year` markers; `wage_base` for a year without a `tax_years` entry yet (drop it when the entry is added) | ssa.gov OACT (AWI series, COLA, bend points) |
-| `healthcare.medicare` | `part_b_base_monthly_premium`, `part_d_base_monthly_premium`, every `irmaa_tiers` row (single + joint thresholds, Part B, Part D surcharge; copy the published totals, they are not exact multiples of the base premium), `irmaa_mfs_top_threshold` | CMS Medicare Parts B premiums fact sheet (Nov); CMS Part D national base beneficiary premium (Jul); SSA POMS HI 01101.020 |
+| `healthcare.medicare.years.<year>` (append; the section's own amounts stay 2026's) | `part_b_base_monthly_premium`, `part_d_base_monthly_premium`, every `irmaa_tiers` row (single + joint thresholds, Part B, Part D surcharge; copy the published totals, they are not exact multiples of the base premium), `irmaa_mfs_top_threshold` | CMS Medicare Parts B premiums fact sheet (Nov); CMS Part D national base beneficiary premium (Jul); SSA POMS HI 01101.020 |
 | `healthcare.long_term_care` | `annual_cost`, `mean_duration_years`, incidence hazard bands | Genworth/CareScout Cost of Care Survey; ASPE LTC risk studies |
 | `healthcare.funeral_cost`, `final_year_medical_multiplier`, `medical_cost_bands`, `medical_inflation_premium` | end-of-life and age-banded medical costs | NFDA General Price List study (funeral); CMS NHE / MEPS (medical) |
 | `tax.state.packs.<STATE>.years.<year>` | brackets or flat rate per status, state standard deduction, exemptions/credits, retirement-income and Social Security treatment, capital gains | each state's department of revenue (every pack is stamped with its sources); clear `TODO(verify)` items once the state publishes |
@@ -75,14 +75,15 @@ for the U.S.: primary sources only, a `# vintage:` stamp per section, years appe
 
 | YAML key (`tax_years.<year>.`) | Feature | Values | Primary source (typical release) |
 |---|---|---|---|
-| `federal` | `federal_tax` | brackets, the lowest rate credits use, the basic personal amount and its phase-down, age, pension, Canada employment amounts, the medical and charitable parameters, dividend gross-ups and credits, the capital-gain inclusion rate, the AMT exemption and rate | CRA indexation release (each November, for the next year); the T1 General and Schedule 1 (January); Finance Canada budget documents for enacted rate changes |
-| `ontario` | `ontario_tax` | Ontario brackets and basic personal amount, surtax tiers, the Ontario Health Premium schedule, the tax reduction, the Ontario dividend credits | CRA ON428 and its worksheet (January); Ontario Ministry of Finance (the indexed amounts each fall, the budget each spring) |
+| `federal` | `federal_tax` | brackets, the lowest rate credits use, the basic personal amount and its phase-down, age, pension, Canada employment amounts, the child care limits (Form T778), the medical and charitable parameters, dividend gross-ups and credits, the capital-gain inclusion rate, the AMT exemption and rate | CRA indexation release (each November, for the next year); the T1 General and Schedule 1 (January); Finance Canada budget documents for enacted rate changes |
+| `ontario` | `ontario_tax` | Ontario brackets and basic personal amount, surtax tiers, the Ontario Health Premium schedule, the tax reduction, the Ontario dividend credits, the child care tax credit's rates (Schedule ON479-A) | CRA ON428 and its worksheet (January); Ontario Ministry of Finance (the indexed amounts each fall, the budget each spring) |
 | `payroll` | `payroll` | the CPP basic exemption, YMPE and rates, CPP2's YAMPE and rate, EI's maximum insurable earnings, rate and employer multiple, the instalment threshold | CRA "CPP contribution rates, maximums and exemptions" and "EI premium rates and maximums" (each November); T4127 Payroll Deductions Formulas (January and July editions) |
 | `accounts.rrsp`, `accounts.tfsa` | `rrsp`, `tfsa` | the RRSP percent of earned income and dollar limit, the over-contribution allowance and tax; the TFSA annual limit, eligibility age and over-contribution tax | CRA "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE" (updated each fall) |
 | `accounts.rrif` | `rrif` | the conversion age and the minimum withdrawal percent by age | CRA RRIF minimum amount factors (changes only with the law) |
 | `accounts.fhsa`, `accounts.hbp` | `fhsa`, `hbp` | FHSA annual and lifetime limits, carry-forward, participation period; the HBP withdrawal limit and repayment period | CRA FHSA guide; Guide RC4135 (change with budgets) |
 | `pensions` | `cpp`, `oas` | the CPP maximum at 65, January's increase, the early and late adjustments, the survivor's flat part, the death benefit (`cpp_history` holds the years before the table and does not change); the full OAS pension by quarter, deferral and later-age increases, the recovery threshold and rate, the income limits of the GIS and the Allowances (for a warning: they are not paid) | ESDC / Service Canada CPP payment amounts (each January); OAS payment amounts (each quarter: January, April, July, October); the OAS recovery threshold (CRA, each November) |
-| `benefits` | `ccb`, `gst_credit` | CCB maximums by age band and phase-out; GST/HST credit amounts and phase-out | CRA CCB and GST/HST credit calculation sheets (each July, for the July-to-June benefit year) |
+| `benefits` | `ccb`, `gst_credit` | CCB maximums by age band and phase-out; GST/HST credit amounts (with any temporary increase, and its last return year) and phase-out | CRA indexation page (each November or December, the column of the next July); the CCB and GST/HST credit pages and guides |
+| `ontario_benefits` | `ccb`, `trillium` | the Ontario Child Benefit; the Ontario sales tax credit and energy and property tax credit, with their thresholds and payment rules | CRA "Province of Ontario" page and the Ontario energy and property tax credit calculation sheets (each July) |
 | `housing` | `housing` | CMHC premiums by loan-to-value and the insured price cap; Ontario land transfer tax brackets and first-time-buyer refund; Toronto's municipal land transfer tax and rebate | CMHC mortgage loan insurance premiums; Ontario Ministry of Finance land transfer tax; City of Toronto (as changed) |
 | `death` | `death` | the Ontario Estate Administration Tax exemption and rate | Ontario Ministry of Finance (as changed) |
 | `health` | `health` | the Ontario Drug Benefit deductible and co-payment, long-term care co-payments, out-of-pocket bands | Ontario Ministry of Health; Ontario Ministry of Long-Term Care (co-payments each July) |
@@ -91,7 +92,11 @@ for the U.S.: primary sources only, a `# vintage:` stamp per section, years appe
 `Y + 1` to June of `Y + 2`, which the `Y` return (adjusted family net income for `Y`) determines: put them under
 `tax_years.<Y>.benefits`, the year of the return, not the year of the release or of the payments (the release of
 July 2027 goes under `tax_years.2026`). The tax system reads them when it settles year `Y`
-(`CATaxSystem.household_benefits`).
+(`CATaxSystem.household_benefits`). `earlier_years.<Y>` holds the same two sections for the two tax years before the
+first one in `tax_years`, which set the payments of a run's first months. A section not published yet is left out: the
+last one before it is then projected with prices, the federal and the Ontario one each from its own last year. The 25%
+increase of the GST/HST credit ends with the 2029 return, so the amounts of `tax_years.2030` are published without it: leave
+out `gst_increase_pct` there.
 
 Outside the YAML: the Statistics Canada period life table (Table 13-10-0114-01, feature `life_table`, a module like
 `countries/us/mortality.py`); the CAD CPI (Table 18-10-0005-01) for the CAD economy series and the projection past
@@ -111,7 +116,7 @@ the table (feature `indexation`); Bank of Canada annual average exchange rates f
    cross-check against the page's redundant columns, and say in the vintage stamp that the capture
    was the source.
 2. **Append, don't overwrite, year-keyed tables** (`tax_years`, state pack `years`, SS AWI/COLA/bend
-   points, underpayment-rate quarters). Scalar values: update in place.
+   points, `healthcare.medicare.years`, underpayment-rate quarters). Scalar values: update in place.
 3. **Stamp vintage comments** on every section touched:
    `# vintage: 2027, source: Rev. Proc. 2026-XX` — this convention is how staleness gets caught.
    Mark anything not yet published `TODO(verify)` rather than guessing.
@@ -123,7 +128,7 @@ the table (feature `indexation`); Bank of Canada annual average exchange rates f
    re-pinned. Tests that check the live table itself (year coverage, mirror consistency, projection
    rounding) get the new values from the source document.
 6. **Household goldens.** `scripts/household_goldens.py` works each golden's return independently of
-   the library from its own table of published amounts (2024-2026 today). For a new tax year, add the
+   the library from its own table of published amounts (2024-2027 today). For a new tax year, add the
    year's amounts there from the same primary sources, generate the year's goldens, and require
    `test_household_goldens.py` to pass: a mismatch means the YAML or the worksheet is wrong.
 7. **Re-run the full suite and the example notebook** (see `dev-setup` and `verify-simulation`);

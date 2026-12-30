@@ -19,6 +19,9 @@ It holds what Canada keeps about a person across years, and stays with them afte
   attribution read of earlier years;
 * :attr:`CAProfile.cpp` and :attr:`CAProfile.oas`: what the person's CPP and OAS are figured on besides their records
   (:class:`CPPStanding`, :class:`OASStanding`);
+* :attr:`CAProfile.earlier_returns` and :attr:`CAProfile.housing`: the returns from before the run and the rent and property
+  tax of each year, which the benefits are figured on (:mod:`~life_model.countries.ca.benefits`);
+* :attr:`CAProfile.hbp`: the Home Buyers' Plan's record (:class:`~life_model.countries.ca.hbp.HomeBuyersPlan`);
 * :attr:`CAProfile.residences`: the years each home was designated a principal residence for;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
@@ -41,7 +44,10 @@ from typing import TYPE_CHECKING, Any
 from ...cross_border import PoolBasis
 from ...people.country_profile import CountryProfile
 from ...tax_system import ACQUIRED, DISPOSED
+from .benefits import EarlierReturn, HousingPaid, family_of, refigure
 from .facts import NO_CARRYFORWARDS, Carryforwards
+from .hbp import HomeBuyersPlan
+from .payroll import MONTHS
 
 if TYPE_CHECKING:
     from ...people.person import Person
@@ -271,15 +277,75 @@ class CAProfile(CountryProfile):
         self.cpp = CPPStanding()
         #: Old Age Security: the years stated and the pension awarded.
         self.oas = OASStanding()
+        #: The homes the person sold, by ledger label (whether a home of an earlier year was theirs, and since when).
+        self.homes: dict[str, Any] = {}
+        #: The person's participation in the Home Buyers' Plan.
+        self._hbp = HomeBuyersPlan(person)
+        #: FHSA balances left to an estate that nobody inherits: the estate's income, in CAD.
+        self.estate_income = 0.0
         #: The value of the estate that passes by the will, set at the person's death.
         self.probate_value: float | None = None
+        #: The children the person left to an heir, for their last return (``children.leave_children``).
+        self.children_left: tuple[Any, ...] = ()
+        #: Returns from before the run, by year (:meth:`add_earlier_return`).
+        self.earlier_returns: dict[int, EarlierReturn] = {}
+        #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
+        self.housing: dict[int, HousingPaid] = {}
+        #: The benefits paid as one amount in July, ``(kind, tax year) -> amount``.
+        self.paid_in_july: dict[tuple[str, int], float] = {}
         #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
+
+    @property
+    def hbp(self) -> HomeBuyersPlan:
+        """The person's participation in the Home Buyers' Plan, with what the spec says of it before the run."""
+        self._hbp.read_history()
+        return self._hbp
+
+    def on_year_end(self) -> None:
+        """The FHSAs that have to close by now become RRSPs or RRIFs."""
+        from .fhsa import close_ended
+
+        close_ended(self.person)
 
     def carried_into(self, year: int) -> Carryforwards:
         """The gifts, capital losses and minimum tax that returns before ``year`` left it."""
         first = max((since for since in self.carryforwards if since <= year), default=None)
         return NO_CARRYFORWARDS if first is None else self.carryforwards[first]
+
+    def add_earlier_return(
+        self, year: int, net_income: float, *, rent: float = 0.0, property_tax: float = 0.0
+    ) -> EarlierReturn:
+        """Record the person's return for ``year`` from before the run, in CAD: its net income (line 23600), and the rent and
+        property tax they paid in the year (one of a couple has the couple's). The benefits of the first months are figured
+        on it (:mod:`~life_model.countries.ca.benefits`). Before the run starts only."""
+        if self.person.model.simulated_years:
+            raise ValueError("an earlier return is recorded before the run starts")
+        found = self.earlier_returns[year] = EarlierReturn(net_income, HousingPaid(rent, property_tax))
+        refigure(family_of(self.person))
+        return found
+
+    def net_income(self, year: int) -> float | None:
+        """Line 23600 of the person's return for ``year``: the one entered, else the run's when it has the whole year; None when
+        neither is known."""
+        if year in self.earlier_returns:
+            return self.earlier_returns[year].net_income
+        model = self.person.model
+        if year not in self.returns or model.months_in_year(year) < MONTHS:
+            return None
+        federal = self.returns[year].detail.federal.detail
+        return None if federal is None else federal.net_income
+
+    def housing_paid(self, year: int) -> HousingPaid | None:
+        """What the household paid for its homes in ``year``, entered or settled in the run; None when neither is known."""
+        entered = self.earlier_returns.get(year)
+        return self.housing.get(year) if entered is None else entered.housing
+
+    def on_marriage(self, spouse: "Person") -> None:
+        """The couple's benefits are figured on both incomes from the next month (once both are married: the engine tells
+        each in turn)."""
+        if spouse.spouse is self.person and self.country in spouse.profiles:
+            refigure(family_of(self.person))
 
     def payments_for(self, year: int) -> CAPayments:
         """The payments toward tax year ``year`` (created empty the first time)."""

@@ -65,6 +65,7 @@ _US_MODELS = frozenset(
         "MedicalCostBandConfig",
         "MedicareConfig",
         "MedicareIRMAATierConfig",
+        "MedicareYear",
         "MedicareThresholdConfig",
         "NIITConfig",
         "PensionConfig",
@@ -128,16 +129,10 @@ class StrictModel(BaseModel):
 
 
 class BankAccountConfig(StrictModel):
-    #: Deprecated and ignored: cash earns the economy's cash yield or the account's own rate. Not in the
-    #: packaged defaults; still accepted in an overlay for one release.
-    default_interest_rate: float | None = Field(default=None, ge=0)
     compound_rate: int = Field(ge=1)
 
 
 class BrokerageAccountConfig(StrictModel):
-    #: Deprecated and ignored: growth follows the economy or the account's own rate. Not in the packaged
-    #: defaults; still accepted in an overlay for one release.
-    default_growth_rate: float | None = None
     # Share of the growth rate paid out as qualified dividends rather than accruing as untaxed
     # price appreciation. Defaults to 0 so accounts are pure-appreciation unless opted in.
     dividend_yield: float = Field(default=0.0, ge=0)

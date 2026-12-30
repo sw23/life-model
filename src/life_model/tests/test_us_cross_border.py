@@ -738,10 +738,12 @@ class TestMedicareAbroad(unittest.TestCase):
         Medicare(ann)
         _run(self, model)
         self.assertEqual(ann.profile("US").health["part_b_penalty_pct"], 20.0)
-        base = model.config.healthcare.medicare.part_b_base_monthly_premium
+        amounts, published = model.config.healthcare.medicare.published(2028)
+        self.assertEqual((amounts.part_b_base_monthly_premium, published), (209.40, 2027))
+        rise = medical_inflation_factor(model, 2028) / medical_inflation_factor(model, 2027)
         self.assertAlmostEqual(
             US_HEALTH_SYSTEM.annual_premium(ann, 2028) - medicare_annual_premium(ann, 2028),
-            base * 12 * 0.2 * medical_inflation_factor(model, 2028),
+            209.40 * 12 * 0.2 * rise,
             places=6,
         )
         frame = model.ledger.to_frame()
@@ -1450,7 +1452,7 @@ class TestTheExclusionInModifiedAGI(unittest.TestCase):
                 year=2026, filing_status=FilingStatus.SINGLE, agi=167_100.0, tax_before_credits=30_000.0,
                 ctc_children=1, foreign_income_excluded=excluded,
             )  # fmt: skip
-            return child_tax_credit_line(facts, _model().config).total
+            return child_tax_credit_line(facts, _model().config_for_year(2026)).total
 
         self.assertEqual(credit(0.0), 2_200.0)
         self.assertEqual(credit(132_900.0), 0.0)

@@ -35,6 +35,7 @@ from ..countries.us.payroll_deductions import PayrollDeductions
 from ..countries.us.person_rules import withdraw_from_pretax_accounts
 from ..countries.us.tax.payments import FlatWithholding
 from ..countries.us.tax_system import US_TAX_SYSTEM, USTaxSystem
+from ..death import Charge
 from ..dependents.child import Child
 from ..estate.trust import Trust, TrustType
 from ..healthcare import MedicalCosts
@@ -325,6 +326,67 @@ class TestWhatPays(_Case):
         left = [e for e in self.model.ledger.entries if e.source == "debts discharged with the estate"]
         lender = sum(e.amount for e in left if e.to_account.startswith("Mortgage"))
         self.assertAlmostEqual(self.paid(), 300_000 - lender, places=2)
+
+
+class TestProbate(_Case):
+    """A probate fee is a cost of settling the estate: after the funeral, ahead of the tax. The U.S. rules charge none, so
+    these give them one."""
+
+    def charge(self, fee):
+        def probate(rules, part):
+            self.assertIsNone(part.estate.inheritor)
+            self.assertEqual(part.country, "US")
+            self.valued = part.value
+            return Charge(fee, "USD", "the court", "probate fee")
+
+        patch = mock.patch.object(type(get_country("US").property_rules), "probate", probate)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_estate_pays_it(self):
+        sam = self.person("Sam", 200_000)
+        self.dies(sam, 9)
+        self.charge(10_000)
+        self.run_model()
+        self.assertAlmostEqual(self.valued, 650_000, places=2)
+        self.assertAlmostEqual(self.flows(kind="tax", sink="the court", cause="probate fee on Sam's estate"), 10_000)
+        self.assertAlmostEqual(self.paid(), ALONE, places=2)
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), 650_000 - 10_000 - ALONE, places=2)
+        self.assertIn("Probate fee of $10,000 paid on Sam's estate", self.messages())
+        self.assertAlmostEqual(self.taxes(), ALONE, places=2)  # as beside an heir, it is not in the year's income taxes
+
+    def test_it_is_paid_before_the_tax(self):
+        # 10,000 is left for a tax of 36,209.
+        sam = self.person("Sam", 200_000)
+        self.dies(sam, 9)
+        self.charge(640_000)
+        self.run_model()
+        self.assertAlmostEqual(self.flows(sink="the court"), 640_000, places=2)
+        self.assertAlmostEqual(self.paid(), 10_000, places=2)
+        self.assertEqual(self.flows(sink="dissolved estate"), 0)
+        self.assertIn("it could not pay $26,209 more", " ".join(self.messages()))
+
+    def test_what_the_estate_cannot_pay_is_never_paid(self):
+        sam = self.person("Sam", 200_000)
+        self.dies(sam, 9)
+        self.charge(700_000)
+        self.run_model()
+        self.assertAlmostEqual(self.flows(sink="the court"), 650_000, places=2)
+        self.assertEqual(self.paid(), 0)
+        self.assertIn("Probate fee of $650,000 paid on Sam's estate; it could not pay $50,000 more", self.messages())
+        self.assertAlmostEqual(self.flows(source="debts discharged with the estate"), ALONE, places=2)  # the tax alone
+
+    def test_the_funeral_comes_first(self):
+        sam = self.person("Sam", bank=0)
+        MedicalCosts(sam, annual_cost=0)
+        BrokerageAccount(sam, company="Broker", balance=20_000, growth_pct=0, dividend_yield_pct=0)
+        self.dies(sam, 9)
+        self.charge(20_000)
+        funeral = self.model.cost_level(sam, "end_of_life").funeral_cost
+        self.run_model()
+        self.assertGreater(funeral, 5_000)
+        self.assertAlmostEqual(self.flows(sink="end-of-life costs"), funeral, places=2)
+        self.assertAlmostEqual(self.flows(sink="the court"), 20_000 - funeral, places=2)
 
 
 class TestLifeInsurance(_Case):

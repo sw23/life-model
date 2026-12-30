@@ -439,6 +439,7 @@ class FinancialConfig:
         (("accounts", "hsa", "contribution_limit_family"), "limit_hsa_family"),
         (("tax", "federal", "capital_gains"), "capital_gains"),
         (("tax", "federal", "niit"), "niit"),
+        (("tax", "federal", "estate_tax_exemption"), "estate_tax_exemption"),
         (("tax", "federal", "salt_deduction_cap"), "salt.cap"),
         (("tax", "federal", "salt_phaseout_threshold"), "salt.phaseout_threshold"),
         (("tax", "federal", "senior_deduction", "amount"), "senior_deduction_amount"),
@@ -476,6 +477,10 @@ class FinancialConfig:
                 if field == "ss_wage_base" and "social_security" in merged:
                     # The bases of the years without an entry would otherwise win in those years.
                     merged["social_security"]["wage_base"] = {}
+        medicare = (overrides.get("healthcare") or {}).get("medicare") or {}
+        if "years" not in medicare and medicare.keys() - {"eligibility_age"} and "tax_years" in merged:
+            # Medicare amounts the scenario sets hold from the start year on: the published ones would win from theirs.
+            merged["healthcare"]["medicare"]["years"] = {}
 
     _deep_merge = staticmethod(deep_merge)
 

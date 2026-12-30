@@ -9,6 +9,9 @@
 #   * tax_years is appended to, never overwritten: a new tax year is a new key.
 #   * A value not yet published is left out (the feature stays partial), never guessed.
 #
+# earlier_years has the years before the first in tax_years, with only the sections that a run still reads: the benefits
+# their returns determine (tax year Y's are paid from July of Y+1 to June of Y+2).
+#
 # The sections of one year, with the source of each (see the refresh-financial-data skill, "Canada"):
 #
 # tax_years:
@@ -25,12 +28,134 @@
 #       fhsa:    # source: CRA, First Home Savings Account guide
 #       hbp:     # source: CRA, Guide RC4135 (Home Buyers' Plan)
 #     pensions:  # source: ESDC / Service Canada, CPP and OAS payment amounts (OAS each quarter)
-#     benefits:  # source: CRA, Canada Child Benefit and GST/HST credit calculation sheets (each July)
+#     benefits:  # source: CRA, "Adjustment of the personal income tax and benefit amounts" (each December: the
+#                #   amounts of the next July); the Canada Child Benefit and GST/HST credit pages and guides
+#     ontario_benefits: # source: CRA, "Province of Ontario" and the Ontario energy and property tax credit
+#                #   calculation sheets (each July)
 #     housing:   # source: CMHC, mortgage loan insurance premiums; Ontario Ministry of Finance, land transfer
 #                #   tax; City of Toronto, municipal land transfer tax
 #     death:     # source: Ontario Ministry of Finance, Estate Administration Tax
 #     health:    # source: Ontario Ministry of Health, Ontario Drug Benefit; Ontario Ministry of Long-Term Care,
 #                #   co-payment rates
+
+earlier_years:
+  2024:
+    # vintage: 2024, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14, the
+    #   column of July 2025); CRA, "Canada child benefit - How much you can get" (page of 2026-10-22: the rates and the
+    #   smallest payment); Guide RC4210 (the credit); Income Tax Act, s. 122.5, as
+    #   amended by Bill C-19 (S.C. 2026, c. 1)
+    benefits:
+      ccb_under_6_max: 7997
+      ccb_6_to_17_max: 6748
+      ccb_school_age: 6
+      ccb_end_age: 18
+      ccb_first_threshold: 37487
+      ccb_second_threshold: 81222
+      ccb_phase_out: [[1, 7.0, 3061, 3.2], [2, 13.5, 5904, 5.7], [3, 19.0, 8310, 8.0], [4, 23.0, 10059, 9.5]]
+      ccb_least_monthly: 20
+      gst_adult_amount: 349
+      gst_child_amount: 184
+      gst_single_supplement: 184
+      gst_single_supplement_threshold: 11337
+      gst_single_supplement_rate_pct: 2.0
+      gst_phase_out_threshold: 45521
+      gst_phase_out_rate_pct: 5.0
+      gst_adult_age: 19
+      gst_least_quarterly: 50
+      # Bill C-19's one-time payment, on the return and the family that set January 2026's: CRA, "Canada Groceries and
+      # Essentials Benefit" (paid June 5, 2026).
+      gst_top_up_pct: 50.0
+      gst_top_up_month: [2026, 6]
+    # vintage: 2024, source: CRA, "Province of Ontario" (July 2025 amounts) and Guide T4114 (2025); CRA, Ontario energy and property tax credit
+    #   calculation sheet (July 2025). The Ontario Child Benefit's 8% is from the OECD's "Tax and benefit policy
+    #   descriptions for Canada 2024", section 4.2.4 (ontario.ca refuses automated reading).
+    ontario_benefits:
+      child_benefit: 1727
+      child_benefit_threshold: 26364
+      child_benefit_reduction_pct: 8.0
+      child_benefit_end_age: 18
+      sales_tax_credit: 371
+      sales_tax_credit_threshold: 28506
+      sales_tax_credit_family_threshold: 35632
+      sales_tax_credit_senior_family_threshold: 36497
+      sales_tax_credit_reduction_pct: 4.0
+      child_age: 19
+      senior_age: 64
+      energy_amount: 285
+      property_tax_pct: 10.0
+      property_tax_max: 927
+      property_tax_flat: 71
+      senior_property_tax_max: 570
+      senior_property_tax_flat: 606
+      rent_pct: 20.0
+      property_credit_threshold: 28506
+      property_credit_family_threshold: 35632
+      property_credit_senior_family_threshold: 42758
+      property_credit_reduction_pct: 2.0
+      single_payment_max: 360
+      least_payment: 2
+      smallest_payment: 10
+  2025:
+    # vintage: 2025, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14, the
+    #   column of July 2026); CRA, "Canada child benefit - How much you can get" (page of 2026-10-22: the rates and the
+    #   smallest payment); Guide RC4210 (the credit); Income Tax Act, s. 122.5, as
+    #   amended by Bill C-19 (S.C. 2026, c. 1)
+    benefits:
+      ccb_under_6_max: 8157
+      ccb_6_to_17_max: 6883
+      ccb_school_age: 6
+      ccb_end_age: 18
+      ccb_first_threshold: 38237
+      ccb_second_threshold: 82847
+      ccb_phase_out: [[1, 7.0, 3123, 3.2], [2, 13.5, 6022, 5.7], [3, 19.0, 8476, 8.0], [4, 23.0, 10260, 9.5]]
+      ccb_least_monthly: 20
+      gst_adult_amount: 445
+      gst_child_amount: 234
+      gst_single_supplement: 234
+      gst_single_supplement_threshold: 11564
+      gst_single_supplement_rate_pct: 2.0
+      gst_phase_out_threshold: 46432
+      gst_phase_out_rate_pct: 5.0
+      gst_adult_age: 19
+      gst_least_quarterly: 50
+      # Income Tax Act, s. 122.5 (Bill C-19): the amounts above are 25% higher for the 2025 to 2029 returns.
+      gst_increase_pct: 25.0
+      gst_increase_last_base_year: 2029
+    # vintage: 2025, source: CRA, "Province of Ontario" (page of 2026-07-30); CRA, Ontario energy and property tax credit
+    #   calculation sheet (July 2026). The Ontario Child Benefit's 8% is from the OECD's "Tax and benefit policy
+    #   descriptions for Canada 2024", section 4.2.4 (ontario.ca refuses automated reading).
+    ontario_benefits:
+      child_benefit: 1760
+      child_benefit_threshold: 26865
+      child_benefit_reduction_pct: 8.0
+      child_benefit_end_age: 18
+      sales_tax_credit: 378
+      sales_tax_credit_threshold: 29047
+      sales_tax_credit_family_threshold: 36309
+      sales_tax_credit_senior_family_threshold: 37273
+      sales_tax_credit_reduction_pct: 4.0
+      child_age: 19
+      senior_age: 64
+      energy_amount: 290
+      property_tax_pct: 10.0
+      property_tax_max: 944
+      property_tax_flat: 73
+      senior_property_tax_max: 581
+      senior_property_tax_flat: 617
+      rent_pct: 20.0
+      property_credit_threshold: 29047
+      property_credit_family_threshold: 36309
+      property_credit_senior_family_threshold: 43571
+      property_credit_reduction_pct: 2.0
+      single_payment_max: 500
+      least_payment: 2
+      smallest_payment: 10
+
+# The ages of a child's cost bands (feature cost_levels): modeling conventions, not published figures. A child's yearly cost
+# ends at 18, when the Canada Child Benefit does, and a degree takes four years from there. There are no costs here:
+# Statistics Canada's estimates of what parents spend on a child count the family's housing and do not follow these bands,
+# so the household spec enters each child's (children[].cost_override_annual and college_cost_annual).
+cost_bands: {adult_age: 18, college_start_age: 18, college_years: 4}
 
 tax_years:
   2026:
@@ -84,6 +209,12 @@ tax_years:
       amt_charitable_credit_pct: 80.0
       # Form T691 (2025), Part 8: the carryover from 2018 to 2024.
       amt_carryforward_years: 7
+      # CRA, "Line 30400 - Amount for an eligible dependant" (under 18 at some time in the year). The amount is the basic
+      # personal amount.
+      eligible_dependant_age: 18
+      # Form T778 (2025), Parts A and B: not indexed.
+      child_care_limits: [[6, 8000], [16, 5000]]
+      child_care_income_fraction: [2, 3]
     # vintage: 2026, source: CRA, T4127 (124th edition, Tables 8.22 and 8.23: brackets, surtax), Form TD1ON (2026: basic, age,
     #   spouse and pension amounts), T4127, factor S (the tax reduction)
     ontario:
@@ -131,6 +262,14 @@ tax_years:
       non_eligible_dividend_credit_pct: 2.9863
       # Form ON428 (2025), line 59, and Worksheet ON428, line 72.
       amt_pct_of_federal: 24.63
+      # Schedule ON479-A (2025), the rate chart: not indexed.
+      child_care_credit_rates: [
+          [0, 75], [20000, 73], [22500, 71], [25000, 69], [27500, 67], [30000, 65], [32500, 63], [35000, 61],
+          [37500, 59], [40000, 57], [45000, 55], [50000, 53], [55000, 51], [60000, 49], [63600, 47], [67200, 45],
+          [70800, 43], [74400, 41], [78000, 39], [81600, 37], [85200, 35], [88800, 33], [92400, 31], [96000, 29],
+          [99600, 27], [103200, 25], [106800, 23], [110400, 21], [114000, 19], [117600, 17], [121200, 15], [124800, 13],
+          [128400, 11], [132000, 9], [135600, 7], [139200, 5], [142800, 3], [146400, 1], [150000, 0]
+        ]
     # vintage: 2026, source: CRA, T4127 (124th edition, Tables 8.3 to 8.7: CPP, CPP2 and EI rates and maximums); Schedule 8
     #   (5000-S8, 2025), Part 2: the ages; Guide RC4157: lump sums; CRA, "Required tax instalments": the threshold.
     payroll:
@@ -175,6 +314,62 @@ tax_years:
         annual_limit: 7000
         eligibility_age: 18
         over_contribution_tax_pct_per_month: 1.0
+      # CRA, First Home Savings Account pages: "Participating in your FHSAs" (limits and carryforward; its examples use
+      #   the same amounts for 2026 and 2027, and the law does not index them), "Opening your FHSAs" (page of 2026-02-10),
+      #   "Closing your FHSAs" (page of 2026-02-02), "What happens if you contribute or transfer too much to your FHSAs"
+      #   and "Withdrawals and transfers out of your FHSAs" (the conditions of a qualifying withdrawal)
+      fhsa:
+        annual_limit: 8000
+        lifetime_limit: 40000
+        carry_forward_max: 8000
+        opening_age: 18
+        maximum_participation_years: 15
+        closing_age: 71
+        closing_years_after_withdrawal: 1
+        over_contribution_tax_pct_per_month: 1.0
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
+      # CRA, Home Buyers' Plan pages (of 2026-01-20 and 2026-02-17) and Guide T4040 (2026), "Temporary repayment relief for
+      #   HBP": the relief covers first withdrawals from 2022 to 2028 (Bill C-30, Royal Assent June 2026: Finance Canada,
+      #   Explanatory Notes, April 2026, ITA 146.01). The limit is not indexed.
+      hbp:
+        withdrawal_limit: 60000
+        repayment_years: 15
+        repayment_start_delay_years: 2
+        relief_first_year: 2022
+        relief_last_year: 2028
+        relief_start_delay_years: 5
+        recent_contribution_days: 89
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
+    # vintage: 2026, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14, the
+    #   column of July 2027); CRA, "Canada child benefit - How much you can get" (page of 2026-10-22: the rates and the
+    #   smallest payment); Guide RC4210 (the credit); Income Tax Act, s. 122.5, as
+    #   amended by Bill C-19 (S.C. 2026, c. 1)
+    benefits:
+      ccb_under_6_max: 8369
+      ccb_6_to_17_max: 7062
+      ccb_school_age: 6
+      ccb_end_age: 18
+      ccb_first_threshold: 39231
+      ccb_second_threshold: 85001
+      ccb_phase_out: [[1, 7.0, 3204, 3.2], [2, 13.5, 6179, 5.7], [3, 19.0, 8696, 8.0], [4, 23.0, 10527, 9.5]]
+      ccb_least_monthly: 20
+      gst_adult_amount: 457
+      gst_child_amount: 240
+      gst_single_supplement: 240
+      gst_single_supplement_threshold: 11865
+      gst_single_supplement_rate_pct: 2.0
+      gst_phase_out_threshold: 47639
+      gst_phase_out_rate_pct: 5.0
+      gst_adult_age: 19
+      gst_least_quarterly: 50
+      # Income Tax Act, s. 122.5 (Bill C-19): the amounts above are 25% higher for the 2025 to 2029 returns.
+      gst_increase_pct: 25.0
+      gst_increase_last_base_year: 2029
+    # The Ontario amounts of July 2027 are not published yet: they are projected from the 2025 return's.
     # vintage: 2026, source: CMHC, "CMHC Purchase" (premiums, down payment, price cap); Ontario, 2016 Fall Statement,
     #   Chapter 5, Section B (land transfer tax rates and first-time buyer refund from January 1, 2017); City of Toronto,
     #   "Municipal Land Transfer Tax Rates and Fees" (page of 2026-12-22)
@@ -324,6 +519,12 @@ tax_years:
       amt_charitable_credit_pct: 80.0
       # Form T691 (2025), Part 8: the carryover from 2018 to 2024.
       amt_carryforward_years: 7
+      # CRA, "Line 30400 - Amount for an eligible dependant" (under 18 at some time in the year). The amount is the basic
+      # personal amount.
+      eligible_dependant_age: 18
+      # Form T778 (2025), Parts A and B: not indexed.
+      child_care_limits: [[6, 8000], [16, 5000]]
+      child_care_income_fraction: [2, 3]
     # vintage: 2027, source: CRA, T4127 (124th edition, Tables 8.1 and 8.2: brackets, surtax), Form TD1ON (2027: basic, age,
     #   spouse and pension amounts), T4127, factor S (the tax reduction)
     ontario:
@@ -370,6 +571,14 @@ tax_years:
       non_eligible_dividend_credit_pct: 1.9863
       # Form ON428 (2025), line 59, and Worksheet ON428, line 72.
       amt_pct_of_federal: 24.63
+      # Schedule ON479-A (2025), the rate chart: not indexed.
+      child_care_credit_rates: [
+          [0, 75], [20000, 73], [22500, 71], [25000, 69], [27500, 67], [30000, 65], [32500, 63], [35000, 61],
+          [37500, 59], [40000, 57], [45000, 55], [50000, 53], [55000, 51], [60000, 49], [63600, 47], [67200, 45],
+          [70800, 43], [74400, 41], [78000, 39], [81600, 37], [85200, 35], [88800, 33], [92400, 31], [96000, 29],
+          [99600, 27], [103200, 25], [106800, 23], [110400, 21], [114000, 19], [117600, 17], [121200, 15], [124800, 13],
+          [128400, 11], [132000, 9], [135600, 7], [139200, 5], [142800, 3], [146400, 1], [150000, 0]
+        ]
     # vintage: 2027, source: CRA, T4127 (124th edition, Tables 8.3 to 8.7: CPP, CPP2 and EI rates and maximums); Schedule 8
     #   (5000-S8, 2025), Part 2: the ages; Guide RC4157: lump sums; CRA, "Required tax instalments": the threshold.
     #   The lower CPP base rate from 2027 is law: Canada Gazette, Part II, November 18, 2026, SI/2026-62.
@@ -415,6 +624,36 @@ tax_years:
         annual_limit: 7500
         eligibility_age: 18
         over_contribution_tax_pct_per_month: 1.0
+      # CRA, First Home Savings Account pages: "Participating in your FHSAs" (limits and carryforward; its examples use
+      #   the same amounts for 2026 and 2027, and the law does not index them), "Opening your FHSAs" (page of 2026-02-10),
+      #   "Closing your FHSAs" (page of 2026-02-02), "What happens if you contribute or transfer too much to your FHSAs"
+      #   and "Withdrawals and transfers out of your FHSAs" (the conditions of a qualifying withdrawal)
+      fhsa:
+        annual_limit: 8000
+        lifetime_limit: 40000
+        carry_forward_max: 8000
+        opening_age: 18
+        maximum_participation_years: 15
+        closing_age: 71
+        closing_years_after_withdrawal: 1
+        over_contribution_tax_pct_per_month: 1.0
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
+      # CRA, Home Buyers' Plan pages (of 2026-01-20 and 2026-02-17) and Guide T4040 (2026), "Temporary repayment relief for
+      #   HBP": the relief covers first withdrawals from 2022 to 2028 (Bill C-30, Royal Assent June 2026: Finance Canada,
+      #   Explanatory Notes, April 2026, ITA 146.01). The limit is not indexed.
+      hbp:
+        withdrawal_limit: 60000
+        repayment_years: 15
+        repayment_start_delay_years: 2
+        relief_first_year: 2022
+        relief_last_year: 2028
+        relief_start_delay_years: 5
+        recent_contribution_days: 89
+        first_home_years: 4
+        first_home_grace_days: 30
+        purchase_deadline_month: 10
     # vintage: 2027, source: CMHC, "CMHC Purchase" (premiums, down payment, price cap); Ontario, 2016 Fall Statement,
     #   Chapter 5, Section B (land transfer tax rates and first-time buyer refund from January 1, 2017); City of Toronto,
     #   "Municipal Land Transfer Tax Rates and Fees" (page of 2026-12-22)
@@ -590,5 +829,32 @@ indexation:
       dollar_limit: 10
     accounts.tfsa:
       annual_limit: 500
+    # The benefits are indexed each July by the factor of that year's tax amounts.
+    benefits:
+      ccb_under_6_max: 1
+      ccb_6_to_17_max: 1
+      ccb_first_threshold: 1
+      ccb_second_threshold: 1
+      ccb_phase_out: 1
+      gst_adult_amount: 1
+      gst_child_amount: 1
+      gst_single_supplement: 1
+      gst_single_supplement_threshold: 1
+      gst_phase_out_threshold: 1
+    ontario_benefits:
+      child_benefit: 1
+      child_benefit_threshold: 1
+      sales_tax_credit: 1
+      sales_tax_credit_threshold: 1
+      sales_tax_credit_family_threshold: 1
+      sales_tax_credit_senior_family_threshold: 1
+      energy_amount: 1
+      property_tax_max: 1
+      property_tax_flat: 1
+      senior_property_tax_max: 1
+      senior_property_tax_flat: 1
+      property_credit_threshold: 1
+      property_credit_family_threshold: 1
+      property_credit_senior_family_threshold: 1
   fixed_brackets:
     ontario: [150000, 220000]

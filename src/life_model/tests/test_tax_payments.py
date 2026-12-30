@@ -102,10 +102,10 @@ class TestPercentageMethod(unittest.TestCase):
 
     def test_derived_tables_reproduce_the_published_ones(self):
         """Projected years derive the tables from brackets and the standard deduction; the rule reproduces every
-        published row of 2022, 2023, 2024 and 2026 (the checkbox schedules' thresholds are printed rounded to the dollar). The 2025
+        published row of 2022, 2023, 2024, 2026 and 2027 (the checkbox schedules' thresholds are printed rounded to the dollar). The 2025
         tables were published before OBBBA raised the 2025 standard deduction ($15,000 to $15,750), so they derive
         from the pre-OBBBA amounts: the engine withholds by the published tables, as employers did."""
-        for year in (2022, 2023, 2024, 2026):
+        for year in (2022, 2023, 2024, 2026, 2027):
             view = _view(year)
             for status in ("single", "married_filing_jointly", "head_of_household"):
                 for checkbox in (False, True):

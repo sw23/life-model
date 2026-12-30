@@ -150,11 +150,13 @@ The neutral mechanisms a feature plugs into, so filling one in changes only `cou
   that return's `TaxInputs.household`. Without prospective draws it is asked once per change to the couple's income;
   a search (the `auto` pension split) should cache its own answer in `model.country_state("CA")` for the sizing
   questions.
-- **Benefits** (`ccb`, `gst_credit`). `CATaxSystem.household_benefits(units, year, household)` is asked once per
+- **Benefits** (`ccb`, `gst_credit`, `trillium`). `CATaxSystem.household_benefits(units, year, household)` is asked once per
   family (the payment unit and its children) after the year is settled, with every member's return, and returns
   `ScheduledPayment`s over the July-to-June benefit year; `benefit_recipient(payment, recipient, when)` is asked when
   each falls due (resident in Canada at the start of the month, and who is paid after a recipient's death). A July
-  release is keyed under the tax year whose return determines it (the `refresh-financial-data` skill).
+  release is keyed under the tax year whose return determines it (the `refresh-financial-data` skill). A payment's amount
+  cannot change once scheduled, so a marriage (`CAProfile.on_marriage`) and a death (`CATaxSystem.on_death`) replace the
+  payments left (`countries/ca/benefits.py`, `refigure`).
 - **Public pension income** (`cpp`, `oas`, `federal_tax`). Each benefit is one `SS_BENEFIT` entry whose `source` is
   the program (`ca_cpp`, `ca_oas`), whose `origin` is the claim and whose `gross` is the benefit received; its
   `amount` is the U.S. return's taxable share. Read `IncomeEntry.received` (the Canadian return's `CAIncome` already
@@ -210,15 +212,22 @@ expected failure until the engine closes it. The known limitations today:
 - **A joint account** is reported to the systems of either owner once; its ACB pool is the titled owner's.
 - **Common-law partners** are entered as a marriage; there is no separate partner relationship.
 - **The spec** has no event for a contribution by someone other than the owner (a spousal RRSP contribution) or for a
-  transfer between registered accounts: both exist in the engine (`contribute(..., contributor=)`, `transfer_to`)
-  and need a spec event.
+  transfer between registered accounts, except an FHSA's (`fhsa_transfer`): both exist in the engine
+  (`contribute(..., contributor=)`, `transfer_to`) and need a spec event.
 - **A RRIF withdrawal toward the year's minimum** has tax withheld when the owner asks for it: `pay_out` figures the
   withholding after the withdrawal has counted toward the minimum. The year's return is right either way.
 - **Cash checked at a closing** (`cash_funding`) asks for the land transfer tax without the home or the purchase, so
   Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). A
-  home's own `canada` block is delivered after the closing, so the municipality is read from the event's.
-- **An estate nobody inherits** is not asked for probate, so it pays no Estate Administration Tax. There is also nobody to pay a
-  death benefit to, so the CPP's is left out.
+  home's own `canada` block is delivered after the closing, so the municipality is read from the event's. Money from an
+  FHSA or the Home Buyers' Plan is in the check when it is withdrawn before the purchase.
+- **A registered account's country block** (`accounts[].canada`) is not written back by `spec_from_model`, so an FHSA's
+  history and a Home Buyers' Plan balance from before the run are lost.
+- **A child added while the run goes on** (`person.add_child`) is not reported to a country's record, so the benefits
+  already scheduled do not count the child until the next July. A birth planned in the spec (`children[].birth_year` in a later
+  year) is counted from the month after it.
+- **A country's child cost bands** come with their costs: a pack that publishes the ages and no costs has to give costs of
+  0. The Canadian pack refuses a child without entered costs itself, but the spec reference shows its bands at CA$0.
+- **An estate nobody inherits** has nobody to pay a death benefit to, so the CPP's is left out.
 - **A partial principal residence exemption** is figured before the selling costs, which `housing_items` is not given.
 
 ## Code style

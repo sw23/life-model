@@ -1,5 +1,5 @@
 # A retired Ontario couple on OAS and CPP: one gives back part of the OAS pension, the other turns 65 with 24 years in Canada.
-meta: {name: ca-oas-recovery-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled]}
+meta: {name: ca-oas-recovery-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth]}
 people:
   - id: pat
     name: Pat

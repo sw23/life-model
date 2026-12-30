@@ -1,0 +1,332 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The validator checks of the first-home plans (features ``fhsa`` and ``hbp``), which run
+among the neutral checks (the CA fragment's ``SpecFragment.check_points``: :func:`check_first_home`):
+
+* ``first_home_field_misplaced`` (an error): a field of ``accounts[].canada`` on an account it does not belong to;
+* ``fhsa_history_not_given`` (an error): an FHSA with a balance that does not say when it was opened;
+* ``fhsa_cannot_open`` (an error): an FHSA opened in the run by somebody who may not open one;
+* ``first_home_withdrawal_not_qualifying`` (an error): an ``hbp_withdrawal``, or an ``fhsa_withdrawal`` that names a
+  home, by somebody who is not a first-time buyer, or for a home that is not bought in time;
+* ``first_home_money_after_closing`` (a warning): one that comes after the purchase, whose cash cannot pay for it;
+* ``hbp_limit_exceeded`` (a warning): more than the plan's limit, whose rest is a taxable withdrawal;
+* ``first_time_buyer_not_given`` and ``first_time_buyer_contradicted`` (warnings): the land transfer tax refund, which
+  the purchase has to ask for, beside a first-home withdrawal, or beside an earlier home.
+
+The tests of a first-time buyer are the run's (:mod:`~life_model.countries.ca.first_home`), on the homes the spec
+gives: those owned at the start, bought and sold by events, and ``last_lived_in_own_home``.
+"""
+
+from collections.abc import Iterator
+from typing import Any
+
+from .first_home import Owned, cannot_open, month_number, owned_recently, purchase_in_time
+
+__all__ = ["check_first_home"]
+
+CA = "CA"
+_FHSA_FIELDS = ("opened", "contributed", "transferred_from_rrsp", "undeducted", "first_qualifying_withdrawal")
+_HBP_FIELDS = ("hbp_first_withdrawal", "hbp_balance", "hbp_withdrawn")
+_PLAN_EVENTS = ("hbp_withdrawal", "fhsa_withdrawal")
+
+
+def _involved(spec) -> bool:
+    from ...spec import schema as s
+
+    accounts = [account for person in spec.people for account in person.accounts]
+    accounts += [event.account for event in spec.events if isinstance(event, s.AddAccountEvent)]
+    if any(getattr(one, "kind", None) == "fhsa" or getattr(one, "canada", None) is not None for one in accounts):
+        return True
+    return any(event.action in _PLAN_EVENTS or isinstance(event, s.BuyHomeEvent) for event in spec.events)
+
+
+def check_first_home(checker: Any) -> None:
+    """Record the findings on the first-home plans of the validator's ``checker``, by the first year's values."""
+    from .validate import first_law
+
+    if not _involved(checker.spec):
+        return
+    first = first_law(checker.config)
+    law = None if first is None else first.accounts
+    if law is not None and law.fhsa is not None and law.hbp is not None:
+        checker.findings.extend(_Checks(checker, law).findings())
+
+
+class _Checks:
+    """The spec's homes, marriages and dated events, and the findings on them."""
+
+    def __init__(self, checker: Any, law: Any):
+        from ...spec import schema as s
+        from ...spec.builder import _sorted
+
+        spec = checker.spec
+        self.spec, self.law, self.checker = spec, law, checker
+        by_id = self.by_id = {event.id: event for event in spec.events if event.id is not None}
+        sorted_events = {id(event): k for k, event in enumerate(_sorted(spec.events))}
+        self.positions = [sorted_events[id(event)] for event in spec.events]
+        #: The month each event fires in, by its index (None: unknown).
+        self.months = [self._month(event, by_id) for event in spec.events]
+        self.start = month_number(self.checker.start, self.checker.start_month)
+        self.people = {person.id: person for person in spec.people}
+        #: Each person's spouse and the month they married (None: before the run).
+        self.spouses: dict[str, tuple[str, int | None]] = {}
+        for marriage in spec.relationships.marriages:
+            since = None if marriage.year is None or marriage.year <= self.checker.start else marriage.year
+            self._marry(*marriage.spouses, None if since is None else month_number(since, 1))
+        for event, month in zip(spec.events, self.months, strict=True):
+            if isinstance(event, s.MarryEvent):
+                self._marry(event.person, event.spouse, month)
+        #: ``home id -> (event index, month, buyer)`` of each purchase.
+        self.bought = {
+            event.home.id: (i, self.months[i], event.person)
+            for i, event in enumerate(spec.events)
+            if isinstance(event, s.BuyHomeEvent) and event.home.id is not None
+        }
+
+    def _month(self, event: Any, by_id: dict) -> int | None:
+        year = self.checker.resolve(event.at, event.person, by_id)
+        if year is None:
+            return None
+        month = self.checker.event_month(event, by_id)
+        if month is None:
+            month = self.checker.start_month if year == self.checker.start else 1
+        return month_number(year, month)
+
+    def _marry(self, one: str, other: str, since: int | None) -> None:
+        self.spouses[one], self.spouses[other] = (other, since), (one, since)
+
+    def findings(self) -> Iterator:
+        yield from self._accounts()
+        for i, event in enumerate(self.spec.events):
+            if event.action in _PLAN_EVENTS and event.home is not None:
+                yield from self._withdrawal(i, event)
+        yield from self._limits()
+        yield from self._refunds()
+
+    # --- the homes --------------------------------------------------------------------------------
+
+    def _homes_of(self, owner: str, own: bool) -> Iterator[Owned]:
+        from ...spec import schema as s
+
+        homes = []
+        for home in self.people[owner].housing if owner in self.people else ():
+            if isinstance(home, s.Home):
+                since = None if home.purchase_year is None else month_number(home.purchase_year, 1)
+                homes.append((home, since))
+        homes += [
+            (event.home, month)
+            for event, month in zip(self.spec.events, self.months, strict=True)
+            if isinstance(event, s.BuyHomeEvent) and event.person == owner and month is not None
+        ]
+        for home, since in homes:
+            sales = [
+                month
+                for event, month in zip(self.spec.events, self.months, strict=True)
+                if event.action == "sell_home" and home.id is not None and event.home == home.id
+            ]
+            yield Owned(since, sales[0] if sales else None, own or bool(getattr(home, "joint", False)))
+
+    def homes(self, who: str) -> list[Owned]:
+        """The homes ``who`` and their spouse have in the spec, as :func:`~life_model.countries.ca.first_home.owned_homes`
+        has them in a run."""
+        found = list(self._homes_of(who, True))
+        for account in self.people[who].accounts:
+            last = getattr(getattr(account, "canada", None), "last_lived_in_own_home", None)
+            if last is not None:
+                found.append(Owned(None, month_number(last + 1, 1) - 1))
+        spouse, married = self.spouses.get(who, (None, None))
+        for home in self._homes_of(spouse, False) if spouse is not None else ():
+            since = max((one for one in (home.since, married) if one is not None), default=None)
+            if home.until is None or since is None or home.until >= since:
+                found.append(home if home.own else Owned(since, home.until, False))
+        return found
+
+    # --- the checks -------------------------------------------------------------------------------
+
+    def _accounts(self) -> Iterator:
+        from ...spec import schema as s
+        from ...spec.validate import ERROR, Finding
+
+        def of_canada(account: Any) -> bool:
+            return isinstance(account, s.RegisteredAccount) and account.country == CA
+
+        places = [
+            (f"people[{i}].accounts[{k}]", person, account, self.start)
+            for i, person in enumerate(self.spec.people)
+            for k, account in enumerate(person.accounts)
+        ]
+        places += [
+            (f"events[{i}].account", self.people[event.person], event.account, self.months[i])
+            for i, event in enumerate(self.spec.events)
+            if isinstance(event, s.AddAccountEvent) and event.person in self.people
+        ]
+        opened: set[str] = set()
+        for path, person, account, month in places:
+            if not isinstance(account, s.RegisteredAccount):
+                continue
+            block = account.canada
+            if block is not None:
+                yield from self._misplaced(path, account, block)
+            if not of_canada(account) or account.kind != "fhsa" or person.id in opened:
+                continue
+            opened.add(person.id)
+            if block is not None and block.opened is not None:
+                continue
+            if account.balance:
+                yield Finding(
+                    ERROR,
+                    path,
+                    f"{person.name}'s FHSA has a balance, but not when it was opened and what went into it: the limits, the "
+                    "deduction and the closing year depend on them.",
+                    f"give {path}.canada.opened, contributed and undeducted, and opening_room, from the CRA's My Account "
+                    "(on the person's first fhsa account).",
+                    "fhsa_history_not_given",
+                )
+            elif month is not None and (why := self._cannot_open(person, month)) is not None:
+                yield Finding(
+                    ERROR,
+                    path,
+                    f"{person.name} cannot open an FHSA: {why}.",
+                    "remove the account, or give canada.opened when it was opened before the run.",
+                    "fhsa_cannot_open",
+                )
+
+    def _cannot_open(self, person: Any, month: int) -> str | None:
+        year, of_year = divmod(month, 12)
+        born = person.birth
+        birth = tuple(int(part) for part in born.split("-")[:2]) if born else (self.checker.start - person.age, 1)
+        owned = owned_recently(self.homes(person.id), year, of_year + 1, self.law.fhsa, own_only=False, grace=False)
+        # Living elsewhere is the cross_border feature's to refuse.
+        return cannot_open((month - month_number(*birth)) // 12, year - birth[0], True, owned, self.law.fhsa)
+
+    def _misplaced(self, path: str, account: Any, block: Any) -> Iterator:
+        from ...spec.validate import ERROR, Finding
+
+        belongs = {"fhsa": _FHSA_FIELDS, "rrsp": _HBP_FIELDS, "spousal_rrsp": _HBP_FIELDS}
+        mine = belongs.get(account.kind, ()) if account.country == CA else ()
+        wrong = [name for name in (*_FHSA_FIELDS, *_HBP_FIELDS) if getattr(block, name) and name not in mine]
+        incomplete = []
+        if not wrong and block.opened is None:
+            incomplete += [f"{name} without opened" for name in _FHSA_FIELDS if getattr(block, name)]
+        if not wrong and (block.hbp_first_withdrawal is None) != (not block.hbp_balance):
+            incomplete.append("one of hbp_first_withdrawal and hbp_balance without the other")
+        if block.transferred_from_rrsp + block.undeducted > block.contributed:
+            incomplete.append("contributed that is less than transferred_from_rrsp and undeducted together")
+        start = self.checker.start
+        incomplete += [
+            f"a {name} that is not before the run"
+            for name in ("opened", "first_qualifying_withdrawal", "hbp_first_withdrawal")
+            if (year := getattr(block, name)) is not None and year > start
+        ]
+        for what in [f"{', '.join(wrong)} on a {account.kind} account"] if wrong else incomplete:
+            yield Finding(
+                ERROR,
+                f"{path}.canada",
+                f"the account's Canadian fields have {what}.",
+                "the fhsa fields go together on an fhsa account, the hbp fields on an rrsp or spousal_rrsp account.",
+                "first_home_field_misplaced",
+            )
+
+    def _withdrawal(self, i: int, event: Any) -> Iterator:
+        from ...spec.validate import ERROR, WARNING, Finding
+
+        month = self.months[i]
+        if month is None or event.person not in self.people:
+            return
+        hbp = event.action == "hbp_withdrawal"
+        law = self.law.hbp if hbp else self.law.fhsa
+        year, of_year = divmod(month, 12)
+        now = (year, of_year + 1)
+        name = self.people[event.person].name
+        reason = None
+        if owned_recently(self.homes(event.person), *now, law, own_only=not hbp, grace=True):
+            reason = f"{name} lived in an owned home this year or in the {law.first_home_years} years before"
+        purchase = self.bought.get(event.home)
+        if purchase is None or purchase[2] not in (event.person, self.spouses.get(event.person, (None, None))[0]):
+            reason = f"no buy_home event of {name} or their spouse buys {event.home!r}"
+        elif purchase[1] is not None:
+            bought_year, bought_month = divmod(purchase[1], 12)
+            if not purchase_in_time(now, (bought_year, bought_month + 1), law):
+                reason = (
+                    f"{event.home!r} is not bought in time: from {law.first_home_grace_days} days before the withdrawal to the "
+                    f"end of September of the next year"
+                )
+        if reason is not None:
+            yield Finding(
+                ERROR,
+                f"events[{i}]",
+                f"the {event.action} does not qualify: {reason}.",
+                "date the withdrawal and the purchase in time, or withdraw it as taxable income."
+                if hbp
+                else "date the withdrawal and the purchase in time, or leave out home (the withdrawal is then taxable).",
+                "first_home_withdrawal_not_qualifying",
+            )
+        elif purchase is not None and purchase[1] is not None and self._order(i) > self._order(purchase[0]):
+            yield Finding(
+                WARNING,
+                f"events[{i}]",
+                f"the {event.action} comes after the purchase of {event.home!r}, so its cash does not pay for the home.",
+                "date it before the buy_home event: an earlier month, or an earlier at.day.",
+                "first_home_money_after_closing",
+            )
+
+    def _order(self, i: int) -> tuple:
+        """Where event ``i`` fires among the events, as the validator orders them (the spec's list order does not count)."""
+        return self.checker.firing_order(self.spec.events[i], self.by_id, self.positions[i]) or ()
+
+    def _limits(self) -> Iterator:
+        from ...spec.validate import WARNING, Finding
+
+        taken: dict[str, float] = {}
+        for i, event in enumerate(self.spec.events):
+            if event.action != "hbp_withdrawal":
+                continue
+            before = taken.get(event.person, 0.0)
+            taken[event.person] = before + float(event.amount)
+            if before <= self.law.hbp.withdrawal_limit < taken[event.person]:
+                yield Finding(
+                    WARNING,
+                    f"events[{i}].amount",
+                    f"a person can withdraw {self.law.hbp.withdrawal_limit:,.0f} under the Home Buyers' Plan; the rest is a "
+                    "taxable withdrawal.",
+                    "lower the amount. (A second participation, once the first is repaid, has a limit of its own.)",
+                    "hbp_limit_exceeded",
+                )
+
+    def _refunds(self) -> Iterator:
+        from ...spec import schema as s
+        from ...spec.validate import WARNING, Finding
+
+        plans = {event.home for event in self.spec.events if event.action in _PLAN_EVENTS and event.home is not None}
+        for i, event in enumerate(self.spec.events):
+            if not isinstance(event, s.BuyHomeEvent) or event.person not in self.people:
+                continue
+            said = getattr(event.canada, "first_time_buyer", None)
+            path = f"events[{i}].canada.first_time_buyer"
+            if said is None and event.home.id is not None and event.home.id in plans:
+                yield Finding(
+                    WARNING,
+                    path,
+                    "a first-home withdrawal pays for this home, but the purchase does not say whether the buyer gets the "
+                    "land transfer tax refund, so none is taken. Its test is another: never to have owned a home anywhere.",
+                    "give canada.first_time_buyer: true or false.",
+                    "first_time_buyer_not_given",
+                )
+            month = self.months[i]
+            before = [
+                one
+                for one in self.homes(event.person)
+                if month is not None and (one.since is None or one.since < month)
+            ]
+            if said and before:
+                yield Finding(
+                    WARNING,
+                    path,
+                    "the purchase asks for the first-time buyer's land transfer tax refund, but the buyer or their spouse "
+                    "owned a home before.",
+                    "set canada.first_time_buyer to false: the refund is for somebody who never owned a home.",
+                    "first_time_buyer_contradicted",
+                )

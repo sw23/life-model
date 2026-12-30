@@ -1,0 +1,420 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The benefits a family's returns determine (features ``ccb``, ``gst_credit`` and ``trillium``).
+
+A year's returns set what is paid from July of the next year to the June after (the *benefit year*). They are tested on
+*adjusted family net income*: line 23600 of the person's return and of their spouse's. The amounts are arithmetic on a
+:class:`Family` and the year's law:
+
+* :func:`ccb_payments`: the Canada Child Benefit and the Ontario Child Benefit, each month for the children of that month;
+* :func:`gst_payments`: the GST/HST credit, called the Canada Groceries and Essentials Benefit from July 2026, in July,
+  October, January and April, with the one-time payment of June 2026;
+* :func:`trillium_payments`: the Ontario Trillium Benefit (the sales tax credit, and the energy and property tax credit on
+  the year's rent and property tax), each month.
+
+Each month counts the people at its start: a child born in March counts from April, one who turns 6 in March has the
+younger child's amount in March, and one who turns 18 in December is last paid for in December. A child to be born in the
+run counts from the month after the birth. Small benefits are paid as one amount in July, as the law of each says.
+
+**Who is paid.** The CCB goes to the mother when the couple has one, else to the first of the two; the others to the first of
+the two. When the family changes, :func:`refigure` figures the payments left again from the next month, as the CRA does: at
+a marriage on both incomes, and at a death on the survivor's own. The payment of the month of a death goes to the surviving
+spouse. The children of a person who leaves no spouse go to the heir, whose family has their benefits from the next month.
+
+**The first months of a run** are paid on returns from before it, which the household enters
+(``canada.earlier_returns``, :meth:`CAProfile.add_earlier_return
+<life_model.countries.ca.profile.CAProfile.add_earlier_return>`): the return two years before the first year sets the payments
+to June, and the one before it those from July. Without them nothing is paid until July of the year after the first full
+year. A first year that starts after January is not a whole year's income, so its return is entered too.
+
+Left out: the child disability benefit (the model has no disability), shared custody, the Northern Ontario energy credit
+and the seniors' homeowners' property tax grant, and any other province's benefits. Every home and rental the family pays for
+is taken as its principal residence.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any
+
+from ...ledger import FlowKind
+from ...people.types import GenderAtBirth
+from ...tax_system import ScheduledPayment
+from .calendar import benefit_year_months
+from .children import age_at_start, children_of
+from .config import CABenefitsYear, CAOntarioBenefitsYear
+from .t1 import pct
+
+__all__ = [
+    "CCB",
+    "GST_CREDIT",
+    "ONTARIO_CHILD_BENEFIT",
+    "TRILLIUM",
+    "EarlierReturn",
+    "Family",
+    "HousingPaid",
+    "after_death",
+    "ccb_amount",
+    "ccb_payments",
+    "earlier_years",
+    "family_of",
+    "gst_credit_amount",
+    "gst_payments",
+    "housing_paid",
+    "ontario_child_benefit",
+    "refigure",
+    "trillium_amount",
+    "trillium_payments",
+]
+
+CA = "CA"
+#: The kinds of payment (``ScheduledPayment.kind``).
+CCB = "ccb"
+ONTARIO_CHILD_BENEFIT = "ontario_child_benefit"
+GST_CREDIT = "gst_credit"
+TRILLIUM = "trillium"
+_MONTHS = 12
+#: The months of the GST/HST credit: January, April, July and October.
+_QUARTERS = range(1, _MONTHS, 3)
+
+
+@dataclass(frozen=True)
+class HousingPaid:
+    """What a household paid for its homes in a year, in CAD: rent and property tax."""
+
+    rent: float = 0.0
+    property_tax: float = 0.0
+
+
+@dataclass(frozen=True)
+class EarlierReturn:
+    """What a benefit needs of a return from before the run, in CAD: the net income, and the year's rent and property tax."""
+
+    net_income: float
+    housing: HousingPaid = HousingPaid()
+
+
+@dataclass(frozen=True)
+class Family:
+    """The family a benefit is for: one person or a couple, and their children (those to be born included)."""
+
+    adults: tuple[Any, ...]
+    children: tuple[Any, ...] = ()
+    #: Whose benefits were paid before a death or a marriage, besides the adults.
+    left: tuple[Any, ...] = field(default=())
+
+    @property
+    def single(self) -> bool:
+        return len(self.adults) == 1
+
+    def under(self, age: int, when: tuple[int, int]) -> list[int]:
+        """The ages of the children born and under ``age`` at the start of the month ``when``."""
+        ages = (age_at_start(child, when) for child in self.children)
+        return [found for found in ages if 0 <= found < age]
+
+
+def family_of(person: Any, *, without: Any = None, children: "tuple[Any, ...]" = ()) -> Family:
+    """``person``'s family now: their spouse and both's children, with ``children`` besides, and without one who dies."""
+    spouse = person.spouse
+    if spouse is None or spouse is without or spouse.is_deceased:
+        adults = (person,)
+    else:
+        adults = tuple(sorted((person, spouse), key=lambda one: one.unique_id))
+    own = children_of(adults)
+    known = {id(child) for child in own}
+    return Family(
+        adults, (*own, *(child for child in children if id(child) not in known)), () if without is None else (without,)
+    )
+
+
+# --------------------------------------------------------------------------------------------------
+# The amounts
+# --------------------------------------------------------------------------------------------------
+
+
+def ccb_amount(younger: int, older: int, income: float, law: CABenefitsYear) -> float:
+    """The Canada Child Benefit a year for ``younger`` children under the school age and ``older`` ones, at the family's
+    ``income``."""
+    if not younger + older:
+        return 0.0
+    row = [row for row in law.ccb_phase_out if row[0] <= younger + older][-1]
+    _, first_rate, at_second, second_rate = row
+    if income > law.ccb_second_threshold:
+        reduction = at_second + pct(second_rate) * (income - law.ccb_second_threshold)
+    else:
+        reduction = pct(first_rate) * max(0.0, income - law.ccb_first_threshold)
+    return max(0.0, younger * law.ccb_under_6_max + older * law.ccb_6_to_17_max - reduction)
+
+
+def ontario_child_benefit(children: int, income: float, law: CAOntarioBenefitsYear) -> float:
+    """The Ontario Child Benefit a year for ``children`` at the family's ``income``."""
+    over = max(0.0, income - law.child_benefit_threshold)
+    return max(0.0, children * law.child_benefit - pct(law.child_benefit_reduction_pct) * over)
+
+
+def gst_credit_amount(single: bool, children: int, income: float, law: CABenefitsYear) -> float:
+    """The GST/HST credit a year. A single parent's first child has the adult's amount, and the single supplement is whole
+    with a child and phased in on income without one."""
+    if not single:
+        amount = 2 * law.gst_adult_amount + children * law.gst_child_amount
+    elif children:
+        amount = 2 * law.gst_adult_amount + (children - 1) * law.gst_child_amount + law.gst_single_supplement
+    else:
+        phased_in = pct(law.gst_single_supplement_rate_pct) * max(0.0, income - law.gst_single_supplement_threshold)
+        amount = law.gst_adult_amount + min(law.gst_single_supplement, phased_in)
+    return max(0.0, amount - pct(law.gst_phase_out_rate_pct) * max(0.0, income - law.gst_phase_out_threshold))
+
+
+def trillium_amount(
+    adults: int, children: int, senior: bool, income: float, paid: HousingPaid, law: CAOntarioBenefitsYear
+) -> float:
+    """The Ontario Trillium Benefit a year, before the rules on small amounts: the sales tax credit, and the energy and
+    property tax credit on what the family ``paid`` for its homes."""
+    family = adults > 1 or children > 0
+    threshold = law.sales_tax_credit_threshold
+    if family:
+        threshold = law.sales_tax_credit_senior_family_threshold if senior else law.sales_tax_credit_family_threshold
+    over = max(0.0, income - threshold)
+    sales = max(0.0, (adults + children) * law.sales_tax_credit - pct(law.sales_tax_credit_reduction_pct) * over)
+
+    cost = paid.property_tax + pct(law.rent_pct) * paid.rent
+    maximum = law.senior_property_tax_max if senior else law.property_tax_max
+    flat = law.senior_property_tax_flat if senior else law.property_tax_flat
+    credit = min(cost, law.energy_amount) + min(cost, min(pct(law.property_tax_pct) * cost, maximum) + flat)
+    if senior and family:
+        threshold = law.property_credit_senior_family_threshold
+    else:
+        threshold = law.property_credit_family_threshold if senior or family else law.property_credit_threshold
+    over = max(0.0, income - threshold)
+    return sales + max(0.0, credit - pct(law.property_credit_reduction_pct) * over)
+
+
+# --------------------------------------------------------------------------------------------------
+# The payments
+# --------------------------------------------------------------------------------------------------
+
+
+def ccb_payments(family: Family, base_year: int, first: "tuple[int, int] | None" = None) -> list[ScheduledPayment]:
+    """The Canada Child Benefit and the Ontario Child Benefit that ``family``'s returns for ``base_year`` determine, from the
+    month ``first`` (the whole benefit year by default)."""
+    income = _income(family, base_year)
+    if income is None or not family.children:
+        return []
+    law, ontario = _law(family, base_year)
+
+    def canada(when: tuple[int, int]) -> float:
+        ages = family.under(law.ccb_end_age, when)
+        younger = sum(age < law.ccb_school_age for age in ages)
+        return ccb_amount(younger, len(ages) - younger, income, law) / _MONTHS
+
+    def province(when: tuple[int, int]) -> float:
+        return ontario_child_benefit(len(family.under(ontario.child_benefit_end_age, when)), income, ontario) / _MONTHS
+
+    months = benefit_year_months(base_year)
+    monthly = [(when, canada(when)) for when in months]
+    paid = sum(amount for _, amount in monthly)
+    small = paid < law.ccb_least_monthly * _MONTHS
+    mothers = [one for one in family.adults if one.gender is GenderAtBirth.FEMALE]
+    payee = mothers[0] if len(mothers) == 1 else family.adults[0]
+    return [
+        *_pay(CCB, monthly, small, family, payee, base_year, first),
+        *_pay(
+            ONTARIO_CHILD_BENEFIT, [(when, province(when)) for when in months], False, family, payee, base_year, first
+        ),
+    ]
+
+
+def gst_payments(family: Family, base_year: int, first: "tuple[int, int] | None" = None) -> list[ScheduledPayment]:
+    """The GST/HST credit that ``family``'s returns for ``base_year`` determine, from the month ``first``."""
+    income = _income(family, base_year)
+    if income is None:
+        return []
+    law, _ = _law(family, base_year)
+
+    def yearly(when: tuple[int, int]) -> float:
+        children = len(family.under(law.gst_adult_age, when))
+        if family.single and not children and age_at_start(family.adults[0], when) < law.gst_adult_age:
+            return 0.0
+        return gst_credit_amount(family.single, children, income, law)
+
+    months = [when for when in benefit_year_months(base_year) if when[1] in _QUARTERS]
+    quarterly = [(when, yearly(when) / len(months)) for when in months]
+    small = sum(amount for _, amount in quarterly) < law.gst_least_quarterly * len(months)
+    payee = family.adults[0]
+    payments = _pay(GST_CREDIT, quarterly, small, family, payee, base_year, first)
+    if law.gst_top_up_month is not None and (first is None or first <= law.gst_top_up_month):
+        # On the credit of the January before it.
+        amount = pct(law.gst_top_up_pct) * yearly((law.gst_top_up_month[0], 1))
+        if amount > 0:
+            payments.append(ScheduledPayment(GST_CREDIT, law.gst_top_up_month, amount, payee.unique_id))
+    return payments
+
+
+def trillium_payments(family: Family, base_year: int, first: "tuple[int, int] | None" = None) -> list[ScheduledPayment]:
+    """The Ontario Trillium Benefit that ``family``'s returns for ``base_year`` determine, from the month ``first``."""
+    income = _income(family, base_year)
+    if income is None:
+        return []
+    _, law = _law(family, base_year)
+    senior = any(one.age_in(base_year) >= law.senior_age for one in family.adults)
+    paid = _housing(family, base_year)
+
+    def monthly(when: tuple[int, int]) -> float:
+        children = len(family.under(law.child_age, when))
+        return trillium_amount(len(family.adults), children, senior, income, paid, law) / _MONTHS
+
+    amounts = [(when, monthly(when)) for when in benefit_year_months(base_year)]
+    total = sum(amount for _, amount in amounts)
+    if total <= law.least_payment:
+        return []
+    if total < law.smallest_payment:
+        amounts = [(when, law.smallest_payment / _MONTHS) for when, _ in amounts]
+    small = total <= law.single_payment_max
+    return _pay(TRILLIUM, amounts, small, family, family.adults[0], base_year, first)
+
+
+def _pay(
+    kind: str,
+    amounts: "list[tuple[tuple[int, int], float]]",
+    small: bool,
+    family: Family,
+    payee: Any,
+    base_year: int,
+    first: "tuple[int, int] | None",
+) -> list[ScheduledPayment]:
+    """The payments of a benefit year's ``amounts`` by month from the month ``first``. A ``small`` benefit is one payment in
+    the first month of the benefit year. Once that is past, it was paid before the run; and what a family that changes
+    in the run had in its one payment for the months left comes off them."""
+    total = sum(amount for _, amount in amounts)
+    key = (kind, base_year)
+    records = [one.profile(CA).paid_in_july for one in (*family.adults, *family.left)]
+    had = sum(record.pop(key, 0.0) for record in records)
+    started = first is not None and first > amounts[0][0]
+    running = bool(payee.model.simulated_years)
+    if not started or not running:
+        had = 0.0
+    if small and started and not running:
+        records[0][key] = total
+        return []
+    left = [(when, amount) for when, amount in amounts if amount > 0 and (first is None or when >= first)]
+    due = sum(amount for _, amount in left)
+    # What the one payment of July had for the months left.
+    ahead = had * len(left) / len(amounts)
+    if had:
+        records[0][key] = had
+    if ahead >= due:
+        return []
+    left = [(when, amount * (1 - ahead / due)) for when, amount in left]
+    if small:
+        records[0][key] = total
+        left = [(first if started else amounts[0][0], due - ahead)]
+    return [ScheduledPayment(kind, when, amount, payee.unique_id) for when, amount in left]
+
+
+# --------------------------------------------------------------------------------------------------
+# What the payments are figured on
+# --------------------------------------------------------------------------------------------------
+
+
+def _law(family: Family, base_year: int) -> "tuple[CABenefitsYear, CAOntarioBenefitsYear]":
+    model = family.adults[0].model
+    config = model.country_config(CA)
+
+    def growth(first: int, last: int) -> float:
+        factor = 1.0
+        for year in range(first, last + 1):
+            factor *= 1 + pct(model.economy.inflation(year, currency="CAD"))
+        return factor
+
+    return tuple(config.benefits_for(base_year, section, growth) for section in ("benefits", "ontario_benefits"))
+
+
+def _income(family: Family, year: int) -> float | None:
+    """The family's adjusted net income for ``year``, or None when one of the two has no known return."""
+    incomes = [one.profile(CA).net_income(year) for one in family.adults]
+    return None if None in incomes else sum(incomes)
+
+
+def _housing(family: Family, year: int) -> HousingPaid:
+    """What the family paid for its homes in ``year`` (a couple's record is one that both hold)."""
+    found = {id(paid): paid for one in family.adults if (paid := one.profile(CA).housing_paid(year)) is not None}
+    return HousingPaid(sum(paid.rent for paid in found.values()), sum(paid.property_tax for paid in found.values()))
+
+
+def housing_paid(members: "tuple[Any, ...]", year: int) -> HousingPaid:
+    """The rent and the property tax ``members`` have paid in ``year``, in CAD, from the ledger."""
+    model = members[0].model
+    owners = {member.unique_id for member in members}
+    totals = {"rent": 0.0, "property tax": 0.0}
+    for entry in model.ledger.for_year(year):
+        if entry.kind != FlowKind.HOUSING or entry.agent_id not in owners or not entry.sink:
+            continue
+        what = entry.sink.partition(":")[0]
+        if what in totals:
+            when = (entry.year, entry.month)
+            totals[what] += model.fx.convert(entry.amount, entry.currency, "CAD", when=when)
+    return HousingPaid(totals["rent"], totals["property tax"])
+
+
+# --------------------------------------------------------------------------------------------------
+# A family that changes
+# --------------------------------------------------------------------------------------------------
+
+
+def refigure(family: Family) -> None:
+    """Replace what is left of ``family``'s scheduled benefits, from the next month (from the first one when the run has not
+    started), with what its returns determine for the people it has now."""
+    from .tax_system import CA_TAX_SYSTEM
+
+    model = family.adults[0].model
+    index = model.year * _MONTHS + model.month - 1 + (1 if model.simulated_years else 0)
+    first = (index // _MONTHS, index % _MONTHS + 1)
+    _drop(model, (*family.adults, *family.left), first)
+    people = {one.unique_id: one for one in family.adults}
+    for payment in _due(family, first):
+        model.schedule_benefit(CA_TAX_SYSTEM, payment, people[payment.recipient])
+
+
+def earlier_years(year: int, month: int) -> list[int]:
+    """The tax years whose returns set the benefits of a run from ``month`` of ``year`` and are not whole in it: the two before,
+    and the first year itself when the run starts after January. The payments of the older return end in June."""
+    years = (year - 2, year - 1, *((year,) if month > 1 else ()))
+    return [one for one in years if benefit_year_months(one)[-1] >= (year, month)]
+
+
+def _due(family: Family, first: tuple[int, int]) -> Iterator[ScheduledPayment]:
+    for base_year in (first[0] - 2, first[0] - 1):
+        if benefit_year_months(base_year)[-1] >= first:
+            for payments in (ccb_payments, gst_payments, trillium_payments):
+                yield from payments(family, base_year, first)
+
+
+def _drop(model: Any, people: "tuple[Any, ...]", first: tuple[int, int]) -> None:
+    """Take Canada's payments to ``people`` from the month ``first`` out of the schedule."""
+    mine = {id(one) for one in people}
+    for when in [when for when in model.scheduled_benefits if when >= first]:
+        kept = [
+            (system, payment, recipient)
+            for system, payment, recipient in model.scheduled_benefits[when]
+            if system.country != CA or id(recipient) not in mine
+        ]
+        if kept:
+            model.scheduled_benefits[when] = kept
+        else:
+            del model.scheduled_benefits[when]
+
+
+def after_death(person: Any, heir: Any) -> None:
+    """Refigure the benefits at ``person``'s death, before anything has passed: for their spouse and the children, else for
+    the ``heir`` who takes the children, else nobody's."""
+    children = tuple(person.children)
+    spouse = person.spouse if person.spouse is not None and not person.spouse.is_deceased else None
+    keeper = spouse if spouse is not None else heir if children else None
+    if keeper is not None and CA in keeper.profiles:
+        refigure(family_of(keeper, without=person, children=children))
+        return
+    model = person.model
+    index = model.year * _MONTHS + model.month
+    _drop(model, (person,), (index // _MONTHS, index % _MONTHS + 1))

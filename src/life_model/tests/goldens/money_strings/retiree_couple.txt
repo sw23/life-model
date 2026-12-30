@@ -1,24 +1,24 @@
 ## life-model run --example retiree_couple --seed 1
 Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
-2026      $0      $0   $84,098   $7,800       $29,183    $0  $1,503,270
-2027      $0      $0   $86,314   $8,051            $0    $0  $1,589,412
-2028      $0      $0   $88,816   $8,301            $0    $0  $1,530,723
-2029      $0  $1,473   $93,076   $8,474        $7,548    $0  $1,663,557
-2030      $0  $5,334   $97,862   $9,000       $27,544    $0  $1,649,271
-2031      $0  $5,414  $100,880   $9,028       $47,393    $0  $1,224,821
-2032      $0  $7,225  $103,919  $28,800      $462,198    $0  $1,128,400
-2033      $0  $6,878  $109,466  $30,228      $464,789    $0  $1,074,023
-2034      $0  $6,641  $112,828  $31,015      $465,035    $0  $1,078,424
-2035      $0  $6,761  $119,614  $32,810      $463,203    $0    $987,586
-2036      $0  $6,240  $124,211  $33,994      $457,800    $0  $1,082,373
-2037      $0      $0  $242,981  $34,314      $343,969    $0  $1,001,907
-2038      $0      $0  $241,415  $34,908      $207,232    $0    $883,472
-2039      $0  $5,485   $78,592  $36,390      $186,178    $0    $799,563
-2040      $0  $5,064   $79,028  $36,447      $163,255    $0    $760,768
-2041      $0  $4,991   $83,511  $38,484      $137,097    $0    $723,413
-2042      $0  $4,958   $85,662  $39,145      $109,156    $0    $625,801
-2043      $0  $4,380   $91,475  $41,084       $74,760    $0    $496,743
-2044      $0  $3,525   $95,321  $42,716       $34,712    $0    $539,242
+2026      $0      $0   $84,205   $7,800       $29,074    $0  $1,503,162
+2027      $0      $0   $86,376   $8,051            $0    $0  $1,589,237
+2028      $0      $0   $88,881   $8,301            $0    $0  $1,530,486
+2029      $0  $1,443   $93,146   $8,474        $7,525    $0  $1,663,258
+2030      $0  $5,305   $97,937   $9,000       $27,473    $0  $1,648,926
+2031      $0  $5,386  $100,958   $9,028       $47,271    $0  $1,224,524
+2032      $0  $7,185  $104,001  $28,800      $462,032    $0  $1,128,072
+2033      $0  $6,838  $109,553  $30,228      $464,573    $0  $1,073,655
+2034      $0  $6,593  $112,919  $31,015      $464,771    $0  $1,078,002
+2035      $0  $6,725  $119,713  $32,810      $462,872    $0    $987,115
+2036      $0  $6,204  $124,315  $33,994      $457,396    $0  $1,081,797
+2037      $0      $0  $243,088  $34,314      $343,450    $0  $1,001,201
+2038      $0      $0  $241,508  $34,908      $206,612    $0    $882,654
+2039      $0  $5,463   $78,651  $36,390      $185,511    $0    $798,709
+2040      $0  $5,041   $79,088  $36,447      $162,541    $0    $759,865
+2041      $0  $4,967   $83,576  $38,484      $136,330    $0    $722,453
+2042      $0  $4,934   $85,729  $39,145      $108,334    $0    $624,802
+2043      $0  $4,356   $91,547  $41,084       $73,876    $0    $495,709
+2044      $0  $3,494   $95,397  $42,716       $33,768    $0    $538,111
 2045      $0      $0        $0       $0            $0    $0          $0
 2046      $0      $0        $0       $0            $0    $0          $0
 2047      $0      $0        $0       $0            $0    $0          $0
@@ -34,8 +34,8 @@ Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
 
 Retiree couple: 2026-2056, seed 1, nominal dollars
 final net worth (2056): $0
-totals: income $0, taxes $74,368, spending $2,119,067, housing $510,990, interest paid $0
-net worth peak: $1,663,557 in 2029 (nominal); $1,550,356 in 2027 (start-year dollars)
+totals: income $0, taxes $73,934, spending $2,120,590, housing $510,990, interest paid $0
+net worth peak: $1,663,258 in 2029 (nominal); $1,550,185 in 2027 (start-year dollars)
 lowest cash (year-end bank balance): $0 in 2027 (nominal); $0 in 2027 (start-year dollars)
 shortfall years (bills carried as debt): none
 conservation check: passed in every year (checked in nominal dollars)
@@ -60,24 +60,24 @@ All amounts in nominal dollars.
 - spending: living expenses: $72,000
 - premium: insurance premium: $3,200
 - spending: medical: $3,200
-- premium: medicare premium: $5,698
+- premium: medicare premium: $5,805
 - housing: property tax: Family house: $2,280
 - housing: home insurance: Family house: $1,520
 - housing: maintenance: Family house: $4,000
 
 ## How they were paid
-- from cash on hand (income and bank balances): $93,898
+- from cash on hand (income and bank balances): $94,005
 
 ## Tax returns
 ### Pat, Lee (married filing jointly, FL)
-- total income $33,383, adjustments $0, AGI $33,383
+- total income $33,382, adjustments $0, AGI $33,382
 - standard deduction $49,500 → taxable income $0
 - federal: ordinary $0 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $0
 - state $0, Social Security $0, Medicare $0; total $0
 - marginal rate 0%, effective federal rate 0.0%
 
 ## Net worth
-- $1,445,000 → $1,503,270 ($58,270): inflows $152,168, outflows $93,898
+- $1,445,000 → $1,503,162 ($58,162): inflows $152,167, outflows $94,005
 
 ## Events
 - [note] Pat enrolled in Medicare at age 68
@@ -95,11 +95,11 @@ All amounts in nominal dollars.
 - benefit from Example County pension (Lee): $26,972
 - benefit from Social Security (Pat): $42,564
 - benefit from Social Security (Lee): $44,856
-- interest from Community Bank (Pat): $324
+- interest from Community Bank (Pat): $323
 - interest from Community Bank (Lee): $90
 
 ## Growth and other inflows
-- growth (market): -$4,220
+- growth (market): -$4,219
 - growth (housing market): -$10,676
 
 ## Bills
@@ -107,28 +107,28 @@ All amounts in nominal dollars.
 - spending: living expenses: $83,259
 - premium: insurance premium: $3,497
 - spending: medical: $3,994
-- premium: medicare premium: $7,112
+- premium: medicare premium: $7,186
 - housing: property tax: Family house: $2,699
 - housing: home insurance: Family house: $1,799
 - housing: maintenance: Family house: $4,502
-- taxes: $5,334 (see the returns below)
+- taxes: $5,305 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $114,196
+- from cash on hand (income and bank balances): $114,242
 
 ## Savings moves
 - rmd: 2030 required minimum distribution → Pat's BankAccount (Community Bank): $19,385
 
 ## Tax returns
 ### Pat, Lee (married filing jointly, FL)
-- total income $92,280, adjustments $0, AGI $92,280
-- standard deduction $43,050 → taxable income $49,230
-- federal: ordinary $5,334 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,334
-- state $0, Social Security $0, Medicare $0; total $5,334
-- marginal rate 12%, effective federal rate 5.8%
+- total income $92,278, adjustments $0, AGI $92,278
+- standard deduction $43,250 → taxable income $49,028
+- federal: ordinary $5,305 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,305
+- state $0, Social Security $0, Medicare $0; total $5,305
+- marginal rate 12%, effective federal rate 5.7%
 
 ## Net worth
-- $1,663,557 → $1,649,271 (-$14,286): inflows $99,910, outflows $114,196
+- $1,663,258 → $1,648,926 (-$14,332): inflows $99,910, outflows $114,242
 
 ## Events
 - [note] Pat donated $2,000 to Food Bank
@@ -142,36 +142,36 @@ All amounts in nominal dollars.
 ## Income
 - benefit from Example County pension (Pat): $14,897
 - benefit from Social Security (Pat): $59,964
-- interest from Community Bank (Pat): $2,743
+- interest from Community Bank (Pat): $2,732
 
 ## Growth and other inflows
-- growth (market): $6,140
+- growth (market): $6,138
 
 ## Bills
 - gift: Food Bank: $2,000
 - spending: living expenses: $64,925
 - premium: insurance premium: $4,699
 - spending: medical: $3,641
-- premium: medicare premium: $5,762
+- premium: medicare premium: $5,823
 - housing: rent: Two-bedroom rental: $36,447
-- taxes: $5,064 (see the returns below)
+- taxes: $5,041 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $122,539
+- from cash on hand (income and bank balances): $122,576
 
 ## Savings moves
 - rmd: 2040 required minimum distribution → Pat's BankAccount (Community Bank): $22,012
 
 ## Tax returns
 ### Pat (single, FL)
-- total income $74,441, adjustments $0, AGI $74,441
-- standard deduction $29,050 → taxable income $45,391
-- federal: ordinary $5,064 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,064
-- state $0, Social Security $0, Medicare $0; total $5,064
+- total income $74,422, adjustments $0, AGI $74,422
+- standard deduction $29,200 → taxable income $45,222
+- federal: ordinary $5,041 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,041
+- state $0, Social Security $0, Medicare $0; total $5,041
 - marginal rate 12%, effective federal rate 6.8%
 
 ## Net worth
-- $799,563 → $760,768 (-$38,795): inflows $83,744, outflows $122,539
+- $798,709 → $759,865 (-$38,845): inflows $83,731, outflows $122,576
 
 ## Events
 - [note] Pat donated $2,000 to Food Bank
@@ -208,25 +208,25 @@ All amounts in nominal dollars.
 2026-01 Pat reached retirement age (age 59.5)
 2026-01 Lee reached retirement age (age 59.5)
 2027-01 Pat donated $2,000 to Food Bank
-2027-11 Pat sold $739 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-11 bills
-2027-12 Pat sold $2,264 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-12 bills
+2027-11 Pat sold $906 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-11 bills
+2027-12 Pat sold $2,269 of Pat's BrokerageAccount (Example Brokerage) to pay 2027-12 bills
 2028-01 Pat donated $2,000 to Food Bank
-2028-01 Pat sold $7,678 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-01 bills
-2028-02 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-02 bills
-2028-03 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-03 bills
-2028-04 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-04 bills
-2028-05 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-05 bills
-2028-06 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-06 bills
-2028-07 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-07 bills
-2028-08 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-08 bills
-2028-09 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-09 bills
-2028-10 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-10 bills
-2028-11 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-11 bills
-2028-12 Pat sold $2,379 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-12 bills
+2028-01 Pat sold $7,683 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-01 bills
+2028-02 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-02 bills
+2028-03 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-03 bills
+2028-04 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-04 bills
+2028-05 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-05 bills
+2028-06 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-06 bills
+2028-07 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-07 bills
+2028-08 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-08 bills
+2028-09 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-09 bills
+2028-10 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-10 bills
+2028-11 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-11 bills
+2028-12 Pat sold $2,385 of Pat's BrokerageAccount (Example Brokerage) to pay 2028-12 bills
 2029-01 Pat donated $2,000 to Food Bank
-2029-01 Pat sold $7,965 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-01 bills
-2029-02 Pat sold $2,568 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-02 bills
-2029-03 Pat sold $2,568 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-03 bills
+2029-01 Pat sold $7,971 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-01 bills
+2029-02 Pat sold $2,574 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-02 bills
+2029-03 Pat sold $2,574 of Pat's BrokerageAccount (Example Brokerage) to pay 2029-03 bills
 2030-01 Pat donated $2,000 to Food Bank
 2030-12 Pat took a $19,385 required minimum distribution from Pat's TraditionalIRA
 2031-01 Pat donated $2,000 to Food Bank

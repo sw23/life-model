@@ -326,7 +326,7 @@ class TestPerAccountBeneficiary(unittest.TestCase):
         from ..config.financial_config import FinancialConfig
 
         cfg = FinancialConfig()
-        cfg.model.tax.federal.estate_tax_exemption = 1000000
+        cfg.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": 1000000}}})
         cfg.model.economy.equity_return = 0
         model = LifeModel(start_year=2026, end_year=2026, config=cfg)
         family = Family(model)
@@ -362,7 +362,7 @@ class TestPerAccountBeneficiary(unittest.TestCase):
         from ..insurance.annuity import Annuity, AnnuityType
 
         cfg = FinancialConfig()
-        cfg.model.tax.federal.estate_tax_exemption = 1000000
+        cfg.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": 1000000}}})
         cfg.model.tax.federal.estate_tax_rate = 40.0
         model = LifeModel(start_year=2026, end_year=2027, config=cfg, checks="strict")
         family = Family(model)
@@ -416,7 +416,7 @@ class TestPerAccountBeneficiary(unittest.TestCase):
         from ..config.financial_config import FinancialConfig
 
         cfg = FinancialConfig()
-        cfg.model.tax.federal.estate_tax_exemption = 1000000
+        cfg.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": 1000000}}})
         model = LifeModel(start_year=2026, end_year=2026, config=cfg)
         family = Family(model)
         breadwinner = Person(
@@ -486,7 +486,7 @@ class TestMaritalDeductionForANonCitizenSpouse(unittest.TestCase):
         from ..config.financial_config import FinancialConfig
 
         cfg = FinancialConfig()
-        cfg.model.tax.federal.estate_tax_exemption = 1000000
+        cfg.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": 1000000}}})
         cfg.model.tax.federal.estate_tax_rate = 40.0
         model = LifeModel(start_year=2026, end_year=2026, config=cfg)
         family = Family(model)

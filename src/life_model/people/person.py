@@ -1775,7 +1775,8 @@ class Person(LifeModelAgent):
             child lives with them, else single or head of household).
           * The spouse or heir the estate passes to settles the year's income received before the death: on a surviving
             spouse's joint return, else on a final return of the deceased's own (:attr:`final_returns`). With no one
-            to inherit, the return is figured at once and the estate pays it (:meth:`_settle_last_returns`).
+            to inherit, the return is figured at once (:meth:`_settle_last_returns`), and the estate pays probate and
+            then the return (:meth:`_dissolve_estate`).
           * Insurance on the deceased's own health, care or pay ends; a policy on property or liability goes on for the
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
           * A rental ends with the renter, or goes on for a surviving spouse, or for another heir who keeps it
@@ -1857,6 +1858,7 @@ class Person(LifeModelAgent):
             self._transfer_estate(inheritor, is_spouse=inheritor is spouse)
             self._settle_unpaid_final_expenses(inheritor)
         else:
+            estate = self._value_estate(None, is_spouse=False)
             self.model.event_log.add(Event(f"{self.name}'s estate had no beneficiary; assets dissolved"))
 
         # 5b. Trusts settle outside the will: a revocable trust pays out directly to its own
@@ -1867,7 +1869,7 @@ class Person(LifeModelAgent):
 
         if inheritor is None:
             self._settle_last_returns()
-            self._dissolve_estate()
+            self._dissolve_estate(estate)
 
         if spouse is not None:
             self._apply_survivor_adjustments(spouse)
@@ -2151,14 +2153,7 @@ class Person(LifeModelAgent):
         Documented simplification: the tax is *charged* to the residual inheritor (no
         per-beneficiary apportionment of who pays), even when a designation created the liability.
         """
-        gross_estate = self._gross_estate_value()
-        # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
-        # (deductible, IRC §2053).
-        final_expenses = self._estate_value(self._unpaid_final_expenses, self)
-        marital = self._marital_share(is_spouse)
-        deductions = final_expenses + self._estate_value(self.debt, self)
-        taxable_base = max(0.0, gross_estate - marital - final_expenses - self._estate_value(self.debt, self))
-        estate = self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, deductions)
+        estate = self._value_estate(inheritor, is_spouse)
 
         self._step_up_taxable_basis()
         self._transfer_designated_accounts()
@@ -2172,17 +2167,29 @@ class Person(LifeModelAgent):
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
 
-        self._apply_estate_tax(inheritor, taxable_base, estate)
+        self._apply_estate_tax(inheritor, estate.taxable_base, estate)
 
         self.model.event_log.add(
             Event(
                 EventKind.INHERITANCE,
                 person=inheritor,
-                amount=gross_estate - self._annuities_left_value(),
+                amount=estate.gross_value - self._annuities_left_value(),
                 cause=f"estate of {self.name}",
                 message=f"{self.name}'s estate transferred to {inheritor.name}",
             )
         )
+
+    def _value_estate(self, inheritor: Optional["Person"], is_spouse: bool):
+        """The estate (:class:`~life_model.death.Estate`) as it stands before anything is transferred, ``inheritor`` None
+        when there is nobody."""
+        gross_estate = self._gross_estate_value()
+        # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
+        # (deductible, IRC §2053).
+        final_expenses = self._estate_value(self._unpaid_final_expenses, self)
+        marital = self._marital_share(is_spouse)
+        deductions = final_expenses + self._estate_value(self.debt, self)
+        taxable_base = max(0.0, gross_estate - marital - final_expenses - self._estate_value(self.debt, self))
+        return self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, deductions)
 
     def _estate_value(self, value: float, holder) -> float:
         """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
@@ -2393,14 +2400,16 @@ class Person(LifeModelAgent):
                 owed, debt_label(inheritor), debt_label(self), FlowKind.INHERITANCE, cause=cause, agent=inheritor
             )
 
-    def _dissolve_estate(self) -> None:
-        """With no one to inherit, the estate pays the tax it owes (:meth:`_pay_tax_from_estate`) and whatever the
+    def _dissolve_estate(self, estate) -> None:
+        """With no one to inherit, ``estate`` (as it was valued at the death) pays for its probate
+        (:meth:`_pay_probate_from_estate`) and the tax it owes (:meth:`_pay_tax_from_estate`), and whatever the
         decedent still holds leaves the household: assets are dissolved and debts, unpaid tax included, discharged
         (posted so the books still balance)."""
         from ..base_classes import FinancialAccount
         from ..ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, owned_lines
 
         cause = f"estate of {self.name} dissolved (no beneficiary)"
+        self._pay_probate_from_estate(estate)
         self._pay_tax_from_estate()
         for label, value, agent in owned_lines(self.model, self):
             value = snap_money(value - self._estate_paid.get(label, 0.0))
@@ -2469,6 +2478,23 @@ class Person(LifeModelAgent):
             amount = snap_money(amount - arrived)
         return amount
 
+    def _pay_probate_from_estate(self, estate) -> None:
+        """Pay probate in each country ``estate`` holds property in (:func:`~life_model.death.probate_charges`). Like the
+        funeral, which is paid already, it is a cost of settling the estate, so it comes ahead of the tax and the other
+        debts. What the estate cannot pay is never paid: no one takes it over, and it is no debt of the decedent's."""
+        from ..death import charge_cause, probate_charges
+
+        for charge in probate_charges(estate):
+            amount = charge.amount
+            if charge.currency != self.currency:
+                amount = self.model.fx.convert(amount, charge.currency, self.currency)
+            unpaid = self._pay_from_estate(amount, FlowKind.TAX, charge_cause(self, charge), sink=charge.sink)
+            label = charge.label[:1].upper() + charge.label[1:]
+            message = f"{label} of {self.model.format_money(amount - unpaid)} paid on {self.name}'s estate"
+            if unpaid >= 0.005:
+                message += f"; it could not pay {self.model.format_money(unpaid)} more"
+            self.model.event_log.add(Event(message))
+
     def _pay_tax_from_estate(self) -> None:
         """Pay the tax balances due from the estate, ahead of its other debts (31 U.S.C. §3713(a)(1)(B)). What it cannot
         pay is never paid: no one takes it over, so it is no unpaid bill of the household."""
@@ -2501,7 +2527,7 @@ class Person(LifeModelAgent):
 
     def _estate(
         self,
-        inheritor: "Person",
+        inheritor: Optional["Person"],
         is_spouse: bool,
         gross_value: float,
         taxable_base: float,
@@ -2558,7 +2584,7 @@ class Person(LifeModelAgent):
         Each charge is paid by the residual inheritor (documented simplification: no
         per-beneficiary apportionment of who pays).
         """
-        from ..death import pay_charge
+        from ..death import pay_charge, probate_charges
 
         if estate is None:
             gross = self._gross_estate_value()
@@ -2570,13 +2596,8 @@ class Person(LifeModelAgent):
             charge = system.estate_tax(estate)
             if charge is not None and charge.amount > 0:
                 pay_charge(self, inheritor, charge)
-        for country in estate.by_country:
-            rules = get_country(country).property_rules
-            if rules is None:
-                continue
-            charge = rules.probate(estate.in_country(country))
-            if charge is not None and charge.amount > 0:
-                pay_charge(self, inheritor, charge)
+        for charge in probate_charges(estate):
+            pay_charge(self, inheritor, charge)
 
     def _apply_survivor_adjustments(self, spouse: "Person"):
         """Update the surviving spouse: unlink marriage, schedule the filing-status change, grant the public

@@ -14,8 +14,10 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from ...tax.income import IncomeType
+from .children import child_care_expenses, child_care_limit, dependants, eligible_dependant_income
 from .config import CATaxYear
 from .features import missing
+from .fhsa import closing_excess, fhsa_deduction, fhsa_state
 from .payroll import CPP, CPP2, EI, MONTHS, ReturnContributions, pensionable_months, settle_contributions
 from .property import is_flipped
 from .t1 import T1Facts, T1Return
@@ -40,6 +42,8 @@ _FUND_KINDS = frozenset({"rrif", "lira"})
 _RRSP_KINDS = frozenset({"rrsp", "spousal_rrsp"})
 #: The fact each public pension's benefits are (another country's needs the ``cross_border`` feature).
 _PENSION_FACTS = {"ca_cpp": "cpp_benefits", "ca_oas": "oas_pension"}
+#: The fact each FHSA payment is: the holder's own withdrawal, or what a beneficiary receives at the holder's death.
+_FHSA_LINES = {"fhsa": "fhsa_income", "fhsa_death": "fhsa_death_income"}
 
 
 @dataclass(frozen=True)
@@ -89,13 +93,6 @@ def _given(member: Any, year: int) -> float:
     return total
 
 
-def _dependants(member: Any, year: int, age: int) -> int:
-    """The couple's (or the person's) children under ``age`` on December 31 of ``year``."""
-    people = {id(person): person for person in (member, getattr(member, "spouse", None)) if person is not None}
-    children = {id(child): child for person in people.values() for child in getattr(person, "children", ()) or ()}
-    return sum(0 <= year - child.birth_year < age for child in children.values())
-
-
 def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carryforwards) -> T1Facts:
     """``member``'s facts for ``year`` from the ``income`` booked so far (see the module docstring)."""
     amounts: dict[str, float] = {}
@@ -132,8 +129,16 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
             add("fund_payments", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _RRSP_KINDS:
             add("rrsp_income", item.amount)
+        elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FHSA_LINES:
+            add(_FHSA_LINES[source], item.amount)
         else:
             add("other_income", item.amount)
+    for name, amount in (
+        ("rrsp_income", member.profile("CA").hbp.income(year)),
+        ("fhsa_income", closing_excess(member, year)),
+    ):
+        if amount:
+            add(name, amount)
     pay = return_contributions(member, year, amounts.get("self_employment", 0.0), law)
     return T1Facts(
         age=age_on_return(member, year),
@@ -146,9 +151,14 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         capital_losses_carried=carried.capital_losses,
         minimum_tax_carried=sum(amount for _, amount in carried.minimum_tax),
         rrsp_deduction=_rrsp_deduction(member, year),
+        fhsa_deduction=_fhsa_deduction(member, year),
         final=_died_in(member, year),
         split_share=_months_married(member, year),
-        dependants=_dependants(member, year, law.ontario.tax_reduction_dependant_age),
+        widowed=getattr(member, "spouse_death_year", None) == year,
+        dependants=dependants(member, year, law.ontario.tax_reduction_dependant_age),
+        eligible_dependant_income=eligible_dependant_income(member, year, law.federal),
+        child_care_expenses=child_care_expenses(member, year),
+        child_care_limit=child_care_limit(member, year, law.federal),
         **amounts,
     )
 
@@ -175,7 +185,16 @@ def _rrsp_deduction(member: Any, year: int) -> float:
     from .accounts import rrsp_deduction
 
     state = member.profile("CA").rooms.get("rrsp")
-    return rrsp_deduction(state) if state is not None and state.year == year else 0.0
+    if state is None or state.year != year:
+        return 0.0
+    # An excess in an FHSA that closes counts as a contribution.
+    return rrsp_deduction(state, member.profile("CA").hbp.outside_room(year) - closing_excess(member, year))
+
+
+def _fhsa_deduction(member: Any, year: int) -> float:
+    """``member``'s FHSA deduction for ``year``, for the contributions made so far."""
+    state = fhsa_state(member, year)
+    return fhsa_deduction(state, member, year) if state is not None else 0.0
 
 
 def spousal_income(member: Any, income: Any) -> float:

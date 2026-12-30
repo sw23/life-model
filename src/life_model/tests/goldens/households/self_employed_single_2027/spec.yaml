@@ -1,0 +1,37 @@
+# Household golden (synthetic, not real data). See ../README.md.
+spec_version: 2
+meta:
+  name: Self-employed consultant
+  description: 'Household golden (synthetic): a self-employed consultant with a retirement plan for the self-employed.'
+  as_of: 2027-01
+  start_year: 2027
+  end_year: 2027
+  seed: 1
+  default_state: TX
+people:
+- id: casey
+  name: Casey
+  age: 45
+  retirement_age: 67
+  spending:
+    amount_annual: 60000
+    growth_pct: 0
+  accounts:
+  - kind: bank
+    id: casey_checking
+    company: Business Checking
+    type: Checking
+    balance: 50000
+    interest_pct: 0.0
+    compounding: annual
+    primary: true
+  - kind: traditional_ira
+    id: casey_sep
+    balance: 0
+    growth_pct: 0
+  jobs:
+    - kind: self_employed
+      business: Example Consulting LLC
+      net_profit_annual: 150000
+  contribution_plans:
+    - {account: casey_sep, profit_pct: 25}
