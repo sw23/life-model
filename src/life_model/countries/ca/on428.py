@@ -9,7 +9,8 @@
 person's :class:`~life_model.countries.ca.t1.T1Facts` and :class:`~life_model.countries.ca.t1.CoupleTerms`, and the
 year's :class:`~life_model.countries.ca.config.CAOntarioYear`, in the form's order: tax and non-refundable credits, the
 minimum tax carryover, the surtax (figured before the dividend tax credit), the dividend tax credit, the additional tax
-for minimum tax purposes, the Ontario tax reduction, the low-income (LIFT) credit and the Ontario Health Premium.
+for minimum tax purposes, the Ontario tax reduction, the low-income (LIFT) credit and the Ontario Health Premium. Form
+ON479's refundable child care tax credit (CARE) is figured with it.
 
 Line keys are the form's own numbers where a line has one (``ON428:61500``) and a name where it has not
 (``ON428:surtax``)."""
@@ -18,8 +19,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from ...tax.brackets import apply_brackets
+from .children import child_care_rate
 from .config import CAOntarioYear
-from .t1 import CoupleTerms, T1Facts, T1Return, pct, reduced_amount, rows, statutory_rate
+from .t1 import CoupleTerms, T1Facts, T1Return, claims_dependant, pct, reduced_amount, rows, statutory_rate
 
 __all__ = ["OntarioReturn", "health_premium", "ontario_return", "surtax"]
 
@@ -36,6 +38,8 @@ class OntarioReturn:
     credits_used: float
     #: The statutory rate of the next dollar with the surtax on it, percent (0 when no tax is payable).
     marginal_rate: float
+    #: The refundable child care tax credit (CARE).
+    child_care_credit: float = 0.0
     lines: Mapping[str, float] = field(default_factory=dict)
 
 
@@ -69,12 +73,8 @@ def ontario_return(
     amounts = {
         "58040": law.basic_personal_amount,
         "58080": ontario_age_amount(facts, net_income, senior_age, law),
-        "58120": 0.0
-        if terms.spouse_amount_income is None
-        else min(
-            law.spouse_amount,
-            max(0.0, law.spouse_amount + law.spouse_amount_threshold - terms.spouse_amount_income),
-        ),
+        "58120": _spouse_amount(terms.spouse_amount_income, law),
+        "58160": _spouse_amount(facts.eligible_dependant_income if claims_dependant(facts, terms) else None, law),
         "contributions": federal.contribution_credit_base,
         "58360": min(law.pension_income_amount, federal.eligible_pension),
         "58640": terms.ontario_transferred,
@@ -111,6 +111,8 @@ def ontario_return(
     lift = min(after_reduction, _lift_credit(facts, terms, net_income, law))
     tax = after_reduction - lift
     premium = health_premium(taxable_income, law)
+    family_income = net_income + federal.child_care + (terms.spouse_net_income or 0.0)
+    care_credit = pct(child_care_rate(family_income, law)) * federal.child_care
 
     lines = {"ON428:tax_on_taxable_income": gross_tax}
     lines.update({f"ON428:{line}": amount for line, amount in amounts.items() if amount})
@@ -128,6 +130,8 @@ def ontario_return(
     }
     lines.update({f"ON428:{line}": amount for line, amount in named.items() if amount})
     lines["T1:42800"] = tax + premium
+    if care_credit:
+        lines["ON479:63050"] = care_credit
     rate = 0.0
     if tax > 0:
         on_surtax = sum(tier for above, tier in law.surtax_tiers if base > above)
@@ -137,8 +141,17 @@ def ontario_return(
         health_premium=premium,
         credits_used=max(0.0, gross_tax + base_surtax + additional - tax),
         marginal_rate=rate,
+        child_care_credit=care_credit,
         lines=lines,
     )
+
+
+def _spouse_amount(income: float | None, law: CAOntarioYear) -> float:
+    """The spouse amount (line 58120), or the equal amount for an eligible dependant (58160), for one with net ``income``;
+    None: nobody is claimed."""
+    if income is None:
+        return 0.0
+    return min(law.spouse_amount, max(0.0, law.spouse_amount + law.spouse_amount_threshold - income))
 
 
 def _lift_credit(facts: T1Facts, terms: CoupleTerms, net_income: float, law: CAOntarioYear) -> float:

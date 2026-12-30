@@ -69,7 +69,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job).
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job).
 - Public pensions (`people[].public_pensions`): `ca_cpp`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
@@ -92,6 +92,7 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `estimated_payments` | list[[EstimatedPayments](#estimatedpayments)] (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments, one entry for each person who pays them. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [StartRentalEvent](#startrentalevent), [EndRentalEvent](#endrentalevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (the filed return, the forms behind it, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
+| `canada` | [CanadaHousehold](#canadahousehold) (optional) |  | — |  | Canada (CA) fields of this householdspec. |
 
 ## Meta
 
@@ -1317,7 +1318,13 @@ What a child costs unless the spec says otherwise: the cost levels of the parent
 | school age | 6-17 | $8,000 | replaced by cost_override_annual |
 | college | 18-21 | $28,000 | paid from the child's 529 plans first; replaced by college_cost_annual (0: no college) |
 
-**Canada**: not filled in yet (its `cost_levels` feature).
+**Canada** (CAD):
+
+| Band | Ages | Default cost (CAD/year) | Note |
+|---|---|---|---|
+| childcare | 0-5 | CA$0 | counts as dependent care expenses (credit, dependent-care FSA); replaced by cost_override_annual |
+| school age | 6-17 | CA$0 | replaced by cost_override_annual |
+| college | 18-21 | CA$0 | paid from the child's 529 plans first; replaced by college_cost_annual (0: no college) |
 
 ## Dependent
 
@@ -2078,3 +2085,23 @@ Year totals from bank/card statements, for calibration against the model's assum
 | `medicare_premiums_annual` | number (optional) | money/year | — |  | Medicare premiums. |
 | `dependent_costs_annual` | number (optional) | money/year | — |  | Child and dependent costs. |
 | `housing_annual` | number (optional) | money/year | — |  | Rent / mortgage / property costs. |
+
+## CanadaHousehold
+
+Canadian fields of the household (canada, at the top level).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
+
+## EarlierReturn
+
+What the benefits of the run's first months are figured on, of a person's return from before it (features ccb, gst_credit and trillium), in CAD.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Whose return it is. |
+| `year` | integer |  | **required** |  | The tax year: the one before the run's first year, and the one before that for a run that starts by June. A run that starts after January needs its first year's too (the whole year's, as expected). |
+| `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
+| `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
+| `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |

@@ -1,5 +1,5 @@
 # An Ontario resident who dies in June and leaves an RRSP and a fund with a gain to an heir who is not a spouse.
-meta: {name: ca-final-return-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, fixed_growth, unmarried_adults, country_feature_not_modeled, opening_room_not_given]}
+meta: {name: ca-final-return-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, fixed_growth, unmarried_adults, opening_room_not_given]}
 people:
   - id: pat
     name: Pat

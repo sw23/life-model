@@ -11,6 +11,9 @@ Canada contributes:
 * the public pension entry ``ca_cpp`` (the CPP statement), an item of ``people[].public_pensions`` (Old Age Security
   has none: it counts the person's residence, ``people[].prior_residence`` included);
 * the tax elections ``pension_split`` and ``rrif_spouse_age``, items of ``tax_elections``;
+* the household's block (``canada``, ``CanadaHousehold``: the people's returns from before the run, which the benefits of the
+  first months are figured on), recorded in each person's profile (:func:`build_earlier_returns`) and written back from it
+  (:func:`earlier_returns`);
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
   event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer) and on a job (``jobs[].canada``, ``CanadaJob``: the
   pension adjustment), delivered to the built home, its purchase or the job;
@@ -35,6 +38,45 @@ REGION_HELP = (
 )
 
 
+def build_earlier_returns(build: Any) -> None:
+    """Record the spec person's returns from before the run (the ``policies`` build stage, once the children are built)."""
+    from .profile import ca_profile
+
+    block = build.builder.spec.canada
+    for one in block.earlier_returns if block is not None else ():
+        if one.person == build.spec.id:
+            ca_profile(build.person).add_earlier_return(
+                one.year, one.net_income, rent=one.rent_annual, property_tax=one.property_tax_annual
+            )
+
+
+def earlier_returns(extract: Any) -> dict[str, Any]:
+    """The household's ``canada`` block: the returns that a run from this month needs from before it, as entered or as
+    settled so far."""
+    from .benefits import earlier_years
+    from .spec_models import models
+
+    m = models()
+    model = extract.extractor.model
+    found = []
+    written: set[int] = set()
+    for person in extract.people:
+        profile = person.profiles.get("CA")
+        for year in earlier_years(model.year, model.month) if profile is not None else ():
+            income = profile.net_income(year)
+            if income is None:
+                continue
+            # A couple's record of its homes is one that both hold: it is written once.
+            paid = profile.housing_paid(year)
+            housing = {}
+            if paid is not None and id(paid) not in written:
+                written.add(id(paid))
+                housing = {"rent_annual": paid.rent, "property_tax_annual": paid.property_tax}
+            whose = extract.extractor.pid(person)
+            found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing))
+    return {"canada": m.CanadaHousehold(earlier_returns=found)} if found else {}
+
+
 def fragment() -> Any:
     """The Canadian :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec.fragments import SpecFragment
@@ -47,7 +89,14 @@ def fragment() -> Any:
         country="CA",
         region_help=REGION_HELP,
         block_field="canada",
-        item_blocks={"Home": m.CanadaHome, "BuyHomeEvent": m.CanadaHomePurchase, "Job": m.CanadaJob},
+        item_blocks={
+            "HouseholdSpec": m.CanadaHousehold,
+            "Home": m.CanadaHome,
+            "BuyHomeEvent": m.CanadaHomePurchase,
+            "Job": m.CanadaJob,
+        },
+        person_builders={"policies": build_earlier_returns},
+        extractors={"household": earlier_returns},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
         event_builders=EVENT_BUILDERS,

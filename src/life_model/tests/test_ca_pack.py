@@ -192,7 +192,7 @@ class TestTheSpecFragment(unittest.TestCase):
         data = minimal()
         self.assertNotIn("canada", loads(yaml.safe_dump(data)).people[0].model_dump(mode="json"))
         found = codes(validate_spec(data))
-        for code in ("country_data_incomplete", "country_feature_not_modeled", "missing_region"):
+        for code in ("country_data_incomplete", "country_data_partial", "missing_region"):
             self.assertNotIn(code, found)
 
 
@@ -213,7 +213,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
             with self.subTest(code), unfilled(code):
                 self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {code})
         self.assertEqual(incomplete(validate_spec(ca_spec())), {})  # both are filled in
-        self.assertIn("country_feature_not_modeled", codes(validate_spec(ca_spec())))  # the GST/HST credit
+        for code in ("gst_credit", "trillium"):
+            with self.subTest(code), unfilled(code):
+                self.assertEqual(set(incomplete(validate_spec(ca_spec()))), {code})
 
     def test_a_run_before_the_first_published_year_is_an_error(self):
         spec = ca_spec()
@@ -420,8 +422,8 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
                 self.assertEqual(caught.exception.feature, feature)
 
     def test_a_benefit_is_paid_to_a_resident_at_the_start_of_the_month(self):
-        """A Canadian benefit is paid to a recipient living in Canada that month, nobody abroad; after a recipient's
-        death, who is paid is the benefit's feature's."""
+        """A Canadian benefit is paid to a recipient living in Canada that month, nobody abroad; in the month a recipient
+        dies, to the surviving spouse, or nobody."""
         from ..tax_system import ScheduledPayment
 
         person, american = self._person(), self._person(state="TX")
@@ -429,9 +431,9 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
         self.assertIs(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)), person)
         self.assertIsNone(CA_TAX_SYSTEM.benefit_recipient(payment, american, (2026, 7)))
         person.is_deceased = True
-        with self.assertRaises(CountryFeatureMissing) as caught:
-            CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7))
-        self.assertEqual(caught.exception.feature, "ccb")
+        self.assertIsNone(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)))
+        person.spouse = self._person()
+        self.assertIs(CA_TAX_SYSTEM.benefit_recipient(payment, person, (2026, 7)), person.spouse)
 
     def test_what_canada_withholds_at_payment(self):
         """Canada is asked about a pension's payment and Old Age Security, not the Canada Pension Plan; what it
@@ -518,9 +520,10 @@ class TestTheData(unittest.TestCase):
         years = config.published_years()
         self.assertEqual(years[0], 2026)
         self.assertEqual(list(years), list(range(years[0], years[-1] + 1)))
+        self.assertEqual(sorted(config.earlier_years), [years[0] - 2, years[0] - 1])
         # Every section of every year has a "# vintage: <year>, source: <document>" comment above it.
-        table = text[text.index("\ntax_years:\n") : text.index("\nindexation:\n")]
-        for year in years:
+        table = text[text.index("\nearlier_years:\n") : text.index("\nindexation:\n")].replace("\ntax_years:\n", "\n")
+        for year in (*sorted(config.earlier_years), *years):
             block = table[table.index(f"\n  {year}:\n") :].split(f"\n  {year + 1}:\n")[0]
             sections = re.findall(r"^    (\w+):$", block, flags=re.MULTILINE)
             self.assertTrue(sections)
@@ -705,6 +708,21 @@ class TestEngineGaps(unittest.TestCase):
         purchase.country_blocks = {"CA": SimpleNamespace(municipality="Toronto", first_time_buyer=None)}
         home = Home(person, "Flat", 500000, expenses=HomeExpenses(), purchase=purchase)
         self.assertEqual(closing_transfer_tax(person, 500000), CA_PROPERTY_RULES.transfer_tax(home, 500000).amount)
+
+    @unittest.expectedFailure
+    def test_a_child_added_in_the_run_has_the_benefits_left_of_the_year(self):
+        """``Person.add_child`` tells no country's record, so the payments already scheduled do not count the child until the
+        next July. A birth the spec plans (``children[]`` with a later ``birth_year``) is counted from its month."""
+        from ..jurisdiction import Jurisdiction
+
+        model = LifeModel(start_year=2026, end_year=2026)
+        ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
+        person = Person(Family(model), "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
+        for year in (2024, 2025):
+            person.connect_country("CA").add_earlier_return(year, 0)
+        model.step()
+        person.add_child("Kit")
+        self.assertTrue([one for _, one, _ in model.scheduled_benefits[(2026, 7)] if one.kind == "ccb"])
 
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}

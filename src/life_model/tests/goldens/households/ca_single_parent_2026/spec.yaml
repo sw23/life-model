@@ -1,0 +1,19 @@
+# An Ontario single parent paid 50,000 with a child of four in care: the children's amounts and the benefits they bring.
+meta: {name: ca-single-parent-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, earlier_returns_not_given, fixed_growth]}
+economy: {inflation_pct: 2}
+people:
+  - id: pat
+    name: Pat
+    age: 35
+    birth: '1990-02'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 10000, interest_pct: 0}
+    jobs:
+      - {id: job, company: Example Analytics, salary_annual: 50000}
+    housing:
+      - {kind: rental, id: flat, name: Flat, rent_monthly: 1500, rent_growth_pct: 0}
+    children:
+      - {id: kit, name: Kit, birth_year: 2022, birth_month: 5, cost_override_annual: 0, college_cost_annual: 0, care_expenses_annual: 9600}

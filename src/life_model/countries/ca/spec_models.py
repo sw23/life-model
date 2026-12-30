@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the public pension entries, the tax election, the blocks on homes and jobs, and the
+"""The Canadian spec models: the public pension entries, the tax election, the blocks on the household, homes and jobs, and the
 Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
@@ -33,6 +33,8 @@ class CASpecModels(NamedTuple):
     CanadaCPP: Any
     PensionSplitElection: Any
     RrifSpouseAgeElection: Any
+    EarlierReturn: Any
+    CanadaHousehold: Any
     CanadaHome: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
@@ -72,6 +74,38 @@ def models() -> CASpecModels:
         the choice is made when a RRIF is set up and is final. Read by the rrif feature."""
 
         election: Literal["rrif_spouse_age"]
+
+    class EarlierReturn(s.SpecModel):
+        """What the benefits of the run's first months are figured on, of a person's return from before it (features ccb,
+        gst_credit and trillium), in CAD."""
+
+        person: s.Identifier = s.spec_field(description="Whose return it is.")
+        year: int = s.spec_field(
+            description="The tax year: the one before the run's first year, and the one before that for a run that starts "
+            "by June. A run that starts after January needs its first year's too (the whole year's, as expected)."
+        )
+        net_income: s.NonNegativeMoney = s.spec_field(
+            description="Net income, line 23600 of the return (on the notice of assessment).", unit="money"
+        )
+        rent_annual: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it "
+            "on one of the two.",
+            unit="money/year",
+        )
+        property_tax_annual: s.NonNegativeMoney = s.spec_field(
+            0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
+        )
+
+    class CanadaHousehold(s.SpecModel):
+        """Canadian fields of the household (canada, at the top level)."""
+
+        earlier_returns: list[EarlierReturn] = s.spec_field(
+            default_factory=list,
+            description="The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the "
+            "Ontario benefits are paid from July of one year to June of the next on the return of the year before. "
+            "Without these nothing is paid until July of the second year.",
+        )
 
     class CanadaHome(s.SpecModel):
         """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). They describe the home; the
@@ -131,6 +165,8 @@ def models() -> CASpecModels:
         CanadaCPP,
         PensionSplitElection,
         RrifSpouseAgeElection,
+        EarlierReturn,
+        CanadaHousehold,
         CanadaHome,
         CanadaHomePurchase,
         CanadaJob,

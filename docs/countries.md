@@ -5,7 +5,7 @@ life-model taxes a household through the tax systems of the countries it is conn
 through the registry, the person's residence, an account's kind or a tax system. The United States is the first and
 most complete pack, on the same footing as any other: everything it does goes through a slot or hook any pack can
 fill (see [The United States pack](#the-united-states-pack)). Canada's pack taxes a household in Ontario, with its
-public pensions and family benefits still to be filled in (see [Canada](#canada)).
+public pensions still to be filled in (see [Canada](#canada)).
 
 This page describes what each country supports, how to add a country, the protocols and who owns which rule, the
 tax-system protocol, its result record, how the tax coordinator orders and combines systems, the calendar rule, the
@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 9 of 21 features done, 1 partial (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 12 of 22 features done, 2 partial (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -123,7 +123,8 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    chooses a value, a `VALUE_FIELD`), which the builder makes on that profile for its tax years (`profile.elect`; ask
    `profile.election(name, year, default)`). Both connect the country to the person.
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
-   item's field `<block_field>` (`housing[].canada`, `jobs[].canada`, a `buy_home` event's `home.canada`), written
+   item's field `<block_field>` (`housing[].canada`, `jobs[].canada`, a `buy_home` event's `home.canada`; one on
+   `HouseholdSpec` is the top-level `canada`, which the pack's own builders read), written
    only when set, delivered to the built agent (`agent.country_blocks`, read with `countries.item_block(agent, cc)`)
    and written back by the extractor. A block on `BuyHomeEvent` is a fact about the purchase, such as a first-time
    buyer, and goes to the home's `purchase` before it is paid. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
@@ -137,7 +138,8 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    spec item: the job (`job`), the policy (`insurance`) or the spec's marriage (`marriage`: its
    `relationships.marriages` entry or its `marry` event); None at the other stages. The U.S. pack builds its account
    kinds, payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security and standing Roth
-   conversion this way (`countries/us/spec_builders.py`); Canada can use the same stages (it uses none yet).
+   conversion this way (`countries/us/spec_builders.py`); Canada records the returns from before the run
+   this way (`countries/ca/spec.py`).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
    `policy_accounts`, `job`, `work`, `accounts`, `insurance`, `healthcare`, `public_pensions`, `person`, `marriage`,
    `household`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
@@ -1424,12 +1426,14 @@ What is real today:
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
   entry `ca_cpp` (the CPP statement; Old Age Security has none, its years in Canada before the run are the person's
   `prior_residence`), the tax election `pension_split`, the registered account kinds
-  `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
-  and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
+  `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
+  the events `convert_rrsp_to_rrif` and `hbp_withdrawal`, and the household's `canada` block with the people's returns
+  from before the run (`canada.earlier_returns`). See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
   with one typed section per area, for 2026 and 2027, each naming its primary source. A section is empty until its
-  feature is filled in, and the `indexation` section grows the last published year's amounts with prices.
+  feature is filled in; `earlier_years` has the benefits that the 2024 and 2025 returns determine, and the `indexation`
+  section grows the last published year's amounts with prices.
 - **The other parts.** The Canada Pension Plan (`ca_cpp`, a coverage record) and Old Age Security (`ca_oas`, a
   residence record), the account kinds, the health system, the property rules, the mortality table, and the person
   profile (`person.profile("CA")`), which keeps the year's payments, the settled returns and the adjusted cost base
@@ -1444,12 +1448,50 @@ marriage, which also makes the pair one payment unit and one family for the bene
 relationship, so a household where the distinction matters outside the tax (a U.S. return, survivor benefits of
 another country) cannot be told apart.
 
+**Children and benefits.** Enter each child's costs (`cost_override_annual`, and `college_cost_annual` when the run
+reaches 18): there is no Canadian figure to fall back on, so the validator refuses a child without them
+(`child_cost_not_given`). Statistics Canada estimates what parents spend on a child, but with a share of the family's housing,
+which the model already counts. The care that is deducted goes in `care_expenses_annual`; it stops at the 13th birthday.
+
+On the return a single parent claims the amount for an eligible dependant, the lower income of a couple deducts child care
+expenses (Form T778), and Ontario gives its child care tax credit and a tax reduction for each child.
+
+The Canada Child Benefit with the Ontario Child Benefit, the GST/HST credit (since July 2026 the Canada Groceries and Essentials
+Benefit) and the Ontario Trillium Benefit are paid from July to June on the return of the year before, tested on the net income
+of both spouses:
+
+- Each month counts the children of that month: a child is paid for from the month after the birth, changes age band the
+  month after the 6th birthday, and is last paid for in the month of the 18th.
+- The child benefits go to the mother, when exactly one of the couple is a woman, else to the first of the couple.
+- When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
+  then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
+  to the heir, who has their benefits from the next month.
+- The run's first months are paid on returns from before it. Enter them, from the notices of assessment:
+
+  ```yaml
+  canada:
+    earlier_returns:
+      - {person: pat, year: 2024, net_income: 45000}   # sets January to June 2026
+      - {person: pat, year: 2025, net_income: 47000, rent_annual: 18000}   # sets July 2026 to June 2027
+  ```
+
+  Without them these benefits start in July of the second year. The validator warns a family with a child
+  (`earlier_returns_not_given`); a household without one gets no warning, and may miss the credits. A run that starts after
+  January also needs its first year's whole net income.
+- The federal amounts of July 2027 are the CRA's. Ontario's are not published yet, and are the last ones grown with prices.
+
 **What the returns leave out.** These hold for the features marked done:
 
 - *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
-  A net capital loss is carried forward, never back. The 2027 amounts the CRA marks as proposed are used as published.
-- *Payroll.* Income tax is withheld on the basic claim only (no spouse amount on the TD1), and tax withheld on pension
-  income that a couple splits stays with the spouse who received it. Instalments follow the prior-year option.
+  A net capital loss is carried forward, never back. The Canada caregiver amount, the disability amounts and the Canada
+  workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
+  dependant. The 2027 amounts the CRA marks as proposed are used as published.
+- *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
+  child care), and tax withheld on pension income that a couple splits stays with the spouse who received it.
+  Instalments follow the prior-year option.
+- *Benefits.* The child disability benefit, shared custody, the Northern Ontario energy credit and the seniors' homeowners'
+  property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
+  payment due in the month a person without a spouse dies is not paid to the estate.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
 - *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
@@ -1467,8 +1509,8 @@ The features and their status (generated from `features.py` by `scripts/generate
 
 | Feature | Status | What it covers | Needed by |
 |---|---|---|---|
-| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, pension income, Canada employment, CPP and EI), charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
-| `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit and Ontario's part of the minimum tax. | Every Ontario resident. |
+| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, CPP and EI), the deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
+| `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit, the child care tax credit (CARE) and Ontario's part of the minimum tax. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | done | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's withholding on a pension and a lump sum, and instalments (the prior-year option). | A Canadian resident with a job, self-employment or a pension paid in Canada. |
 | `rrsp` (Registered Retirement Savings Plan) | done | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, and the attribution of a spousal plan's withdrawals. | An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment. |
 | `rrif` (Registered Retirement Income Fund) | done | The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals. | An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election. |
@@ -1479,12 +1521,13 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | done | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
 | `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
 | `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |
-| `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
-| `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
+| `ccb` (Canada Child Benefit) | done | The benefit per child by age band, phased out on adjusted family net income by the number of children, and the Ontario Child Benefit paid with it, monthly over the July-to-June benefit year, for the children of each month; figured again when the parents marry or one dies. The child disability benefit and shared custody are left out. | A Canadian resident household with a child. |
+| `gst_credit` (GST/HST credit) | done | The credit on adjusted family net income, with the single supplement, paid quarterly over the July-to-June benefit year. From July 2026 it is the Canada Groceries and Essentials Benefit, 25% higher to the 2029 return, with a one-time payment in June 2026. | Every Canadian resident household. |
+| `trillium` (Ontario Trillium Benefit) | done | The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once in July). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out. | Every Ontario resident household. |
 | `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
 | `death` (Death and estates) | done | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
-| `cost_levels` (Cost levels) | missing | What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
+| `cost_levels` (Cost levels) | partial: The long-term care costs and hazards, the funeral cost and the final-year medical multiplier are missing. | What a household in Canada costs unless the spec enters its own, in CAD: the ages of a child's cost bands (their costs are the spec's to enter: no official figure follows the bands), the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
 | `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada. | Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a Canadian resident. |
 | `indexation` (Indexation) | done | Projecting the year table past its last published year by the CAD CPI, each indexed amount rounded to its multiple. | A run past the last year in tax_years (once the table has a year). |
 | `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas. |
