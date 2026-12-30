@@ -1,5 +1,17 @@
 import { type ReactNode, useId, useState } from "react";
 
+/**
+ * Keeps browsers and password managers from offering to fill a field: the household's names and numbers are not the
+ * visitor's sign-in or address. Password managers ignore `autoComplete`, and each has an attribute of its own.
+ */
+export const noAutofill = {
+  autoComplete: "off",
+  "data-lpignore": "true", // LastPass
+  "data-1p-ignore": "true", // 1Password
+  "data-bwignore": "true", // Bitwarden
+  "data-form-type": "other", // Dashlane
+};
+
 const format = (value: number | undefined) =>
   value === undefined ? "" : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
@@ -52,7 +64,7 @@ export function NumberField(props: NumberFieldProps) {
         <input
           id={id}
           inputMode={whole ? "numeric" : "decimal"}
-          autoComplete="off"
+          {...noAutofill}
           placeholder={placeholder}
           value={draft ?? left ?? shown}
           aria-invalid={left !== null || (draft !== null && isInvalid(draft))}
@@ -95,7 +107,7 @@ export function TextField({ label, value, onChange, required }: TextFieldProps) 
     <Labeled label={label} id={id}>
       <input
         id={id}
-        autoComplete="off"
+        {...noAutofill}
         value={emptied ? "" : value}
         onChange={({ target }) => {
           const missing = required === true && target.value.trim() === "";
@@ -117,7 +129,7 @@ export function SelectField(props: {
   const id = useId();
   return (
     <Labeled label={props.label} id={id}>
-      <select id={id} value={props.value} onChange={({ target }) => props.onChange(target.value)}>
+      <select id={id} {...noAutofill} value={props.value} onChange={({ target }) => props.onChange(target.value)}>
         {props.options.map(({ value, label }) => (
           <option key={value} value={value}>
             {label}
