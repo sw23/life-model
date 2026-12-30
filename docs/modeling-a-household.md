@@ -150,10 +150,6 @@ In the year of a purchase or a sale, the U.S. return deducts the mortgage intere
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.
 
-**If spouses file separately in the U.S. and sell a joint home** (homes are joint unless you say `joint: false`), each has half
-of the gain, less an exclusion of their own (up to $250,000, for the main home, as below). The money goes to the spouse who lists the home. A `joint: true` bank account
-lets both pay their tax from it.
-
 The U.S. return deducts mortgage interest on two homes at most, the main home and one other. **With more than two homes,
 list the main one first** in `housing`, even when it has no mortgage: the first home is taken as the main one, and the other
 is the one of the rest with the most interest.
@@ -178,7 +174,6 @@ home only**, the same first home. The gain on any other home is taxed.
 - A couple has $500,000 when both used the home for two years and neither had an exclusion in the last two. When only one of
   them did, it is $250,000. Two people who marry during the run each had a main home of their own until then. From the
   marriage on, the first spouse's first home is the main one of both.
-- Spouses who file separately have $250,000 each, and each has to meet the two-year rules for their own.
 - A surviving spouse keeps the couple's maximum for two years, and counts the time the home was the deceased's main one.
   For another heir, the two years start at the death.
 

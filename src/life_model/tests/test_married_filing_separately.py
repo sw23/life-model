@@ -14,7 +14,6 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
-from ..countries.us.profile import ElectionTerm, us_profile
 from ..countries.us.tax.federal import (
     FilingStatus,
     federal_income_tax,
@@ -23,7 +22,6 @@ from ..countries.us.tax.federal import (
 )
 from ..countries.us.tax.fica import get_medicare_additional_rate_threshold
 from ..countries.us.tax_unit import TaxUnit
-from ..housing.home import Home, HomeExpenses
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -121,52 +119,6 @@ class TestSeparateReturnsInSimulation(unittest.TestCase):
         # Jointly, the interest deduction lowers tax; separately (IRC §221(e)(2)) it does not.
         self.assertLess(federal_tax(False, True), federal_tax(False, False))
         self.assertAlmostEqual(federal_tax(True, True), federal_tax(True, False), places=2)
-
-
-class TestSaleOfAJointHome(unittest.TestCase):
-    """Spouses who file separately each have their half of the gain on a joint home, less an exclusion of their own
-    (IRC §121(b)(1); 26 CFR §1.121-2(a)(2)). A joint return has all of it, less a couple's exclusion."""
-
-    def sold(self, gain: float, *, separately: bool = True, joint: bool = True, bought=None, second: bool = False):
-        """The taxable long-term gain on the return of the spouse who lists the home, and on the other's."""
-        model = LifeModel(start_year=2026, end_year=2026)
-        family = Family(model)
-        a, b = (Person(family, name, 40, 70, Spending(model, 0)) for name in "AB")
-        a.get_married(b)
-        if separately:
-            us_profile(b).elections.append(ElectionTerm("married_filing_separately", True, None, None))
-        for person in (a, b):
-            BankAccount(person, company="Bank", balance=100000, interest_pct=0)
-        owner, other = (b, a) if second else (a, b)
-        home = Home(
-            owner, "House", 300000, value_growth_pct=0, mortgage=None, expenses=HomeExpenses(model), joint=joint
-        )
-        home.home_value = 300000 + gain
-        home.purchase_period = bought
-        home.sell(selling_cost_percent=0)
-        (event,) = model.event_log.of_kind("home_sold")
-        found = [sum(e.amount for e in one.income.entries if e.source == "home_sale") for one in (owner, other)]
-        self.assertAlmostEqual(event.details["taxable_gain"], sum(found))
-        return found
-
-    def test_each_spouse_excludes_250_000_of_their_half(self):
-        # 400,000: 200,000 each, all excluded. 600,000: 300,000 each, 50,000 taxable.
-        for second in (False, True):
-            with self.subTest(second=second):
-                self.assertEqual(self.sold(400000, second=second), [0, 0])
-                self.assertEqual(self.sold(600000, second=second), [50000, 50000])
-
-    def test_a_home_of_one_spouse_is_all_theirs(self):
-        self.assertEqual(self.sold(600000, joint=False), [350000, 0])
-
-    def test_a_home_owned_less_than_two_years_has_no_exclusion(self):
-        self.assertEqual(self.sold(100000, bought=(2025, 6)), [50000, 50000])
-
-    def test_a_joint_return_has_the_whole_gain(self):
-        self.assertEqual(self.sold(600000, separately=False), [100000, 0])
-
-    def test_a_loss_is_nobodys(self):
-        self.assertEqual(self.sold(-50000), [0, 0])
 
 
 class TestSeparateReturnBenefitsAndMedicare(unittest.TestCase):

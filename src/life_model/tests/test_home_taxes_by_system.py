@@ -15,10 +15,8 @@ ZYD at 8.
 import unittest
 
 from ..account.bank import BankAccount
-from ..countries.us.cross_border import install_views
 from ..countries.us.income_rules import ledger_preferential_income
 from ..countries.us.person_rules import itemized_deduction_components, salt_paid
-from ..countries.us.profile import ElectionTerm, us_profile
 from ..housing.home import Home, HomeExpenses, HomePurchase
 from ..model import LifeModel
 from ..people.family import Family
@@ -130,8 +128,8 @@ class TestAUSCitizenAbroadSellsAHome(unittest.TestCase):
 
 
 class TestASystemThatSplitsTheGain(unittest.TestCase):
-    """ZY puts half of a couple's gain on each return (``TaxSystem.home_sale_shares``); the U.S. puts a joint filer's on
-    the owner's the home is listed under."""
+    """ZY puts half of a couple's gain on each return (``TaxSystem.home_sale_shares``); the U.S. puts it on the owner's the home
+    is listed under."""
 
     def couple(self, citizenships: list[str]) -> tuple[Person, Person]:
         register_stub_countries(self, zy=ZYTaxSystem(home_exemption=True, split_home_gains=True))
@@ -161,19 +159,6 @@ class TestASystemThatSplitsTheGain(unittest.TestCase):
             self.assertAlmostEqual(_taxed_by(one, "ZY", "ZYD"), 4_000_000 - ZY_HOME_EXEMPTION / 2, places=6)
         (entry,) = _gain_entries(bea)
         self.assertEqual(entry.taxable_for("US"), 0.0)
-
-    def test_beside_separate_us_returns(self):
-        """Half of the joint home's gain is on Abe's U.S. return, less a single section 121. Bea is a non-resident alien, and
-        her half is not from the U.S., so the U.S. does not tax it."""
-        abe, bea = self.couple(["US", "ZY"])
-        us_profile(abe).elections.append(ElectionTerm("married_filing_separately", True, None, None))
-        _sell(abe, 1_000_000, 9_000_000)
-        self.assertAlmostEqual(ledger_preferential_income(abe.income), 500_000 - SECTION_121_SINGLE, places=6)
-        for one in (abe, bea):
-            self.assertAlmostEqual(_taxed_by(one, "ZY", "ZYD"), 4_000_000 - ZY_HOME_EXEMPTION / 2, places=6)
-        install_views([abe, bea])
-        self.assertAlmostEqual(ledger_preferential_income(abe.income), 500_000 - SECTION_121_SINGLE, places=6)
-        self.assertEqual(ledger_preferential_income(bea.income), 0.0)
 
 
 class TestTheCostsOfBuying(unittest.TestCase):

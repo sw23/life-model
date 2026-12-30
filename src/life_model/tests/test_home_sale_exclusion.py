@@ -202,25 +202,10 @@ class TestACouple(_Sales):
                 self.assertEqual(self.taxed(people, *events, married=False), {"Lees": taxed})
 
     def test_separate_returns(self):
-        # Half of a couple's maximum for each spouse: on their half of a joint home, or on all of a home of their own.
+        # Half of a couple's maximum, on the return of the owner the home is listed under.
         events = [_sell("Kims", 2027), _sell("Lees", 2027, person="Lee")]
-        separate = [{"election": "married_filing_separately", "person": "Kim"}]
-        self.assertEqual(self.taxed(self.couple(), *events, elections=separate), {"Kims": 0, "Lees": 300_000})
-        own = self.couple(joint=False)
-        self.assertEqual(self.taxed(own, *events, elections=separate), {"Kims": 150_000, "Lees": 300_000})
-
-    def test_each_half_of_a_joint_home_has_its_own_tests(self):
-        separate = [{"election": "married_filing_separately", "person": "Kim"}]
-
-        def taxed(*events):
-            return self.taxed(self.couple(kim=600_000), _marry(2029), *events, married=False, elections=separate)
-
-        # Halves of 300,000. Lee has used Kim's home for 24 months from January 2031 on.
-        self.assertEqual(taxed(_sell("Kims", 2030, 12)), {"Kims": 50_000 + 300_000})
-        self.assertEqual(taxed(_sell("Kims", 2031)), {"Kims": 50_000 + 50_000})
-        # Lee's home, halves of 150,000: it was never Kim's main one. Lee's exclusion then counts against Lee's half only.
-        lees = _sell("Lees", 2030, 6, "Lee")
-        self.assertEqual(taxed(lees, _sell("Kims", 2031)), {"Lees": 0 + 150_000, "Kims": 50_000 + 300_000})
+        separate = {"election": "married_filing_separately", "person": "Kim"}
+        self.assertEqual(self.taxed(self.couple(), *events, elections=[separate]), {"Kims": 150_000, "Lees": 300_000})
 
 
 class TestAfterADeath(_Sales):

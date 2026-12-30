@@ -18,8 +18,7 @@ The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.UST
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
 (:func:`~life_model.housing.home.qualified_residence_interest`), the deduction of the PMI premiums from 2026
 (:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`) and the §121 exclusion on the main home
-(:func:`home_sale_exclusion`), and its :meth:`~life_model.countries.us.tax_system.USTaxSystem.home_sale_shares`
-(:func:`us_home_sale_shares`).
+(:func:`home_sale_exclusion`).
 """
 
 from dataclasses import dataclass
@@ -203,45 +202,25 @@ def _qualified_share(home: Any, person: Any, now: int) -> float:
 
 def section_121_exclusion(home: Any, person: Any) -> float:
     """The most a sale of ``home`` by ``person`` now can exclude, in dollars (:func:`home_sale_exclusion`): the maximum of
-    their return, 0 when the tests are not met, or less for a home that became the main one after it was bought, by the gain
-    on their return before any selling costs."""
+    their return, 0 when the tests are not met, or less for a home that became the main one after it was bought, by its gain
+    before any selling costs."""
     exclusion = home_sale_exclusion(home, person)
     if exclusion.share == 1.0 or not exclusion.limit:
         return exclusion.limit
-    part = next((part for owner, part in _gain_parts(home) if owner is person), 1.0)
-    gain = (home.home_value - home.cost_basis - home.total_improvements) * part
+    gain = home.home_value - home.cost_basis - home.total_improvements
     return exclusion.of(home.model.fx.convert(gain, home.currency, "USD"))
 
 
-def _gain_parts(home: Any) -> "list[tuple[Person, float]]":
-    """Whose return the gain on a sale of ``home`` now is on, and the part of it: all on that of the owner it is listed
-    under, but for a joint home of spouses who elect separate returns, each owner's part on their own."""
-    from .tax.federal import FilingStatus
-
-    owner, spouse = home.person, home.person.spouse
-    if spouse is None or home.share_of(spouse) <= 0:
-        return [(owner, 1.0)]
-    if us_profile(owner).filing_status != FilingStatus.MARRIED_FILING_SEPARATELY:
-        return [(owner, 1.0)]
-    return [(one, home.share_of(one)) for one in (owner, spouse)]
-
-
 def us_home_sale_shares(home: Any, gain: float) -> list[HomeSaleShare]:
-    """The ``gain`` on a sale of ``home`` now, in its currency, on the return of the owner it is listed under, or half on
-    each spouse's for a joint home when they elect separate returns. Each part is less the exclusion of that return. (A
-    non-resident spouse is taxed on their half only for a home in the U.S., like any income of theirs.) An exclusion that is
-    used counts against the other sales of the next two years."""
+    """The ``gain`` on a sale of ``home`` now, in its currency, all on the return of the owner it is listed under, less the
+    exclusion. An exclusion that is used counts against the other sales of the next two years."""
+    exclusion = home_sale_exclusion(home, home.person)
     model = home.model
-    # Every exclusion first: using one must not count against the same sale's other half.
-    sales = [(owner, gain * part, home_sale_exclusion(home, owner)) for owner, part in _gain_parts(home)]
-    shares = []
-    for owner, part, exclusion in sales:
-        excluded = model.fx.convert(exclusion.of(model.fx.convert(part, home.currency, "USD")), "USD", home.currency)
-        if excluded > 0:
-            for seller in exclusion.sellers:
-                us_profile(seller).last_excluded_home_sale = (model.year, model.month)
-        shares.append(HomeSaleShare(owner, part, excluded))
-    return shares
+    excluded = model.fx.convert(exclusion.of(model.fx.convert(gain, home.currency, "USD")), "USD", home.currency)
+    if excluded > 0:
+        for seller in exclusion.sellers:
+            us_profile(seller).last_excluded_home_sale = (model.year, model.month)
+    return [HomeSaleShare(home.person, gain, excluded)]
 
 
 def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:

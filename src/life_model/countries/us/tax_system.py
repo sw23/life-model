@@ -49,7 +49,6 @@ from .tax.return_record import TaxReturn, build_tax_return
 from .tax.tax import TaxesDue
 
 if TYPE_CHECKING:
-    from ...property_rules import HomeSaleShare
     from ...tax_system import CoveredEarnings, RegionPack
     from .filing_unit import USFilingUnit
 
@@ -618,9 +617,8 @@ class USTaxSystem(TaxSystemDefaults):
 
         return us_housing_items(home, person, year)
 
-    def home_sale_shares(self, home: Any, gain: float, year: int) -> "list[HomeSaleShare]":
-        """The ``gain`` on the return of the owner the home is listed under, less the §121 exclusion; for a couple's joint
-        home when they elect separate returns, half on each spouse's, each less an exclusion of their own (§121(b)(1))
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> Any:
+        """The whole ``gain`` on the return of the owner the home is listed under, less the §121 exclusion
         (:func:`~life_model.countries.us.property.us_home_sale_shares`)."""
         from .property import us_home_sale_shares
 
