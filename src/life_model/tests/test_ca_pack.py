@@ -570,8 +570,9 @@ class TestTheData(unittest.TestCase):
 
     def test_no_number_in_the_pack_looks_like_law(self):
         """The pack's code holds no amounts or rates: every numeric literal is a structural one (months, the
-        benefit year, the settlement and instalment dates, 100 to turn a percent into a fraction) or the pack's registry order."""
-        allowed = {0, 1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 30, 50, 100}
+        benefit year, the settlement and instalment dates, 100 to turn a percent into a fraction, half a cent of rounding) or
+        the pack's registry order."""
+        allowed = {0, 0.005, 1, 2, 3, 4, 6, 7, 9, 11, 12, 13, 14, 15, 30, 50, 100}
         for path in sorted(PACK.glob("*.py")):
             tree = ast.parse(path.read_text(encoding="utf-8"))
             order = {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.keyword) and node.arg == "order"}
@@ -680,11 +681,8 @@ class TestEngineGaps(unittest.TestCase):
         model.run()
         self.assertEqual(model.household.items["rrsp"].balance, 9000)
 
-    @unittest.expectedFailure
     def test_a_registered_accounts_block_is_written_back(self):
-        """``spec_from_model`` writes a country's block on a registered account back, as it does a job's or a home's. The
-        extractor does not ask for one on an account, so what an owner had under the first-home plans before the run
-        is lost (the validator then refuses an FHSA with a balance: ``fhsa_history_not_given``)."""
+        """``spec_from_model`` writes a country's block on a registered account back, as it does a job's or a home's."""
         from ..spec import spec_from_model
 
         fill(self, *MINIMAL_FEATURES)

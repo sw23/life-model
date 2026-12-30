@@ -49,7 +49,7 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``extractors``: the inverse of ``person_builders``, by extraction stage (:data:`EXTRACT_STAGES`): each is called
   with a :class:`~life_model.spec.extract.PersonExtract` when :func:`life_model.spec.spec_from_model` reads a model
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
-  ``GeneralInsurance``, ``Healthcare``, ``Person`` or ``Marriage`` being written, or the person's account entries of
+  ``GeneralInsurance``, ``RegisteredAccount``, ``Healthcare``, ``Person`` or ``Marriage`` being written, or the person's account entries of
   the country's kinds), so the neutral extractor never names a country's fields;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
@@ -145,6 +145,8 @@ BUILD_STAGES = (
 #: * ``job``: extra ``Job`` fields of each of the person's jobs written to ``jobs[]`` (``item``: the job);
 #: * ``work``: the person's other work, entries of ``jobs[]`` written after the W-2 jobs;
 #: * ``accounts``: the person's account entries of the country's kinds (sorted with the others by kind);
+#: * ``account``: extra fields of each of the person's registered accounts (``item``: the account); they replace what the
+#:   extractor has, the country's block the account was built with included;
 #: * ``insurance``: extra fields of each of the person's non-life policies (``item``: the policy);
 #: * ``healthcare``: extra ``Healthcare`` fields (the block is written when any field is set);
 #: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
@@ -158,6 +160,7 @@ EXTRACT_STAGES = (
     "job",
     "work",
     "accounts",
+    "account",
     "insurance",
     "healthcare",
     "public_pensions",
