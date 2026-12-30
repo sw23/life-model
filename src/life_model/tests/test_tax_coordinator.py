@@ -197,11 +197,12 @@ class TestComputeCount(unittest.TestCase):
 
         with mock.patch.object(USFilingUnit, "get_income_taxes_due", counted):
             run(EXAMPLES / "retiree_couple.yaml")
+        # The last survivor's return is figured once, at the death.
+        self.assertEqual((counts.pop(2045), months), (1, {12, 1}))
         self.assertEqual(set(counts), set(self.BEFORE))
         for year, before in self.BEFORE.items():
             with self.subTest(year=year):
                 self.assertLessEqual(counts[year], before)
-        self.assertEqual(months, {12})
 
 
 class StubSystem(TaxSystemDefaults):

@@ -21,6 +21,10 @@ country of each asset's situs) and runs, in this order:
 
 Each charge is a :class:`Charge` in its own currency, paid by the inheritor's payment unit (converted to its
 currency) with any shortfall carried as debt.
+
+At a death with no one to inherit, step 1's ``on_death`` runs, then
+:meth:`~life_model.tax_system.TaxSystem.end_deferred` and the last return, which the estate pays before it is dissolved
+(``Person._settle_last_returns``). There is no estate tax and no probate.
 """
 
 from collections.abc import Mapping

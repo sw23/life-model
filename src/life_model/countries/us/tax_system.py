@@ -583,6 +583,15 @@ class USTaxSystem(TaxSystemDefaults):
 
         inherit_deferred(decedent, beneficiary, accounts)
 
+    def end_deferred(self, decedent: Any, accounts: list) -> None:
+        """An HSA left to the estate is income of the last return (IRC §223(f)(8)(B)(i)(II)), without the 20% additional
+        tax (§223(f)(4)(B)). An IRA or a 401(k) is not: it is income of the estate or its takers (§691(a)(1))."""
+        from .agents.hsa import HealthSavingsAccount
+
+        for account in accounts:
+            if isinstance(account, HealthSavingsAccount) and account.balance > 0:
+                decedent.income.add(IncomeType.PRETAX_DISTRIBUTION, account.balance, source="hsa", origin=account)
+
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """IRC §1014: the basis of a taxable brokerage account, a bond fund and a home moves to its value at the death:
         half way for what spouses own jointly (§2040(b)), all the way for their community property (§1014(b)(6)). Other assets carry

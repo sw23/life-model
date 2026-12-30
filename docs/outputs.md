@@ -246,6 +246,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `overpayment` | `float` | 1040 line 34: the overpayment (refund), net of the estimated tax penalty. |
 | `state_balance_due` | `float` | State income tax less state withholding (negative: a state refund). |
 | `settled_in_april` | `bool` | Whether the balance due or refund was settled in April of the next year (the unit withholds or pays estimates) rather than in December. |
+| `settled_by_estate` | `bool` | Whether it is the last return of someone with no one to inherit, settled by their estate at the death. |
 | `advance_premium_tax_credit` | `float` | Advance premium tax credit paid to the insurer (Form 8962 line 25). |
 | `excess_advance_ptc_repayment` | `float` | Excess advance premium tax credit repaid (Form 8962 line 29; Schedule 2 line 1a). |
 | `premium_tax_credit_allowed` | `float` | Premium tax credit allowed (Form 8962 line 24); the net credit is ``credits_refundable['premium_tax_credit']``. |

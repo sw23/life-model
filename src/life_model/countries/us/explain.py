@@ -60,9 +60,11 @@ def us_explain_section(result: "TaxResult", settlement_month: int) -> list[str]:
             else "nothing due"
         )
         penalty = f" (with a {money(r.estimated_tax_penalty)} estimated tax penalty)" if r.estimated_tax_penalty else ""
+        settled = f"in {calendar.month_name[settlement_month]} {r.year + 1}"
+        if getattr(r, "settled_by_estate", False):
+            settled = "by the estate at the death"
         lines.append(
             f"- paid during the year: federal withholding {money(r.federal_income_tax_withheld)}, estimated "
-            f"payments {money(r.estimated_tax_payments)}; {due}{penalty}, settled in "
-            f"{calendar.month_name[settlement_month]} {r.year + 1}"
+            f"payments {money(r.estimated_tax_payments)}; {due}{penalty}, settled {settled}"
         )
     return lines

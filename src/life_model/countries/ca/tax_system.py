@@ -54,7 +54,7 @@ from ...tax_system import (
 )
 from .accounts import KIND_FEATURES
 from .calendar import CA_TAX_CALENDAR, benefit_year_months
-from .features import missing
+from .features import MISSING, feature, missing
 from .pensions import CA_OAS
 from .profile import ca_profile
 from .provinces import PROVINCES, require_pack
@@ -466,6 +466,11 @@ class CATaxSystem(TaxSystemDefaults):
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``housing`` feature is
         filled in."""
         raise missing("housing")
+
+    @property
+    def last_return_at_death(self) -> bool:
+        """Not until the ``death`` feature is filled in: the last return needs the deemed disposition."""
+        return feature("death").status != MISSING
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """The deemed disposition at death and the final return.

@@ -1462,6 +1462,7 @@ class USFilingUnit:
             "estimated_tax_penalty": form2210.penalty if form2210 is not None else 0.0,
             "required_annual_payment": form2210.required_annual_payment if form2210 is not None else 0.0,
             "settled_in_april": form2210 is not None,
+            "settled_by_estate": (self.members[0].settled_by or self.members[0]).is_deceased,
         }
 
     def _estimated_tax_figures(self, taxes: TaxesDue) -> "tuple[list[tuple[Person, float]], float, Form2210]":

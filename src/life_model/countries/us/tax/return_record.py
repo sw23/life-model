@@ -255,6 +255,7 @@ class TaxReturn:
     overpayment: float = 0.0
     state_balance_due: float = 0.0
     settled_in_april: bool = False
+    settled_by_estate: bool = False
     advance_premium_tax_credit: float = 0.0
     excess_advance_ptc_repayment: float = 0.0
     premium_tax_credit_allowed: float = 0.0
@@ -500,6 +501,8 @@ FIELD_DOCS: dict[str, str] = {
     "state_balance_due": "State income tax less state withholding (negative: a state refund).",
     "settled_in_april": "Whether the balance due or refund was settled in April of the next year (the unit withholds "
     "or pays estimates) rather than in December.",
+    "settled_by_estate": "Whether it is the last return of someone with no one to inherit, settled by their estate at the "
+    "death.",
     "advance_premium_tax_credit": "Advance premium tax credit paid to the insurer (Form 8962 line 25).",
     "excess_advance_ptc_repayment": "Excess advance premium tax credit repaid (Form 8962 line 29; Schedule 2 line 1a).",
     "premium_tax_credit_allowed": "Premium tax credit allowed (Form 8962 line 24); the net credit is "
@@ -528,6 +531,7 @@ _NOT_MONEY = frozenset(
         "marginal_rate",
         "effective_rate",
         "settled_in_april",
+        "settled_by_estate",
         "ptc_fpl_percent",
         "ptc_applicable_figure",
         "ptc_repayment_limit",
@@ -793,6 +797,7 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
         overpayment=max(0.0, -balance),
         state_balance_due=taxes.state - pay.get("state_withheld", 0.0),
         settled_in_april=bool(pay.get("settled_in_april", False)),
+        settled_by_estate=bool(pay.get("settled_by_estate", False)),
         advance_premium_tax_credit=ptc.get("advance", 0.0),
         excess_advance_ptc_repayment=taxes.excess_advance_ptc,
         premium_tax_credit_allowed=ptc.get("allowed", 0.0),
