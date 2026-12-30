@@ -126,6 +126,31 @@ class TestNoOneToInherit(unittest.TestCase):
         self.assertNotIn(2026, pat.profile("CA").returns)
 
 
+class TestOneSecurityInTwoAccounts(unittest.TestCase):
+    """Worth 50,000 and 10,000, of a security that cost 39,000: a gain of 21,000."""
+
+    HELD = (fund("a", 50000, 30000, security="XYZ"), fund("b", 10000, 9000, security="XYZ"))
+
+    def cost(self, model, *keys) -> float:
+        return sum(pools(model, "robin").cost(model.household.items[key]) for key in keys)
+
+    def test_to_an_heir(self):
+        model, pat, _ = ran(household(*self.HELD, married=False))
+        self.assertAlmostEqual(final_return(pat).detail.lines["T1:12700"], 10500, places=6)
+        self.assertAlmostEqual(self.cost(model, "a", "b"), 60000, places=6)
+
+    def test_to_an_heir_who_holds_it(self):
+        spec = household(*self.HELD, married=False)
+        spec["people"][1]["accounts"].append(fund("theirs", 10000, 4000, security="XYZ"))
+        model, _, _ = ran(spec)
+        self.assertAlmostEqual(self.cost(model, "a", "b", "theirs"), 64000, places=6)
+
+    def test_to_a_spouse(self):
+        model, pat, _ = ran(household(*self.HELD, married=True))
+        self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
+        self.assertAlmostEqual(self.cost(model, "a", "b"), 39000, places=6)
+
+
 class TestASpouse(unittest.TestCase):
     def test_nothing_is_taxed_and_the_cost_passes(self):
         model, pat, robin = ran(household(*ESTATE, married=True))

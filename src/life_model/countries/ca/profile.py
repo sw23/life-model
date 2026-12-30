@@ -68,12 +68,21 @@ class ACBPools(PoolBasis):
         #: ``pool key -> [[month, value], ...]``: recent purchases not matched with a loss yet, in CAD.
         self._bought: dict[Any, list[list[float]]] = {}
         self._losses: dict[Any, list[_Loss]] = {}
+        #: The accounts that left the pools at the owner's death (:meth:`pass_on`), by ``id``. They are the owner's a little
+        #: longer, until the estate passes.
+        self._passed: dict[int, Any] = {}
+
+    def _members(self, account: Any) -> list:
+        """The accounts sharing ``account``'s pool, without those that left it at the owner's death."""
+        return [other for other in super()._members(account) if other is account or id(other) not in self._passed]
 
     def record(self, change: Any) -> None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
         rule), a gift to a charity (no gain: listed securities) and a step-up."""
         account = change.account
+        if id(account) in self._passed:
+            return  # the step-up at the death: the heir's pools have the new cost
         year, m = change.month
         month = year * 12 + m
         cad = _convert(account, 1.0, "CAD", change.month)
@@ -132,25 +141,28 @@ class ACBPools(PoolBasis):
     def pass_on(self, account: Any, heir: Any, month: tuple[int, int], *, sold: bool) -> None:
         """Move ``account``'s share of its pool to ``heir``'s pools at its owner's death: at the value when it is deemed
         ``sold`` (the gain is booked, and a loss is not a superficial one), else at its cost. ``heir`` is None for one Canada
-        keeps no pools for."""
+        keeps no pools for, and for an estate nobody inherits."""
         value = _convert(account, account.balance, "CAD", month)
         cost = self.cost(account, month)
         if sold:
             self._book(account, month, value - cost)
         self.pools[self._key(account)][1] -= cost
+        self._passed[id(account)] = account
         if heir is not None:
             ca_profile(heir).acb_pools._receive(account, heir, value if sold else cost, month)
 
     def _receive(self, account: Any, heir: Any, cost: float, month: tuple[int, int]) -> None:
-        """Add an inherited ``account`` with ``cost`` to the pools of ``heir``, who does not own it yet."""
+        """Add an inherited ``account`` with ``cost`` to the pools of ``heir``, who does not own it yet: to the one they
+        have of its security, which another inherited account may have started."""
         security = getattr(account, "security", None)
         if security is None:
             self.pools[id(account)] = [account, cost]
             return
-        same = [other for other in heir.brokerage_accounts if other.security == security and other is not account]
-        pool = self._pool(same[0], same[0].cost_basis, month) if same else [account, 0.0]
-        pool[1] += cost
-        self.pools[(heir.unique_id, security)] = pool
+        key = (heir.unique_id, security)
+        if key not in self.pools:
+            same = [other for other in heir.brokerage_accounts if other.security == security and other is not account]
+            self.pools[key] = self._pool(same[0], same[0].cost_basis, month) if same else [account, 0.0]
+        self.pools[key][1] += cost
 
     def _affiliated(self, account: Any) -> "list[tuple[ACBPools, Any, Any]]":
         """``(pools, pool key, account)`` of the holders whose purchases of ``account``'s security count: the owner, and a
