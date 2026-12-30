@@ -618,7 +618,8 @@ class USTaxSystem(TaxSystemDefaults):
         return us_housing_items(home, person, year)
 
     def home_sale_shares(self, home: Any, gain: float, year: int) -> Any:
-        """The whole ``gain`` on the return of the owner the home is listed under, less the §121 exclusion
+        """The ``gain`` on the return of the owner the home is listed under, or on separate returns each owner's part on
+        their own, less the §121 exclusion of that return
         (:func:`~life_model.countries.us.property.us_home_sale_shares`)."""
         from .property import us_home_sale_shares
 

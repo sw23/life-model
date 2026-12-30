@@ -126,7 +126,8 @@ class Home(LifeModelAgent):
                 the time as a second home matters (§121(b)(5)); a home bought in the run uses its purchase month.
             joint (bool, optional): While the owner is married, the home belongs to both spouses, so half of its
                 basis moves to its value when either dies (IRC §1014(b)(9), §2040(b)). False: it is the owner's
-                alone, and all of it moves at the owner's death, none at the spouse's.
+                alone, and all of it moves at the owner's death, none at the spouse's. On separate U.S. returns it also
+                decides whose the gain on a sale is.
             community_property (bool, optional): Whether a joint home is community property, whose whole basis moves
                 at the first death (IRC §1014(b)(6)). None: by the law of the state in its ``jurisdiction``
                 (:func:`~life_model.property_rules.is_community_property`).
@@ -293,7 +294,8 @@ class Home(LifeModelAgent):
         of each system's :meth:`~life_model.tax_system.TaxSystem.housing_items`, in the system's currency, returned in
         the home's at this month's rate. For the U.S. it is the §121 exclusion: at most the filing status's maximum, for a
         home owned and used as the main one for two of the last five years, once in two years
-        (:func:`~life_model.countries.us.property.home_sale_exclusion`)."""
+        (:func:`~life_model.countries.us.property.home_sale_exclusion`). Of a home that spouses who file separately both
+        own, it is what the two exclude together."""
         from ..account.classes import taxing_systems
 
         systems = taxing_systems(self.person, self.model.year)

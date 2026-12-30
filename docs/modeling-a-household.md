@@ -179,6 +179,11 @@ home only**, the same first home. The gain on any other home is taxed.
 - A couple has $500,000 when both used the home for two years and neither had an exclusion in the last two. When only one of
   them did, it is $250,000. Two people who marry during the run each had a main home of their own until then. From the
   marriage on, the first spouse's first home is the main one of both.
+- Spouses who file separately each have half of the gain on a home that both own (`joint`, as homes are unless you say
+  otherwise) on their own return, and exclude up to $250,000 of it if they meet the tests themselves. The gain on a home with
+  `joint: false` is all its owner's. The half of a non-resident alien is not taxed by the U.S. in the model; by law it is
+  when the home is in the U.S. (§897). The money from the sale all goes to the owner the home is listed under, so the
+  other needs money for the tax on a gain above the limit: a bank account with `joint: true` serves both.
 - A surviving spouse keeps the couple's maximum for two years, and counts the time the home was the deceased's main one.
   For another heir, the two years start at the death.
 

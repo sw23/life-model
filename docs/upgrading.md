@@ -229,6 +229,11 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   part for the time before. A couple needs both spouses to have used the home for two years for the
   $500,000, so a sale soon after a marriage during the run has $250,000. One home sold after two years, and a move from one
   home to the next, are taxed as before. A spec with more than one home should list the main one first.
+- **A home sold by spouses who file separately.** Each has half of the gain on a home that both own, and excludes up to
+  $250,000 of it (26 CFR §1.121-2(a)(2)). The whole gain was on the return of the spouse the home is listed under, with one
+  exclusion. A couple with a gain of $500,000 in 2026 and no other income owes nothing in place of $32,418. The gain on a home
+  with `joint: false` stays on its owner's return. The same goes for somebody married to a non-resident alien, except that
+  the model has no U.S. tax on the other half.
 - **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the
   refinance. They went by the balance at the refinance, so a large payment before it, or a balance over $750,000, lowered the
   deduction. A loan of $1,100,000 from December 2016 at 6%, refinanced without cash in July 2026, deducts $56,068 of

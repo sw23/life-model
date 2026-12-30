@@ -1097,8 +1097,8 @@ seller that year gives its `sale_exclusion` (`Home.sale_exclusions()`, by countr
 home's currency at the sale month's rate; the U.S. gives one for the main home only, `Person.main_homes`), and each
 system taxes the gain less its own part, as with a pension's basis (see "Income" under
 [The protocol](#the-protocol)). `home_sale_shares` puts the gain on a return: a system
-overrides it to split the gain between a home's owners. When every system excludes the same part, the gain entry is the
-gain less that part; when the parts differ, it is booked at the gross gain with each system's part in
+overrides it to split the gain between a home's owners (the U.S. on separate returns). When every system excludes the
+same part, the gain entry is the gain less that part; when the parts differ, it is booked at the gross gain with each system's part in
 `attributes["excluded"]`, so a pack reads `IncomeEntry.taxable_for(country)`. `Home.section_121_exclusion()` and the
 sale event's `taxable_gain` give the first taxing system's view (registry order: the U.S. for a U.S. taxpayer).
 
