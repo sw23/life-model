@@ -71,10 +71,13 @@ How far the results have been checked differs by part, so compare them with your
   to 2026. That covers little of the enhanced part of the pension, which mostly rests on our own reading of the law; it
   gives the maximum pensions that are published. Early and late claims, survivor's pensions and the death benefit have
   not been compared.
-- **Family benefits and the first-home plans** have not been compared with another calculator. Their tests are worked
-  by hand from the official rules.
+- **The Canada Child Benefit, the Ontario Child Benefit and the GST/HST credit** have been compared with another calculator
+  for July 2022 to June 2026, and with examples the Canada Revenue Agency prints for the year after. That calculator is out of
+  date for the second and tests the third on another income, so those two rest mostly on the official rules.
+- **The Ontario Trillium Benefit and the first-home plans** have not been compared with another calculator. Their tests
+  are worked by hand from the official rules.
 
-"Known problems in 0.7.0" below has two that meet some households in Ontario.
+"Known problems in 0.7.0" below has three that meet some households in Ontario.
 
 ### Social Security amounts for 2027
 
@@ -137,6 +140,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 
 ### Known problems in 0.7.0
 
+- **A U.S. citizen or green-card holder in Canada** gets no U.S. credit for the Canadian tax, so both countries tax the same
+  income. With a salary of C$300,000 in 2026 the model charges $41,388 of U.S. tax on top of C$113,216 of Canadian income tax,
+  which is the larger of the two: with the credit, little or no U.S. tax would be left. The validator warns
+  (`us_tax_without_credit`). The Canadian side is right.
 - **A U.S. citizen in Canada whose accounts are all in Canadian dollars** has their U.S. tax in the ledger in U.S. dollars
   marked as Canadian ones. The bank pays the right amount, but the ledger does not add up, so a run with
   `--checks strict` stops with a `conservation` error. An account in U.S. dollars, even a small one, avoids it.

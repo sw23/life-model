@@ -341,7 +341,11 @@ def citizens_of_the_us(spec: dict, *citizens: str) -> dict:
         if person["id"] in citizens:
             person["citizenship"] = ["US", "CA"]
     if citizens:
-        spec["meta"]["accepted_warnings"] += ["citizenship_unspecified", "fbar_fatca_reporting"]
+        spec["meta"]["accepted_warnings"] += [
+            "citizenship_unspecified",
+            "fbar_fatca_reporting",
+            "us_tax_without_credit",
+        ]
         spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
     return spec
 
