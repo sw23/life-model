@@ -58,8 +58,8 @@ class TestFinancialConfig(unittest.TestCase):
         single_deduction = self.config.get_federal_standard_deduction(FilingStatus.SINGLE)
         mfj_deduction = self.config.get_federal_standard_deduction(FilingStatus.MARRIED_FILING_JOINTLY)
 
-        self.assertEqual(single_deduction, 16100)
-        self.assertEqual(mfj_deduction, 32200)
+        self.assertEqual(single_deduction, 16600)
+        self.assertEqual(mfj_deduction, 33200)
 
     def test_get_federal_tax_brackets(self):
         """Test getting federal tax brackets"""
@@ -67,18 +67,18 @@ class TestFinancialConfig(unittest.TestCase):
 
         self.assertIsInstance(single_brackets, list)
         self.assertEqual(len(single_brackets), 7)
-        self.assertEqual(single_brackets[0], [0, 12400, 10])  # First bracket
+        self.assertEqual(single_brackets[0], [0, 12800, 10])  # First bracket
         self.assertEqual(single_brackets[-1][2], 37)  # Highest rate
 
     def test_get_job_401k_contrib_limit(self):
         """Test getting 401k contribution limits"""
         # Under 50
         limit_under_50 = self.config.get_job_401k_contrib_limit(40)
-        self.assertEqual(limit_under_50, 24500)
+        self.assertEqual(limit_under_50, 25500)
 
         # 50 and over (catch-up)
         limit_over_50 = self.config.get_job_401k_contrib_limit(55)
-        self.assertEqual(limit_over_50, 32500)  # 24500 + 8000
+        self.assertEqual(limit_over_50, 34000)  # 25500 + 8500
 
     def test_get_max_tax_rate(self):
         """Test getting maximum tax rate"""
@@ -123,7 +123,7 @@ class TestConfigurationIntegration(unittest.TestCase):
 
         # These should return the same values as direct config access
         deduction = get_federal_standard_deduction(FilingStatus.SINGLE)
-        self.assertEqual(deduction, 16100)
+        self.assertEqual(deduction, 16600)
 
         brackets = get_federal_tax_brackets(FilingStatus.SINGLE)
         self.assertIsInstance(brackets, list)
@@ -134,8 +134,8 @@ class TestConfigurationIntegration(unittest.TestCase):
         from ..limits import federal_retirement_age, job_401k_contrib_limit
 
         # Test 401k limits
-        self.assertEqual(job_401k_contrib_limit(40), 24500)
-        self.assertEqual(job_401k_contrib_limit(55), 32500)
+        self.assertEqual(job_401k_contrib_limit(40), 25500)
+        self.assertEqual(job_401k_contrib_limit(55), 34000)
 
         # Test retirement age
         self.assertEqual(federal_retirement_age(), 59.5)
@@ -221,7 +221,7 @@ class TestYearIndexedTax(unittest.TestCase):
     def test_future_year_frozen_at_latest(self):
         projected = self.config.tax_year(2035)
         self.assertEqual(projected.year, 2035)
-        self.assertEqual(projected.standard_deduction.single, 16100)  # frozen at 2026
+        self.assertEqual(projected.standard_deduction.single, 16600)  # frozen at 2027
 
     def test_prior_year_uses_earliest(self):
         projected = self.config.tax_year(2000)
@@ -254,7 +254,7 @@ class TestYearConfig(unittest.TestCase):
         config = FinancialConfig()
         config.apply_scenario("frozen", {"tax_years_projection": "frozen"})
         model = LifeModel(start_year=2030, end_year=2031, config=config)
-        self.assertEqual(model.config_for_year(2030).tax.federal.standard_deduction.single, 16100)
+        self.assertEqual(model.config_for_year(2030).tax.federal.standard_deduction.single, 16600)
 
     def test_scenario_static_override_applies_to_every_year(self):
         """high_tax's static brackets must reach simulated years, not just the fallback."""
@@ -286,7 +286,7 @@ class TestPlan529ConfigFlows(unittest.TestCase):
 
     def test_plan_529_defaults_present(self):
         config = FinancialConfig()
-        self.assertEqual(config.accounts.plan_529.annual_contribution_limit, 19000)
+        self.assertEqual(config.accounts.plan_529.annual_contribution_limit, 20000)
         self.assertEqual(config.accounts.plan_529.qualified_expense_penalty, 10.0)
 
     def test_plan_529_scenario_override_flows(self):

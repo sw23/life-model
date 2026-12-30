@@ -375,7 +375,7 @@ class TestPublishedAmountsFor2027(unittest.TestCase):
         index = self.ss.avg_wage_index
         for base, amount in zip((180, 1085), self.ss.bend_points[2027], strict=True):  # 42 U.S.C. 415(a)(1)(B)
             self.assertEqual(round(base * index[2025] / index[1977]), amount)
-        self.assertEqual(round(60600 * index[2025] / index[1992] / 300) * 300, self.ss.wage_base[2027])  # 430(b)
+        self.assertEqual(round(60600 * index[2025] / index[1992] / 300) * 300, self.config.tax_year(2027).ss_wage_base)
         lower, higher = self.ss.earnings_test.exempt_amounts[2027]  # 403(f)(8)
         self.assertEqual(round(670 * index[2025] / index[1992] / 10) * 120, lower)
         self.assertEqual(round(2500 * index[2025] / index[2000] / 10) * 120, higher)
@@ -400,16 +400,18 @@ class TestWageBaseOfYearsWithoutATaxYear(unittest.TestCase):
         self.assertEqual(self._base(model, 2028), 198000)  # 192,300 x 1.03 = 198,069, to $300
         self.assertEqual(self._base(model, 2030), 210000)  # 192,300 x 1.03^3 = 210,131
 
-    def test_the_rest_of_the_year_is_still_projected(self):
-        model = LifeModel(start_year=2026, end_year=2028)
+    def test_a_base_published_before_the_years_other_amounts(self):
+        """SSA's base for the year after the table is used as it is; the year's other amounts are projected."""
+        after = max(FinancialConfig().model.tax_years) + 1
         table = FinancialConfig().model
-        without = table.model_copy(
-            update={"social_security": table.social_security.model_copy(update={"wage_base": {}})}
+        base = {**table.social_security.wage_base, after: 200100}
+        with_base = table.model_copy(
+            update={"social_security": table.social_security.model_copy(update={"wage_base": base})}
         )
-        factor = model.inflation_factor_for("US", 2027)
-        with_base, projected = table.tax_year(2027, factor), without.tax_year(2027, factor)
-        self.assertNotEqual(projected.ss_wage_base, 192300)
-        self.assertEqual(with_base.model_copy(update={"ss_wage_base": projected.ss_wage_base}), projected)
+        params, projected = with_base.tax_year(after, 1.03), table.tax_year(after, 1.03)
+        self.assertEqual((params.ss_wage_base, projected.ss_wage_base), (200100, 198000))  # 192,300 x 1.03, to $300
+        self.assertEqual(params.model_copy(update={"ss_wage_base": 198000}), projected)
+        self.assertEqual(with_base.tax_year(after + 1, 1.03**2).ss_wage_base, 206100)  # 200,100 x 1.03
 
     def test_frozen_years_keep_the_last_published_base(self):
         config = FinancialConfig()

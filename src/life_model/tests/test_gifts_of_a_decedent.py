@@ -211,7 +211,7 @@ class TestADonorAdvisedFund(_Giving):
     def test_the_fund_is_not_in_the_estate(self):
         # $1,000,000 in the bank is all of the estate, under an exemption of the same amount.
         config = FinancialConfig()
-        config.model.tax.federal.estate_tax_exemption = 1_000_000
+        config.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": 1_000_000}}})
         kim, _lee = self.household(heir="child", config=config)
         DonorAdvisedFund(kim, "Fund", 500_000)
         self.run_model()

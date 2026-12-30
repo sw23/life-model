@@ -1,19 +1,19 @@
 ## compare
 changes (seed 1): set people[john].retirement_age=50
-final net worth: $1,381,316 -> $1,188,221 (-$193,095)
-total taxes: $206,221 -> $153,349 (-$52,871)
+final net worth: $1,381,598 -> $1,188,502 (-$193,095)
+total taxes: $205,947 -> $153,076 (-$52,871)
 final 401k Balance: -$62,264
 final Bank Balance: -$130,831
 shortfall years: 0 -> 0 (+0)
-net worth peak (nominal): $1,381,316 in 2035 -> $1,188,221 in 2035 (-$193,095)
-net worth peak (start-year dollars): $1,058,664 in 2035 -> $910,672 in 2035 (-$147,991)
-lowest cash (nominal): $81,117 in 2026 -> $29,612 in 2035 (-$51,504)
-lowest cash (start-year dollars): $81,117 in 2026 -> $22,695 in 2035 (-$58,421)
+net worth peak (nominal): $1,381,598 in 2035 -> $1,188,502 in 2035 (-$193,095)
+net worth peak (start-year dollars): $1,058,880 in 2035 -> $910,888 in 2035 (-$147,991)
+lowest cash (nominal): $81,117 in 2026 -> $29,894 in 2035 (-$51,223)
+lowest cash (start-year dollars): $81,117 in 2026 -> $22,911 in 2035 (-$58,206)
 
 ## montecarlo
 3 trials, 2026-2072, nominal dollars
 success rate: 100.0% (share of trials in which the household never carried unpaid bills as new debt)
-final net worth: p10 $6,459,072, p50 $6,588,688, p90 $6,939,125
+final net worth: p10 $6,462,696, p50 $6,559,777, p90 $6,932,831
 
 ## reconcile
 # Reconciliation: Married homeowners, 2026

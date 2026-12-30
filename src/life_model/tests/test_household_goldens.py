@@ -56,7 +56,7 @@ HOUSEHOLDS = (
     "hoh_dependent_parent",
 )
 #: Goldens that need a prior year (the minimum tax credit after an ISO exercise), or whose state rules are
-#: packed for 2025 and 2026 only (part-year residency, one golden per state pack): 2025 and 2026.
+#: packed for 2025 and 2026 only (part-year residency, one golden per state pack): 2025 and 2026 (the first 2027 too).
 FOLLOW_ON = (
     "iso_amt_credit",
     "part_year_mover",
@@ -133,8 +133,10 @@ class TestHouseholdGoldens(unittest.TestCase):
     def test_coverage(self):
         names = {path.name for path in goldens()}
         for household in HOUSEHOLDS:
-            for year in (2024, 2025, 2026):
-                self.assertIn(f"{household}_{year}", names)
+            for year in (2024, 2025, 2026, 2027):
+                if (household, year) != ("savers_credit_single", 2027):  # the credit ended with 2026
+                    self.assertIn(f"{household}_{year}", names)
+        self.assertIn("iso_amt_credit_2027", names)
         for household in FOLLOW_ON:
             for year in (2025, 2026):
                 self.assertIn(f"{household}_{year}", names)

@@ -131,7 +131,7 @@ def us_estate_tax(estate: Estate) -> Charge | None:
     decedent = estate.decedent
     if decedent.model.multi_country and not _us_estate(estate):
         return nonresident_estate_tax(estate)
-    federal = decedent.model.config.tax.federal
+    federal = decedent.model.config_for_year(estate.month[0]).tax.federal
     exemption = getattr(federal, "estate_tax_exemption", 15000000)
     # Lifetime taxable gifts (e.g. irrevocable trust funding above the annual exclusion) consume the unified
     # exemption.
@@ -165,7 +165,7 @@ def nonresident_estate_tax(estate: Estate) -> Charge | None:
     year, month = estate.month
     treaty = treaty_for("US", decedent.residence_at(year, month).country)
     if treaty is not None and prorated_unified_credit(treaty):
-        exemption = getattr(model.config.tax.federal, "estate_tax_exemption", 15000000)
+        exemption = getattr(model.config_for_year(year).tax.federal, "estate_tax_exemption", 15000000)
         credit = max(credit, tentative_tax(exemption) * share)
     tax = max(0.0, tentative_tax(taxable) - credit)
     if tax > 0:

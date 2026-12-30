@@ -96,17 +96,13 @@ class USHealthSystem(HealthSystemDefaults):
     def annual_premium(self, person: Any, year: int) -> float:
         """The year's Medicare premium (Part B + Part D + IRMAA), with the Part B late-enrolment penalty of a person
         who returned from abroad."""
-        from .agents.medicare import medicare_annual_premium
+        from .agents.medicare import medicare_amounts, medicare_annual_premium, medicare_price_factor
 
         premium = medicare_annual_premium(person, year)
         penalty = _part_b_penalty_pct(person)
         if penalty:
-            from ...healthcare.inflation import medical_inflation_factor
-
-            config = person.model.config.healthcare.medicare
-            premium += (
-                config.part_b_base_monthly_premium * 12 * penalty / 100 * medical_inflation_factor(person.model, year)
-            )
+            standard = medicare_amounts(person.model, year)[0].part_b_base_monthly_premium
+            premium += standard * 12 * penalty / 100 * medicare_price_factor(person.model, year)
         return premium
 
     def on_covered(self, person: Any, coverage: Coverage, month: tuple[int, int]) -> None:

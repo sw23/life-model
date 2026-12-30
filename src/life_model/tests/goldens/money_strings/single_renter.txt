@@ -1,47 +1,47 @@
 ## life-model run --example single_renter --seed 1
 Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
 2026   $89,250  $19,064   $30,880  $25,200       $15,465   $21,608     $82,549
-2027   $91,928  $19,835   $31,815  $26,082       $18,660   $18,553    $105,909
-2028   $94,685  $20,628   $32,784  $26,995       $21,747   $15,325    $130,857
-2029   $97,526  $21,456   $33,783  $27,940       $24,704   $11,915    $157,498
-2030  $100,452  $22,299   $34,813  $28,918       $27,532    $8,314    $185,968
-2031  $103,465  $22,522   $35,874  $30,418            $0  $271,616    $224,950
-2032  $106,569  $22,794   $36,968  $32,546        $2,079  $264,246    $272,434
-2033  $109,766  $23,780   $38,096  $32,911        $8,331  $260,192    $323,444
-2034  $113,059  $24,759   $39,259  $33,287       $15,637  $256,397    $378,098
-2035  $116,451  $25,768   $40,457  $33,676       $23,522  $252,359    $436,621
-2036  $119,945  $26,799   $56,964  $34,078       $16,713  $248,060    $483,966
-2037  $123,543  $27,954   $43,650  $34,494       $24,967  $243,485    $550,128
-2038  $127,249  $29,167   $44,997  $34,623       $34,002  $238,616    $621,082
-2039  $131,067  $30,424   $46,387  $34,185       $44,410  $233,433    $697,695
-2040  $134,999  $31,717   $47,820  $34,669       $55,297  $227,917    $779,366
-2041  $139,049  $32,834   $49,298  $35,170       $66,889  $222,046    $866,634
-2042  $143,220  $33,963   $50,823  $35,689       $79,227  $215,798    $959,873
-2043  $147,517  $35,138   $52,396  $36,226       $92,318  $209,148  $1,059,447
-2044  $151,942  $36,341   $54,018  $36,782      $106,188  $202,070  $1,165,765
-2045  $156,500  $37,571   $55,691  $37,357      $120,867  $194,537  $1,279,264
-2046  $161,195  $38,848   $57,418  $37,952      $136,364  $186,519  $1,400,390
-2047  $166,031  $40,173   $59,198  $38,567      $152,693  $177,986  $1,529,620
-2048  $171,012  $41,530   $61,036  $39,204      $169,880  $168,903  $1,667,481
-2049  $176,143  $42,933   $62,931  $39,864      $187,942  $159,237  $1,814,518
-2050  $181,427  $44,361   $64,887  $40,546      $206,918  $148,948  $1,971,340
-2051  $186,870  $45,849   $66,904  $41,253      $226,813  $137,998  $2,138,559
-2052  $192,476  $47,382   $68,986  $41,984      $247,649  $126,344  $2,316,845
-2053  $198,250  $48,957   $71,134  $42,741      $269,452  $113,940  $2,506,919
-2054  $204,198  $50,613   $73,350  $43,524      $292,212  $100,738  $2,709,509
-2055  $210,323  $52,342   $75,637  $44,335      $315,927   $86,686  $2,925,406
-2056  $216,633  $54,186   $77,996  $45,174      $340,556   $71,732  $3,155,417
-2057  $223,132  $56,031   $80,431  $46,043      $366,173   $55,815  $3,400,517
-2058  $229,826  $57,925   $82,944  $46,942      $392,805   $38,874  $3,661,703
-2059  $236,721  $59,874   $85,537  $47,873      $420,477   $20,844  $3,940,029
-2060  $243,823  $61,881   $88,213  $48,837      $449,212    $1,654  $4,236,625
-2061  $171,411  $36,074   $98,672  $31,547      $444,103        $0  $4,489,289
-2062        $0       $0  $113,221  $30,918      $301,857        $0  $4,599,848
-2063        $0       $0  $117,133  $31,987      $199,002        $0  $4,766,280
-2064        $0       $0  $121,189  $33,094      $157,000        $0  $5,011,152
-2065        $0       $0  $125,392  $34,240      $112,770        $0  $5,272,564
-2066        $0       $0  $129,751  $35,426       $66,214        $0  $5,551,678
-2067        $0       $0  $123,129  $33,600            $0        $0          $0
+2027   $91,928  $19,819   $31,815  $26,082       $18,676   $18,553    $105,924
+2028   $94,685  $20,612   $32,784  $26,995       $21,778   $15,325    $130,888
+2029   $97,526  $21,436   $33,783  $27,940       $24,757   $11,915    $157,551
+2030  $100,452  $22,277   $34,813  $28,918       $27,606    $8,314    $186,043
+2031  $103,465  $22,488   $35,874  $30,418            $0  $271,616    $225,064
+2032  $106,569  $22,783   $36,968  $32,546        $2,090  $264,246    $272,567
+2033  $109,766  $23,769   $38,096  $32,911        $8,353  $260,192    $323,596
+2034  $113,059  $24,743   $39,259  $33,287       $15,675  $256,397    $378,276
+2035  $116,451  $25,753   $40,457  $33,676       $23,575  $252,359    $436,824
+2036  $119,945  $26,783   $56,964  $34,078       $16,782  $248,060    $484,195
+2037  $123,543  $27,938   $43,650  $34,494       $25,053  $243,485    $550,385
+2038  $127,249  $29,153   $44,997  $34,623       $34,103  $238,616    $621,366
+2039  $131,067  $30,403   $46,387  $34,185       $44,532  $233,433    $698,013
+2040  $134,999  $31,701   $47,820  $34,669       $55,436  $227,917    $779,714
+2041  $139,049  $32,813   $49,298  $35,170       $67,049  $222,046    $867,018
+2042  $143,220  $33,947   $50,823  $35,689       $79,404  $215,798    $960,289
+2043  $147,517  $35,106   $52,396  $36,226       $92,527  $209,148  $1,059,913
+2044  $151,942  $36,309   $54,018  $36,782      $106,430  $202,070  $1,166,282
+2045  $156,500  $37,556   $55,691  $37,357      $121,126  $194,537  $1,279,817
+2046  $161,195  $38,828   $57,418  $37,952      $136,645  $186,519  $1,400,985
+2047  $166,031  $40,141   $59,198  $38,567      $153,007  $177,986  $1,530,271
+2048  $171,012  $41,494   $61,036  $39,204      $170,232  $168,903  $1,668,192
+2049  $176,143  $42,896   $62,931  $39,864      $188,334  $159,237  $1,815,294
+2050  $181,427  $44,336   $64,887  $40,546      $207,337  $148,948  $1,972,171
+2051  $186,870  $45,818   $66,904  $41,253      $227,265  $137,998  $2,139,451
+2052  $192,476  $47,346   $68,986  $41,984      $248,139  $126,344  $2,317,807
+2053  $198,250  $48,920   $71,134  $42,741      $269,982  $113,940  $2,507,952
+2054  $204,198  $50,587   $73,350  $43,524      $292,770  $100,738  $2,710,607
+2055  $210,323  $52,300   $75,637  $44,335      $316,530   $86,686  $2,926,587
+2056  $216,633  $54,161   $77,996  $45,174      $341,187   $71,732  $3,156,666
+2057  $223,132  $55,990   $80,431  $46,043      $366,848   $55,815  $3,401,853
+2058  $229,826  $57,889   $82,944  $46,942      $393,520   $38,874  $3,663,124
+2059  $236,721  $59,838   $85,537  $47,873      $421,231   $20,844  $3,941,540
+2060  $243,823  $61,840   $88,213  $48,837      $450,010    $1,654  $4,238,233
+2061  $171,411  $36,068   $98,710  $31,547      $444,872        $0  $4,490,925
+2062        $0       $0  $113,318  $30,918      $302,534        $0  $4,601,452
+2063        $0       $0  $117,235  $31,987      $199,581        $0  $4,767,851
+2064        $0       $0  $121,295  $33,094      $157,475        $0  $5,012,688
+2065        $0       $0  $125,504  $34,240      $113,135        $0  $5,274,065
+2066        $0       $0  $129,868  $35,426       $66,463        $0  $5,553,143
+2067        $0       $0  $123,242  $33,600            $0        $0          $0
 2068        $0       $0        $0       $0            $0        $0          $0
 2069        $0       $0        $0       $0            $0        $0          $0
 2070        $0       $0        $0       $0            $0        $0          $0
@@ -64,8 +64,8 @@ Year    Income    Taxes  Spending  Housing  Bank Balance      Debt   Net Worth
 
 Single renter: 2026-2086, seed 1, nominal dollars
 final net worth (2086): $0
-totals: income $5,567,652, taxes $1,323,774, spending $2,761,863, housing $1,526,898, interest paid $333,667
-net worth peak: $5,551,678 in 2066 (nominal); $1,701,905 in 2066 (start-year dollars)
+totals: income $5,567,652, taxes $1,322,906, spending $2,762,548, housing $1,526,898, interest paid $333,667
+net worth peak: $5,553,143 in 2066 (nominal); $1,702,354 in 2066 (start-year dollars)
 lowest cash (year-end bank balance): $0 in 2067 (nominal); $0 in 2067 (start-year dollars)
 lowest cash after everyone retires: $0 in 2067 (nominal); $0 in 2067 (start-year dollars)
 shortfall years (bills carried as debt): none
@@ -124,7 +124,7 @@ All amounts in nominal dollars.
 ## Income
 - wage from Example Analytics (Sam): $95,668
 - match from Example Analytics (Sam): $3,827
-- interest from Neighborhood Credit Union (Sam): $226
+- interest from Neighborhood Credit Union (Sam): $227
 - bonus from Example Analytics (Sam): $4,783
 
 ## Growth and other inflows
@@ -137,24 +137,24 @@ All amounts in nominal dollars.
 - housing: rent: Downtown apartment: $28,918
 - debt service: interest: State University: $565
 - debt service: principal: State University: $3,602
-- taxes: $22,299 (see the returns below)
+- taxes: $22,277 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $90,197
+- from cash on hand (income and bank balances): $90,175
 
 ## Savings moves
 - contribution: pre-tax 401k deferral → Sam's Job401kAccount: $7,653
 
 ## Tax returns
 ### Sam (single, CA)
-- total income $93,024, adjustments $565, AGI $92,459
-- standard deduction $18,100 → taxable income $74,359
-- federal: ordinary $10,405 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $10,405
-- state $4,210, Social Security $6,228, Medicare $1,457; total $22,299
-- marginal rate 22%, effective federal rate 11.3%
+- total income $93,025, adjustments $565, AGI $92,459
+- standard deduction $18,150 → taxable income $74,309
+- federal: ordinary $10,383 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $10,383
+- state $4,210, Social Security $6,228, Medicare $1,457; total $22,277
+- marginal rate 22%, effective federal rate 11.2%
 
 ## Net worth
-- $157,498 → $185,968 ($28,470): inflows $115,065, outflows $86,595
+- $157,551 → $186,043 ($28,492): inflows $115,065, outflows $86,573
 
 ## Events
 - none
@@ -167,11 +167,11 @@ All amounts in nominal dollars.
 ## Income
 - wage from Example Analytics (Sam): $128,570
 - match from Example Analytics (Sam): $5,143
-- interest from Neighborhood Credit Union (Sam): $380
+- interest from Neighborhood Credit Union (Sam): $381
 - bonus from Example Analytics (Sam): $6,429
 
 ## Growth and other inflows
-- growth (market): $32,760
+- growth (market): $32,773
 - growth (housing market): $17,080
 
 ## Bills
@@ -184,24 +184,24 @@ All amounts in nominal dollars.
 - housing: hoa: Condo: $5,480
 - housing: interest: mortgage on Condo: $14,433
 - housing: principal: mortgage on Condo: $5,516
-- taxes: $31,717 (see the returns below)
+- taxes: $31,701 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $114,206
+- from cash on hand (income and bank balances): $114,190
 
 ## Savings moves
 - contribution: pre-tax 401k deferral → Sam's Job401kAccount: $10,286
 
 ## Tax returns
 ### Sam (single, CA)
-- total income $125,093, adjustments $0, AGI $125,093
-- itemized deduction $24,433 → taxable income $100,660
-- federal: ordinary $14,145 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $14,145
-- state $7,245, Social Security $8,370, Medicare $1,957; total $31,717
+- total income $125,094, adjustments $0, AGI $125,094
+- itemized deduction $24,433 → taxable income $100,661
+- federal: ordinary $14,129 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $14,129
+- state $7,245, Social Security $8,370, Medicare $1,957; total $31,701
 - marginal rate 22%, effective federal rate 11.3%
 
 ## Net worth
-- $697,695 → $779,366 ($81,671): inflows $190,361, outflows $108,690
+- $698,013 → $779,714 ($81,701): inflows $190,376, outflows $108,675
 
 ## Events
 - none
@@ -214,11 +214,11 @@ All amounts in nominal dollars.
 ## Income
 - wage from Example Analytics (Sam): $172,787
 - match from Example Analytics (Sam): $6,911
-- interest from Neighborhood Credit Union (Sam): $1,166
+- interest from Neighborhood Credit Union (Sam): $1,168
 - bonus from Example Analytics (Sam): $8,639
 
 ## Growth and other inflows
-- growth (market): $81,541
+- growth (market): $81,568
 - growth (housing market): $25,282
 
 ## Bills
@@ -231,40 +231,40 @@ All amounts in nominal dollars.
 - housing: hoa: Condo: $7,365
 - housing: interest: mortgage on Condo: $9,661
 - housing: principal: mortgage on Condo: $10,288
-- taxes: $44,361 (see the returns below)
+- taxes: $44,336 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $149,794
+- from cash on hand (income and bank balances): $149,769
 
 ## Savings moves
 - contribution: pre-tax 401k deferral → Sam's Job401kAccount: $13,823
 
 ## Tax returns
 ### Sam (single, CA)
-- total income $168,770, adjustments $0, AGI $168,770
-- standard deduction $32,750 → taxable income $136,020
-- federal: ordinary $19,175 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $19,175
-- state $11,306, Social Security $11,248, Medicare $2,631; total $44,361
-- marginal rate 22%, effective federal rate 11.4%
+- total income $168,772, adjustments $0, AGI $168,772
+- standard deduction $32,750 → taxable income $136,022
+- federal: ordinary $19,150 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $19,150
+- state $11,307, Social Security $11,248, Medicare $2,631; total $44,336
+- marginal rate 22%, effective federal rate 11.3%
 
 ## Net worth
-- $1,814,518 → $1,971,340 ($156,822): inflows $296,328, outflows $139,506
+- $1,815,294 → $1,972,171 ($156,876): inflows $296,357, outflows $139,481
 
 ## Events
 - none
 
 ## events
 2031-01 Life event: Sam leaves the apartment and buys a condo
-2031-01 Sam sold $914 of Sam's BrokerageAccount (Example Brokerage) to raise cash for purchase of Condo
+2031-01 Sam sold $839 of Sam's BrokerageAccount (Example Brokerage) to raise cash for purchase of Condo
 2031-01 Sam bought Condo for $300,000 (down + closing $36,000)
 2031-01 Life event: Sam buys Condo
 2031-01 Sam sold $4,431 of Sam's BrokerageAccount (Example Brokerage) to pay 2031-01 bills
-2031-12 Sam sold $433 of Sam's BrokerageAccount (Example Brokerage) to fund 2031 taxes
+2031-12 Sam sold $399 of Sam's BrokerageAccount (Example Brokerage) to fund 2031 taxes
 2036-08 Life event: Sabbatical travel
 2056-02 Sam reached retirement age (age 59.5)
 2061-08 Sam enrolled in Medicare at age 65
 2061-08 Sam retired from Example Analytics
 2067-12 Sam died at age 71
-2067-12 Sam's estate paid $31,395 in end-of-life costs (funeral + final medical)
+2067-12 Sam's estate paid $31,532 in end-of-life costs (funeral + final medical)
 2067-12 Sam's Renters insurance with Example Mutual ended at the death
 2067-12 Sam's estate had no beneficiary; assets dissolved

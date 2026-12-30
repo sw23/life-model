@@ -380,7 +380,7 @@ own withholding formula.
 ## Withholding, estimated tax and the premium tax credit
 
 `tax_years.<year>.withholding` holds IRS Pub. 15-T's Worksheet 1A amounts and
-annual percentage method tables (2022-2026, 2022's for earlier years; projected
+annual percentage method tables (2022-2027, 2022's for earlier years; projected
 years derive the tables from the year's brackets and standard deduction, which
 reproduces the published tables except those of 2025, published before OBBBA's
 2025 standard deduction) and Pub. 15's supplemental rates (22%, 37% over
@@ -403,9 +403,9 @@ advance (26 CFR 1.36B-2(b)(6)); `qualifying_relative_income_limit` the §152(d)(
 
 A multi-decade simulation should not apply a single frozen year's brackets to
 incomes decades later. The `tax_years` table in the YAML holds published values
-for 2022–2026 (standard deduction, brackets, Social Security wage base, 401k/IRA/
+for 2022–2027 (standard deduction, brackets, Social Security wage base, 401k/IRA/
 HSA limits including the §415(c) annual-additions limit `limit_415c`, gift
-exclusion, RMD start age), the long-term capital-gains brackets
+exclusion, estate tax exemption (`estate_tax_exemption`, from 2026), RMD start age), the long-term capital-gains brackets
 (`capital_gains`, with married-filing-separately set explicitly), the Child Tax Credit
 (`ctc_per_child`, `ctc_refundable_max`), the SALT cap (`salt: {cap,
 phaseout_threshold}`), the OBBBA senior deduction (`senior_deduction_amount`), the
@@ -424,28 +424,28 @@ SSA publishes a year's Social Security amounts in October, before the IRS amount
 Security tables (`social_security.avg_wage_index` through 2025, `cost_of_living_adj` through 2026, `bend_points` and
 `earnings_test.exempt_amounts` through 2027) are kept apart from `tax_years` for that reason, and
 `social_security.wage_base` holds the wage base of the years with no entry: 1951 to 2021, which cap an earnings record,
-and 2027 ($192,300). Years after the last published one grow from it (the bend points from 1979's with the wage index, as the law has it, so a
+and each fall the next year's, until its entry is added. Years after the last published one grow from it (the bend points from 1979's with the wage index, as the law has it, so a
 scenario that changes only the last published pair does not move later years),
 and a year's `ss_wage_base` replaces its amount once there is an entry.
 
 ### Credits, deductions and regimes
 
-The 2024-2026 entries also carry (each stamped with its Rev. Proc., IRS notice or OBBBA section):
+The 2024-2027 entries also carry (each stamped with its Rev. Proc., IRS notice or OBBBA section):
 
 | Key | What | Source |
 |---|---|---|
 | `eitc` | earned income credit: earned income amount, maximum credit, phase-out thresholds (joint and other) for 0-3+ children, the investment income limit | Rev. Proc. §32 table |
 | `dependent_care` | §129 exclusion ($5,000; $7,500 from 2026) and the §21 rate schedule (35%-20%; OBBBA's 50%-35%-20% from 2026) | IRC §21, §129; OBBBA §§70404-70405 |
-| `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026); Form 8880 line 4 |
+| `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026, 2026-66 for 2027); Form 8880 line 4 |
 | `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
 | `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security (which this deduction does not lower), plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet); IRC §86(b)(2)(A) |
 | `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
-| `qbi` | §199A thresholds, phase-in widths (75k/150k and the $400 minimum from 2026) | Rev. Proc.; OBBBA §70105 |
+| `qbi` | §199A thresholds, phase-in widths (75k/150k from 2026) and the minimum deduction ($400 in 2026, $415 in 2027) | Rev. Proc.; OBBBA §70105 |
 | `kiddie_tax` | §1(g) base amount (Form 8814) | Rev. Proc. |
 | `qcd_limit` | §408(d)(8) qualified charitable distribution limit | IRS notices |
 | `ltc_premium_limits` | §213(d)(10) long-term care premium limits by age | Rev. Proc. |
 | `compensation_limit` | §401(a)(17): caps the year's pay an employer match or a SEP / solo 401(k) contribution is figured on (from 2022) | IRS notices |
-| `roth_catch_up_wage_threshold` | §414(v)(7): wages from the employer the year before above which a year's catch-up deferrals must be Roth ($150,000 for 2026; no rule before 2026) | IRS Notice 2025-67; Notice 2023-62 |
+| `roth_catch_up_wage_threshold` | §414(v)(7): wages from the employer the year before above which a year's catch-up deferrals must be Roth ($150,000 for 2026, $155,000 for 2027; no rule before 2026) | IRS Notices 2025-67, 2026-66; Notice 2023-62 |
 
 `FinancialConfig.year_view` copies them onto `tax.federal` for the year. They have no static mirror
 (read them through `model.year_config`), and a config without them, such as the frozen test fixture,
@@ -455,10 +455,10 @@ non-itemizer deduction, the 0.5% floor, the §68 2/37 limit), the education cred
 (`tax.federal.credits.education`), the credit for the elderly (`credits.elderly`), the saver's credit sunset after 2026 (`credits.savers_credit_last_year`,
 SECURE 2.0 §103), the credit for other dependents and the additional child tax credit formula
 (`dependents.odc_per_dependent`, `actc_earned_income_threshold`), and self-employment tax
-(`tax.self_employment`). Past 2026 each indexed amount is scaled by inflation and rounded the way its
+(`tax.self_employment`). Past 2027 each indexed amount is scaled by inflation and rounded the way its
 statute rounds the yearly adjustment (EITC amounts to $10, IRA ranges down to $1,000, the student-loan
 range down to $5,000, AMT amounts to $100, the QCD limit down to $1,000, the compensation limit and the
-Roth catch-up wage threshold down to $5,000; see `life_model/config/financial_config.py`).
+Roth catch-up wage threshold down to $5,000, the estate tax exemption to $10,000; see `life_model/config/financial_config.py`).
 
 The credit for the elderly (IRC §22, Schedule R) goes to a filer of 65 or older: 15% of $5,000 ($7,500 on a joint return
 when both spouses are 65) less the untaxed Social Security benefits and half of the AGI over $7,500 ($10,000 joint). It
@@ -482,20 +482,27 @@ retirement-limits notice for the IRA and Roth phase-outs, saver's credit ceiling
 §401(a)(17) and the §414(v)(7) Roth catch-up wage threshold. The §25A phase-outs, §21/§129 amounts,
 the §22 amounts and the 2026 charitable rules are statutory.
 
+### Medicare amounts
+
+`healthcare.medicare` holds the 2026 premiums and IRMAA tiers, and `healthcare.medicare.years` those of each year published
+since (2027: Part B $209.40 a month, Part D's base premium $41.33). A run reads its year's own amounts. Past the last
+published year, premiums grow with medical inflation and the thresholds with the CPI. A scenario that sets one of these
+amounts, other than `eligibility_age`, replaces the published years too, unless it states `years` itself.
+
 ### Payroll and contribution limits
 
 | Key | What | Source |
 |---|---|---|
-| `limit_401k_catch_up_60_63` | §414(v)(2)(E) catch-up at ages 60-63 ($11,250 in 2025 and 2026; the regular catch-up otherwise) | IRS Notices 2024-80, 2025-67 |
-| `limit_health_fsa` | §125(i) health FSA salary-reduction limit ($3,200 / $3,300 / $3,400 for 2024-2026) | Rev. Procs. 2023-34 §3.16, 2024-40, 2025-32 |
-| `limit_commuter_monthly` | §132(f) monthly transit / parking exclusion ($315 / $325 / $340) | Rev. Procs. 2023-34 §3.17, 2024-40, 2025-32 |
-| `foreign_earned_income_exclusion` | §911(b)(2)(D) foreign earned income exclusion, Form 2555 ($112,000 / $120,000 / $126,500 / $130,000 / $132,900 for 2022-2026; projected rounded down to $100) | Rev. Procs. 2021-45, 2022-38, 2023-34, 2024-40, 2025-32 |
+| `limit_401k_catch_up_60_63` | §414(v)(2)(E) catch-up at ages 60-63 ($11,250 in 2025 and 2026, $11,750 in 2027; the regular catch-up otherwise) | IRS Notices 2024-80, 2025-67, 2026-66 |
+| `limit_health_fsa` | §125(i) health FSA salary-reduction limit ($3,200 / $3,300 / $3,400 / $3,500 for 2024-2027) | Rev. Procs. 2023-34 §3.16, 2024-40, 2025-32, 2026-35 §3.16 |
+| `limit_commuter_monthly` | §132(f) monthly transit / parking exclusion ($315 / $325 / $340 / $350 for 2024-2027) | Rev. Procs. 2023-34 §3.17, 2024-40, 2025-32, 2026-35 §3.18 |
+| `foreign_earned_income_exclusion` | §911(b)(2)(D) foreign earned income exclusion, Form 2555 ($112,000 / $120,000 / $126,500 / $130,000 / $132,900 / $137,300 for 2022-2027; projected rounded down to $100) | Rev. Procs. 2021-45, 2022-38, 2023-34, 2024-40, 2025-32, 2026-35 |
 
 `limit_ira_catch_up` (§219(b)(5)(B), $1,000; $1,100 from 2026) is added to the IRA limit from age 50.
 Statutory rules sit in the code: the §423(b)(8) $25,000 ESPP limit and the §423(b)(6) 15%
 maximum discount (`work/stock.py`), and the I bond rules from TreasuryDirect (12-month lock, the
 three-month interest forfeiture before five years, 30-year maturity, the composite rate formula;
-`account/fixed_income.py`). Past 2026 the IRA catch-up is rounded down to $100 (§219(b)(5)(C)), the
+`account/fixed_income.py`). Past 2027 the IRA catch-up is rounded down to $100 (§219(b)(5)(C)), the
 health FSA down to $50 (§125(i)(2)) and the commuter limit down to $5 (§132(f)(6)); the 60-63 catch-up
 is rounded to $500 (`TODO(verify)`: its post-2025 rounding rule). The keys
 `accounts.brokerage.default_growth_rate`, `accounts.bank.default_interest_rate`,

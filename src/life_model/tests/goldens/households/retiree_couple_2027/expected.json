@@ -1,0 +1,93 @@
+{
+  "golden": "retiree_couple_2027",
+  "year": 2027,
+  "description": "retirees filing jointly (75 and 73): RMDs from two traditional IRAs, Social Security, savings interest, both 65+",
+  "method": "Worked by scripts/household_goldens.py from the year's Form 1040 and instructions (see worksheet.md); independent of the library.",
+  "actuals": {
+    "documents": [
+      {
+        "form": "1040",
+        "lines": {
+          "1a": 0.0,
+          "1z": 0.0,
+          "2a": 0.0,
+          "2b": 2000.0,
+          "3a": 0.0,
+          "3b": 0.0,
+          "4a": 78969.17,
+          "4b": 78969.17,
+          "5b": 0.0,
+          "7a": 0.0,
+          "8": 0.0,
+          "6a": 58848.0,
+          "10": 0.0,
+          "6b": 50020.8,
+          "9": 130989.97,
+          "11a": 130989.97,
+          "11b": 130989.97,
+          "12e": 36600.0,
+          "12f": 0.0,
+          "13a": 12000.0,
+          "13b": 0.0,
+          "14": 48600.0,
+          "15": 82389.97,
+          "16": 9373.0,
+          "17": 0.0,
+          "18": 9373.0,
+          "19": 0.0,
+          "20": 0.0,
+          "21": 0.0,
+          "22": 9373.0,
+          "23": 0.0,
+          "24a": 9373.0,
+          "24c": 9373.0,
+          "28": 0.0
+        },
+        "schedules": {
+          "1": {
+            "26": 0.0
+          },
+          "1-A": {
+            "43": 12000.0,
+            "44": 12000.0
+          },
+          "2": {
+            "21": 0.0
+          }
+        }
+      },
+      {
+        "form": "1099-R",
+        "person": "pat",
+        "account": "pat_ira",
+        "boxes": {
+          "1": 48780.49,
+          "2a": 48780.49
+        },
+        "code": "7"
+      },
+      {
+        "form": "1099-R",
+        "person": "lee",
+        "account": "lee_ira",
+        "boxes": {
+          "1": 30188.68,
+          "2a": 30188.68
+        },
+        "code": "7"
+      }
+    ]
+  },
+  "exact": {
+    "1040:16": 9374.8
+  },
+  "tolerance": {
+    "default": 0.01,
+    "1040:16": 3.5,
+    "1040:18": 3.5,
+    "1040:22": 3.5,
+    "1040:24a": 3.5,
+    "1040:24c": 3.5
+  },
+  "xfail": {}
+}

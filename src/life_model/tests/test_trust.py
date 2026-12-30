@@ -18,7 +18,7 @@ from ..people.person import MortalityMode, Person, Spending
 def _model(*, estate_tax_exemption=None, start_year=2026, end_year=2027):
     cfg = FinancialConfig()
     if estate_tax_exemption is not None:
-        cfg.model.tax.federal.estate_tax_exemption = estate_tax_exemption
+        cfg.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": estate_tax_exemption}}})
     return LifeModel(start_year=start_year, end_year=end_year, config=cfg)
 
 

@@ -6,8 +6,8 @@
 """What a business loss does to later U.S. returns: the net operating loss carryover (IRC §172) and the qualified
 business loss carryover (§199A(c)(2)).
 
-The simulated figures are 2026's, with no inflation. A $100,000 profit is $92,935 of AGI after half the self-employment
-tax, and $76,835 of taxable income after the $16,100 standard deduction."""
+The loss is 2026's, and the returns after it 2027's and later, with no inflation. A $100,000 profit is $92,935 of AGI after
+half the self-employment tax, and $76,335 of taxable income after 2027's $16,600 standard deduction."""
 
 import unittest
 
@@ -31,7 +31,7 @@ from ..work.pay import BusinessProfit
 
 PROFIT = 100_000
 AGI = 92_935.23
-STANDARD = 16_100
+STANDARD = 16_600
 LIMIT = 0.8 * (AGI - STANDARD)
 
 

@@ -8,64 +8,64 @@
 # cards, the housing transaction costs, stock compensation, payroll timing, the economy and medical
 # inflation) merged with this file.
 #
-# The top-level `tax` section holds the current-year (2026) snapshot used by the
+# The top-level `tax` section holds the snapshot of the latest published year (2027) used by the
 # single-year tax path. The year-indexed `tax_years` table near the bottom of this
-# file holds published values for 2022-2026 for the year-aware tax API
+# file holds published values for 2022-2027 for the year-aware tax API
 # (config.tax_year(year)); see docs/configuration.md for the projection rule.
 
 tax:
-  # vintage: 2026, source: IRS Rev. Proc. 2025-32 (tax year 2026, post-OBBBA)
+  # vintage: 2027, source: IRS Rev. Proc. 2026-35 (tax year 2027)
   federal:
     standard_deduction:
-      single: 16100
-      married_filing_jointly: 32200
-      head_of_household: 24150
+      single: 16600
+      married_filing_jointly: 33200
+      head_of_household: 24925
     tax_brackets:
       single:
-        - [0, 12400, 10]
-        - [12401, 50400, 12]
-        - [50401, 105700, 22]
-        - [105701, 201775, 24]
-        - [201776, 256225, 32]
-        - [256226, 640600, 35]
-        - [640601, .inf, 37]
+        - [0, 12800, 10]
+        - [12801, 52025, 12]
+        - [52026, 109125, 22]
+        - [109126, 208325, 24]
+        - [208326, 264550, 32]
+        - [264551, 661375, 35]
+        - [661376, .inf, 37]
       married_filing_jointly:
-        - [0, 24800, 10]
-        - [24801, 100800, 12]
-        - [100801, 211400, 22]
-        - [211401, 403550, 24]
-        - [403551, 512450, 32]
-        - [512451, 768700, 35]
-        - [768701, .inf, 37]
+        - [0, 25600, 10]
+        - [25601, 104050, 12]
+        - [104051, 218250, 22]
+        - [218251, 416650, 24]
+        - [416651, 529100, 32]
+        - [529101, 793650, 35]
+        - [793651, .inf, 37]
       head_of_household:
-        - [0, 17700, 10]
-        - [17701, 67450, 12]
-        - [67451, 105700, 22]
-        - [105701, 201750, 24]  # Rev. Proc. 2025-32 §4.01 Table 2 (single's row ends at 201,775)
-        - [201751, 256200, 32]
-        - [256201, 640600, 35]
-        - [640601, .inf, 37]
+        - [0, 18250, 10]
+        - [18251, 69650, 12]
+        - [69651, 109100, 22]
+        - [109101, 208300, 24]
+        - [208301, 264550, 32]
+        - [264551, 661350, 35]
+        - [661351, .inf, 37]
     # Preferential rates for long-term capital gains and qualified dividends. Same
     # [lower, upper, rate] shape as the ordinary brackets; the gain is stacked on top of ordinary
     # income, so ordinary income fills the 0%/15% bands first.
-    # vintage: 2026, source: IRS Rev. Proc. 2025-32 §3.03
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.03
     capital_gains:
       single:
-        - [0, 49450, 0]
-        - [49451, 545500, 15]
-        - [545501, .inf, 20]
+        - [0, 51050, 0]
+        - [51051, 563200, 15]
+        - [563201, .inf, 20]
       married_filing_jointly:
-        - [0, 98900, 0]
-        - [98901, 613700, 15]
-        - [613701, .inf, 20]
+        - [0, 102100, 0]
+        - [102101, 633600, 15]
+        - [633601, .inf, 20]
       head_of_household:
-        - [0, 66200, 0]
-        - [66201, 579600, 15]
-        - [579601, .inf, 20]
+        - [0, 68350, 0]
+        - [68351, 598400, 15]
+        - [598401, .inf, 20]
       married_filing_separately:
-        - [0, 49450, 0]
-        - [49451, 306850, 15]
-        - [306851, .inf, 20]
+        - [0, 51050, 0]
+        - [51051, 316800, 15]
+        - [316801, .inf, 20]
     # Net investment income surtax. Thresholds are statutory and have never been indexed, so they
     # are deliberately excluded from the tax_years projection path below.
     # vintage: statutory, source: IRC §1411 (not inflation-indexed)
@@ -87,17 +87,17 @@ tax:
     # P.L. 119-21 (law.cornell.edu/uscode/text/26/163, fetched 2026-10-18)
     mortgage_interest_grandfathered_debt_limit: 1000000
     mortgage_interest_grandfather_date: "2017-12"
-    # SALT cap: static mirror of tax_years[2026].salt (simulated years read the year table; after it,
-    # salt_cap_statute's schedule applies). vintage: 2026, source: OBBBA (P.L. 119-21) §70120, IRC
-    # §164(b)(7): $40,400 cap, reduced by 30% of MAGI over $505,000, not below $10,000 (MFS: half of the
+    # SALT cap: static mirror of tax_years[2027].salt (simulated years read the year table; after it,
+    # salt_cap_statute's schedule applies). vintage: 2027, source: OBBBA (P.L. 119-21) §70120, IRC
+    # §164(b)(7): $40,804 cap, reduced by 30% of MAGI over $510,050, not below $10,000 (MFS: half of the
     # result, with half of the threshold).
-    salt_deduction_cap: 40400
-    salt_phaseout_threshold: 505000
+    salt_deduction_cap: 40804
+    salt_phaseout_threshold: 510050
     salt_phaseout_rate: 30.0
     salt_cap_floor: 10000
     # vintage: statutory, source: OBBBA §70120 (IRC §164(b)(7)(A)): cap and threshold grow 1% a year
     # through 2029, then the cap reverts to $10,000 with no phase-down. The statute states no rounding
-    # for the 1% steps — TODO(verify) against IRS guidance once 2027 is published.
+    # for the 1% steps, and Rev. Proc. 2026-35 does not list the 2027 amounts — TODO(verify).
     salt_cap_statute:
       annual_increase_percent: 1.0
       increase_through_year: 2029
@@ -153,14 +153,16 @@ tax:
       required_prior_high_income_pct: 110
       high_income_agi: 150000
       minimum_balance_due: 1000
-      # vintage: 2026, source: IRS individual underpayment rates (IRC §6621(a)(2)): IR-2023-219, IR-2024-47,
+      # vintage: 2027Q1, source: IRS individual underpayment rates (IRC §6621(a)(2)): IR-2023-219, IR-2024-47,
       # IR-2024-138, IR-2024-220 (2024: 8%); IR-2024-290, IR-2025-29, IR-2025-59, IR-2025-87 (2025: 7%);
-      # IR-2025-112, Rev. Rul. 2026-5, Rev. Rul. 2026-10, IR-2026-98 (2026). Later quarters reuse the latest
-      # rate. TODO(verify): the 2027Q1 rate (it reaches a 2026 penalty) is not announced yet.
+      # IR-2025-112, Rev. Rul. 2026-5, Rev. Rul. 2026-10, IR-2026-98 (2026); IR-2026-144, Rev. Rul. 2026-25 (2027Q1:
+      # 8%). Later quarters reuse the latest rate.
       underpayment_rates: {"2024Q1": 8, "2024Q2": 8, "2024Q3": 8, "2024Q4": 8, "2025Q1": 7, "2025Q2": 7,
-                           "2025Q3": 7, "2025Q4": 7, "2026Q1": 7, "2026Q2": 6, "2026Q3": 7, "2026Q4": 7}
-    # vintage: 2026, source: IRC §2010 unified credit (post-OBBBA ~$15M); §2001(c) top estate-tax rate 40%
-    estate_tax_exemption: 15000000
+                           "2025Q3": 7, "2025Q4": 7, "2026Q1": 7, "2026Q2": 6, "2026Q3": 7, "2026Q4": 7,
+                           "2027Q1": 8}
+    # Static mirror of tax_years[2027].estate_tax_exemption. vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.44
+    # (IRC §2010(c)(3)); §2001(c) top estate-tax rate 40%
+    estate_tax_exemption: 15480000
     estate_tax_rate: 40.0  # percentage
   state:
     # Flat rate that is the authoritative source for the DEFAULT pack: the config synthesizes
@@ -663,9 +665,9 @@ tax:
             additional_exemption_65: 1000
             retirement_exclusion: {amount: 41200, min_age: 65}
   fica:
-    # vintage: 2026, source: SSA Contribution & Benefit Base (ssa.gov/oact/cola/cbb.html)
+    # vintage: 2027, source: SSA contribution and benefit base, 91 FR 67380 (26 October 2026)
     social_security_rate: 6.2  # percentage
-    social_security_max_income: 184500
+    social_security_max_income: 192300
     medicare_rate: 1.45  # percentage
     medicare_additional_rate: 0.9  # percentage
     medicare_additional_rate_threshold:  # statutory, unindexed
@@ -676,14 +678,14 @@ retirement:
   federal_retirement_age: 59.5
   # vintage: statutory (unindexed), source: IRC §72(t) 10% additional tax on early distributions
   early_withdrawal_penalty_rate: 10.0
-  # vintage: 2026, source: IRS Notice 2025-67 (IR-2025-111)
+  # vintage: 2027, source: IRS Notice 2026-66 (IR-2026-136)
   job_401k_contrib_limit:
-    base: 24500
+    base: 25500
     catch_up_age: 50
-    catch_up_amount: 8000
+    catch_up_amount: 8500
     # 415(c)(1)(A) overall annual-additions limit (employee + employer contributions per plan).
-    # vintage: 2026, source: IRS Notice 2025-67 (IRB 2025-49), up from $70,000 in 2025
-    annual_additions_limit: 72000
+    # vintage: 2027, source: IRS Notice 2026-66, up from $72,000 in 2026
+    annual_additions_limit: 75000
   ira:
     contribution_limit: 7500
   # vintage: post-2022, source: IRS Pub. 590-B Appendix B, Uniform Lifetime Table
@@ -1124,13 +1126,12 @@ social_security:
     2019: 132900
     2020: 137700
     2021: 142800
-    2027: 192300
 
 accounts:
   hsa:
-    # vintage: 2026, source: IRS Rev. Proc. 2025-19
-    contribution_limit: 4400  # self-only
-    contribution_limit_family: 8750
+    # vintage: 2027, source: IRS Rev. Proc. 2026-24
+    contribution_limit: 4500  # self-only
+    contribution_limit_family: 9000
     default_employer_contribution: 0
     # vintage: statutory (unindexed), source: IRC §223(b)(3) age-55 catch-up
     catch_up_age: 55
@@ -1140,7 +1141,7 @@ accounts:
     non_medical_penalty_rate: 20.0
     non_medical_penalty_age: 65
   plan_529:
-    annual_contribution_limit: 19000  # per beneficiary (2025/2026 gift tax exclusion)
+    annual_contribution_limit: 20000  # per beneficiary (2027 gift tax exclusion, Rev. Proc. 2026-35 §3.46(1))
     lifetime_contribution_limit: 500000  # typical state limit
     qualified_expense_penalty: 10.0  # percentage penalty on earnings for non-qualified withdrawals
 
@@ -1200,9 +1201,9 @@ dependents:
   college_years: 4
   adult_age: 18                   # costs stop at this age (except the college band)
   # Child Tax Credit (IRC §24 as amended by the One Big Beautiful Bill Act).
-  # vintage: 2026, source: IRC §24(h)(2)/(5) (OBBBA), Rev. Proc. 2025-32.
-  ctc_per_child: 2200
-  ctc_refundable_max: 1700
+  # vintage: 2027, source: IRC §24(h)(2)/(5) (OBBBA), Rev. Proc. 2026-35 §3.05.
+  ctc_per_child: 2300
+  ctc_refundable_max: 1800
   # Oldest qualifying age, inclusive: a qualifying child "has not attained age 17" by year end.
   # vintage: statutory, source: IRC §24(c)(1) (a 17-year-old does not qualify)
   ctc_qualifying_age_max: 16
@@ -1249,9 +1250,10 @@ healthcare:
   medicare:
     eligibility_age: 65
     # Part A is premium-free with sufficient work history (documented simplification).
-    # Premiums are MONTHLY (annualized x12 by the Medicare agent).
+    # Premiums are MONTHLY (annualized x12 by the Medicare agent). The amounts here are 2026's; `years` below holds
+    # those of each year published since, and the ones past the last are projected from it.
     part_b_base_monthly_premium: 202.90  # vintage: 2026, source: CMS 2026 Part B fact sheet
-    part_d_base_monthly_premium: 34.50   # vintage: 2026, source: CMS Part D national base premium
+    part_d_base_monthly_premium: 38.99   # vintage: 2026, source: CMS, 2027 Part D bid announcement (2026-07-28) p.7
     # IRMAA tiers: applied when two-year-lookback MAGI EXCEEDS the filing-status lower bound (the top tier: from
     # it on). Later years' bounds follow the CPI, rounded to $1,000 (the top one from 2028).
     # vintage: 2026, source: CMS, "2026 Medicare Parts A & B Premiums and Deductibles" (2025-11-14): the total
@@ -1263,6 +1265,21 @@ healthcare:
       - {magi_min_single: 171000, magi_min_married_filing_jointly: 342000, part_b_monthly: 527.50, part_d_monthly_surcharge: 60.4}
       - {magi_min_single: 205000, magi_min_married_filing_jointly: 410000, part_b_monthly: 649.20, part_d_monthly_surcharge: 83.3}
       - {magi_min_single: 500000, magi_min_married_filing_jointly: 750000, part_b_monthly: 689.90, part_d_monthly_surcharge: 91.0}
+    years:
+      # vintage: 2027, source: CMS, "2027 Medicare Parts A & B Premiums and Deductibles" (2026-11-17): the thresholds,
+      # the total monthly Part B premium and the Part D adjustment; the Part D base beneficiary premium: CMS, "Medicare
+      # Part D 2027 National Average Monthly Bid Amount Information" (2026-07-28).
+      2027:
+        part_b_base_monthly_premium: 209.40
+        part_d_base_monthly_premium: 41.33
+        irmaa_mfs_top_threshold: 388000
+        irmaa_tiers:
+          - {magi_min_single: 0,      magi_min_married_filing_jointly: 0,      part_b_monthly: 209.40, part_d_monthly_surcharge: 0.0}
+          - {magi_min_single: 112000, magi_min_married_filing_jointly: 224000, part_b_monthly: 293.10, part_d_monthly_surcharge: 15.4}
+          - {magi_min_single: 141000, magi_min_married_filing_jointly: 282000, part_b_monthly: 418.80, part_d_monthly_surcharge: 39.7}
+          - {magi_min_single: 177000, magi_min_married_filing_jointly: 354000, part_b_monthly: 544.40, part_d_monthly_surcharge: 64.0}
+          - {magi_min_single: 212000, magi_min_married_filing_jointly: 424000, part_b_monthly: 670.00, part_d_monthly_surcharge: 88.3}
+          - {magi_min_single: 500000, magi_min_married_filing_jointly: 750000, part_b_monthly: 711.80, part_d_monthly_surcharge: 96.4}
   long_term_care:
     start_age: 65
     # Annual hazard of a paid care episode starting, by age band (max_age inclusive). The age shape is an
@@ -1322,13 +1339,14 @@ healthcare:
   final_year_medical_multiplier: 2.0
   medical_deduction_agi_floor: 7.5    # percent; IRC §213(a) unreimbursed-medical AGI floor
 
-# Year-indexed tax parameters (published values, 2022-2026). Accessed via
+# Year-indexed tax parameters (published values, 2022-2027). Accessed via
 # config.tax_year(year). Every year carries the brackets, standard deduction, contribution limits,
 # wage base, capital-gains brackets, Child Tax Credit amounts, SALT cap, senior deduction, NIIT
-# thresholds, §63(f) amounts and withholding tables; 2024-2026 also carry the credit, phase-out, AMT, QBI, kiddie-tax,
+# thresholds, §63(f) amounts and withholding tables; 2024-2027 also carry the credit, phase-out, AMT, QBI, kiddie-tax,
 # QCD, LTC-premium and premium-tax-credit parameters. 2022-2026 verified 2026-10-18
 # against Rev. Procs. 2021-45, 2022-38, 2023-34, 2024-40 and 2025-32, OBBBA (P.L. 119-21, govinfo),
-# and IRS Notices 2022-55/2023-75/2024-80/2025-67. Years outside the table are projected: earliest
+# and IRS Notices 2022-55/2023-75/2024-80/2025-67; 2027 loaded 2026-12-30 from Rev. Procs. 2026-24, 2026-26 and
+# 2026-35, Notice 2026-66 and Pub. 15-T (2027). Years outside the table are projected: earliest
 # entry for prior years, the latest entry (indexed by inflation when the model projects) for future
 # years, most-recent published year at-or-before for gaps. Verify against IRS/SSA before extending.
 #   sources: IRS Rev. Proc. 2021-45 (2022), 2022-38 (2023), 2023-34 (2024),
@@ -1802,6 +1820,8 @@ tax_years:
     limit_health_fsa: 3400
     limit_commuter_monthly: 340
     gift_exclusion: 19000
+    # vintage: 2026, source: OBBBA (P.L. 119-21) §70106 (IRC §2010(c)(3) basic exclusion amount)
+    estate_tax_exemption: 15000000
     # vintage: 2026, source: IRS Rev. Proc. 2025-32; IRS newsroom, 2026 inflation adjustments (IRC §911(b)(2)(D), foreign earned income exclusion)
     foreign_earned_income_exclusion: 132900
     rmd_start_age: 73
@@ -1896,4 +1916,142 @@ tax_years:
       max_fpl_pct: 400
       min_fpl_pct: 100
       poverty_line: {base: 15650, per_person: 5500}
+      repayment_limit: [[0, .inf, null, null]]
+  2027:
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.01 Tables 1-3, §3.15(1); wage base 91 FR 67380 (26 October
+    # 2026); retirement limits IRS Notice 2026-66; HSA limits Rev. Proc. 2026-24 §3.01(1); gift exclusion §3.46(1)
+    standard_deduction:
+      single: 16600
+      married_filing_jointly: 33200
+      head_of_household: 24925
+    tax_brackets:
+      single:
+        - [0, 12800, 10]
+        - [12801, 52025, 12]
+        - [52026, 109125, 22]
+        - [109126, 208325, 24]
+        - [208326, 264550, 32]
+        - [264551, 661375, 35]
+        - [661376, .inf, 37]
+      married_filing_jointly:
+        - [0, 25600, 10]
+        - [25601, 104050, 12]
+        - [104051, 218250, 22]
+        - [218251, 416650, 24]
+        - [416651, 529100, 32]
+        - [529101, 793650, 35]
+        - [793651, .inf, 37]
+      head_of_household:
+        - [0, 18250, 10]
+        - [18251, 69650, 12]
+        - [69651, 109100, 22]
+        - [109101, 208300, 24]
+        - [208301, 264550, 32]
+        - [264551, 661350, 35]
+        - [661351, .inf, 37]
+    ss_wage_base: 192300
+    limit_401k_base: 25500
+    limit_401k_catch_up: 8500
+    limit_415c: 75000
+    limit_ira: 7500
+    limit_ira_catch_up: 1100
+    limit_hsa_self: 4500
+    limit_hsa_family: 9000
+    # vintage: 2027, source: IRS Notice 2026-66 (IRC §414(v)(2)(E), SECURE 2.0 §109: catch-up at ages 60-63)
+    limit_401k_catch_up_60_63: 11750
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.16 (§125(i) health FSA limit), §3.18 (§132(f) monthly transit/parking)
+    limit_health_fsa: 3500
+    limit_commuter_monthly: 350
+    gift_exclusion: 20000
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.44 (IRC §2010(c)(3) basic exclusion amount)
+    estate_tax_exemption: 15480000
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.41 (IRC §911(b)(2)(D), foreign earned income exclusion)
+    foreign_earned_income_exclusion: 137300
+    rmd_start_age: 73
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.03
+    capital_gains:
+      single: [[0, 51050, 0], [51051, 563200, 15], [563201, .inf, 20]]
+      married_filing_jointly: [[0, 102100, 0], [102101, 633600, 15], [633601, .inf, 20]]
+      head_of_household: [[0, 68350, 0], [68351, 598400, 15], [598401, .inf, 20]]
+      married_filing_separately: [[0, 51050, 0], [51051, 316800, 15], [316801, .inf, 20]]
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.05(1)-(2)
+    ctc_per_child: 2300
+    ctc_refundable_max: 1800
+    # vintage: 2027, source: OBBBA (P.L. 119-21) §70120, IRC §164(b)(7)(A)-(B) (101% of 2026's; the statute states no
+    # rounding. TODO(verify): the IRS has not stated the 2027 amounts)
+    salt: {cap: 40804, phaseout_threshold: 510050}
+    # vintage: statutory, source: OBBBA §70103 (IRC §151(d)(5)(C)), tax years 2025-2028 only
+    senior_deduction_amount: 6000
+    # vintage: statutory, source: IRC §1411(b) (never indexed)
+    niit: {rate: 3.8, single: 200000, married_filing_jointly: 250000, head_of_household: 200000,
+           married_filing_separately: 125000}
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.15(3) (§63(f), per person 65+)
+    additional_standard_deduction: {married: 1700, unmarried: 2100}
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.06 (earned income credit table, §32(i) limit)
+    eitc:
+      earned_income_amount: [8960, 13450, 18880, 18880]
+      max_credit: [685, 4573, 7552, 8496]
+      phaseout_start: [11210, 24660, 24660, 24660]
+      phaseout_start_joint: [18730, 32170, 32170, 32170]
+      investment_income_limit: 12600
+    # vintage: statutory, source: OBBBA (P.L. 119-21) §70405, IRC §21(a)(2); §70404, IRC §129(a)(2)(A) (not indexed)
+    dependent_care: {exclusion_limit: 7500, max_rate: 50, first_floor: 35, second_start: 75000,
+                     second_start_joint: 150000, second_step: 2000, second_step_joint: 4000, second_floor: 20}
+    # vintage: 2027, source: IRS Notice 2026-66 (§25B(b)(1) AGI limits of the 50% / 20% / 10% tiers). For retirement
+    # contributions the credit ended with 2026 (tax.federal.credits.savers_credit_last_year), so these apply to none.
+    savers_credit: {joint: [50000, 54000, 83000], head_of_household: [37500, 40500, 62250],
+                    other: [25000, 27000, 41500]}
+    # vintage: 2027, source: IRS Notice 2026-66 (§219(g) deduction and §408A(c)(3) Roth phase-outs)
+    ira_phaseouts:
+      traditional_single: {start: 83000, end: 93000}
+      traditional_joint: {start: 133000, end: 153000}
+      traditional_spouse_covered: {start: 250000, end: 260000}
+      roth_single: {start: 158000, end: 173000}
+      roth_joint: {start: 250000, end: 260000}
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.31 (§221 phase-out)
+    student_loan_phaseout: {single: {start: 90000, end: 105000}, joint: {start: 180000, end: 210000}}
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.11 (§55 exemptions, phase-out, breakpoint); phase-out rate
+    # 50% from OBBBA §70107 (IRC §55(d)(4)(A)(ii)(IV))
+    amt: {exemption_single: 93000, exemption_joint: 144700, exemption_separate: 72350,
+          phaseout_start_single: 515950, phaseout_start_joint: 1031900, phaseout_start_separate: 515950,
+          phaseout_rate: 50, breakpoint: 252500, breakpoint_separate: 126250}
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.28 (§199A thresholds and phase-in ranges; minimum deduction)
+    qbi: {threshold_single: 208300, threshold_joint: 416600, threshold_separate: 208325,
+          phase_in_single: 75000, phase_in_joint: 150000, minimum_deduction: 415, minimum_qbi: 1030}
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.02 (§1(g) kiddie tax amount)
+    kiddie_tax: {base_amount: 1400}
+    # vintage: 2027, source: IRS Notice 2026-66 (§408(d)(8) qualified charitable distribution limit)
+    qcd_limit: 114000
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.29 (§213(d)(10) eligible LTC premiums by age)
+    ltc_premium_limits: [{max_age: 40, limit: 500}, {max_age: 50, limit: 945}, {max_age: 60, limit: 1890},
+                         {max_age: 70, limit: 5030}, {max_age: 200, limit: 6290}]
+    # vintage: 2027, source: IRS Notice 2026-66 (§401(a)(17) compensation limit)
+    compensation_limit: 375000
+    # vintage: 2027, source: IRS Notice 2026-66 (IRC §414(v)(7): 2026 wages above it make 2027 catch-ups Roth)
+    roth_catch_up_wage_threshold: 155000
+    # vintage: 2027, source: IRS Pub. 15-T (2027) Worksheet 1A (Step 1g) and the annual percentage method tables, p.12
+    # (standard and Form W-4 Step 2 checkbox; rows [column A, column C, column D]); supplemental wages 22%, 37% over
+    # $1,000,000 (OBBBA §70101 made the rates permanent)
+    withholding:
+      step1g_joint: 12900
+      step1g_other: 8600
+      standard:
+        married_filing_jointly: [[0, 0, 0], [20300, 0, 10], [45900, 2560, 12], [124350, 11974, 22], [238550, 37098, 24], [436950, 84714, 32], [549400, 120698, 35], [813950, 213290.5, 37]]
+        single: [[0, 0, 0], [8000, 0, 10], [20800, 1280, 12], [60025, 5987, 22], [117125, 18549, 24], [216325, 42357, 32], [272550, 60349, 35], [669375, 199237.75, 37]]
+        head_of_household: [[0, 0, 0], [16325, 0, 10], [34575, 1825, 12], [85975, 7993, 22], [125425, 16672, 24], [224625, 40480, 32], [280875, 58480, 35], [677675, 197360, 37]]
+      checkbox:
+        married_filing_jointly: [[0, 0, 0], [16600, 0, 10], [29400, 1280, 12], [68625, 5987, 22], [125725, 18549, 24], [224925, 42357, 32], [281150, 60349, 35], [413425, 106645.25, 37]]
+        single: [[0, 0, 0], [8300, 0, 10], [14700, 640, 12], [34313, 2993.5, 22], [62863, 9274.5, 24], [112463, 21178.5, 32], [140575, 30174.5, 35], [338988, 99618.88, 37]]
+        head_of_household: [[0, 0, 0], [12463, 0, 10], [21588, 912.5, 12], [47288, 3996.5, 22], [67013, 8336, 24], [116613, 20240, 32], [144738, 29240, 35], [343138, 98680, 37]]
+      supplemental_rate: 22
+      supplemental_over_1m_rate: 37
+    # vintage: 2027, source: IRS Rev. Proc. 2026-35 §3.25 (IRC §152(d)(1)(B); gross income must be less)
+    qualifying_relative_income_limit: 5500
+    # vintage: 2027, source: IRS Rev. Proc. 2026-26 §3.01; the 400% cap and no repayment limit as in 2026; poverty
+    # line: the 2026 HHS guidelines (91 FR 1797) per §36B(d)(3)(B)
+    premium_tax_credit:
+      applicable_percentage: [[0, 133, 2.15, 2.15], [133, 150, 3.23, 4.3], [150, 200, 4.3, 6.78], [200, 250, 6.78, 8.66], [250, 300, 8.66, 10.22], [300, 400, 10.22, 10.22]]
+      max_fpl_pct: 400
+      min_fpl_pct: 100
+      poverty_line: {base: 15960, per_person: 5680}
       repayment_limit: [[0, .inf, null, null]]
