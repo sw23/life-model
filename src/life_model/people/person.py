@@ -1762,6 +1762,8 @@ class Person(LifeModelAgent):
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
           * Recurring gifts end with the giver, or go on with a surviving spouse, never with another heir
             (:meth:`~life_model.charity.donation.Donation.settle_donor_death`).
+          * A donor-advised fund goes on with the inheritor as its adviser, outside the estate
+            (:meth:`~life_model.charity.daf.DonorAdvisedFund.settle_donor_death`).
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
           * A federal student loan is discharged; every other debt, a private student loan included, passes to the heir
@@ -1809,6 +1811,10 @@ class Person(LifeModelAgent):
         # Recurring gifts end, or go on with a surviving spouse; the year's stay on the decedent's return.
         for donation in list(self.donations):
             donation.settle_donor_death(spouse)
+
+        # A donor-advised fund is the sponsoring charity's: the inheritor advises it, the year's contributions stay here.
+        for fund in list(self.donor_advised_funds):
+            fund.settle_donor_death(inheritor)
 
         # 3d. Settle pensions: a survivor election continues a reduced stream to a surviving
         #     spouse; otherwise the pension terminates. Done BEFORE the estate transfer (so the
@@ -2052,10 +2058,15 @@ class Person(LifeModelAgent):
                 pension.end_at_death()
 
     def _owned_financial_agents(self) -> list["LifeModelAgent"]:
-        """All balance-holding accounts (bank, brokerage, IRAs, HSA, 401k) owned by this person."""
+        """All balance-holding accounts (bank, brokerage, IRAs, HSA, 401k) owned by this person. A donor-advised fund,
+        whose money is the sponsoring charity's, is none."""
         from ..base_classes import FinancialAccount
 
-        return [a for a in self.model.agents if isinstance(a, FinancialAccount) and getattr(a, "person", None) is self]
+        return [
+            a
+            for a in self.model.agents
+            if isinstance(a, FinancialAccount) and a.IN_NET_WORTH and getattr(a, "person", None) is self
+        ]
 
     def _death_tax_systems(self) -> list:
         """The tax systems whose death rules apply: those taxing the person as a resident or citizen this month

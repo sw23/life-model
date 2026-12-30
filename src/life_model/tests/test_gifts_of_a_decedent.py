@@ -20,12 +20,15 @@ Worked figures for 2026, by hand, for a person with $120,000 of income who gives
 import unittest
 
 from ..account.brokerage import BrokerageAccount, Lot
+from ..charity.daf import DonorAdvisedFund
 from ..charity.donation import Donation, DonationType
 from ..checks import assert_conservation
+from ..config.financial_config import FinancialConfig
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.federal import FilingStatus
 from ..lifeevents import LifeEvent
+from ..model import EventKind
 from ..tax.income import IncomeType
 from .test_costs_of_a_decedent import _Household
 
@@ -149,6 +152,72 @@ class TestTheGiftOfTheYear(_Giving):
         _kim, lee = self.run_with("child", amount=200_000)
         self.assertAlmostEqual(self.filed("Kim").itemized_components["charity"], 71_400)
         self.assertEqual(us_profile(lee).charitable_carryforwards, [])
+
+
+class TestADonorAdvisedFund(_Giving):
+    """Kim contributes $40,000 in January. The money is the sponsoring charity's from then on (IRC §4966(d)(2)(A)(ii)):
+    the deduction is Kim's, and the fund is in nobody's estate. Whoever inherits advises it."""
+
+    def contribute(self, heir, *, separate=False, **options):
+        kim, lee = self.household(heir=heir, end=2028, **options)
+        if separate:
+            for person in (kim, lee):
+                us_profile(person).filing_status = FilingStatus.MARRIED_FILING_SEPARATELY
+        self.fund = DonorAdvisedFund(kim, "Fund", 0, growth_rate=0, management_fee=0, distribution_rate=10)
+        kim.income.add(IncomeType.ORDINARY, 120_000)
+        self.events.insert(0, LifeEvent(2026, "contribution", self.fund.contribute, 40_000, month=1))
+        self.returns = list(self.run_model().tax_returns.values())
+        assert_conservation(self.model)
+        return kim, lee
+
+    def test_the_contribution_is_on_the_givers_own_return(self):
+        for heir, separate, tax in (("child", False, 11_718), (None, False, 11_718), ("spouse", True, 12_444)):
+            with self.subTest(heir=heir):
+                kim, lee = self.contribute(heir, separate=separate)
+                self.assertAlmostEqual(self.filed("Kim").itemized_components["charity"], 39_400)
+                self.assertAlmostEqual(self.filed("Kim").federal_tax, tax)
+                self.assertEqual(us_profile(kim).charitable_carryforwards, [])
+                if lee is not None:
+                    self.assertEqual(self.filed("Lee").itemized_components.get("charity", 0), 0)
+                    self.assertEqual(us_profile(lee).charitable_carryforwards, [])
+
+    def test_the_contribution_is_on_the_joint_return_once(self):
+        self.contribute("spouse")
+        self.assertAlmostEqual(self.filed("Kim").itemized_components["charity"], 39_400)
+
+    def test_whoever_inherits_advises_the_fund(self):
+        for heir in ("child", "spouse"):
+            with self.subTest(heir=heir):
+                _kim, lee = self.contribute(heir)
+                self.assertEqual(lee.donor_advised_funds, [self.fund])
+                frame = self.model.datacollector.get_model_vars_dataframe().set_index("Year")
+                self.assertEqual([round(x, 2) for x in frame["DAF Balance"]], [36_000, 32_400, 29_160])
+                self.assertEqual([round(x, 2) for x in frame["Charity"]], [4_000, 3_600, 3_240])
+
+    def test_the_fund_ends_when_nobody_inherits(self):
+        kim, _lee = self.contribute(None)
+        self.assertEqual(kim.donor_advised_funds, [self.fund])
+        self.assertNotIn(self.fund, list(self.model.agents))
+
+    def test_a_contribution_of_the_heir_is_the_heirs(self):
+        kim, lee = self.household(heir="child")
+        fund = DonorAdvisedFund(kim, "Fund", 10_000, growth_rate=0, management_fee=0, distribution_rate=0)
+        lee.income.add(IncomeType.ORDINARY, 120_000)
+        self.events.append(LifeEvent(2026, "contribution", fund.contribute, 40_000, month=9))
+        self.returns = list(self.run_model().tax_returns.values())
+        self.assertAlmostEqual(self.filed("Lee").itemized_components["charity"], 39_400)
+        self.assertEqual(self.filed("Kim").itemized_components.get("charity", 0), 0)
+
+    def test_the_fund_is_not_in_the_estate(self):
+        # $1,000,000 in the bank is all of the estate, under an exemption of the same amount.
+        config = FinancialConfig()
+        config.model.tax.federal.estate_tax_exemption = 1_000_000
+        kim, _lee = self.household(heir="child", config=config)
+        DonorAdvisedFund(kim, "Fund", 500_000)
+        self.run_model()
+        self.assertEqual([e for e in self.model.ledger.entries if "estate tax" in str(e.sink)], [])
+        (inherited,) = [e for e in self.model.event_log.list if e.kind == EventKind.INHERITANCE]
+        self.assertEqual(inherited.amount, 1_000_000)
 
 
 if __name__ == "__main__":

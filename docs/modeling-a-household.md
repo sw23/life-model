@@ -239,6 +239,10 @@ too much.
   `end_year`, and a second gift of the lower amount with a `start_year`.
 - **What was given that year before the death** counts on the return of the year: the joint return with a surviving spouse,
   or the person's own.
+- **A donor-advised fund** is not part of the estate: its money belongs to the charity that runs it. The model goes on
+  with the fund, with whoever inherits as its adviser. If the fund's own rules end it or give it to a charity instead, only
+  the `DAF Balance` and `Charity` columns differ. What was contributed that year before the death counts on the return of
+  the year, like a gift.
 
 ### The last return of a household
 
