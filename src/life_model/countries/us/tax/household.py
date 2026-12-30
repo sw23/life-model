@@ -1042,6 +1042,24 @@ def _carry_business_losses(unit: "USFilingUnit", taxes: "TaxesDue") -> None:
         us_profile(member).qbi_loss_carryforward = carried * parts[member.unique_id] / total if total > 0 else 0.0
 
 
+def _carry_minimum_tax_credit(unit: "USFilingUnit", taxes: "TaxesDue") -> None:
+    """Carry the return's minimum tax credit to the next year, each spouse their own part (a credit ends with its owner).
+
+    The credit is for the minimum tax "imposed" on the taxpayer in earlier years (IRC §53(b)(1)), and a surviving spouse
+    has none for the tax of the spouse who died (Vichich v. Commissioner, 146 T.C. 163 (2016)). No rule says how to divide
+    the credit of a joint return: the year's new credit goes by each spouse's own incentive stock option spread, the item
+    that makes it, and what the return used comes off each spouse's part alike."""
+    used = taxes.credits_nonrefundable.get("minimum_tax_credit", 0.0)
+    carried = sum(amt_credit_carryforward(m) for m in unit.members)
+    spreads = {m.unique_id: max(0.0, m.income.memos.get("iso_spread", 0.0)) for m in unit.members}
+    total = sum(spreads.values())
+    for member in unit.members:
+        own = amt_credit_carryforward(member)
+        left = max(0.0, own - used * (own / carried)) if carried > 0 else 0.0
+        new = taxes.amt_credit_generated * (spreads[member.unique_id] / total) if total > 0 else 0.0
+        us_profile(member).amt_credit_carryforward = left + new
+
+
 def record_year_end(unit: "USFilingUnit", taxes: "TaxesDue", agi: float) -> None:
     """Carry the year's results forward: the business losses, the minimum tax credit, charitable carryovers, the AOTC
     years claimed per student and each member's retirement distributions (for later saver's credits)."""
@@ -1049,14 +1067,7 @@ def record_year_end(unit: "USFilingUnit", taxes: "TaxesDue", agi: float) -> None
 
     _carry_business_losses(unit, taxes)
     year = unit.members[0].model.year
-    head = unit.members[0]
-    used = taxes.credits_nonrefundable.get("minimum_tax_credit", 0.0)
-    carried = sum(amt_credit_carryforward(m) for m in unit.members)
-    for member in unit.members:
-        us_profile(member).amt_credit_carryforward = 0.0
-    remaining = max(0.0, carried - used) + taxes.amt_credit_generated
-    if remaining > 0:
-        us_profile(head).amt_credit_carryforward = remaining
+    _carry_minimum_tax_credit(unit, taxes)
 
     charity = taxes.charitable
     if charity is not None:
