@@ -131,6 +131,13 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **An early retirement reduction of a pension that is already paying** goes by its `start_age`, not by the age at the start
   of the run: $24,000 reduced by 6% a year for a start at 60, five years early, is $16,800, where somebody of 70 was paid
   $24,000. When `benefit_annual` is what the pension pays now, leave the reduction out.
+- **A pension that was already paying** can say when: `payout_start: YYYY-MM`, the month of its first payment, as for an
+  annuity. The untaxed part of each payment then goes by the whole after-tax contribution (`employee_basis`) and the
+  owner's age at that date, as the law has it (IRC §72(d)(1)(B)), and what the earlier payments recovered is taken off.
+  With $62,400 of contributions and payments since 62, somebody of 70 has $240 a month untaxed and $39,360 left to
+  recover; without the month it is $297 a month of the whole $62,400. The month also dates the start for the reductions, in
+  place of `start_age`. Nothing changes without it, except that a household saved part way through a run (`spec_from_model`)
+  now writes it for a pension with contributions that has started, so that the untaxed part stays the same when it is loaded.
 - **A pension in a household saved part way through a run** (`spec_from_model`) pays the same after it is loaded. Its
   reductions were figured again at the later age, a formula benefit lost its cost-of-living increases, and a lump sum
   already paid was paid again.

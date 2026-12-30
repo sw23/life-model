@@ -334,7 +334,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `record_withholding` | The system whose items were posted. | Nothing recorded. |
 | `withdrawal_withholding`, `inherit_deferred` | The account kind's country. | None withheld; nothing (the accounts pass as they are). |
 | `withholds_at_payment`, `payment_withholding` | The payer's country (a pension or a public pension claim). | False; none. |
-| `pension_exclusion` | Each system taxing the owner of an employer pension with an employee basis, once, at the first payment it taxes (at commencement for the systems taxing the owner then). The tax-free part of each payment, in the pension's currency; each system recovers the basis on its own (`Pension.monthly_exclusions`, `Pension.remaining_bases`, by country code), and each payment's income entry carries every system's part (`IncomeEntry.taxable_for`; see "Income" under [The protocol](#the-protocol)). | 0: every payment taxable. |
+| `pension_exclusion` | Each system taxing the owner of an employer pension with an employee basis, once, at the first payment it taxes (at commencement for the systems taxing the owner then). The tax-free part of each payment, in the pension's currency; each system recovers the basis on its own (`Pension.monthly_exclusions`, `Pension.remaining_bases`, by country code; less what the payments since a `payout_start` recovered before the run), and each payment's income entry carries every system's part (`IncomeEntry.taxable_for`; see "Income" under [The protocol](#the-protocol)). | 0: every payment taxable. |
 | `housing_items` | Every system taxing the seller that year, at a home sale, for its `sale_exclusion` (`Home.sale_exclusions()`); in the system's currency, converted into the home's at the sale month's rate. Each system taxes the gain less its own part. A scaffold pack whose `housing_items` raises `CountryFeatureMissing` (Canada's, until its `housing` feature is filled in) stops a sale by anyone it taxes, resident or not. | `HousingItems()`: nothing allowed. |
 | `dependent_income_limit` | Every system taxing the supporter that year (`Dependent.qualifies(year)`: the dependent qualifies when each finds the income under its limit), or only the country named (`Dependent.qualifies(year, cc)`, a system's own return). In the system's currency; the income is converted at the year's average rate. | None: no income test. |
 | `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
@@ -512,7 +512,7 @@ the optional methods.
 | `region_packs(unit, year)` | The regional taxes that apply to the return (the U.S.: its states). |
 | `on_death`, `basis_at_death`, `estate_tax` | A death's rules, a decedent's asset basis and the estate tax (see [Health, mortality, death and property](#health-mortality-death-and-property)). |
 | `inherit_deferred(decedent, beneficiary, accounts)` | The successor rule for the decedent's accounts of the country's kinds passing to someone other than the spouse (the U.S.: a 401(k)'s and a traditional IRA's pre-tax and after-tax money under `estate.inherited_pretax_mode`, Roth money into an inherited Roth account, the rest of the year's required minimum and an HSA's value as the heir's income). Default: nothing. |
-| `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (`Pension.employee_basis`), in the pension's currency (the U.S.: the Simplified Method). Default: 0, every payment taxable. |
+| `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (`Pension.employee_basis`), in the pension's currency (the U.S.: the Simplified Method), by the ages at its `payout_start` when it has one (`Pension.age_at_payout_start`). Default: 0, every payment taxable. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion)`, in the system's currency; `home` None figures them over every home the person owns (the U.S.: §163(h)(3) and §121). |
 | `dependent_income_limit(dependent, year)` | The gross income, in the system's currency, at or above which a dependent is not a qualifying relative (the U.S.: §152(d)(1)(B)). Default: None, no income test. |
 | `gift_exclusion(donor, year)`, `record_taxable_gift(donor, year, amount)` | The gifts to one recipient a year that use none of the donor's lifetime exemption, and the system's record of the excess, both in the system's currency (the U.S.: the annual exclusion for a donor it taxes as a resident or citizen, None for a non-resident; the excess recorded as `estate_exemption_used` on the U.S. record). Default: None, no gift tax. |
@@ -589,6 +589,16 @@ return keys reads (the U.S.), is the gross less that system's part. An entry wit
 before. A lump sum is one entry for every system: the amount less the basis left (`remaining_basis`), after which
 no system has basis left. A system that first taxes the owner after payments start is asked then and starts from the
 full basis.
+
+A pension that was already paying when the run starts can say since when (`payout_start`). A system's rule then goes by
+the ages at that month (`Pension.age_at_payout_start`), and each system taxing the owner in the first month starts from
+the basis less what the payments before the run recovered by its own rule. For the U.S. two lives count by their
+combined ages from January 1998 on, and by the pensioner's age alone before (IRS Pub. 575); a start before December 1996
+is refused when there is a basis, because the older table of that time is not in the model. The spouse at the start of the
+run is taken for the one the pension was elected with, and one who died before it is not counted. Without a `payout_start` the payments count as if they began with
+the run: the age then, and an `employee_basis` that is the part not recovered yet.
+**A limitation:** a survivor goes on with the untaxed part fixed for the couple, but a household saved after the death of
+one of the two (`spec_from_model`) cannot say what it was: the basis left is written, and spread again by the age at the save.
 
 ### Regions
 

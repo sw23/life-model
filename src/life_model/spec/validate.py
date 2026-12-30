@@ -1978,6 +1978,42 @@ class _SpecChecker:
                     )
             self.check_annuities_pensions_and_benefits(i, p, path)
 
+    def check_pension_start(self, pension: s.Pension, p: s.Person, path: str) -> None:
+        """A pension's ``payout_start`` against the run, the person and the pension's other terms."""
+        from ..account.pension import Pension
+        from ..model import month_index, parse_year_month
+
+        start = pension.payout_start or ""
+        first = month_index(*parse_year_month(start))
+        age = (first - month_index(*self._birth(p))) / 12
+        service = pension.years_of_service
+        if pension.lump_sum_option:
+            self.error(
+                f"{path}.payout_start",
+                "payout_start is for a pension that pays monthly, not for a lump sum.",
+                "Leave out a lump sum already paid, or use start_age for one to come.",
+            )
+        elif first > month_index(self.start, self.start_month):
+            self.error(
+                f"{path}.payout_start",
+                f"payout_start {start} is after the start of the run.",
+                "For payments that begin later leave payout_start out and use start_age.",
+            )
+        elif age < 0:
+            self.error(f"{path}.payout_start", f"payout_start {start} is before {p.name} was born.")
+        elif service is not None and service < pension.vesting_years:
+            self.error(
+                f"{path}.payout_start",
+                "payout_start is for a pension already paying, which is vested.",
+                "Set years_of_service to at least vesting_years, or leave payout_start out.",
+            )
+        elif not Pension.start_age_fits(pension.start_age, age):
+            self.error(
+                f"{path}.start_age",
+                f"start_age {pension.start_age:g} does not fit payout_start {start}, when {p.name} was {int(age)}.",
+                "Leave start_age out: payout_start dates the start.",
+            )
+
     def check_annuities_pensions_and_benefits(self, index: int, p: s.Person, path: str) -> None:
         """Cross-field checks of annuities in payout and pension rollovers, the country checks at
         ``person:pensions``, then disability."""
@@ -2031,6 +2067,8 @@ class _SpecChecker:
                     )
             if isinstance(account, s.Annuity) and account.qualified and account.basis:
                 self.error(f"{apath}.basis", "a qualified annuity has no after-tax basis.")
+            if isinstance(account, s.Pension) and account.payout_start is not None:
+                self.check_pension_start(account, p, apath)
             if isinstance(account, s.Pension) and account.rollover_account is not None:
                 if account.rollover_account not in ira_ids:
                     self.error(

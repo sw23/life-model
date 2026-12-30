@@ -1102,8 +1102,9 @@ class TaxSystem(Protocol):
         made after-tax contributions, ``Pension.employee_basis``) under this system's rule, in the pension's currency
         (a part of its payment): how the basis is recovered (the U.S.: the Simplified Method, IRS Pub. 575). Asked of
         each system taxing the owner, once, at the first payment it taxes; each recovers the basis on its own, and the
-        payment's income entry carries every system's part (``IncomeEntry.taxable_for``). The default is 0 (every
-        payment taxable)."""
+        payment's income entry carries every system's part (``IncomeEntry.taxable_for``). A rule that goes by an age
+        reads ``pension.age_at_payout_start(person)``: the age when the payments of a pension with a ``payout_start``
+        began, else now. The default is 0 (every payment taxable)."""
         ...
 
     def load_return(self, data: dict) -> Any:

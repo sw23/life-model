@@ -886,6 +886,17 @@ class _Extractor:
             if history and final_salary == pension._final_average(history, pension.final_average_years):
                 final_salary = None
             rollover = pension.rollover_account
+            # The tax-free part of each payment is fixed when payments start: written with that month and the whole basis,
+            # unless they would not give it. Then the rest of the basis is written, as for payments that begin now.
+            start_age, payout_start, basis = pension.start_age, pension.payout_start, pension.employee_basis
+            if self.stepped and basis:
+                terms = pension.started_terms()
+                if terms is not None and (fixed or terms[1] == start_age):
+                    payout_start, start_age = terms
+                else:
+                    payout_start, basis = None, pension.remaining_basis
+                    if pension.payout_start is not None and start_age is None:
+                        start_age = pension.started_age
             out.append(
                 s.Pension(
                     kind="pension",
@@ -893,7 +904,7 @@ class _Extractor:
                     company=pension.company,
                     vesting_years=pension.vesting_years,
                     benefit_annual=0.0 if formula else pension.benefit_amount * (pension.commencement_factor or 1.0),
-                    start_age=pension.start_age,
+                    start_age=start_age,
                     cola_pct=pension.cola_percent,
                     survivor_pct=pension.survivor_percent,
                     years_of_service=_none_if(pension.years_of_service, pension.vesting_years),
@@ -908,13 +919,14 @@ class _Extractor:
                     normal_retirement_age=pension.normal_retirement_age,
                     early_retirement_reduction_pct=None if fixed else pension.early_reduction_pct_per_year or None,
                     survivor_reduction_pct=None if fixed else cast(Any, pension.survivor_reduction),
-                    employee_basis=pension.remaining_basis if self.stepped else pension.employee_basis,
+                    employee_basis=basis,
                     lump_sum_option=pension.lump_sum,
                     lump_sum_amount=pension.lump_sum_amount,
                     lump_sum_rate_pct=pension.lump_sum_rate_pct,
                     rollover_account=None
                     if rollover is None
                     else (getattr(rollover, "spec_id", None) or self.item_ids.get(id(rollover))),
+                    payout_start=payout_start,
                     **self.situs(pension),
                 )
             )

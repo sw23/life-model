@@ -1642,6 +1642,7 @@ class Pension(SpecModel):
     """A defined-benefit pension: a flat benefit, or the accrual formula (multiplier x service x salary)."""
 
     CORE_CLASS = "Pension"
+    _OMIT_WHEN_NONE = ("payout_start",)
 
     kind: Literal["pension"]
     id: Identifier | None = _id_field("account")
@@ -1656,7 +1657,11 @@ class Pension(SpecModel):
         core="Pension.benefit_amount",
     )
     start_age: AgeFloat | None = spec_field(
-        None, description="Benefit start age (defaults to the retirement age).", unit="age", core="Pension.start_age"
+        None,
+        description="Benefit start age (defaults to the retirement age; for a pension already paying, to the age at "
+        "payout_start).",
+        unit="age",
+        core="Pension.start_age",
     )
     cola_pct: NonNegativePercent = spec_field(
         0.0, description="Annual cost-of-living adjustment once in pay.", unit="percent", core="Pension.cola_percent"
@@ -1717,7 +1722,8 @@ class Pension(SpecModel):
     early_retirement_reduction_pct: NonNegativePercent | None = spec_field(
         None,
         description="Reduction per year the benefit starts before normal_retirement_age (prorated by month). A pension "
-        "already paying started at its start_age: leave this out when benefit_annual is what it pays now.",
+        "already paying started at its payout_start, else at its start_age: leave this out when benefit_annual is what it "
+        "pays now.",
         unit="percent",
         core="Pension.early_reduction_pct_per_year",
     )
@@ -1732,8 +1738,9 @@ class Pension(SpecModel):
     employee_basis: NonNegativeMoney = spec_field(
         0.0,
         description="After-tax employee contributions, recovered tax-free over the Simplified Method's payments. For a "
-        "pension already paying: the part not recovered yet. The number of payments then goes by the age at the start of "
-        "the run, where the law keeps the monthly amount fixed when the payments began.",
+        "pension already paying: all of them with payout_start, else the part not recovered yet. Without payout_start "
+        "the number of payments goes by the age at the start of the run, where the law keeps the monthly amount fixed "
+        "when the payments began.",
         unit="money",
         core="Pension.employee_basis",
     )
@@ -1759,6 +1766,16 @@ class Pension(SpecModel):
         description="Id of the owner's traditional_ira the lump sum rolls into (untaxed); else it is paid to the "
         "bank and taxed.",
         core="Pension.rollover_account",
+    )
+    payout_start: YearMonth | None = spec_field(
+        None,
+        description="Already paying: month of the first payment (the annuity starting date). The tax-free part of each "
+        "payment goes by the whole after-tax contribution (employee_basis) and the owner's age then (with survivor_pct, "
+        "also the spouse's), and what the payments before the run recovered is taken off. Without it, the tax-free part "
+        "is figured as if payments began with the run. Not with lump_sum_option; for a pension continued to a survivor "
+        "leave it out and give the employee_basis that is left.",
+        unit="YYYY-MM",
+        core="Pension.payout_start",
     )
 
     @model_validator(mode="after")

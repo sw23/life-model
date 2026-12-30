@@ -14,7 +14,7 @@ the U.S. config only when the spec gives it something to check:
 * ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
   to it;
-* ``person:pensions``: Social Security's earnings record (no year before 1978), birth-year full retirement age and
+* ``person:pensions``: a pension's after-tax contributions with a start before December 1996; Social Security's earnings record (no year before 1978), birth-year full retirement age and
   the spousal benefit;
 * ``event``: a ``convert_to_roth`` event's day and accounts; a Social Security claim's person and age;
 * ``run:growth``: the filed records (``actuals``: their lines and references, and withholding or estimated payments
@@ -218,6 +218,25 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
 
 
 # --- person:pensions -----------------------------------------------------------------------------
+
+
+def check_pensions_and_benefits(checker: Any, index: int, p: Any, path: str) -> None:
+    """The checks of this point, in order."""
+    check_pension_start(checker, index, p, path)
+    check_benefits(checker, index, p, path)
+
+
+def check_pension_start(checker: Any, index: int, p: Any, path: str) -> None:
+    """A pension's after-tax contributions with a ``payout_start`` whose table of payments the model does not have."""
+    from ...model import parse_year_month
+    from .tax_system import FIRST_SIMPLIFIED_METHOD_MONTH, older_table_message
+
+    for j, account in enumerate(p.accounts):
+        if account.kind != "pension" or account.payout_start is None or not account.employee_basis:
+            continue
+        old = parse_year_month(account.payout_start) < FIRST_SIMPLIFIED_METHOD_MONTH
+        if old and (account.country == US or us_connected(checker, p)):
+            checker.error(f"{path}.accounts[{j}].payout_start", older_table_message(account.payout_start))
 
 
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
@@ -578,7 +597,7 @@ CHECK_POINTS = {
     "run:countries": check_states,
     "person:retirement_age": check_claim_age,
     "person:policies": check_policies,
-    "person:pensions": check_benefits,
+    "person:pensions": check_pensions_and_benefits,
     "event": check_event,
     "run:growth": check_records,
     "run:children": check_retirement_gaps,
