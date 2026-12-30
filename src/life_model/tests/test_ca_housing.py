@@ -398,6 +398,11 @@ class TestAUSCitizenInCanada(unittest.TestCase):
         bought = purchase(600000, 600000, month=2)
         bought["home"]["current_value"] = 700000
         spec = two_people([], [], [bought, sale("condo", 2026, 8)], citizens=["pat"])
+        # The U.S. taxes Pat's half as a short-term gain. The ledger needs an account in dollars for that tax.
+        dollars = {"kind": "bank", "id": "dollars", "company": "Border Bank", "balance": 1000, "currency": "USD"}
+        accounts = spec["people"][0]["accounts"]
+        accounts[0]["primary"] = True
+        accounts.append(dollars)
         self.assert_lines(line_of(spec, 2026, "T1:13000"), [50000, 50000])
 
     def test_a_pension_with_the_owners_own_contributions_is_taxed_in_full(self):

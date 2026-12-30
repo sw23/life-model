@@ -172,6 +172,9 @@ home only**, the same first home. The gain on any other home is taxed.
 
 - The home must have been owned, and been the main home, for two of the last five years. The first home at the start of the
   run counts as the main one since its purchase; without a `purchase_year` it passes.
+- A gain on a home sold less than twelve months after its purchase is short-term, taxed like other income (§1222). A
+  `purchase_year` counts from January. An inherited home's gain is long-term from the start (§1223(9)). A loss on a home is
+  not deducted.
 - Once a gain was excluded, no other sale in the next two years has an exclusion.
 - After the first home is sold, the next one needs two years as the main home. The gain is then divided by time: the part for
   the months it was a second home stays taxed. A second home without a `purchase_year` counts as bought when the run starts,

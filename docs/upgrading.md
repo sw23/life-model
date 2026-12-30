@@ -234,6 +234,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   exclusion. A couple with a gain of $500,000 in 2026 and no other income owes nothing in place of $32,418. The gain on a home
   with `joint: false` stays on its owner's return. The same goes for somebody married to a non-resident alien, except that
   the model has no U.S. tax on the other half.
+- **A home sold within a year of its purchase.** The gain is short-term, taxed like other income (IRC §1222). It was taxed at
+  the lower rates for long-term gains. Somebody who buys a home in February 2026, sells it in November with a gain of
+  $100,000 and has no other income pays $13,170 of federal tax in place of $5,168. The gain on an inherited home stays
+  long-term however soon it is sold.
 - **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the
   refinance. They went by the balance at the refinance, so a large payment before it, or a balance over $750,000, lowered the
   deduction. A loan of $1,100,000 from December 2016 at 6%, refinanced without cash in July 2026, deducts $56,068 of
