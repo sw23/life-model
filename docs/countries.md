@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 10 of 21 features done, 1 partial (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 11 of 21 features done, 1 partial (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -1416,8 +1416,8 @@ What is real today:
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
-  entry `ca_cpp` (the CPP statement, the record of earnings or the pension already paid; Old Age Security has none, its
-  years in Canada before the run are the person's `prior_residence`), the tax election `pension_split`, the registered account kinds
+  entries `ca_cpp` (the CPP statement, the record of earnings or the pension already paid) and `ca_oas` (the age it is
+  claimed at; its years in Canada before the run are the person's `prior_residence`), the tax election `pension_split`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`)
   and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
@@ -1450,6 +1450,13 @@ another country) cannot be told apart.
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
   with it. A pension from the record is figured when it starts and again the next January, without back pay. The death benefit
   goes to whoever inherits, and is not paid when nobody does.
+- *Old Age Security.* The full pension changes each quarter: the published amounts, then a quarter of a year's CAD inflation at a
+  time. The recovery tax is withheld from the payments of July to June by the return of the year before, so none is in a
+  run's first eighteen months, and the return settles it. The Guaranteed Income Supplement and the Allowances are not paid:
+  a household whose income is under their limits is warned when it runs, and the event log names the year. Also left out are
+  payments for months before the application, the full pension under the rules for people in Canada before July 1977 (state
+  `residence_years_at_claim: 40`) and a pension under a social security agreement for someone short of ten years. The months before the
+  run and after the claim are taken to have been lived in Canada.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
 - *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
   exemption, and a home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
@@ -1476,7 +1483,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | done | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
 | `cpp` (Canada Pension Plan) | done | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
-| `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |
+| `oas` (Old Age Security) | done | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return and its withholding, and the residence rule for payment abroad. The Guaranteed Income Supplement and the Allowances are not paid: a household whose income would give them is warned. | A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
 | `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |

@@ -346,13 +346,17 @@ class TestCountryDataIncomplete(unittest.TestCase):
         with unfilled("cpp"):
             self.assertEqual(set(incomplete(validate_spec(data))), {"cpp", "cross_border"})
         data["events"][0]["program"] = "ca_oas"
-        self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
+        self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
+        with unfilled("oas"):
+            self.assertEqual(set(incomplete(validate_spec(data))), {"oas", "cross_border"})
 
     def test_a_residents_oas_claim_needs_oas_and_earlier_years_in_canada_alone_do_not(self):
         data = ca_spec(prior_residence=[{"country": "CA", "years": 20}])
-        self.assertNotIn("oas", incomplete(validate_spec(data)))
         claim = {"action": "claim_public_pension", "person": "rae", "at": {"age": 66}, "program": "ca_oas"}
-        self.assertIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
+        self.assertNotIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
+        with unfilled("oas"):
+            self.assertNotIn("oas", incomplete(validate_spec(data)))
+            self.assertIn("oas", incomplete(validate_spec({**data, "events": [claim]})))
 
     def test_a_filled_feature_is_let_through_and_a_partial_one_warns(self):
         spec = ca_spec(accounts=[{"kind": "tfsa", "country": "CA"}])
@@ -405,7 +409,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: RegisteredAccount(person, "fhsa", country="CA"), "fhsa"),
             (lambda: RegisteredAccount(person, "lira", country="CA"), "group_plans"),
             (lambda: RegisteredAccount(person, "rpp_dc", country="CA"), "group_plans"),
-            (lambda: CA_OAS.record_for(person), "oas"),
             (lambda: CA_HEALTH_SYSTEM.coverage(person, 2026, 1), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).eligible(None), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).patient_pay(None, 1.0), "health"),
@@ -413,7 +416,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
             (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
-            (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
         ):
             with self.subTest(feature=feature):
                 with self.assertRaises(CountryFeatureMissing) as caught:

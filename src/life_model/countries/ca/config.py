@@ -292,12 +292,34 @@ class CAPensionsYear(StrictModel):
         "What is added to it for someone who never received a pension and leaves no survivor's pension."
     )
     oas_full_monthly_by_quarter: dict[int, float] | None = _field(
-        "The full OAS pension a month, by quarter (1-4) of the year."
+        "The full OAS pension a month before the later age, by quarter (1-4) of the year; a quarter not published yet "
+        "is left out and projected."
     )
+    oas_earliest_age: int | None = _field("The earliest age of the OAS pension.")
+    oas_latest_age: int | None = _field("The age from which deferring adds nothing.")
+    oas_residence_from_age: int | None = _field("The age from which years lived in Canada count.")
+    oas_full_years: int | None = _field("The years in Canada of a full pension.")
+    oas_minimum_years: int | None = _field("The fewest years in Canada of any pension, for someone living there.")
     oas_deferral_increase_pct_per_month: float | None = _field("The increase per month of deferral.")
+    oas_deferral_from: tuple[int, int] | None = _field("The first month deferring counts from, ``(year, month)``.")
+    oas_later_age: int | None = _field("The age after which the pension is higher.")
     oas_later_age_increase_pct: float | None = _field("The increase from the later age.")
+    oas_abroad_years: int | None = _field("The years in Canada that let the pension be paid abroad for good.")
+    oas_abroad_months: int | None = _field("The months it is paid abroad with fewer, after the month of leaving.")
     oas_recovery_threshold: float | None = _field("Net income above which OAS is recovered.")
     oas_recovery_rate_pct: float | None = _field("The recovery rate on income above the threshold.")
+    gis_income_limit_single: float | None = _field(
+        "The yearly income, without OAS, from which a single pensioner gets no Guaranteed Income Supplement."
+    )
+    gis_income_limit_spouse_without_oas: float | None = _field("The couple's, when the spouse gets no OAS.")
+    gis_income_limit_spouse_with_oas: float | None = _field("The couple's, when both get OAS.")
+    allowance_income_limit: float | None = _field(
+        "The couple's from which no Allowance is paid (and no GIS beside it)."
+    )
+    survivor_allowance_income_limit: float | None = _field("A survivor's from which no Allowance is paid.")
+    allowance_earliest_age: int | None = _field("The earliest age of the Allowance (it ends at the OAS age).")
+    gis_earnings_exempt: float | None = _field("Earnings the income test leaves out in full.")
+    gis_earnings_half_exempt_max: float | None = _field("The most it leaves out of the rest, at half of it.")
 
 
 class CABenefitsYear(StrictModel):

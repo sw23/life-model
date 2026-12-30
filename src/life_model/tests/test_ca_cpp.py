@@ -175,7 +175,7 @@ def paid(spec: dict):
 
 
 def codes(spec: dict) -> list[str]:
-    return [f.code for f in validate_spec(spec) if f.code]
+    return [f.code for f in validate_spec(spec, include_accepted=True) if f.code]
 
 
 DIES = {"action": "die", "person": "pat"}

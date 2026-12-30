@@ -34,7 +34,7 @@ class CoupleReturns:
 
 def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, law: CATaxYear) -> CoupleReturns:
     """The terms of both spouses when the one at index ``giver`` moves ``amount`` of eligible pension income to the
-    other, with the combined federal and Ontario tax."""
+    other, with the combined federal and Ontario tax, OAS repaid included."""
     receiver = 1 - giver
     eligible = amount
     if facts[receiver].age < law.federal.senior_age:
@@ -44,7 +44,7 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     if amount:
         split[giver] = CoupleTerms(split_out=amount)
         split[receiver] = CoupleTerms(split_in=amount, split_in_eligible=eligible)
-    first = [federal_return(facts[i], split[i], law.federal) for i in (0, 1)]
+    first = [federal_return(facts[i], split[i], law.federal, law.pensions) for i in (0, 1)]
     higher = 0 if first[0].net_income >= first[1].net_income else 1
     lower = 1 - higher
 
@@ -65,9 +65,9 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     terms[higher] = replace(terms[higher], spouse_amount_income=first[lower].net_income)
     tax = 0.0
     for i in (0, 1):
-        federal = federal_return(facts[i], terms[i], law.federal)
+        federal = federal_return(facts[i], terms[i], law.federal, law.pensions)
         ontario = ontario_return(facts[i], terms[i], federal, law.federal.senior_age, law.ontario)
-        tax += federal.tax + ontario.tax + ontario.health_premium
+        tax += federal.tax + federal.recovery_tax + ontario.tax + ontario.health_premium
     return CoupleReturns((terms[0], terms[1]), tax)
 
 

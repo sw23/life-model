@@ -22,18 +22,26 @@ month's and carries no adjustment.
 * **Indexation.** A CPP benefit in payment rises each January by the published increase, and past the last published
   year by the CAD inflation of the year before (never less than zero).
 * **OAS** is a residence pension: its record is a :class:`~life_model.public_pension.ResidenceRecord` of years
-  lived in Canada, with the years before the run (``Person.prior_residence``) as ``prior_years``. Its record and
-  benefit rules are the ``oas`` feature's; the recovery tax is figured on the return (the ``federal_tax`` part).
-
-Each method that needs a rule raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until its
-feature is filled in.
+  lived in Canada, with the years before the run (``Person.prior_residence``) as ``prior_years``. The arithmetic is
+  :mod:`~life_model.countries.ca.oas`'s; :class:`OldAgeSecurity` applies it. The full pension changes each quarter, as the
+  law has it: the published quarters, then a quarter's worth of the CAD inflation each time. Part of it is recovered on
+  the return of someone with a high income (:func:`~life_model.countries.ca.t1.federal_return`, line 42200), and withheld
+  from the payments by an earlier year's return (:meth:`OldAgeSecurity.recovery_withheld`). It ends with the month of
+  death, and leaves nothing to a survivor.
+* **Not modeled for OAS:** the Guaranteed Income Supplement and the Allowances, which a household that would get them is
+  warned of (:mod:`~life_model.countries.ca.supplements`); the full pension the transitional rules give someone who lived
+  in Canada before July 1977 with fewer than 40 years (s.3(1)(b): state 40 years at the claim); payment for months before the application;
+  and a pension for someone short of ten years under a social security agreement.
 """
 
+import math
+from collections.abc import Callable
 from typing import Any
 
 from ...ledger import FlowKind
-from ...public_pension import CoverageRecord, PublicPensionDefaults
+from ...public_pension import CoverageRecord, PublicPensionDefaults, ResidenceRecord
 from ...tax.income import IncomeType
+from .calendar import BENEFIT_YEAR
 from .config import CAPensionsYear
 from .cpp import (
     MONTHS,
@@ -48,9 +56,9 @@ from .cpp import (
 )
 from .estate import heir_of
 from .facts import year_law
-from .features import missing
-from .profile import CPPSpouse, CPPStanding, ca_profile
-from .t1 import pct
+from .oas import first_qualified, pension_share, whole_years
+from .profile import CPPSpouse, CPPStanding, OASStanding, ca_profile
+from .t1 import pct, recovery_tax
 
 __all__ = [
     "CA_CPP",
@@ -427,28 +435,7 @@ def _first_law(config: Any) -> CAPensionsYear:
     return table[min(table)].pensions
 
 
-class _MissingRules(PublicPensionDefaults):
-    """The protocol's rule methods, each raising until the program's ``feature`` is filled in."""
-
-    feature: str
-
-    def eligible(self, person: Any, year: int) -> bool:
-        raise missing(self.feature)
-
-    def claim_range(self, person: Any) -> tuple[float, float]:
-        raise missing(self.feature)
-
-    def claim_ages(self, config: Any) -> tuple[float, float] | None:
-        raise missing(self.feature)
-
-    def adjustment(self, claim: Any) -> float:
-        raise missing(self.feature)
-
-    def benefit(self, claim: Any) -> float:
-        raise missing(self.feature)
-
-
-class OldAgeSecurity(_MissingRules):
+class OldAgeSecurity(PublicPensionDefaults):
     """Old Age Security (see the module docstring)."""
 
     program = "ca_oas"
@@ -457,12 +444,176 @@ class OldAgeSecurity(_MissingRules):
     name = "Old Age Security"
     feature = "oas"
 
-    def new_record(self, person: Any) -> Any:
-        """The residence record (from the age residence starts counting, plus the years before the run).
+    # -- the record -----------------------------------------------------------------------------------
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``oas`` feature is filled
-        in."""
-        raise missing(self.feature)
+    def new_record(self, person: Any) -> ResidenceRecord:
+        """The years lived in Canada since the counting age: those of the run, plus ``Person.prior_residence``'s."""
+        law = pensions_law(person, person.model.year)
+        prior = person.prior_residence.get(self.country, 0.0)
+        return ResidenceRecord(
+            self.program, self.country, person, from_age=law.oas_residence_from_age, prior_years=prior
+        )
+
+    @staticmethod
+    def standing(person: Any) -> OASStanding:
+        """What the person's pension is figured on besides the record."""
+        return ca_profile(person).oas
+
+    def _lives(self, person: Any, month: int) -> bool:
+        """Whether ``person`` lives in Canada in ``month``. Before the run, the timeline does not say: they are taken to
+        have lived there since the last of the years counted."""
+        if month < _run_start(person.model):
+            return True
+        return person.residence_at(month // MONTHS, month % MONTHS + 1).country == self.country
+
+    def residence(self, claim: Any) -> "Callable[[int], float]":
+        """The months the claimant has lived in Canada since the counting age, through a month: counted from the years stated
+        at the claim, else from those before the run."""
+        person = claim.person
+        record, stated = self.record_for(person), self.standing(person).years_at_claim
+        counts_from = _birth(person) + record.from_age * MONTHS
+        known, months = _run_start(person.model) - 1, record.prior_years * MONTHS
+        if stated is not None:
+            known, months = self.first_payment(claim) - 1, stated * MONTHS
+
+        def lived(first: int, last: int) -> int:
+            return sum(month >= counts_from and self._lives(person, month) for month in range(first, last + 1))
+
+        def through(month: int) -> float:
+            if month >= known:
+                return months + lived(known + 1, month)
+            return max(0.0, months - lived(month + 1, known))
+
+        return through
+
+    # -- eligibility and claim ages --------------------------------------------------------------------
+
+    def eligible(self, person: Any, year: int) -> bool:
+        """True: a claim is asked this once, and someone short of the years for a pension is paid from the month after they
+        have them (:meth:`award`)."""
+        return True
+
+    def claim_range(self, person: Any) -> tuple[float, float]:
+        """From 65 to 70: waiting longer adds nothing."""
+        law = pensions_law(person, person.model.year)
+        return float(law.oas_earliest_age), float(law.oas_latest_age)
+
+    def claim_ages(self, config: Any) -> tuple[float, float]:
+        """The same ages from ``config`` (a ``FinancialConfig``)."""
+        law = _first_law(config)
+        return float(law.oas_earliest_age), float(law.oas_latest_age)
+
+    def first_payment(self, claim: Any) -> int:
+        """The month (counted from year 0) of the first payment to someone who has the years: the one after the claim's
+        (s.8(1))."""
+        year, month = claim.claim_period
+        return year * MONTHS + month
+
+    def adjustment(self, claim: Any) -> float:
+        """The increase for deferring from the earliest age to the claim age, of someone who had the years at both."""
+        law = pensions_law(claim.person, claim.model.year)
+        months = self.first_payment(claim) - 1 - _birth(claim.person) - law.oas_earliest_age * MONTHS
+        most = (law.oas_latest_age - law.oas_earliest_age) * MONTHS
+        return 1 + pct(law.oas_deferral_increase_pct_per_month) * max(0, min(months, most))
+
+    def award(self, claim: Any) -> tuple[int, float] | None:
+        """The month the claim is approved and the part of the full pension it gives
+        (:func:`~life_model.countries.ca.oas.pension_share`): the month claimed, or the first one after it with the years
+        for a pension; None before that. With fewer years than the pension needs abroad, it is approved only while the
+        claimant lives in Canada (s.3(1)(c) and (2))."""
+        person = claim.person
+        claimed, now, awards = self.first_payment(claim) - 1, _now(claim.model), self.standing(person).awards
+        if claimed not in awards:
+            law, residence = pensions_law(person, claim.model.year), self.residence(claim)
+            if now < claimed or whole_years(residence(now)) < law.oas_minimum_years:
+                return None
+            here = first_qualified(
+                residence, years=law.oas_minimum_years, first=claimed, last=now, lives=lambda m: self._lives(person, m)
+            )
+            anywhere = first_qualified(residence, years=law.oas_abroad_years, first=claimed, last=now)
+            approved = min((month for month in (here, anywhere) if month is not None), default=None)
+            if approved is None:
+                return None
+            awards[claimed] = approved, pension_share(residence, birth=_birth(person), approved=approved, law=law)
+        return awards[claimed]
+
+    # -- the pension -----------------------------------------------------------------------------------
+
+    def full_pension(self, model: Any, year: int, month: int) -> float:
+        """The full pension a month from 65 to 74: the quarter's published amount, or the last published one grown each
+        quarter by a quarter's worth of the CAD inflation of the year before the quarter starts in. It never falls
+        (s.7(3)), and is rounded to the cent.
+
+        Raises:
+            LookupError: the quarter is before the first published one."""
+        table = model.country_config(self.country).tax_years
+        published = {
+            y * 4 + quarter - 1: amount
+            for y, entry in table.items()
+            if entry.pensions is not None
+            for quarter, amount in (entry.pensions.oas_full_monthly_by_quarter or {}).items()
+        }
+        wanted = year * 4 + (month - 1) // 3
+        if not published or wanted < min(published):
+            raise LookupError(f"Canada's tax_years table has no OAS pension for {year}-{month:02d}")
+        found = model.country_state(self.country).setdefault("oas_full_pension", {})
+        last = max(quarter for quarter in published if quarter <= wanted)
+        amount = published[last]
+        for quarter in range(last + 1, wanted + 1):
+            if quarter not in found:
+                grown = amount * (1 + pct(_price_increase(model, (quarter - 1) // 4))) ** (1 / 4)
+                found[quarter] = round(grown, 2)
+            amount = found[quarter]
+        return amount
+
+    def indexation(self, year: int, currency: str | None = None, *, model: Any = None) -> float:
+        """The increase, percent, of the full pension from January of ``year`` to the next.
+
+        Raises:
+            LookupError: there is no ``model``, or a January is before the first published quarter."""
+        if model is None:
+            raise LookupError("the OAS pension follows the quarters of a run: give its model")
+        return 100 * (self.full_pension(model, year + 1, 1) / self.full_pension(model, year, 1) - 1)
+
+    def benefit(self, claim: Any) -> float:
+        """The pension this month: the award's part of the full pension, more from the month after the later age is reached
+        (s.7(5), s.7.1(5) and (6))."""
+        model, now = claim.model, _now(claim.model)
+        award = self.award(claim)
+        if award is None or now <= award[0]:
+            return 0.0
+        law = pensions_law(claim.person, model.year)
+        senior = now > _birth(claim.person) + law.oas_later_age * MONTHS
+        raised = 1 + pct(law.oas_later_age_increase_pct) if senior else 1.0
+        return self.full_pension(model, model.year, model.month) * award[1] * raised
+
+    def payable_abroad(self, person: Any, year: int) -> bool:
+        """Whether the pension is paid this month to ``person``, who lives abroad (s.9): for good with enough years in Canada
+        when they left, else for a few months after the month they left. Someone abroad since before the run needs the
+        years."""
+        law, now = pensions_law(person, person.model.year), _now(person.model)
+        left = now
+        while left > _run_start(person.model) and not self._lives(person, left - 1):
+            left -= 1
+        years = whole_years(self.residence(person.public_pension(self.program))(left - 1))
+        if years >= law.oas_abroad_years:
+            return True
+        return left > _run_start(person.model) and now - left <= law.oas_abroad_months
+
+    # -- the recovery tax ------------------------------------------------------------------------------
+
+    def recovery_withheld(self, person: Any, amount: float) -> float:
+        """The recovery tax withheld from this month's payment of ``amount`` (ITA s.180.2(3) and (4)): a twelfth of what an
+        earlier year's income gives back, that of the return the benefit year (July to June) follows. Nothing before the run
+        has settled that return."""
+        year, month = person.model.year, person.model.month
+        base = year - 1 if month >= BENEFIT_YEAR[0] else year - 2
+        settled = ca_profile(person).returns.get(base)
+        figured = None if settled is None else settled.detail.federal.detail
+        if figured is None:
+            return 0.0
+        law = pensions_law(person, base)
+        return min(amount, recovery_tax(math.inf, figured.net_income_before_repayment, law) / MONTHS)
 
 
 #: The Canada Pension Plan.

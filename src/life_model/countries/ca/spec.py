@@ -8,8 +8,8 @@
 Canada contributes:
 
 * the region field ``province`` of a residence, of ``people[]`` and of the ``move`` event;
-* the public pension entry ``ca_cpp`` (the CPP statement, record or pension in payment), an item of ``people[].public_pensions`` (Old Age Security
-  has none: it counts the person's residence, ``people[].prior_residence`` included);
+* the public pension entries ``ca_cpp`` (the CPP statement, record or pension in payment) and ``ca_oas`` (when it is
+  claimed: it counts the person's residence, ``people[].prior_residence`` included), items of ``people[].public_pensions``;
 * the tax elections ``pension_split`` and ``rrif_spouse_age``, items of ``tax_elections``;
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
   event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer) and on a job (``jobs[].canada``, ``CanadaJob``: the
@@ -54,7 +54,7 @@ def fragment() -> Any:
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
         event_builders=EVENT_BUILDERS,
         elections=(m.PensionSplitElection, m.RrifSpouseAgeElection),
-        public_pensions=(m.CanadaCPP,),
+        public_pensions=(m.CanadaCPP, m.CanadaOAS),
         person_builders=PERSON_BUILDERS,
         checks=(check_spec,),
     )

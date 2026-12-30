@@ -10,7 +10,7 @@ edition, Tables 8.22 and 8.23) and Form TD1ON (2026).
 - Income: interest only. Pat's savings of 1,500,000 at an effective 4% earn 60,000; Robin's 250,000 earn 10,000. Both
   accounts are reserves nothing is drawn from, so the balance is constant apart from its own interest.
 - Pat gives 1,000 to a registered charity.
-- Left out: CPP and OAS (features not filled in), which people of these ages would normally receive.
+- Left out: CPP and OAS, which people of these ages would normally receive (the spec claims neither).
 
 ## T1: federal return, Pat
 

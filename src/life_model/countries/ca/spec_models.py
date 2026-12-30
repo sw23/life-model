@@ -31,6 +31,7 @@ class CASpecModels(NamedTuple):
     """The Canadian spec models, by name."""
 
     CanadaCPP: Any
+    CanadaOAS: Any
     PensionSplitElection: Any
     RrifSpouseAgeElection: Any
     CanadaHome: Any
@@ -111,6 +112,29 @@ def models() -> CASpecModels:
                 raise ValueError("pension_paid_monthly needs claim_age, the age the pension was claimed at")
             return self
 
+    class CanadaOAS(s.SpecModel):
+        """The person's Old Age Security pension (feature oas). It is figured on the years they lived in Canada after age 18:
+        those of prior_residence and those of the run. It starts the month after the person reaches claim_age, or the month
+        after a claim_public_pension event."""
+
+        _OMIT_WHEN_NONE = ("claim_age", "residence_years_at_claim")
+
+        program: Literal["ca_oas"]
+        claim_age: s.AgeFloat | None = s.spec_field(
+            None,
+            description="The age the pension is claimed at (65 to 70), past or to come. A claim_public_pension event "
+            "replaces it; without either it is never claimed.",
+            unit="age",
+        )
+        residence_years_at_claim: float | None = s.spec_field(
+            None,
+            description="The years in Canada after age 18 on the claim's date, when prior_residence does not give them: 40 "
+            "for a pension paid in full. Without it they are counted back from prior_residence, as if the person had "
+            "lived in Canada since the claim.",
+            unit="years",
+            ge=0,
+        )
+
     class PensionSplitElection(s.ElectionBase):
         """Split eligible pension income with a spouse (Form T1032). Made by the spouse who received the pension.
         Without it the split is auto. Read by the federal_tax feature."""
@@ -183,6 +207,7 @@ def models() -> CASpecModels:
 
     return CASpecModels(
         CanadaCPP,
+        CanadaOAS,
         PensionSplitElection,
         RrifSpouseAgeElection,
         CanadaHome,

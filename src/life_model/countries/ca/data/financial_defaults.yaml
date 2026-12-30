@@ -217,6 +217,9 @@ tax_years:
     #   Security" (January to December 2026: maximums, flat rate, death benefit, increase); Canada Pension Plan,
     #   ss.42, 44, 46, 48, 48.1, 57, 58 and 59.1 (rates and months); Canada Pension Plan Regulations, ss.78.3 and 78.4
     #   (early and late adjustment). The lower base contribution rate of 2027 (SI/2026-62) leaves the benefit rates alone.
+    #   OAS: the same ESDC page for each quarter of 2026 (full pension, income cut-offs, earnings exemption); Canada.ca, "Old
+    #   Age Security pension recovery tax" (threshold of income year 2026); Old Age Security Act, ss.2, 3, 7, 7.1, 9 and 19
+    #   (ages, years, months, increases); Income Tax Act, s.180.2 (recovery rate).
     pensions:
       cpp_maximum_monthly_at_65: 1507.65
       cpp_indexation_pct: 2.0
@@ -244,6 +247,31 @@ tax_years:
       cpp_qualifying_years_one_in: 3
       cpp_death_benefit: 2500
       cpp_death_benefit_top_up: 2500
+      # Old Age Security: each quarter's full pension from 65 to 74 (from 75: 10% more).
+      oas_full_monthly_by_quarter: {1: 742.31, 2: 743.05, 3: 751.97, 4: 762.50}
+      oas_earliest_age: 65
+      oas_latest_age: 70
+      oas_residence_from_age: 18
+      oas_full_years: 40
+      oas_minimum_years: 10
+      oas_deferral_increase_pct_per_month: 0.6
+      oas_deferral_from: [2013, 7]
+      oas_later_age: 75
+      oas_later_age_increase_pct: 10
+      oas_abroad_years: 20
+      oas_abroad_months: 6
+      oas_recovery_threshold: 95323
+      oas_recovery_rate_pct: 15
+      # The annual income from which the income-tested benefits stop (January to March 2026); they are not paid here, and a
+      # household under them is warned.
+      gis_income_limit_single: 22488
+      gis_income_limit_spouse_without_oas: 53904
+      gis_income_limit_spouse_with_oas: 29712
+      allowance_income_limit: 41616
+      survivor_allowance_income_limit: 30312
+      allowance_earliest_age: 60
+      gis_earnings_exempt: 5000
+      gis_earnings_half_exempt_max: 5000
   2027:
     # vintage: 2027, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14:
     #   brackets, basic personal amount, age amount, medical ceiling), T4127 Payroll Deductions Formulas (124th edition,
@@ -429,6 +457,9 @@ tax_years:
     #   Security" (page of 2026-12-29: maximums, flat rate, death benefit, increase); Canada Pension Plan,
     #   ss.42, 44, 46, 48, 48.1, 57, 58 and 59.1 (rates and months); Canada Pension Plan Regulations, ss.78.3 and 78.4
     #   (early and late adjustment). The lower base contribution rate of 2027 (SI/2026-62) leaves the benefit rates alone.
+    #   OAS: the same ESDC page (January to March 2027: full pension, income cut-offs, earnings exemption); Canada.ca, "Old Age
+    #   Security pension recovery tax" (threshold of income year 2027); Old Age Security Act, ss.2, 3, 7, 7.1, 9 and 19
+    #   (ages, years, months, increases); Income Tax Act, s.180.2 (recovery rate).
     pensions:
       cpp_maximum_monthly_at_65: 1578.42
       cpp_indexation_pct: 2.7
@@ -456,6 +487,32 @@ tax_years:
       cpp_qualifying_years_one_in: 3
       cpp_death_benefit: 2500
       cpp_death_benefit_top_up: 2500
+      # Old Age Security: each quarter's full pension from 65 to 74 (from 75: 10% more).
+      # January to March 2027. ESDC sets each later quarter's shortly before it starts: the run projects those.
+      oas_full_monthly_by_quarter: {1: 765.55}
+      oas_earliest_age: 65
+      oas_latest_age: 70
+      oas_residence_from_age: 18
+      oas_full_years: 40
+      oas_minimum_years: 10
+      oas_deferral_increase_pct_per_month: 0.6
+      oas_deferral_from: [2013, 7]
+      oas_later_age: 75
+      oas_later_age_increase_pct: 10
+      oas_abroad_years: 20
+      oas_abroad_months: 6
+      oas_recovery_threshold: 97801
+      oas_recovery_rate_pct: 15
+      # The annual income from which the income-tested benefits stop (January to March 2027); they are not paid here, and a
+      # household under them is warned.
+      gis_income_limit_single: 23208
+      gis_income_limit_spouse_without_oas: 55632
+      gis_income_limit_spouse_with_oas: 30672
+      allowance_income_limit: 42960
+      survivor_allowance_income_limit: 31272
+      allowance_earliest_age: 60
+      gis_earnings_exempt: 5000
+      gis_earnings_half_exempt_max: 5000
 
 # The CPP's figures for the years before the table: what a contributory record is figured on.
 # vintage: 2025, source: CRA, "CPP contribution rates, maximums and exemptions" (1966 to 2025: maximum pensionable
@@ -520,6 +577,14 @@ indexation:
     pensions:
       cpp_survivor_flat_monthly: 0.01
       cpp_maximum_monthly_at_65: 0.01
+      # The recovery threshold to the dollar (ITA s.117.1). The full pension follows prices each quarter in the pension's
+      # own code; the income cut-offs follow it, in steps of $24 and $48.
+      oas_recovery_threshold: 1
+      gis_income_limit_single: 24
+      gis_income_limit_spouse_without_oas: 48
+      gis_income_limit_spouse_with_oas: 48
+      allowance_income_limit: 48
+      survivor_allowance_income_limit: 24
     # The RRSP limit follows average wages too. The TFSA limit moves in steps of 500.
     accounts.rrsp:
       dollar_limit: 10

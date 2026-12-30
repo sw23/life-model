@@ -17,7 +17,8 @@ It holds what Canada keeps about a person across years, and stays with them afte
   ones;
 * :attr:`CAProfile.pension_adjustments` and :attr:`CAProfile.attributed`: what the RRSP room and the spousal RRSP's
   attribution read of earlier years;
-* :attr:`CAProfile.cpp`: what the person's CPP is figured on besides the record (:class:`CPPStanding`);
+* :attr:`CAProfile.cpp` and :attr:`CAProfile.oas`: what the person's CPP and OAS are figured on besides their records
+  (:class:`CPPStanding`, :class:`OASStanding`);
 * :attr:`CAProfile.residences`: the years each home was designated a principal residence for;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
@@ -45,7 +46,7 @@ from .facts import NO_CARRYFORWARDS, Carryforwards
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "Withheld", "ca_profile"]
+__all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "OASStanding", "Withheld", "ca_profile"]
 
 
 @dataclass
@@ -238,6 +239,17 @@ class CPPStanding:
     figured: dict[Any, Any] = field(default_factory=dict)
 
 
+@dataclass
+class OASStanding:
+    """What a person's Old Age Security pension is figured on besides the years they lived in Canada."""
+
+    #: The years in Canada after the counting age when the pension was (or will be) claimed, when stated.
+    years_at_claim: float | None = None
+    #: The month the application was approved (counted from year 0) and the part of the full pension it gave, by the month
+    #: claimed (``OldAgeSecurity.award``).
+    awards: dict[int, tuple[int, float]] = field(default_factory=dict)
+
+
 class CAProfile(CountryProfile):
     """A person's Canadian record (see the module docstring)."""
 
@@ -257,6 +269,8 @@ class CAProfile(CountryProfile):
         self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
         #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.
         self.cpp = CPPStanding()
+        #: Old Age Security: the years stated and the pension awarded.
+        self.oas = OASStanding()
         #: The value of the estate that passes by the will, set at the person's death.
         self.probate_value: float | None = None
         #: The adjusted cost base of the holdings outside registered plans, by security.

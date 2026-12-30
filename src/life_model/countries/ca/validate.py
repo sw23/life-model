@@ -22,11 +22,13 @@ reports each one that is not filled in:
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
 * ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
   ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase;
-* ``claim_age_out_of_range`` and ``pension_in_payment_mismatch`` (errors) for a CPP entry whose claim age the plan does
-  not allow, or that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
-* ``cpp_statement_above_maximum``, ``cpp_record_not_given``, ``cpp_child_credit_not_modeled`` and
-  ``public_pension_not_claimed`` (warnings) for a CPP pension that is too high, or that lacks something the pension is
-  figured on.
+* ``claim_age_out_of_range`` (an error) for a public pension entry whose claim age the program does not allow, and
+  ``pension_in_payment_mismatch`` (an error) for a CPP entry that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
+* ``cpp_statement_above_maximum``, ``cpp_record_not_given`` and ``cpp_child_credit_not_modeled`` (warnings) for a CPP
+  pension that is too high, or that lacks something the pension is figured on;
+* ``oas_residence_not_given`` and ``oas_residence_too_short`` (warnings) for an OAS claim without the years lived in Canada
+  before the run, or with too few for a pension;
+* ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -319,6 +321,7 @@ def check_spec(spec, config) -> list:
     findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
     findings += _purchase_findings(spec, config)
     findings += _cpp_findings(spec, config)
+    findings += _oas_findings(spec, config)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -512,14 +515,7 @@ def _cpp_findings(spec, config) -> Iterator:
             continue
         path = f"{path}[{person.public_pensions.index(entry)}]"
         ages = (law.cpp_earliest_age, law.cpp_latest_age)
-        if entry.claim_age is not None and not ages[0] <= entry.claim_age <= ages[1]:
-            yield Finding(
-                ERROR,
-                f"{path}.claim_age",
-                f"the Canada Pension Plan is claimed from age {ages[0]} to {ages[1]}, not {entry.claim_age:g}.",
-                f"give a claim_age from {ages[0]} to {ages[1]}.",
-                "claim_age_out_of_range",
-            )
+        yield from _claim_age_findings(entry, path, "the Canada Pension Plan", ages)
         paid = entry.claim_age is not None and claimed is None and born + entry.claim_age * MONTHS < first
         if entry.pension_paid_monthly is not None and not paid:
             yield Finding(
@@ -563,6 +559,80 @@ def _cpp_findings(spec, config) -> Iterator:
         sourced = entry.statement_at_65_monthly is not None or entry.earnings_history is not None
         if unclaimed and sourced and born + ages[1] * MONTHS <= last:
             yield _not_claimed(person, path, "the Canada Pension Plan", ages[1], "ca_cpp")
+
+
+def _claim_age_findings(entry, path: str, name: str, ages: tuple[int, int]) -> Iterator:
+    from ...spec.validate import ERROR, Finding
+
+    if entry.claim_age is not None and not ages[0] <= entry.claim_age <= ages[1]:
+        yield Finding(
+            ERROR,
+            f"{path}.claim_age",
+            f"{name} is claimed from age {ages[0]} to {ages[1]}, not {entry.claim_age:g}.",
+            f"give a claim_age from {ages[0]} to {ages[1]}.",
+            "claim_age_out_of_range",
+        )
+
+
+def _oas_findings(spec, config) -> Iterator:
+    """What an OAS entry or claim gets wrong or leaves out (see the module docstring)."""
+    from ...spec.validate import WARNING, Finding
+
+    table = _country_config(config).tax_years
+    law = table[min(table)].pensions if table else None
+    if law is None or law.oas_latest_age is None:
+        return
+    first, last = _run_months(spec)
+    claims = _claims(spec)
+    for i, person in _residents(spec):
+        entry = person.public_pension("ca_oas")
+        born, claimed = _birth_month(spec, person), claims.get((person.id, "ca_oas"))
+        path = f"people[{i}]"
+        if entry is not None:
+            path = f"{path}.public_pensions[{person.public_pensions.index(entry)}]"
+            yield from _claim_age_findings(entry, path, "Old Age Security", (law.oas_earliest_age, law.oas_latest_age))
+        lived = [prior.years for prior in person.prior_residence or () if prior.country == CA]
+        stated = None if entry is None else entry.residence_years_at_claim
+        if claimed is None and (entry is None or entry.claim_age is None):
+            waited = born + law.oas_latest_age * MONTHS
+            too_few = lived and lived[0] + max(0, last - first) / MONTHS < law.oas_minimum_years
+            if waited <= last and not too_few and not _dies_before(spec, person, waited):
+                yield _not_claimed(person, path, "Old Age Security", law.oas_latest_age, "ca_oas")
+            continue
+        if claimed is not None:
+            path = f"events[{spec.events.index(claimed)}]"
+        if stated is None and not lived:
+            yield Finding(
+                WARNING,
+                path,
+                f"{person.name} has no prior_residence in Canada, so the OAS pension counts the years of the run alone.",
+                "give prior_residence: the years lived in Canada after age 18 and before the run.",
+                "oas_residence_not_given",
+            )
+        elif (stated if stated is not None else lived[0] + max(0, last - first) / MONTHS) < law.oas_minimum_years:
+            yield Finding(
+                WARNING,
+                path,
+                f"{person.name} does not reach the {law.oas_minimum_years} years in Canada an OAS pension needs, so none is "
+                "paid.",
+                "check the years lived in Canada after age 18, or remove the claim.",
+                "oas_residence_too_short",
+            )
+
+
+def _dies_before(spec, person, month: int) -> bool:
+    """Whether the spec sets a death of ``person`` before ``month``."""
+    born = _birth_month(spec, person)
+    if person.mortality == "fixed_age" and person.death_age is not None and born + person.death_age * MONTHS < month:
+        return True
+    for event in spec.events:
+        if event.action == "die" and event.person == person.id:
+            year = event.at.year if event.at.year is not None else None
+            if year is None and event.at.age is not None:
+                year = born // MONTHS + int(event.at.age)
+            if year is not None and year * MONTHS < month:
+                return True
+    return False
 
 
 def _not_claimed(person, path: str, name: str, age: int, program: str):
