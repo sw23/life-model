@@ -133,7 +133,8 @@ class Debt(LifeModelAgent):
         what the owner paid this year, and note here how far that came."""
         as_it_stood = self._as_it_stands()
         months = 0 if self.lien is None else len(self.lien.month_starts)
-        self.paid_through.append(PaidThrough(self.person, self.interest_paid_this_year, months))
+        paid = PaidThrough(self.person, self.interest_paid_this_year, months)
+        self.paid_through.append(paid)
         return as_it_stood
 
     def paid_since(self, start: "PaidThrough | None") -> "Self":
@@ -153,10 +154,11 @@ class Debt(LifeModelAgent):
         lien = part.lien
         if lien is None:
             return part
-        year = math.fsum(balance for _, balance in lien.month_starts)
-        lien.month_starts = [(month, balance) for month, balance in lien.month_starts if month in months]
-        kept = math.fsum(balance for _, balance in lien.month_starts)
-        part.interest_paid_this_year *= kept / year if year > 0 else 0.0
+        year = math.fsum(start.balance for start in lien.month_starts)
+        lien.month_starts = [start for start in lien.month_starts if start.month in months]
+        kept = math.fsum(start.balance for start in lien.month_starts)
+        share = kept / year if year > 0 else 0.0
+        part.interest_paid_this_year *= share
         return part
 
     def _as_it_stands(self) -> "Self":

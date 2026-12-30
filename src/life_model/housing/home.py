@@ -175,8 +175,9 @@ class Home(LifeModelAgent):
         self.year_payment: dict[str, float] = {}
         #: The property tax paid with this year's monthly payments so far.
         self.property_tax_paid_this_year = 0.0
-        #: The part of this year's property tax for the months before it was bought: its seller's (IRC §164(d)).
-        self.property_tax_of_seller = 0.0
+        #: The months of this year before it was bought or the run began: their property tax was paid by a seller (IRC
+        #: §164(d)) or before the run.
+        self.months_before = self.model.month - 1
         #: How far the year's payments had come when it left each owner of this year.
         self.paid_through: list[PaidThrough] = []
 
@@ -220,11 +221,12 @@ class Home(LifeModelAgent):
 
     @property
     def property_tax_while_owned(self) -> float:
-        """The year's property tax without the months before the home was bought or after it was sold (deductible as
-        SALT)."""
+        """The year's property tax without the months before the home was bought or the run began, or after it was sold
+        (deductible as SALT)."""
         if self.sold:
             return self.property_tax_paid_this_year
-        return self.property_tax_for_year - self.property_tax_of_seller
+        tax = self.property_tax_for_year
+        return tax * (12 - self.months_before) / 12 if self.months_before else tax
 
     @property
     def original_value(self) -> float:
@@ -334,7 +336,6 @@ class Home(LifeModelAgent):
             cash_needed += self._transfer_tax_amount(transfer)
         ledger = self.model.ledger
         cause = f"purchase of {self.name}"
-        self.property_tax_of_seller = self.property_tax_for_year * (self.model.month - 1) / 12
         unit = PaymentUnit.for_member(self.person)
 
         def pay(amount: float, **post: Any) -> float:
@@ -564,7 +565,7 @@ class Home(LifeModelAgent):
 
     def on_year_start(self):
         self.property_tax_paid_this_year = 0.0
-        self.property_tax_of_seller = 0.0
+        self.months_before = self.model.month - 1
         self.paid_through = []
 
     def make_yearly_payment(self, extra_to_principal: float = 0) -> float:

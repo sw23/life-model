@@ -27,6 +27,7 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
   retirement age, 59.5.
 """
 
+from itertools import combinations
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...ledger import FlowKind
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
 
     from ...death import PaidThrough, PaidWhileOwned
     from ...debt.base import Debt
+    from ...debt.lien import HomeLien
     from ...housing.home import Home
     from ...people.family import Family
     from ...people.payment_unit import PaymentUnit
@@ -745,13 +747,18 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
 
     This is the U.S. rule behind ``USTaxSystem.housing_items``.
     """
+    return residence_interest(*_on_return_of(person), of=person, home=home)
+
+
+def _on_return_of(person: "Person") -> "tuple[list[Person], FilingStatus]":
+    """The people on ``person``'s return, and its filing status."""
     status = us_profile(person).filing_status
     members = [person]
     if status == FilingStatus.MARRIED_FILING_JOINTLY:
         spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
         if spouse is not None:
             members.append(spouse)
-    return residence_interest(members, status, of=person, home=home)
+    return members, status
 
 
 def residence_interest(
@@ -764,7 +771,8 @@ def residence_interest(
     ($375,000 married filing separately), reduced by any debt incurred on or before 2017-12-15, which
     has its own $1,000,000 ($500,000) limit. The limit is the return's, over the debts of all its ``members``. When
     the average acquisition balance is over it, the interest is scaled by limit / balance (Pub. 936's worksheet with
-    average balances). Interest on home-equity debt not used for the home is not deductible.
+    average balances). Interest on home-equity debt not used for the home is not deductible, and neither is interest on a
+    third home (:func:`_qualified_home_debts`).
 
     The limit is on what is owed "for any period" (§163(h)(3)(B)(ii)), so months with loans on other homes are figured
     apart: a loan repaid when a home is sold does not count against the loan on the next one.
@@ -777,12 +785,7 @@ def residence_interest(
     after a death on that of whoever took the loan over with the home, each with the average balance of their own
     months. A joint return has all of it.
     """
-    debts = [(member, debt) for member in members for debt in _home_debts(member)]
-    total = 0.0
-    for months in _periods([debt for _, debt in debts]):
-        part = debts if months is None else [(member, debt.paid_in(months)) for member, debt in debts]
-        total += _interest_within_limit(part, status, of, home)
-    return total
+    return _interest_in_periods(_qualified_home_debts(members, status), status, of, home)
 
 
 def _home_debts(person: "Person") -> "list[Debt]":
@@ -797,14 +800,110 @@ def _home_debts(person: "Person") -> "list[Debt]":
     return [debt for debt in debts if debt.interest_paid_this_year]
 
 
+def _secured_by(debt: "Debt") -> "HomeLien":
+    """The lien of one of :func:`_home_debts`: each has one."""
+    assert debt.lien is not None
+    return debt.lien
+
+
+def _home_of(debt: "Debt") -> "Home":
+    """The home that secures one of :func:`_home_debts`."""
+    home = _secured_by(debt).home
+    assert home is not None
+    return home
+
+
+def _qualified_home_debts(members: "Sequence[Person]", status: FilingStatus) -> "list[tuple[Person, Debt]]":
+    """The home debts of a return with who owes each, on its qualified residences: the main home and one other that the
+    taxpayer chooses each year (IRC §163(h)(4)(A)(i)). A married couple filing separately has two homes together, one
+    each or, if both agree, both one spouse's ((ii)).
+
+    Nothing in the model says which home is the main one. With more than two homes it is taken to be one of the two with
+    the most interest to deduct, and separate filers to agree on those two. A home bought or sold in the year can change
+    the choice from that month on; a loan paid off can not (Pub. 936, "More than one second home")."""
+    people = list(members)
+    if status == FilingStatus.MARRIED_FILING_SEPARATELY:
+        spouse = people[0].spouse or getattr(people[0], "deceased_spouse_this_year", None)
+        if spouse is not None:
+            people.append(spouse)
+    debts = [(person, debt) for person in people for debt in _home_debts(person)]
+    if len({id(_home_of(debt)) for _, debt in debts}) > 2:
+        debts = _on_the_best_two(debts, status)
+    return [(person, debt) for person, debt in debts if person in members]
+
+
+def _on_the_best_two(debts: "list[tuple[Person, Debt]]", status: FilingStatus) -> "list[tuple[Person, Debt]]":
+    """``debts`` on the two homes with the most interest to deduct (on separate returns together), chosen again when the
+    homes held change; a debt is divided by those months."""
+    homes: dict[int, Home] = {}
+    held: dict[int, set[int]] = {}
+    for person, debt in debts:
+        home = _home_of(debt)
+        homes[id(home)] = home
+        held.setdefault(id(home), set()).update(_months_held(person, debt))
+    groups: dict[tuple[int, ...], set[int]] = {}
+    for month in range(1, 13):
+        groups.setdefault(tuple(key for key in homes if month in held[key]), set()).add(month)
+
+    def deducted(part: "list[tuple[Person, Debt]]") -> float:
+        if status != FilingStatus.MARRIED_FILING_SEPARATELY:
+            return _interest_in_periods(part, status, None, None)
+        returns: dict[int, list[tuple[Person, Debt]]] = {}
+        for person, debt in part:
+            returns.setdefault(id(person), []).append((person, debt))
+        return sum(_interest_in_periods(own, status, None, None) for own in returns.values())
+
+    chosen: dict[int, set[int]] = {key: set() for key in homes}
+    for together, months in groups.items():
+        best = together
+        if len(together) > 2:
+            part = [(person, debt.paid_in(months)) for person, debt in debts]
+            best = max(
+                combinations(together, 2),
+                key=lambda pair: deducted([(p, d) for p, d in part if id(_home_of(d)) in pair]),
+            )
+        for key in best:
+            chosen[key] |= months
+    # One part a debt: two parts of the same debt would count against the limit as if both were owed at once.
+    return [
+        (person, debt if chosen[key] >= held[key] else debt.paid_in(chosen[key]))
+        for person, debt in debts
+        if chosen[key := id(_home_of(debt))]
+    ]
+
+
+def _months_held(person: "Person", debt: "Debt") -> range:
+    """The months of this year in which ``person`` held the home that secures ``debt``, with or without a debt on it."""
+    home, starts = _home_of(debt), _secured_by(debt).month_starts
+    bought = home.purchase_period
+    first = bought[1] if bought is not None and bought[0] == debt.model.year else 1
+    if not starts:
+        return range(first, 13)
+    left = home.sold or person.is_deceased
+    return range(min(first, starts[0].month), (starts[-1].month if left else 12) + 1)
+
+
+def _interest_in_periods(
+    debts: "list[tuple[Person, Debt]]", status: FilingStatus, of: "Person | None", home: "Home | None"
+) -> float:
+    """The deductible interest of the year on ``debts``, with the debt limit figured apart for months with loans on other
+    homes (:func:`residence_interest`)."""
+    debts = [(person, debt) for person, debt in debts if debt.interest_paid_this_year]
+    total = 0.0
+    for months in _periods([debt for _, debt in debts]):
+        part = debts if months is None else [(person, debt.paid_in(months)) for person, debt in debts]
+        total += _interest_within_limit(part, status, of, home)
+    return total
+
+
 def _periods(debts: "list[Debt]") -> "list[set[int] | None]":
     """The year's months grouped by which homes had something owed on them, or None for the whole year when they did not
     change."""
     liens = [debt.lien for debt in debts if debt.lien is not None]
     homes: dict[int, set[int]] = {}
     for lien in liens:
-        for month, _ in lien.month_starts:
-            homes.setdefault(month, set()).add(id(lien.home))
+        for start in lien.month_starts:
+            homes.setdefault(start.month, set()).add(id(lien.home))
     groups: dict[frozenset[int], set[int]] = {}
     for month, owed_on in homes.items():
         groups.setdefault(frozenset(owed_on), set()).add(month)

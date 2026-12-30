@@ -173,6 +173,15 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The $750,000 limit on mortgage debt** is one for a joint return. Each spouse had their own. A couple with $300,000 of
   income and a mortgage of $700,000 at 6% each deducts $45,000 of interest in place of $82,472, and pays $40,636 of federal
   tax for 2026 in place of $32,000. Loans on two homes that a move puts one after the other no longer count together.
+- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
+  the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
+  in place of $43,592. The property tax of every home still counts.
+- **A home loan that changes during the year.** The interest of each month is deducted for what was owed in that month. The
+  loan as it was in December counted for the whole year. So a home equity line of $50,000 for improvements, paid off in six
+  months, deducts its $839 of interest, where it deducted nothing. A draw or a refinance for cash late in the year no longer
+  lowers the deduction for the months before it.
+- **The property tax of a first year that starts mid-year** is that of the months simulated, like everything else on that
+  return: $6,000 of $12,000 a year for a run that starts in July. All of the year's was deducted.
 - **Capital losses carried forward** stay with the spouse whose they are for as long as they last. After a second joint return
   the first spouse on it had all of them. Of a loss of $50,000 in 2026 by somebody who dies in 2027, the surviving spouse
   could still deduct $44,000 from 2028 on. That is now nothing, and a survivor keeps all of their own.

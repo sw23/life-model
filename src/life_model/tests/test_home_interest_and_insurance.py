@@ -1,0 +1,226 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""Which home costs of a year are deducted: the months of the run, the use of the loan, and two homes.
+
+* A run that starts in July files a return for July to December: six months of a property tax of $12,000 a year.
+* Interest counts for what the loan paid for while it was owed (IRC §163(h)(3)(A) and (B)): paying a loan off, drawing on it
+  or refinancing it later in the year changes nothing for the months before.
+* The interest of the main home and one other home counts (§163(h)(4)(A)). A couple with separate returns has two homes
+  together.
+
+The loans cost 6%. A home equity line pays its interest each month, so $50,000 cost $250 a month.
+"""
+
+import unittest
+from datetime import date
+
+from ..account.bank import BankAccount
+from ..config.financial_config import FinancialConfig
+from ..countries.us.profile import us_profile
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax_system import US_TAX_SYSTEM
+from ..debt.heloc import HomeEquityLine
+from ..debt.repayment import PaymentStrategy
+from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
+from ..lifeevents import LifeEvent, LifeEvents
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
+from ..tax.income import IncomeType
+from .test_home_costs_of_a_decedent import interest
+
+
+class _Homes(unittest.TestCase):
+    def people(self, *, names=("Kim",), income=90_000, year=2026, month=1, years=1, status=None, married=True):
+        """The household, with ``income`` for each in the first year; two people are a couple unless not ``married``."""
+        config = FinancialConfig()
+        config.model.economy.inflation = 0.0
+        config.model.healthcare.medical_inflation_premium = 0.0
+        self.model = LifeModel(
+            start_year=year, start_month=month, end_year=year + years - 1, config=config, checks="strict"
+        )
+        self.events = []
+        family = Family(self.model)
+        people = [Person(family, n, None, 65, Spending(self.model, 0), birth="1980-02", state="TX") for n in names]
+        for person in people:
+            BankAccount(person, company="Bank", balance=3_000_000, interest_pct=0)
+            if income:
+                person.income.add(IncomeType.ORDINARY, income)
+        if len(people) == 2 and married:
+            people[0].get_married(people[1])
+        if status is not None:
+            for person in people:
+                us_profile(person).filing_status = status
+        return people if len(people) > 1 else people[0]
+
+    def home(self, owner, amount=0, *, name="House", price=None, tax=0, purchase=None, origination="2024-12", **terms):
+        loan = None
+        if amount:
+            since = {} if purchase else {"origination": origination}
+            loan = Mortgage(original_amount=amount, term_years=30, rate_pct=6, **since, **terms)
+        expenses = HomeExpenses(self.model, property_tax_annual=tax, property_tax_growth_pct=0)
+        price = price or 2 * (amount or 100_000)
+        down = HomePurchase(down_payment=price - amount) if purchase else None
+        return Home(owner, name, price, value_growth_pct=0, mortgage=loan, expenses=expenses, purchase=down)
+
+    def at(self, month, action, stage="events"):
+        self.events.append(LifeEvent(2026, f"event {len(self.events)}", action, month=month, stage=stage))
+
+    def file(self, year=2026):
+        """Run once, and return the returns of ``year`` by their members' names."""
+        if self.events:
+            LifeEvents(self.model, self.events)
+            self.events = []
+        self.returns = list(self.model.run().tax_returns.values())
+        return {"+".join(r.member_names): r for r in self.returns if r.year == year}
+
+    def part(self, name, year=2026):
+        """One line of the itemized deductions of each return, in cents."""
+        return {who: round(r.itemized_components.get(name, 0), 2) for who, r in self.file(year).items()}
+
+
+class TestARunThatStartsMidYear(_Homes):
+    def test_the_property_tax_of_the_months_of_the_run(self):
+        house = self.home(self.people(month=7, years=2), 300_000, tax=12_000)
+        filed = self.file()["Kim"].itemized_components
+        self.assertEqual((filed["salt"], house.property_tax_paid_this_year), (6_000, 12_000))
+        # The interest is of the same months: payments 19 to 24 of a loan of December 2024.
+        self.assertAlmostEqual(filed["mortgage_interest"], interest(19, 24, 300_000), places=2)
+        (later,) = [r for r in self.returns if r.year == 2027]
+        self.assertEqual(later.itemized_components["salt"], 12_000)
+
+    def test_a_purchase_and_a_sale_later_in_the_first_year(self):
+        kim = self.people(month=7)
+        house = self.home(kim, tax=12_000)
+        self.at(9, lambda: self.home(kim, tax=12_000, name="New", purchase=True))
+        self.at(10, house.sell)
+        # July to September of the one, September to December of the other.
+        self.assertEqual(self.part("salt"), {"Kim": 7_000})
+
+
+class TestWhatTheLoanPaidFor(_Homes):
+    def line(self, kim, *, improvements=50_000, **options):
+        terms = {"credit_limit": 100_000, "balance": 50_000, "improvement_balance": improvements, "rate_pct": 6}
+        return HomeEquityLine(kim, home=self.home(kim), **terms, **options)
+
+    def test_a_line_paid_down_to_nothing(self):
+        line = self.line(self.people(), payment_strategy=PaymentStrategy.FIXED, payment_monthly=9_000)
+        # 250 on 50,000, then on 41,250, 32,456.25, 23,618.53, 14,736.62 and 5,810.31.
+        balance, expected = 50_000.0, 0.0
+        while balance > 0:
+            due = balance * 0.005
+            expected += due
+            balance -= min(9_000 - due, balance)
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(expected, 2)})
+        self.assertEqual(line.principal, 0)
+        self.assertEqual(round(expected, 2), 839.36)
+
+    def test_a_later_draw_for_something_else(self):
+        kim = self.people()
+        line = self.line(kim)
+        self.at(12, lambda: line.draw(50_000))
+        # Twelve months of 250 for the improvements; 250 more in December is for the other half.
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": 3_000})
+        self.assertEqual(line.interest_paid_this_year, 3_250)
+
+    def test_a_later_draw_for_improvements(self):
+        kim = self.people()
+        line = self.line(kim, improvements=0)
+        self.at(12, lambda: line.draw(50_000, for_improvements=True))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": 250})
+
+    def test_a_refinance_without_cash(self):
+        house = self.home(self.people(), 300_000)
+        self.at(7, lambda: house.mortgage.refinance(6, term_years=30))
+        filed = self.part("mortgage_interest")
+        self.assertEqual(filed, {"Kim": round(house.mortgage.interest_paid_this_year, 2)})
+
+    def test_a_refinance_with_cash_after_a_large_payment(self):
+        # The loan of 300,000 is paid down to 50,000 in May, and refinanced in July for 200,000
+        # more. January to June are all home debt; from July on, 50,000 is.
+        kim = self.people()
+        loan = self.home(kim, 300_000).mortgage
+        paid = {}
+
+        def pay_down():
+            loan.prepay_surplus(date(2026, 5, 31), cash_floor=kim.bank_accounts[0].balance - 245_000)
+
+        def refinance():
+            paid["until July"], paid["balance"] = loan.interest_paid_this_year, loan.principal
+            loan.refinance(6, term_years=30, cash_out=200_000)
+
+        self.at(5, pay_down, stage="post_step")
+        self.at(7, refinance)
+        (deducted,) = self.part("mortgage_interest").values()
+        self.assertAlmostEqual(deducted, paid["until July"] + 6 * paid["balance"] * 0.005, delta=1)
+
+    def test_a_mortgage_paid_off(self):
+        house = self.home(self.people(), 300_000)
+        self.at(8, lambda: house.mortgage.pay_at_maturity(date(2026, 8, 1), interest_due=0))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(interest(13, 19, 300_000), 2)})
+
+
+def year_of(amount, first=13, last=24):
+    return interest(first, last, amount)
+
+
+class TestTwoHomes(_Homes):
+    def homes(self, *owners_and_amounts, **options):
+        return [self.home(p, a, name=f"Home {i}", tax=1_000, **options) for i, (p, a) in enumerate(owners_and_amounts)]
+
+    def test_the_two_with_the_most_interest(self):
+        kim = self.people()
+        homes = self.homes((kim, 200_000), (kim, 100_000), (kim, 300_000))
+        found = []
+        self.at(12, lambda: found.extend(US_TAX_SYSTEM.housing_items(h, kim, 2026).deductible_interest for h in homes))
+        filed = self.file()["Kim"].itemized_components
+        self.assertAlmostEqual(filed["mortgage_interest"], year_of(200_000) + year_of(300_000), places=2)
+        self.assertEqual([part > 0 for part in found], [True, False, True])
+        # Property tax is not limited to two homes (IRC §164(a)).
+        self.assertEqual(filed["salt"], 3_000)
+
+    def test_a_couple(self):
+        kim, lee = self.people(names=("Kim", "Lee"), income=60_000)
+        self.homes((kim, 200_000), (lee, 100_000), (lee, 300_000))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim+Lee": round(year_of(200_000) + year_of(300_000), 2)})
+
+    def test_separate_returns_share_two_homes(self):
+        separate = FilingStatus.MARRIED_FILING_SEPARATELY
+        for amounts, expected in (((200_000, 100_000), (True, False)), ((100_000, 200_000), (False, True))):
+            with self.subTest(amounts=amounts):
+                kim, lee = self.people(names=("Kim", "Lee"), income=60_000, status=separate)
+                self.homes((kim, amounts[0]), (lee, amounts[1]), (lee, 150_000))
+                parts = {"Kim": 0.0, "Lee": year_of(150_000)}
+                parts["Kim" if expected[0] else "Lee"] += year_of(200_000)
+                self.assertEqual(self.part("mortgage_interest"), {n: round(p, 2) for n, p in parts.items()})
+
+    def test_a_loan_paid_off_does_not_change_the_choice(self):
+        # The third home's interest to July is the least for the year, although it is more than the second's to July.
+        kim = self.people()
+        *_, third = self.homes((kim, 300_000), (kim, 200_000), (kim, 250_000))
+        self.at(8, lambda: third.mortgage.pay_at_maturity(date(2026, 8, 1), interest_due=0))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(year_of(300_000) + year_of(200_000), 2)})
+
+    def test_a_home_sold_makes_room_for_another(self):
+        kim = self.people()
+        *_, third = self.homes((kim, 300_000), (kim, 200_000), (kim, 250_000))
+        self.at(8, third.sell)
+        expected = year_of(300_000) + year_of(250_000, 13, 19) + year_of(200_000, 20, 24)
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(expected, 2)})
+
+    def test_two_homes_kept_after_a_third_is_sold_count_once_against_the_limit(self):
+        kim = self.people()
+        *_, third = self.homes((kim, 400_000), (kim, 300_000), (kim, 50_000))
+        self.at(8, third.sell)
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(year_of(400_000) + year_of(300_000), 2)})
+
+    def test_a_home_bought_can_take_the_place_of_another(self):
+        kim = self.people()
+        self.homes((kim, 300_000), (kim, 200_000))
+        self.at(7, lambda: self.home(kim, 400_000, name="New", purchase=True))
+        # The new loan is first paid in August; July is a month with three homes, two of them with a payment.
+        expected = year_of(300_000) + year_of(200_000, 13, 18) + year_of(400_000, 1, 5)
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(expected, 2)})
