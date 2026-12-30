@@ -146,6 +146,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   paying a private loan deducted up to $2,500 a year, and an heir also what the deceased had paid.
 - **An `end_rental` event** ends a rental that passed to somebody else at a death, also when it names the person who died. The
   rent went on to the end of the run.
+- **The rent of a renter who dies** ends at the death, unless a spouse survives them. Every heir went on paying it to the end
+  of the run: with a rent of $1,000, $31,000 in the two and a half years after a death in June. To have an heir go on paying,
+  as before, set `kept_by_heir: true` on the rental (`Apartment(kept_by_heir=True)`). A `start_rental` event dated after the
+  renter's death is skipped, and so is an `end_rental` event for a rental that has ended.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country
@@ -621,7 +625,13 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **`explain`** no longer lists the estate as a bill paid from cash when nobody inherits. What was left, and the debts
   nobody pays, are in a section of their own, "The dissolved estate". With $394,000 left after $6,000 of spending, it said
   that $400,000 was paid from cash; it says $6,000. What an account pays without going through a bank (a gift straight from
-  an IRA) has a line of its own too, and interest added to unpaid bills counts as new debt.
+  an IRA) has a line of its own too, and interest added to unpaid bills counts as new debt. After a death before
+  April, last year's balance due or refund is named: a refund of $54,846 left to the estate held $43,266 of last year's,
+  which no line said.
+- **A life insurance benefit with nobody to take it** is paid to the estate, which can use it for the funeral and the last
+  tax. It was reported in `Death Benefits` but went nowhere: with a benefit of $200,000 and $20,000 in the bank, $16,209 of
+  a last tax of $36,209 stayed unpaid. In Python an heir can be without a bank account: the benefit now reaches them
+  through the estate, where they got nothing. A benefit in another currency than the bank's is converted.
 - **Short- and long-term capital gains and losses** of one year are netted against each other. In a year with a net gain,
   a short-term loss came off ordinary income while the whole long-term gain got the lower rates, so the tax was too low
   ($1,400 on a $20,000 loss and a $50,000 gain, in a 22% bracket). A long-term loss came off qualified dividends instead

@@ -2671,6 +2671,13 @@ class Rental(SpecModel):
         core="Apartment.yearly_increase",
         typical_above_one=True,
     )
+    kept_by_heir: bool = spec_field(
+        False,
+        description="Whether an heir other than a surviving spouse goes on renting it after this person's death: set it "
+        "when somebody who inherits lives there. False: the rent ends at the death. A surviving spouse always goes on "
+        "with it.",
+        core="Apartment.kept_by_heir",
+    )
 
 
 Housing = Annotated[Home | Rental, Field(discriminator="kind")]
@@ -2719,7 +2726,10 @@ class LifeInsurance(SpecModel):
         None, description="Missed payments before lapse.", core="LifeInsurance.max_missed_payments", ge=0
     )
     beneficiary: Identifier | None = spec_field(
-        None, description="Person id of the designated beneficiary.", core="LifeInsurance.beneficiary"
+        None,
+        description="Person id of the designated beneficiary. Unset, or if that person died first: the surviving "
+        "spouse, then the first person of the household with a bank account, then the estate.",
+        core="LifeInsurance.beneficiary",
     )
     issue_year: Year | None = spec_field(
         None,

@@ -87,7 +87,8 @@ class LifeInsurance(LifeModelAgent):
             max_missed_payments: Maximum consecutive missed payments before lapse. Uses configured default if None.
             beneficiary: Optional designated beneficiary for the death benefit. When set (and
                 surviving), the benefit is paid to this person; otherwise it defaults to the
-                surviving spouse, then the first family member with a bank account.
+                surviving spouse, then the first family member with a bank account, then the estate,
+                which pays its bills and tax with it.
             issue_year: Year the policy was issued (keyword-only). Defaults to the current
                 year. A term policy expires ``term_years`` after it; whole-life cash value is credited
                 at the later-year rate after the first year.
@@ -419,33 +420,31 @@ class LifeInsurance(LifeModelAgent):
 
         benefit_amount = self.net_death_benefit
         if benefit_amount > 0:
-            # A designated (surviving) beneficiary takes precedence; otherwise pay the surviving
-            # spouse, then the first family member with a bank account.
-            paid = {
-                "source": "life insurer: death benefit",
-                "kind": FlowKind.BENEFIT,
-                "cause": f"death benefit on {self.person.name}",
-            }
+            # A designated (surviving) beneficiary takes precedence; otherwise pay the surviving spouse, then the
+            # first family member with a bank account. Without one it is the estate's: its bills and tax are paid with
+            # it, and an heir gets the rest. It is no income of whoever gets it (IRC §101(a)(1)).
+            insured = self.person
+            recipient: Person | None
             if self.beneficiary is not None and not self.beneficiary.is_deceased:
-                self.beneficiary.deposit_into_bank_account(benefit_amount, **paid)
-                recipient = self.beneficiary.name
-            elif self.person.spouse and hasattr(self.person.spouse, "deposit_into_bank_account"):
-                self.person.spouse.deposit_into_bank_account(benefit_amount, **paid)
-                recipient = self.person.spouse.name
+                recipient = self.beneficiary
+            elif insured.spouse and hasattr(insured.spouse, "deposit_into_bank_account"):
+                recipient = insured.spouse
             else:
-                # Add to family's primary account (first family member with bank account)
-                for member in self.person.family.members:
-                    if member != self.person and hasattr(member, "bank_accounts") and member.bank_accounts:
-                        member.deposit_into_bank_account(benefit_amount, **paid)
-                        recipient = member.name
-                        break
-                else:
-                    recipient = "estate"
+                members = (member for member in insured.family.members if member is not insured)
+                recipient = next((member for member in members if getattr(member, "bank_accounts", None)), None)
+            receive = insured.receive_for_estate if recipient is None else recipient.receive_cash
+            receive(
+                benefit_amount,
+                source="life insurer: death benefit",
+                kind=FlowKind.BENEFIT,
+                cause=f"death benefit on {insured.name}",
+                currency=self.currency,
+            )
+            paid_to = f"{insured.name}'s estate" if recipient is None else recipient.name
 
             self.stat_death_benefit_paid = benefit_amount
-            self.model.event_log.add(
-                Event(f"Life insurance death benefit of {self.model.format_money(benefit_amount)} paid to {recipient}")
-            )
+            money = self.model.format_money(insured.in_reporting(benefit_amount, self.currency))
+            self.model.event_log.add(Event(f"Life insurance death benefit of {money} paid to {paid_to}"))
 
         return benefit_amount
 

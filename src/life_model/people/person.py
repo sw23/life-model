@@ -1543,6 +1543,18 @@ class Person(LifeModelAgent):
                 )
                 self._warned_no_bank_account = True
 
+    def receive_for_estate(
+        self, amount: float, *, kind: "FlowKind", source: str, cause: str, currency: str | None
+    ) -> None:
+        """Take ``amount``, payable to this person's estate, before the estate is settled: into their bank, or as cash
+        when the account names a surviving beneficiary, who gets it outside the estate."""
+        if not any(account is self.primary_bank_account for account, _ in self._designated_accounts()):
+            self.receive_cash(amount, source, kind=kind, cause=cause, currency=currency)
+            return
+        ledger, label = self.model.ledger, cash_label(self)
+        ledger.name_label(label, f"{self.name}'s cash")
+        self.cash += ledger.post_inflow(amount, currency, label, kind, source=source, cause=cause, agent=self)
+
     def deposit_into_bank_account(self, amount: float, source: str = "income", **kwargs):
         """Deposits money into the primary bank account (see :meth:`receive_cash`, which takes the
         same keyword-only ledger options).
@@ -1763,6 +1775,8 @@ class Person(LifeModelAgent):
             to inherit, the return is figured at once and the estate pays it (:meth:`_settle_last_returns`).
           * Insurance on the deceased's own health, care or pay ends; a policy on property or liability goes on for the
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
+          * A rental ends with the renter, or goes on for a surviving spouse, or for another heir who keeps it
+            (:meth:`~life_model.housing.apartment.Apartment.settle_owner_death`).
           * Recurring gifts end with the giver, or go on with a surviving spouse, never with another heir
             (:meth:`~life_model.charity.donation.Donation.settle_donor_death`).
           * A donor-advised fund goes on with the inheritor as its adviser, outside the estate
@@ -1793,8 +1807,8 @@ class Person(LifeModelAgent):
         # 1b. Joint accounts pass to the surviving co-owner by right of survivorship, outside the estate.
         self._settle_joint_accounts()
 
-        # 2. Life-insurance death benefits pay out to the beneficiary; policies then close (a
-        #    whole-life policy's cash value is absorbed by the death benefit).
+        # 2. Life-insurance death benefits pay out to the beneficiary, or to the estate when there is nobody; policies
+        #    then close (a whole-life policy's cash value is absorbed by the death benefit).
         for policy in list(self.life_insurance_policies):
             policy.process_death_benefit()
             policy.close(f"{self.name}'s death: cash value absorbed by the death benefit")
@@ -1812,6 +1826,10 @@ class Person(LifeModelAgent):
         #     one on what passes to the inheritor (a car, a home) goes on.
         for policy in list(self.model.registries.general_insurance_policies.get_items(self)):
             policy.settle_owner_death(inheritor, is_spouse=spouse is not None)
+
+        # A rental ends, or goes on for a surviving spouse or an heir who keeps it.
+        for apartment in list(self.apartments):
+            apartment.settle_owner_death(self, inheritor, is_spouse=spouse is not None)
 
         # Recurring gifts end, or go on with a surviving spouse; the year's stay on the decedent's return.
         for donation in list(self.donations):

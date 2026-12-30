@@ -45,7 +45,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events |
 | IRA / HSA / 529 statements | `kind: traditional_ira`, `roth_ira`, `hsa`, `529` |
 | Mortgage statement | `housing[]` `kind: home`: `purchase_price`, `current_value`, `cost_basis`, `purchase_year`, `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
-| Lease | `kind: rental`: `rent_monthly`, `rent_growth_pct` |
+| Lease | `kind: rental`: `rent_monthly`, `rent_growth_pct`; `kept_by_heir` if an heir lives there |
 | Loan statements | `debts[]` `kind: car`, `student`, `credit_card`, `heloc`: `rate_pct` (APR), then the statement's terms (`original_amount` with `term_months`/`term_years` and `origination`, or the current `balance` with `remaining_months`), `extra_principal_monthly`; `schedule: statement` when the balance is above what the original terms leave (late payments, a deferral); a student loan's `loan_type` (leave it unset when the statement does not say); a student loan's `deferment_until` and `qualifying_payments`; a card's `spending_charged_pct`; a HELOC's `home`, `improvement_balance` |
 | Insurance declarations | `insurance[]` `kind: life` (term/whole; an existing policy's `issue_year`, `cash_value`, `loan_balance`) or another kind, each with its own fields (`health` with `deductible`, `coinsurance_pct`, `oop_max_annual`; `disability` with `benefit_pct`; `auto`, `home`, `renters`, ...) |
 | Pension / annuity statements | `kind: pension` (`benefit_annual` or the formula with `salary_history_annual`, `normal_retirement_age`, `early_retirement_reduction_pct`, `survivor_reduction_pct`, `employee_basis`, `lump_sum_option`; for one already paying `payout_start` (the month of the first payment) with all the after-tax contributions as `employee_basis`); `kind: annuity` (`basis`, `purchase_year`, `qualified`; for one already paying `in_payout` with `payout_monthly`, `payout_start` (the month of the first payment) with the whole cost as `basis`, and `payments_left` and `exclusion_pct` from the insurer's statement) |
@@ -258,10 +258,16 @@ too much.
 
 ### Rent and dependents at a death
 
-- **The rent** of the deceased (`kind: rental`) goes on for whoever inherits, to the end of the run. If nobody goes on
-  living there, add an `end_rental` event for the month the lease would end.
-- **The support of a dependent** and the costs of a child pass to whoever inherits too, and so does the claim of them as a
-  dependent.
+- **The rent** of the deceased (`kind: rental`) goes on for a surviving spouse, from the month of the death. For any other
+  heir it ends: the last rent is that of the month before, as with the deceased's other bills. A lease may ask for a month
+  or two more, which a `one_time_expense` of the heir can add.
+- **If an heir lives there** (an unmarried partner, a grown child), set `kept_by_heir: true` on the rental. Whoever
+  inherits then goes on paying, at every later death too. An `end_rental` event can end it.
+- **A rental that was to start after the renter's death** (`start_rental`) does not start, not even for a surviving spouse.
+  Add an event that names the spouse if they would rent it.
+- **The support of a dependent** and the costs of a child pass to whoever inherits, and so does the claim of them as a
+  dependent. That does not keep the home they lived in: the rent of the deceased ends beside a dependent child too, unless
+  `kept_by_heir` is set.
 
 ### The last return of a household
 
@@ -272,6 +278,8 @@ death, and the estate pays it (or takes the refund) before it leaves the books. 
 - **The estate pays with what it holds**: cash first, then accounts, and last what a home is worth over its loans. First
   come the funeral and the final medical costs, then the tax, then other debts. Selling to pay is not taxed: what the
   person owned has its value at the death as its basis.
+- **Life insurance** that names nobody who is still alive is paid to the estate too, so it can pay the funeral, the tax and
+  the debts. It is not taxed as income.
 - **What the estate cannot pay** is never paid. It still counts in `Taxes`, and an event says how much it was, but it is no
   unpaid bill of the household: it does not lower the success rate of a Monte Carlo run.
 - **An account that names a beneficiary** is not part of the estate. It goes to that person, and none of it pays the

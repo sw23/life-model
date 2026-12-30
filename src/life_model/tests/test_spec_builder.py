@@ -567,26 +567,83 @@ class TestEventActions(unittest.TestCase):
         self.assertIs(alex.apartments[0], built.items["beach"])
         self.assertTrue(any("bought" in e.message for e in built.model.event_log.list))
 
+    def _rent_after(self, events, stop=None, **rental) -> tuple:
+        """The rent paid by year in a household of two who are not married; Alex, who rents the flat, dies in 2027."""
+        data = self._couple()
+        data["people"][0]["housing"] = [
+            {"kind": "rental", "id": "flat", "rent_monthly": 1000, "rent_growth_pct": 0, **rental}
+        ]
+        data["events"] = [{"at": 2027, "person": "alex", "action": "die"}, *events]
+        built = build(data)
+        model = built.model
+        if stop is None:
+            model.run()
+        while stop is not None and model.year < stop:
+            model.step_year()
+        rent: dict[int, float] = {}
+        for entry in model.ledger.entries:
+            if str(entry.sink).startswith("rent"):
+                rent[entry.year] = rent.get(entry.year, 0) + entry.amount
+        return built, rent
+
     def test_a_rental_ends_after_the_renters_death(self):
-        # Whoever inherits pays the rent; the event ends it whether it names them or the renter.
+        # The heir who keeps the flat pays the rent; the event ends it whether it names them or the renter.
         for named in ("alex", "bo"):
             with self.subTest(named=named):
-                data = self._couple()
-                data["people"][0]["housing"] = [
-                    {"kind": "rental", "id": "flat", "rent_monthly": 1000, "rent_growth_pct": 0}
-                ]
-                data["events"] = [
-                    {"at": 2027, "person": "alex", "action": "die"},
-                    {"at": 2029, "person": named, "action": "end_rental", "rental": "flat"},
-                ]
-                built = build(data)
-                built.model.run()
+                end = {"at": 2029, "person": named, "action": "end_rental", "rental": "flat"}
+                built, rent = self._rent_after([end], kept_by_heir=True)
                 self.assertEqual(built.people["bo"].apartments, [])
-                rent = {}
-                for entry in built.model.ledger.entries:
-                    if str(entry.sink).startswith("rent"):
-                        rent[entry.year] = rent.get(entry.year, 0) + entry.amount
                 self.assertEqual(rent, {2026: 12_000, 2027: 12_000, 2028: 12_000})
+
+    def test_an_end_for_a_rental_that_ended_with_the_renter(self):
+        for named in ("alex", "bo"):
+            with self.subTest(named=named):
+                end = {"at": 2029, "person": named, "action": "end_rental", "rental": "flat"}
+                built, rent = self._rent_after([end])
+                self.assertEqual(rent, {2026: 12_000})
+                messages = [event.message for event in built.model.event_log.list]
+                self.assertIn("rental end skipped: nobody rents flat", messages)
+
+    def test_a_rental_that_starts_after_the_renters_death(self):
+        beach = {"kind": "rental", "id": "beach", "rent_monthly": 900, "rent_growth_pct": 0, "kept_by_heir": True}
+        events = [
+            {"at": 2028, "person": "alex", "action": "start_rental", "rental": beach},
+            {"at": 2029, "person": "alex", "action": "end_rental", "rental": "beach"},
+        ]
+        built, rent = self._rent_after(events)
+        self.assertEqual(rent, {2026: 12_000})
+        messages = [event.message for event in built.model.event_log.list]
+        self.assertIn("rental skipped: Alex died before renting beach", messages)
+        self.assertIn("rental end skipped: nobody rents beach", messages)
+
+    def test_a_started_rental_is_kept_by_the_heir(self):
+        studio = {"kind": "rental", "id": "studio", "rent_monthly": 500, "rent_growth_pct": 0}
+        for kept in (False, True):
+            with self.subTest(kept=kept):
+                start = {"kept_by_heir": kept, **studio}
+                events = [{"at": 2026, "person": "alex", "action": "start_rental", "rental": start}]
+                built, _ = self._rent_after(events)
+                self.assertEqual([a.name for a in built.people["bo"].apartments], ["Apartment"] if kept else [])
+
+    def test_saving_a_household_after_the_renters_death(self):
+        beach = {"kind": "rental", "id": "beach", "rent_monthly": 900, "rent_growth_pct": 0}
+        events = [
+            {"at": 2029, "person": "alex", "action": "start_rental", "rental": beach},
+            {"at": 2030, "person": "alex", "action": "end_rental", "rental": "beach"},
+            {"at": 2030, "person": "alex", "action": "end_rental", "rental": "flat"},
+            {"at": 2029, "person": "bo", "action": "start_rental", "rental": {**beach, "id": "studio"}},
+            {"at": 2030, "person": "bo", "action": "end_rental", "rental": "studio"},
+        ]
+        for kept in (False, True):
+            with self.subTest(kept=kept):
+                built, _ = self._rent_after(events, stop=2028, kept_by_heir=kept)
+                saved = spec_from_model(built.model)
+                self.assertEqual([item.kept_by_heir for item in saved.person("bo").housing], [True] if kept else [])
+                ended = [(event.person, event.rental) for event in saved.events if event.action == "end_rental"]
+                self.assertEqual(sorted(ended), [("bo", "flat"), ("bo", "studio")] if kept else [("bo", "studio")])
+                again = build(saved.model_dump(mode="json", exclude_none=True))
+                again.model.run()
+                self.assertEqual(again.people["bo"].apartments, [])
 
     def test_expenses_and_spending(self):
         data = minimal()
