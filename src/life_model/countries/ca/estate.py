@@ -13,6 +13,9 @@ their final return, which the spouse or heir settles with the year's, taxes the 
 * **To anyone else** the gain on each holding is the decedent's (:func:`pass_holding`, :func:`pass_home`, after the
   principal residence exemption), the heir's cost is the value, and the value of an RRSP or a RRIF is the decedent's income (:func:`pay_out_plans`); the
   heir receives it whole, and pays the tax with the final return. A TFSA is paid out untaxed.
+* **To nobody** (no one in the model inherits) the same is taxed: the holdings and homes at the death
+  (:func:`leave_holdings`), and the plans once the accounts named for somebody have passed (:func:`leave_plans`). The
+  return is figured at once and the estate pays it.
 
 On the final return net capital losses reduce any income, gifts are limited to the whole net income, and there is no
 minimum tax (``T1Facts.final``). A loss is not carried back to an earlier year.
@@ -32,7 +35,16 @@ from .profile import ca_profile
 from .property import exempt_share
 from .t1 import pct
 
-__all__ = ["estate_administration_tax", "heir_of", "pass_holding", "pass_home", "pay_out_plans", "probate_value"]
+__all__ = [
+    "estate_administration_tax",
+    "heir_of",
+    "leave_holdings",
+    "leave_plans",
+    "pass_holding",
+    "pass_home",
+    "pay_out_plans",
+    "probate_value",
+]
 
 CA = "CA"
 
@@ -60,18 +72,18 @@ def _rolls_over(person: Any, heir: Any) -> bool:
 
 
 def pass_holding(person: Any, account: Any) -> float | None:
-    """Pass a brokerage account or a bond fund of ``person``, who died, to its heir for tax: the gain is booked and the heir's
-    cost is the value, or a spouse takes over the cost. Returns how far the engine's own basis moves to the value (all the way or
-    None: not at all)."""
+    """Pass a brokerage account or a bond fund of ``person``, who died, to its heir (or the estate) for tax: the gain is booked
+    and the heir's cost is the value, or a spouse takes over the cost. Returns how far the engine's own basis moves to the value
+    (all the way or None: not at all)."""
     joint = getattr(account, "joint_owner", None)
     heir = joint if joint is not None else heir_of(person, account)
-    if heir is None:
-        return None
     rolls = _rolls_over(person, heir)
     model = account.model
     month = (model.year, model.month)
     if hasattr(account, "lots"):
-        ca_profile(person).acb_pools.pass_on(account, heir if _resident(heir) else None, month, sold=not rolls)
+        ca_profile(person).acb_pools.pass_on(
+            account, heir if heir is not None and _resident(heir) else None, month, sold=not rolls
+        )
     elif not rolls:
         gain = account.balance - account.cost_basis
         if gain:
@@ -91,20 +103,41 @@ def pass_home(person: Any, home: Any, share: float) -> float | None:
     return share
 
 
+def leave_holdings(person: Any) -> None:
+    """Book the gains on what ``person`` leaves to nobody: each holding without a living designated beneficiary, and their
+    homes."""
+    for account in person._owned_financial_agents():
+        if hasattr(account, "step_up_basis_at_death") and heir_of(person, account) is None:
+            pass_holding(person, account)
+    for home in person.homes:
+        pass_home(person, home, home.share_of(person))
+
+
+def _end_plan(person: Any, account: Any, amount: float) -> None:
+    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income, unless it is a TFSA's."""
+    if amount > 0 and account.kind.code != "tfsa":
+        person.income.add(
+            IncomeType.PRETAX_DISTRIBUTION,
+            amount,
+            source=account.kind.code,
+            origin=account,
+            attributes={"payment": "lump_sum"},
+        )
+
+
+def leave_plans(person: Any, accounts: list) -> None:
+    """End ``person``'s registered ``accounts`` that nobody inherits, for tax. The money stays with the estate."""
+    for account in accounts:
+        _end_plan(person, account, account.balance)
+
+
 def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
     """End ``person``'s registered ``accounts`` that pass to an ``heir`` who is not the spouse: the value is the heir's cash,
     and that of an RRSP or a RRIF is income on the final return. Nothing is withheld."""
     for account in accounts:
         amount = account.withdraw(account.balance)
+        _end_plan(person, account, amount)
         if amount > 0:
-            if account.kind.code != "tfsa":
-                person.income.add(
-                    IncomeType.PRETAX_DISTRIBUTION,
-                    amount,
-                    source=account.kind.code,
-                    origin=account,
-                    attributes={"payment": "lump_sum"},
-                )
             cause = f"estate of {person.name}"
             heir.receive_cash(amount, kind=FlowKind.INHERITANCE, from_account=account, cause=cause)
         account.model.registries.accounts_by_kind.unregister(account)

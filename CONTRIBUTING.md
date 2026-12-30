@@ -217,6 +217,7 @@ expected failure until the engine closes it. The known limitations today:
 - **Cash checked at a closing** (`cash_funding`) asks for the land transfer tax without the home or the purchase, so
   Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). A
   home's own `canada` block is delivered after the closing, so the municipality is read from the event's.
+- **An estate nobody inherits** is not asked for probate, so it pays no Estate Administration Tax.
 - **A partial principal residence exemption** is figured before the selling costs, which `housing_items` is not given.
 
 ## Code style
