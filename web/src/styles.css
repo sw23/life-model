@@ -109,6 +109,7 @@ details.entry > summary small { margin-left: 6px; font-weight: 400; }
 .tile span { font-size: 13px; color: var(--ink-2); }
 .tile strong { font-size: 26px; font-weight: 600; line-height: 1.3; }
 .filters button { margin-left: auto; }
+.filters:has(button) legend { line-height: 34px; }
 
 .comparison > header { flex-wrap: wrap; }
 .comparison table { margin-top: 6px; font-size: 15px; }
@@ -117,7 +118,9 @@ details.entry > summary small { margin-left: 6px; font-weight: 400; }
 .comparison th[scope="row"] { text-align: left; white-space: normal; }
 .comparison tr:last-child > * { border-bottom: 0; }
 .comparison strong { font-weight: 600; }
-.comparison-bar { display: none; }
+.dock { display: none; }
+.undo { display: flex; gap: 4px; }
+.undo button { display: grid; place-items: center; height: 34px; padding: 0 8px; }
 /* Side by side where both fit. */
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 14px; }
 
@@ -168,13 +171,16 @@ dialog textarea { width: 100%; height: 56vh; margin: 10px 0; padding: 10px; font
   main:not(.crash) > .results { position: sticky; top: 75px; max-height: calc(100vh - 95px); overflow-y: auto; }
 }
 @media (max-width: 900px) {
-  /* Not a grid, in which the comparison bar could not stick to the bottom of the window. */
+  /* Not a grid, in which the dock could not stick to the bottom of the window. */
   main { display: flex; flex-direction: column; align-items: stretch; padding: 12px; }
   main.crash { align-items: center; }
-  .comparison-bar {
-    position: sticky; z-index: 1; bottom: 8px; display: flex; justify-content: space-between; gap: 12px;
-    padding: 10px 14px; border-color: var(--accent); box-shadow: 0 4px 24px rgb(0 0 0 / 0.25);
-  }
+  /* What is needed beside the form, whose end and beginning can be far away. */
+  .dock { position: sticky; z-index: 1; bottom: 8px; display: flex; gap: 8px; pointer-events: none; }
+  .dock button { min-height: 44px; pointer-events: auto; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25); }
+  .dock .undo button { width: 44px; }
+  .dock .undo button:disabled { opacity: 1; color: var(--rule-strong); }
+  .top .undo { display: none; }
+  .comparison-bar { flex: 1; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 14px; border-color: var(--accent); text-align: left; }
   .comparison-bar > :last-child { color: var(--accent); white-space: nowrap; }
   .top { position: static; }
 }
