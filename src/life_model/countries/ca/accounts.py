@@ -36,7 +36,7 @@ rule. So opening an account of an unfilled
 kind fails at once rather than running with no limits.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cache
 from types import MappingProxyType
@@ -238,13 +238,12 @@ def plan_income(person: Any, year: int, income: Any = None) -> dict[int, float]:
     from .facts import of_plan
 
     months: dict[int, float] = {}
+    items: Iterable[tuple[int, float]] = ()
     if income is not None:
         items = ((item.month, item.amount) for item in income.items if of_plan(item.entry))
     elif year == person.model.year:
         fx = person.model.fx
         items = ((one.month, one.amount_in("CAD", fx)) for one in person.income.entries if of_plan(one))
-    else:
-        items = ()
     for month, amount in items:
         months[month] = months.get(month, 0.0) + amount
     return months
@@ -257,7 +256,7 @@ def room_in(person: Any, key: str, year: int) -> RoomState | None:
     if state is None:
         return None
     if year <= person.model.year:
-        kind_for("CA", key).rules.room.roll(state, person, year)
+        kind_for("CA", key).rules.room.roll(state, person, year)  # type: ignore[union-attr]
     return state if state.year == year else None
 
 
