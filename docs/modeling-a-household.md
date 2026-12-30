@@ -247,6 +247,15 @@ too much.
   the `DAF Balance` and `Charity` columns differ. What was contributed that year before the death counts on the return of
   the year, like a gift.
 
+### Home loans, property tax and student loans in the year of a death
+
+- **Mortgage interest and property tax** are deducted by whoever paid them: what was paid before the death on the last
+  return of the deceased, what is paid from the month of the death on the return of whoever inherits the home. A joint
+  return for the year has both.
+- **Student loan interest** is deducted only for the person who took out the loan. Whoever inherits a private loan goes on
+  paying it, but does not deduct the interest, a surviving spouse included. (A co-signer could; the model does not know of
+  one. In a household saved part way through a run, an inherited loan counts as the heir's own.)
+
 ### The last return of a household
 
 When the last person dies, or one with nobody left in the household to inherit, their return for the year is figured at the

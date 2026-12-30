@@ -243,6 +243,8 @@ class StudentLoan(Loan):
             jurisdiction=jurisdiction,
             currency=currency,
         )
+        #: Whoever took the loan out. Somebody who inherits it pays it, but it is not a loan of theirs.
+        self.borrower = owner
         self.loan_type = loan_type
         self.school_name = school_name
         self.deferment_until = deferment_until

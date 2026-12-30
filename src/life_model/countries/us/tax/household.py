@@ -869,7 +869,9 @@ def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False
     netted capital losses."""
     if unit.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
         return
-    interest = {m.unique_id: sum(sl.interest_paid_this_year for sl in m.student_loans) for m in unit.members}
+    from ..person_rules import student_loan_interest
+
+    interest = {m.unique_id: student_loan_interest(m) for m in unit.members}
     total = sum(interest.values())
     if total <= 0:
         return
