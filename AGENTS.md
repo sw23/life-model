@@ -267,8 +267,8 @@ python3.12 -m venv .venv                     # Python 3.12+ (CI runs 3.12, 3.13,
 
 Tests live inside the package at
 `src/life_model/tests/`; run pytest from the repo root (docs-staleness tests read `docs/`). CI
-(`.github/workflows/python-tox.yml`) runs tox `py312`-`py314`, `lint` (ruff, pinned in `tox.ini`
-and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`
+(`.github/workflows/python-tox.yml`) runs tox `py312`-`py314` (`py314` also checks coverage),
+`lint` (ruff, pinned in `tox.ini` and `.pre-commit-config.yaml`), `type` (mypy, non-blocking), `notebooks`
 and **build-and-smoke**, which builds the wheel, installs it in
 a clean venv and runs the `life-model` console script end to end; `docs.yml` builds Sphinx with
 warnings as errors, and `app.yml` tests the web app and publishes it to GitHub Pages after a release. Read the Docs builds the docs site

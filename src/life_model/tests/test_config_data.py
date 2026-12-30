@@ -18,6 +18,7 @@ import unittest
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import yaml
 
@@ -101,6 +102,21 @@ class TestPackagedData(unittest.TestCase):
     def test_the_packaged_tree_is_what_a_model_reads(self):
         self.assertEqual(FinancialConfig().model, USConfigModel(**USConfigModel.packaged_data()))
         self.assertEqual(USConfigModel.load_defaults(), FinancialConfig().model)
+
+    def test_a_packaged_file_is_parsed_once(self):
+        USConfigModel.packaged_data()
+        with mock.patch("life_model.config.models.yaml.safe_load", side_effect=AssertionError("parsed again")):
+            USConfigModel.packaged_data()
+            base_defaults_data()
+
+    def test_changing_the_data_does_not_change_the_next_read(self):
+        for read in (USConfigModel.packaged_data, base_defaults_data):
+            with self.subTest(read=read.__qualname__):
+                before = snapshot_text(read())
+                data = read()
+                data["economy"].clear()
+                data["accounts"]["bank"] = None
+                self.assertEqual(snapshot_text(read()), before)
 
 
 class TestBaseSections(unittest.TestCase):
