@@ -15,17 +15,18 @@ import unittest
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
 from ..account.fixed_income import FixedIncomeHolding
-from ..account.hsa import HealthSavingsAccount
-from ..account.job401k import Job401kAccount
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
-from ..dependents.plan529 import Plan529
+from ..countries.us.agents.hsa import HealthSavingsAccount
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.plan529 import Plan529
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.policies import RothConversionPolicy, convert_to_roth
 from ..invariants import check_model
 from ..ledger import FlowKind
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..policies import ContributionPlan, RothConversionPolicy, SavingsPolicy, convert_to_roth
+from ..policies import ContributionPlan, SavingsPolicy
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 
@@ -441,7 +442,7 @@ class TestPolicies(unittest.TestCase):
     def test_hsa_max_through_payroll(self):
         model = _model()
         alex = _person(model, bank=10_000)
-        from ..work.payroll import PayrollDeductions
+        from ..countries.us.payroll_deductions import PayrollDeductions
 
         Job(
             alex,

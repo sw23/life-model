@@ -37,6 +37,8 @@ class CASpecModels(NamedTuple):
     HbpRepaymentElection: Any
     FhsaDeductionElection: Any
     EarlierReturn: Any
+    DesignatedYears: Any
+    HomePurchaseMonth: Any
     CanadaHousehold: Any
     CanadaHome: Any
     CanadaHomePurchase: Any
@@ -65,6 +67,7 @@ def models() -> CASpecModels:
             "children_raised",
             "claim_age",
             "pension_paid_monthly",
+            "post_retirement_paid_monthly",
             "survivor_pension_monthly",
         )
 
@@ -101,6 +104,13 @@ def models() -> CASpecModels:
             "benefits and without any survivor's pension. Needs claim_age, the age it was claimed at.",
             unit="money/month",
         )
+        post_retirement_paid_monthly: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The part of pension_paid_monthly that is post-retirement benefits, from work done while "
+            "receiving the pension. A survivor's pension is not figured on it, so give it for someone who is married or "
+            "has a survivor's pension. Without it, all of pension_paid_monthly is taken as the retirement pension.",
+            unit="money/month",
+        )
         survivor_pension_monthly: s.NonNegativeMoney | None = s.spec_field(
             None,
             description="The CPP survivor's pension already paid when the run starts, before tax.",
@@ -117,6 +127,8 @@ def models() -> CASpecModels:
                 raise ValueError("give statement_at_65_monthly, earnings_history or pension_paid_monthly")
             if self.pension_paid_monthly is not None and self.claim_age is None:
                 raise ValueError("pension_paid_monthly needs claim_age, the age the pension was claimed at")
+            if (self.post_retirement_paid_monthly or 0) > (self.pension_paid_monthly or 0):
+                raise ValueError("post_retirement_paid_monthly is a part of pension_paid_monthly: it cannot be more")
             return self
 
     class CanadaOAS(s.SpecModel):
@@ -204,14 +216,44 @@ def models() -> CASpecModels:
             0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
         )
 
+    class DesignatedYears(s.SpecModel):
+        """The years a person can no longer designate a home as their principal residence for (feature housing)."""
+
+        person: s.Identifier = s.spec_field(description="Whose years they are.")
+        years: list[s.Year] = s.spec_field(
+            description="The years designated for homes sold before the run (Form T2091(IND)), by the person or, for a year "
+            "they were married throughout, by their spouse. Each of a couple gives theirs: the spouse's entry is not "
+            "read for the person."
+        )
+
+    class HomePurchaseMonth(s.SpecModel):
+        """The month a home owned at the start of the run was bought (feature housing)."""
+
+        home: s.Identifier = s.spec_field(description="The id of the home, one of people[].housing.")
+        month: s.YearMonth = s.spec_field(
+            description="The month it was bought, in the home's purchase_year when that is given.", unit="YYYY-MM"
+        )
+
     class CanadaHousehold(s.SpecModel):
         """Canadian fields of the household (canada, at the top level)."""
+
+        _OMIT_WHEN_NONE = ("designated_years", "home_purchases")
 
         earlier_returns: list[EarlierReturn] = s.spec_field(
             default_factory=list,
             description="The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the "
             "Ontario benefits are paid from July of one year to June of the next on the return of the year before. "
             "Without these nothing is paid until July of the second year.",
+        )
+        designated_years: list[DesignatedYears] | None = s.spec_field(
+            None,
+            description="The years the principal residence exemption of homes sold before the run used: no other home can "
+            "have them. Unset: none.",
+        )
+        home_purchases: list[HomePurchaseMonth] | None = s.spec_field(
+            None,
+            description="The months homes were bought in, for one bought in the twelve months before the run: a home sold "
+            "within twelve months of its purchase has no exemption. Unset: January of the home's purchase_year.",
         )
 
     class CanadaHome(s.SpecModel):
@@ -352,6 +394,8 @@ def models() -> CASpecModels:
         HbpRepaymentElection,
         FhsaDeductionElection,
         EarlierReturn,
+        DesignatedYears,
+        HomePurchaseMonth,
         CanadaHousehold,
         CanadaHome,
         CanadaHomePurchase,

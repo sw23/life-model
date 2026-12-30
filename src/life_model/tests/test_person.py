@@ -118,7 +118,7 @@ class TestPersonWithdrawalHelpers(unittest.TestCase):
         return model, person
 
     def test_withdraw_from_traditional_iras_is_taxable_income(self):
-        from ..account.traditional_IRA import TraditionalIRA
+        from ..countries.us.agents.traditional_ira import TraditionalIRA
 
         _model, person = self._make_person()
         TraditionalIRA(owner=person, balance=50000)
@@ -129,7 +129,7 @@ class TestPersonWithdrawalHelpers(unittest.TestCase):
         self.assertEqual(person.traditional_iras[0].balance, 30000)
 
     def test_withdraw_from_roth_iras_is_tax_free(self):
-        from ..account.roth_IRA import RothIRA
+        from ..countries.us.agents.roth_ira import RothIRA
 
         _model, person = self._make_person()
         RothIRA(owner=person, balance=50000)
@@ -139,7 +139,7 @@ class TestPersonWithdrawalHelpers(unittest.TestCase):
         self.assertEqual(person.taxable_income, 0)
 
     def test_withdraw_from_roth_401ks_is_tax_free(self):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
 
         model, person = self._make_person()
         job = Job(owner=person, company="Co", role="Dev", salary=Salary(model=model, base_annual=0))
@@ -160,7 +160,7 @@ class TestPersonWithdrawalHelpers(unittest.TestCase):
 
     def test_withdraw_from_hsas_is_a_taxed_non_medical_distribution(self):
         """Cash pulled to the bank is non-medical: ordinary income plus 20% additional tax before 65."""
-        from ..account.hsa import HealthSavingsAccount, HSAType
+        from ..countries.us.agents.hsa import HealthSavingsAccount, HSAType
 
         _model, person = self._make_person()
         HealthSavingsAccount(owner=person, hsa_type=HSAType.INDIVIDUAL, balance=5000)
@@ -170,7 +170,7 @@ class TestPersonWithdrawalHelpers(unittest.TestCase):
         self.assertAlmostEqual(person.income.penalties, 400.0)
 
     def test_withdrawals_are_capped_at_available_balance(self):
-        from ..account.traditional_IRA import TraditionalIRA
+        from ..countries.us.agents.traditional_ira import TraditionalIRA
 
         _model, person = self._make_person()
         TraditionalIRA(owner=person, balance=1500)
@@ -180,7 +180,7 @@ class TestPersonWithdrawalHelpers(unittest.TestCase):
 
     def test_traditional_ira_withdrawal_is_taxed_at_settlement(self):
         # The ledger entry must actually increase the taxes settled by the tax unit in step().
-        from ..account.traditional_IRA import TraditionalIRA
+        from ..countries.us.agents.traditional_ira import TraditionalIRA
 
         results = {}
         for withdraw in (False, True):

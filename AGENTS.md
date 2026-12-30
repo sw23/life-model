@@ -155,7 +155,8 @@ fixtures use only synthetic names (a test enforces an allowlist). A pre-commit h
   holds only `alias_module(__name__, "<new path>")`, so the old path is the same module object;
   `tests/test_alias_modules.py` lists every one). `_aliases.DEPRECATED_IN` turns their warnings on: silent in
   the release that moves a module, a `DeprecationWarning` from the next minor release, removed one release after
-  that; `docs/upgrading.md` lists each.
+  that. `docs/migrating-python.md` lists each: a module or name that moves goes in its tables, and a module in its rewrite
+  rules (a test checks).
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
   order (`spec/builder.py` docstring). Direct constructors remain the low-level API; keep their

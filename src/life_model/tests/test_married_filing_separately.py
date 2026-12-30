@@ -14,17 +14,17 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
-from ..model import LifeModel
-from ..people.family import Family
-from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..tax.federal import (
+from ..countries.us.tax.federal import (
     FilingStatus,
     federal_income_tax,
     get_federal_standard_deduction,
     get_federal_tax_brackets,
 )
-from ..tax.fica import get_medicare_additional_rate_threshold
+from ..countries.us.tax.fica import get_medicare_additional_rate_threshold
+from ..countries.us.tax_unit import TaxUnit
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
 from ..work.job import Job, Salary
 
 
@@ -123,7 +123,7 @@ class TestSeparateReturnsInSimulation(unittest.TestCase):
 
 class TestSeparateReturnBenefitsAndMedicare(unittest.TestCase):
     def test_social_security_taxable_from_first_dollar(self):
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.social_security import SocialSecurity
 
         model = LifeModel(start_year=2026, end_year=2026)
         family = Family(model)
@@ -137,7 +137,7 @@ class TestSeparateReturnBenefitsAndMedicare(unittest.TestCase):
         self.assertAlmostEqual(ss._taxable_benefit_portion(20000), 8500.0, places=2)
 
     def test_irmaa_skips_middle_tiers(self):
-        from ..healthcare.medicare import Medicare
+        from ..countries.us.agents.medicare import Medicare
 
         config = FinancialConfig()
         config.apply_scenario("flat", {"economy": {"inflation": 0.0}})

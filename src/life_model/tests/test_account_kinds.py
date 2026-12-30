@@ -24,14 +24,9 @@ import unittest
 import warnings
 from typing import get_args
 
-from .. import base_classes, limits
-from ..account import traditional_IRA
+from .. import base_classes
 from ..account.bank import BankAccount
-from ..account.hsa import HealthSavingsAccount, HSAType
-from ..account.inherited import InheritedPretaxAccount
-from ..account.job401k import Job401kAccount
 from ..account.registered import RegisteredAccount
-from ..account.roth_IRA import RothIRA
 from ..account.rules import (
     AccountKind,
     AccountRules,
@@ -40,15 +35,19 @@ from ..account.rules import (
     find_kind,
     kind_for,
 )
-from ..account.traditional_IRA import TraditionalIRA
-from ..base_classes import TaxAdvantagedAccount
 from ..countries import get_country
 from ..countries.us import accounts as us_accounts
 from ..countries.us import treatment as us_treatment
 from ..countries.us.agents import base as us_bases
-from ..countries.us.agents.inherited import InheritedRothAccount
+from ..countries.us.agents import traditional_ira
+from ..countries.us.agents.base import TaxAdvantagedAccount
+from ..countries.us.agents.hsa import HealthSavingsAccount, HSAType
+from ..countries.us.agents.inherited import InheritedPretaxAccount, InheritedRothAccount
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.plan529 import Plan529
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.tax_system import US_TAX_SYSTEM
-from ..dependents.plan529 import Plan529
 from ..ledger import FlowKind
 from ..model import LifeModel
 from ..people.family import Family
@@ -73,18 +72,14 @@ def _us_household():
 
 
 class TestLimitsReexports(unittest.TestCase):
-    def test_old_names_are_the_moved_objects(self):
-        for name in limits.__all__:
-            with self.subTest(name=name):
-                self.assertIs(getattr(limits, name), getattr(us_accounts, name))
-        self.assertIs(traditional_IRA.ira_contribution_limit, us_accounts.ira_contribution_limit)
-        self.assertIs(traditional_IRA.IRA_CATCH_UP_AGE, us_accounts.IRA_CATCH_UP_AGE)
+    def test_the_ira_module_answers_the_ira_limits(self):
+        self.assertIs(traditional_ira.ira_contribution_limit, us_accounts.ira_contribution_limit)
+        self.assertIs(traditional_ira.IRA_CATCH_UP_AGE, us_accounts.IRA_CATCH_UP_AGE)
 
     def test_the_account_bases_keep_their_legacy_import_path(self):
         for name in ("TaxAdvantagedAccount", "RetirementAccount"):
             with self.subTest(name=name):
                 self.assertIs(getattr(base_classes, name), getattr(us_bases, name))
-        self.assertIs(TaxAdvantagedAccount, us_bases.TaxAdvantagedAccount)
         with self.assertRaisesRegex(AttributeError, "has no attribute 'NoSuchBase'"):
             base_classes.NoSuchBase  # noqa: B018
 
@@ -169,13 +164,13 @@ class TestUSKinds(unittest.TestCase):
         for age in (70, 73, 75, 80, 100, 125):
             person.birth_year = model.year - age
             with self.subTest(age=age):
-                start = limits.rmd_start_age(person.birth_year, config=model.config, year=model.year)
+                start = us_accounts.rmd_start_age(person.birth_year, config=model.config, year=model.year)
                 self.assertEqual(
                     us_accounts.US_RMD.amount(person, 250_000.0, model.year),
-                    limits.required_min_distrib(age, 250_000.0, config=model.config, start_age=start),
+                    us_accounts.required_min_distrib(age, 250_000.0, config=model.config, start_age=start),
                 )
-        self.assertEqual(limits.required_min_distrib(73, 100_000.0), 100_000.0 / 26.5)
-        self.assertEqual(limits.required_min_distrib(60, 100_000.0), 0)
+        self.assertEqual(us_accounts.required_min_distrib(73, 100_000.0), 100_000.0 / 26.5)
+        self.assertEqual(us_accounts.required_min_distrib(60, 100_000.0), 0)
 
     def test_penalties_are_the_us_treatments(self):
         model, person, _ = _us_household()

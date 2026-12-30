@@ -528,6 +528,16 @@ class CACPPHistory(StrictModel):
     first_additional_counted_pct: dict[int, float] | None = _field(
         "The part of the year's earnings the first additional pension counts (all of it in later years)."
     )
+    early_reduction_pct_per_month: dict[int, float] | None = _field(
+        "The reduction per month of a pension that started early, by the first year each rate is for (none before them)."
+    )
+    late_increase_pct_per_month: dict[int, float] | None = _field(
+        "The increase per month of a pension that started late, by the first year each rate is for (none before them)."
+    )
+
+    def rate_in(self, rates: dict[int, float], year: int) -> float:
+        """The one of ``rates`` (by the first year each is for) in effect in ``year``; 0 before the first."""
+        return rates[max(first for first in rates if first <= year)] if year >= min(rates) else 0.0
 
 
 # --------------------------------------------------------------------------------------------------

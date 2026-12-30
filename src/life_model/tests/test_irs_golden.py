@@ -20,9 +20,9 @@ Cumulative ordinary tax at each 2026 bracket top, used below:
 
 import unittest
 
+from ..countries.us.tax.federal import FilingStatus, federal_income_tax, net_investment_income_tax
+from ..countries.us.tax.tax import compute_taxes
 from ..model import LifeModel
-from ..tax.federal import FilingStatus, federal_income_tax, net_investment_income_tax
-from ..tax.tax import compute_taxes
 
 S = FilingStatus.SINGLE
 J = FilingStatus.MARRIED_FILING_JOINTLY

@@ -41,7 +41,9 @@ def _build_cpp(context: Any) -> None:
     if entry is not None:
         standing = CA_CPP.standing(person)
         standing.statement_monthly = entry.statement_at_65_monthly
-        standing.paid_monthly = entry.pension_paid_monthly
+        if entry.pension_paid_monthly is not None:
+            standing.post_retirement_paid_monthly = entry.post_retirement_paid_monthly or 0.0
+            standing.paid_monthly = entry.pension_paid_monthly - standing.post_retirement_paid_monthly
         standing.children = tuple(_month_index(born) for born in entry.children_raised or ())
         record = CA_CPP.record_for(person)
         for year, amount in sorted((entry.earnings_history or {}).items()):

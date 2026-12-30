@@ -263,7 +263,7 @@ class TestPayrollContributionsInThePaysCurrency(unittest.TestCase):
     def test_a_contribution_from_pay_in_another_currency_is_converted_from_it(self):
         """A ZZ job paying 48,000 USD a year withholds the 5% ZZ pension contribution from the pay, in USD: 2,400 USD
         in the neutral ``Payroll Contributions`` (the reporting currency is USD), not 2,400 read as ZZD."""
-        from ..work.payroll import PayrollDeductions
+        from ..countries.us.payroll_deductions import PayrollDeductions
 
         register_stub_countries(self)
         model = _model(2030)

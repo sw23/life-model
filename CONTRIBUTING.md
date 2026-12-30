@@ -162,10 +162,12 @@ The neutral mechanisms a feature plugs into, so filling one in changes only `cou
   `amount` is the U.S. return's taxable share. Read `IncomeEntry.received` (the Canadian return's `CAIncome` already
   does). A Canadian payer's withholding goes through `CATaxSystem.withholds_at_payment` and `payment_withholding`
   (any model) and is recorded in CAD by `record_withholding`.
-- **Employer pension income** (`federal_tax`). A pension whose owner has an employee basis is booked at its gross
-  with each taxing system's tax-free part on the entry (`attributes["excluded"]`, by country): `received` is the
-  gross, and `IncomeEntry.taxable_for("CA")` is the gross less Canada's own part, which `CATaxSystem.pension_exclusion`
-  gives (none by default, so the Canadian return, reading `received`, taxes the gross).
+- **Income with a part each country excludes** (`federal_tax`, `housing`). An employer pension whose owner has an employee
+  basis, and a home's gain when the systems exclude different parts of it, are booked at the gross with each taxing
+  system's own part on the entry (`attributes["excluded"]`, by country). `received` is the gross;
+  `IncomeEntry.taxable_for("CA")` is the gross less Canada's part, and `CATaxSystem.income` reads that for every such
+  entry. Canada's part of a pension is what `CATaxSystem.pension_exclusion` gives (none by default, so the return taxes
+  the gross); its part of a home's gain is the principal residence exemption and what is on the other owner's return.
 - **The adjusted cost base** (`non_registered_acb`). Canada keeps its own basis (`keeps_basis`): every purchase,
   sale, gift and step-up of a resident's taxable account reaches `CATaxSystem.record_basis` as a `BasisChange` in
   values, routed to `profile("CA").acb_pools` (`ACBPools`, a `PoolBasis` per security across the person's accounts
@@ -230,6 +232,11 @@ expected failure until the engine closes it. The known limitations today:
   year) is counted from the month after it.
 - **A country's child cost bands** come with their costs: a pack that publishes the ages and no costs has to give costs of
   0. The Canadian pack refuses a child without entered costs itself, but the spec reference shows its bands at CA$0.
+- **A home has one cost basis** (`Home.cost_basis`), which the first system taxing the buyer decides. For a U.S. citizen in
+  Canada it is the price, so Canada's gain has the costs of buying in it.
+- **A U.S. tax bill paid from Canadian dollars alone** (a U.S. citizen in Canada without an account in U.S. dollars) is taken
+  from the bank converted, but its ledger entries carry the amount in U.S. dollars as if it were Canadian. A model counts as
+  one with several currencies only once an account holds a second one.
 - **An estate nobody inherits** has nobody to pay a death benefit to, so the CPP's is left out.
 
 ## Code style

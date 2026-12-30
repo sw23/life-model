@@ -998,7 +998,7 @@ Builds: `Home`.
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
-| `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). For a home in a buy_home event of a buyer taxed by Canada, the default adds the land transfer tax and the closing costs. |
+| `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). For a home in a buy_home event of a buyer taxed by Canada, the default adds the land transfer tax and the closing costs (not for a buyer the U.S. taxes too, a U.S. citizen in Canada: a home has one cost, and the U.S. rule makes it the price). |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
 | `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. |
 | `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
@@ -1275,6 +1275,7 @@ The person's standing in the Canada Pension Plan (feature cpp). The pension is f
 | `children_raised` | list[string] (optional) |  | — |  | Birth months of the children the person received the child benefit or the family allowance for (the child-rearing drop-out). Read with earnings_history. |
 | `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (60 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
 | `pension_paid_monthly` | number (optional) | CAD/month | — |  | The retirement pension already paid when the run starts, before tax, with its post-retirement benefits and without any survivor's pension. Needs claim_age, the age it was claimed at. |
+| `post_retirement_paid_monthly` | number (optional) | CAD/month | — |  | The part of pension_paid_monthly that is post-retirement benefits, from work done while receiving the pension. A survivor's pension is not figured on it, so give it for someone who is married or has a survivor's pension. Without it, all of pension_paid_monthly is taken as the retirement pension. |
 | `survivor_pension_monthly` | number (optional) | CAD/month | — |  | The CPP survivor's pension already paid when the run starts, before tax. |
 
 ## CanadaOAS
@@ -1652,7 +1653,7 @@ Buy a home: the down payment and closing costs are paid from the household's acc
 | `action` | `"buy_home"` |  | **required** |  |  |
 | `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
 | `down_payment` | number | money | `0.0` | `HomePurchase.down_payment` | Down payment. |
-| `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada they join the home's cost: leave out prepaid property tax and the costs of the mortgage. |
+| `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada, and not by the U.S. too, they join the home's cost: leave out prepaid property tax and the costs of the mortgage. |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
 | `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |
 
@@ -1662,7 +1663,7 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `closing_costs` | number | money | **required** |  | Total cash cost of closing. For a buyer taxed by Canada it joins the home's cost: leave out prepaid property tax and the costs of the mortgage. |
+| `closing_costs` | number | money | **required** |  | Total cash cost of closing. For a buyer taxed by Canada, and not by the U.S. too, it joins the home's cost: leave out prepaid property tax and the costs of the mortgage. |
 | `cash_floor` | number | money | **required** |  | Bank cash to retain at closing. |
 | `minimum_down_payment` | number | money | **required** |  | Minimum cash down payment. |
 | `mortgage_limit` | number | money | **required** |  | Maximum financing available at closing. |
@@ -2179,6 +2180,8 @@ Canadian fields of the household (canada, at the top level).
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
+| `designated_years` | list[[DesignatedYears](#designatedyears)] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used: no other home can have them. Unset: none. |
+| `home_purchases` | list[[HomePurchaseMonth](#homepurchasemonth)] (optional) |  | — |  | The months homes were bought in, for one bought in the twelve months before the run: a home sold within twelve months of its purchase has no exemption. Unset: January of the home's purchase_year. |
 
 ## EarlierReturn
 
@@ -2191,3 +2194,21 @@ What the benefits of the run's first months are figured on, of a person's return
 | `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
 | `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
 | `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
+
+## DesignatedYears
+
+The years a person can no longer designate a home as their principal residence for (feature housing).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Whose years they are. |
+| `years` | list[integer] |  | **required** |  | The years designated for homes sold before the run (Form T2091(IND)), by the person or, for a year they were married throughout, by their spouse. Each of a couple gives theirs: the spouse's entry is not read for the person. |
+
+## HomePurchaseMonth
+
+The month a home owned at the start of the run was bought (feature housing).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `home` | string |  | **required** |  | The id of the home, one of people[].housing. |
+| `month` | string | YYYY-MM | **required** |  | The month it was bought, in the home's purchase_year when that is given. |

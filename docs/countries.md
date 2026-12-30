@@ -1338,7 +1338,8 @@ lacks.
 - **Import paths** (kept through the deprecation schedule): the modules that moved into the pack keep their old
   paths as alias modules (`life_model.tax.federal`, `life_model.account.job401k`, `life_model.limits`, ...), and
   moved names stay importable from the modules that remain (`life_model.healthcare.Medicare`,
-  `life_model.config.models.USConfigModel`, ...). [Upgrading](upgrading.md) lists each with its new path.
+  `life_model.config.models.USConfigModel`, ...). [Migrating Python code](migrating-python.md) lists each with its
+  new path.
 
 ## Compatibility: the alias tiers
 
@@ -1346,7 +1347,7 @@ lacks.
 |---|---|---|---|
 | A: user data and outputs | Spec keys (by `spec_version`), CLI flags, `life_model.*` top-level names, frame column titles, `tax_returns[(year, unit_id)]`, `result.json` fields, event and ledger kinds. | Permanent, without a warning; a spec key moves only with a new `spec_version`, which `life-model migrate` applies to a file. | `life-model migrate` (`spec/migrate.py`) for spec keys, `Country.frame_replaces_neutral`, `Country.legacy_return_keys`. |
 | B: Python names on neutral classes | `person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`, `model.config`, `withdraw_from_pretax_accounts`, `TaxUnit` and every other name in the alias table (`countries/us/aliases.py`). | Permanent, without a warning. | The pack's `AliasTable` (`Country.aliases`), installed on the classes that accept aliases. |
-| C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
+| C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. [Migrating Python code](migrating-python.md) lists each and has commands that rewrite them. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
 
 Tier B is for code written against the U.S. names. The U.S. pack's own code calls its functions, the profile and
 the filing unit directly, and code outside the pack is written against the neutral API.
@@ -1354,11 +1355,12 @@ the filing unit directly, and code outside the pack is written against the neutr
 An **alias module** is a file at the old path that holds only its license header, a docstring and
 `alias_module(__name__, "<new path>")`, which puts the new module object into `sys.modules` under the old name: `old
 is new`, private names, `mock.patch` through the old path and module state all hold, in either import order.
-`tests/test_alias_modules.py` lists every one (`MOVED`) and checks each file's shape. `_aliases.DEPRECATED_IN` is the
-one switch for their warnings and those of the lazy re-exports (`warn_moved_name`), on since 0.7.0; the Sphinx API reference documents each module once, at its new path. A
-**lazy re-export** is a module-level `__getattr__` in a neutral module that imports the pack only when one of its
-listed names is read, so importing the neutral module never imports the pack. `life_model.FilingStatus` is a
-top-level name, and so in tier A.
+`tests/test_alias_modules.py` lists every one (`MOVED`), and checks each file's shape and that the guide lists it.
+`_aliases.DEPRECATED_IN` is the one switch for their warnings and those of the lazy re-exports (`warn_moved_name`),
+on since 0.7.0; the Sphinx API reference documents each module once, at its new path. A **lazy re-export** is a
+module-level `__getattr__` in a neutral module that imports the pack only when one of its listed names is read, so
+importing the neutral module never imports the pack. `life_model.FilingStatus` is a top-level name, and so in tier
+A.
 
 ## What neutral code may name
 
@@ -1437,7 +1439,8 @@ What is real today:
   `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
-  block with the people's returns from before the run (`canada.earlier_returns`). What an owner did with a first-home plan
+  block with the people's returns from before the run (`canada.earlier_returns`) and what the principal residence exemption
+  needs from then (`canada.designated_years`, `canada.home_purchases`). What an owner did with a first-home plan
   before the run is in the account's `canada` block. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1521,7 +1524,10 @@ of both spouses:
   the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
   with it. A pension from the record is figured when it starts and again the next January, without back pay. The death benefit
-  goes to whoever inherits, and is not paid when nobody does.
+  goes to whoever inherits, and is not paid when nobody does. For a pension already paid (`pension_paid_monthly`), give the
+  post-retirement benefits in it as `post_retirement_paid_monthly` when the person is married or has a survivor's pension. They
+  come from work done while receiving the pension, and a survivor's pension is not figured on them; without the field the
+  whole amount is taken as the retirement pension. It is taken back to age 65 at the early or late rate of the year it started.
 - *Old Age Security.* The full pension changes each quarter: the published amounts, then a quarter of a year's CAD inflation at a
   time. The recovery tax is withheld from the payments of July to June by the return of the year before, so none is in a
   run's first eighteen months, and the return settles it. The Guaranteed Income Supplement and the Allowances are not paid:
@@ -1537,13 +1543,19 @@ of both spouses:
 - *Homes.* Every home is taken to be lived in. A couple's joint home is half each spouse's, and each reports half of the gain
   (`joint: false` for a home of one of them). The home sold first takes the years it needs for the principal residence
   exemption, and a home sold when no year is left has none. That is so for homes sold in the same year too, where the
-  owner may choose on the return and could do better by giving the years to the home that gained more a year. Homes that
+  owner may choose on the return and could do better by giving the years to the home that gained more a year. A couple
+  shares the years they were married throughout, so the years up to and including that of a marriage in the run stay each
+  one's own. A marriage from before the run is taken to have lasted throughout, and so is one of the run in a household
+  saved after it. A home without a `purchase_year` counts from the first year of the run, also of one saved and run on. Homes that
   pass together at a death to someone other than the spouse, or to nobody, have the years where they exempt the most gain.
   A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
   That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
-  `cost_basis`. Prepaid property tax and the costs of the mortgage are no cost of the home, so leave them out of the closing
-  costs; the mortgage insurance premium is not counted.
+  `cost_basis` or the U.S. taxes the buyer too: a home has one cost, and for a U.S. citizen in Canada it is the price, so
+  Canada's gain is too large by those costs. Prepaid property tax and the costs of the mortgage are no cost of the home, so
+  leave them out of the closing costs; the mortgage insurance premium is not counted. The years that homes sold before the run used, and the month a
+  home was bought in when that was in the twelve months before it, are in the household's `canada` block
+  (`designated_years`, `home_purchases`). A household saved during a run has them, a home without an `id` left out.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
   from a RRIF they took over is, at any age, but not what they report as the contributor to a spousal plan for the months

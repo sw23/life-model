@@ -29,13 +29,9 @@ from ..config.models import (
     BaseHealthcareConfig,
     BaseInsuranceConfig,
     BasePensionConfig,
-    DebtConfig,
-    HealthcareConfig,
-    InsuranceConfig,
-    PensionConfig,
-    USConfigModel,
     base_defaults_data,
 )
+from ..countries.us.config import DebtConfig, HealthcareConfig, InsuranceConfig, PensionConfig, USConfigModel
 
 SNAPSHOT = Path(__file__).resolve().parent / "fixtures" / "us_config_leaves.txt"
 

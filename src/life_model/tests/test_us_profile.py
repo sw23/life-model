@@ -19,13 +19,13 @@ from pathlib import Path
 
 from ..countries import get_country, register_country, unregister_country
 from ..countries.us.profile import USProfile, us_profile
+from ..countries.us.tax.federal import FilingStatus
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
 from ..people.country_profile import CountryProfile
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..spec import build_model, load, load_example
-from ..tax.federal import FilingStatus
 from .stub_currency_household import stub_config
 from .stub_residence import STUBLAND
 

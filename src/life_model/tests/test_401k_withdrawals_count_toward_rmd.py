@@ -10,13 +10,13 @@ conversions do not, and each plan has its own minimum."""
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.job401k import Job401kAccount
+from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.person_rules import withdraw_from_pretax_401ks, withdraw_from_roth_401ks
+from ..countries.us.policies import convert_to_roth
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..policies import convert_to_roth
 
 
 def _retiree(**plan):

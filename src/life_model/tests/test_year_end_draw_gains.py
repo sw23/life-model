@@ -14,9 +14,9 @@ whatever was sold before it, the household has to end the year with nothing in t
 import unittest
 from unittest import mock
 
+from ..countries.us.tax_unit import TaxUnit
 from ..invariants import InvariantError
 from ..people.payment_unit import PaymentUnit
-from ..people.tax_unit import TaxUnit
 from ..spec import build_household
 from .spec_helpers import spec_of
 

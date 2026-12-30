@@ -20,11 +20,11 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.job401k import Job401kAccount
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.social_security import Income, SocialSecurity
 from ..dependents.child import Child
 from ..housing.apartment import Apartment
 from ..housing.home import Home, HomeExpenses, Mortgage
-from ..insurance.social_security import Income, SocialSecurity
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import MortalityMode, Person, Spending

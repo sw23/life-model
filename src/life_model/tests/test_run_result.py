@@ -17,9 +17,9 @@ import pandas as pd
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.job401k import Job401kAccount
 from ..api import run
 from ..charity.donation import Donation, DonationType
+from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..debt.car_loan import CarLoan
 from ..housing.home import Home, HomeExpenses, Mortgage

@@ -13,7 +13,7 @@ built with the default ``collect_data=True`` — only the DataCollector frames d
 import unittest
 
 from life_model.account.bank import BankAccount
-from life_model.account.job401k import Job401kAccount
+from life_model.countries.us.agents.job401k import Job401kAccount
 from life_model.model import LifeModel, ModelSetupException
 from life_model.people.family import Family
 from life_model.people.person import Person, Spending

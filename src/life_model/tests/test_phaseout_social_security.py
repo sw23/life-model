@@ -20,9 +20,9 @@ range 146,000-161,000, the IRA limit 7,000 plus the 1,000 catch-up from 50.
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.job401k import Job401kAccount
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family

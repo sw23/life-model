@@ -8,8 +8,8 @@ from pathlib import Path
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.plan529 import Plan529
 from ..dependents.child import Child
-from ..dependents.plan529 import Plan529
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import MortalityMode, Person, Spending

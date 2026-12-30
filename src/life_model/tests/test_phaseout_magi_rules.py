@@ -21,15 +21,15 @@ ledger by an earlier computation.
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
 from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.policies import convert_to_roth
 from ..countries.us.profile import us_profile
 from ..debt.student_loan import StudentLoan, StudentLoanType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..policies import convert_to_roth
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 

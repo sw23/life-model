@@ -16,14 +16,14 @@ import unittest
 import warnings
 
 from ..countries.us import income_rules, regions
+from ..countries.us.tax import state as state_module
+from ..countries.us.tax.federal import FilingStatus
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
 from ..tax import income as income_module
-from ..tax import state as state_module
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeLedger, IncomeType
 from ..tax_system import FilingUnit, RegionPack, TaxSystemDefaults
 from .stub_currency_household import stub_config

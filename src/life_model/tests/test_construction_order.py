@@ -19,22 +19,22 @@ from typing import Any
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.hsa import HealthSavingsAccount, HSAType
-from ..account.job401k import Job401kAccount
 from ..account.pension import Pension
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
 from ..charity.donation import Donation
+from ..countries.us.agents.hsa import HealthSavingsAccount, HSAType
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.medicare import Medicare
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.social_security import SocialSecurity
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.spec_builders import build_social_security
 from ..debt.car_loan import CarLoan
 from ..dependents.child import Child
 from ..healthcare.medical_costs import MedicalCosts
-from ..healthcare.medicare import Medicare
 from ..housing.apartment import Apartment
 from ..housing.home import Home, HomeExpenses, Mortgage
 from ..insurance.annuity import Annuity, AnnuityType
 from ..insurance.life_insurance import LifeInsurance, LifeInsuranceType
-from ..insurance.social_security import SocialSecurity
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
@@ -302,8 +302,9 @@ def run_spec_shuffled_construction(name: str, seed: int | None):
     """
     import warnings
 
+    from ..countries.us.agents.medicare import Medicare
     from ..dependents.child import Child
-    from ..healthcare import LongTermCare, MedicalCosts, Medicare
+    from ..healthcare import LongTermCare, MedicalCosts
     from ..lifeevents import LifeEvents as _LifeEvents
     from ..spec import create_model
     from ..spec import events as ev
@@ -484,7 +485,7 @@ class TestHeadOfUnitIndependence(unittest.TestCase):
         from ..spec import build_model, load_example
 
         model = build_model(load_example("married_homeowners"))
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.tax_unit import TaxUnit
 
         (family,) = [a for a in model.agents if type(a).__name__ == "Family"]
         (unit,) = TaxUnit.build_units(family)

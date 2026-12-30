@@ -23,6 +23,7 @@ Real household data belongs in the git-ignored `my-models/` directory; never com
 - [Outputs glossary](docs/outputs.md): model and agent frame columns, tax return fields, ledger and event kinds (generated)
 - [Configuration](docs/configuration.md): financial constants, scenarios, the economy, Monte Carlo
 - [What life-model covers](docs/features.md): what is modeled and what isn't yet
+- [Migrating Python code](docs/migrating-python.md): moved import paths with rewrite commands, renamed classes and arguments
 - [Upgrading](docs/upgrading.md): removed constructor names and the global config, with their replacements
 
 ## Examples

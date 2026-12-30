@@ -5,7 +5,7 @@
 
 import unittest
 
-from ..account.hsa import HealthSavingsAccount, HSAType
+from ..countries.us.agents.hsa import HealthSavingsAccount, HSAType
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
