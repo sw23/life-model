@@ -87,6 +87,16 @@ tax:
     # P.L. 119-21 (law.cornell.edu/uscode/text/26/163, fetched 2026-10-18)
     mortgage_interest_grandfathered_debt_limit: 1000000
     mortgage_interest_grandfather_date: "2017-12"
+    # Mortgage insurance premiums count as home mortgage interest from 2026: 10% less for each $1,000 (or part of it) of
+    # AGI over $100,000, half of both amounts on a separate return, not indexed; contracts issued from 2007 on.
+    # vintage: 2026, source: IRC §163(h)(3)(E)(ii)-(iii) and (F)(i)(III) as amended by P.L. 119-21 §70108; 2026
+    # Instructions for Schedule A, line 8d worksheet
+    mortgage_insurance:
+      first_year: 2026
+      phaseout_start: 100000
+      phaseout_step: 1000
+      phaseout_rate: 10.0
+      contracts_from_year: 2007
     # SALT cap: static mirror of tax_years[2027].salt (simulated years read the year table; after it,
     # salt_cap_statute's schedule applies). vintage: 2027, source: OBBBA (P.L. 119-21) §70120, IRC
     # §164(b)(7): $40,804 cap, reduced by 30% of MAGI over $510,050, not below $10,000 (MFS: half of the

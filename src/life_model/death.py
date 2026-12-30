@@ -148,11 +148,13 @@ class EstateInCountry:
 @dataclass(frozen=True)
 class PaidThrough:
     """How far the year's payments on a home or a debt had come when it left ``owner``, at a death or a sale: the
-    ``amount`` paid so far this year (a home's property tax, a debt's interest), over ``months`` monthly payments."""
+    ``amount`` paid so far this year (a home's property tax, a debt's interest), over ``months`` monthly payments, and the
+    mortgage ``insurance`` paid with them."""
 
     owner: Any
     amount: float
     months: int = 0
+    insurance: float = 0.0
 
 
 @dataclass

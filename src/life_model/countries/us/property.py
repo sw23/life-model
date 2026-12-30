@@ -16,7 +16,9 @@
 
 The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
-(:func:`~life_model.housing.home.qualified_residence_interest`) and the §121 exclusion (:func:`section_121_exclusion`).
+(:func:`~life_model.housing.home.qualified_residence_interest`), the deduction of the PMI premiums from 2026
+(:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`) and the §121 exclusion
+(:func:`section_121_exclusion`).
 """
 
 from typing import Any
@@ -120,10 +122,11 @@ def section_121_exclusion(home: Any, person: Any) -> float:
 
 def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:
     """The U.S. items for ``home`` (None: every home ``person`` owns): its qualified residence interest this year
-    (IRC §163(h)(3), within the acquisition-debt limits figured over all the person's debts) and, for a home, the
-    §121 exclusion on a sale now."""
-    from .person_rules import qualified_residence_interest
+    (IRC §163(h)(3), within the acquisition-debt limits figured over all the person's debts), its mortgage insurance
+    premiums (§163(h)(3)(E)) and, for a home, the §121 exclusion on a sale now."""
+    from .person_rules import mortgage_insurance_deduction, qualified_residence_interest
 
     interest = qualified_residence_interest(person, home=home)
+    insurance = mortgage_insurance_deduction(person, home=home)
     exclusion = 0.0 if home is None else section_121_exclusion(home, person)
-    return HousingItems(deductible_interest=interest, sale_exclusion=exclusion)
+    return HousingItems(deductible_interest=interest, sale_exclusion=exclusion, deductible_insurance=insurance)

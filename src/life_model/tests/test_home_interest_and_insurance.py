@@ -3,13 +3,15 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Which home costs of a year are deducted: the months of the run, the use of the loan, and two homes.
+"""Which home costs of a year are deducted: the months of the run, the use of the loan, two homes, mortgage insurance.
 
 * A run that starts in July files a return for July to December: six months of a property tax of $12,000 a year.
 * Interest counts for what the loan paid for while it was owed (IRC §163(h)(3)(A) and (B)): paying a loan off, drawing on it
   or refinancing it later in the year changes nothing for the months before.
 * The interest of the main home and one other home counts (§163(h)(4)(A)). A couple with separate returns has two homes
   together.
+* From 2026, mortgage insurance premiums count like the interest (§163(h)(3)(E) and (F)(i)(III)), less 10% for each $1,000
+  or part of it of adjusted gross income over $100,000 (separate returns: $500 and $50,000).
 
 The loans cost 6%. A home equity line pays its interest each month, so $50,000 cost $250 a month.
 """
@@ -20,11 +22,14 @@ from datetime import date
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.profile import us_profile
+from ..countries.us.reconcile.reconciliation import schedule_lines
+from ..countries.us.tax.deductions import deductible_mortgage_insurance
 from ..countries.us.tax.federal import FilingStatus
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..debt.heloc import HomeEquityLine
 from ..debt.repayment import PaymentStrategy
 from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
+from ..jurisdiction import Jurisdiction
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
@@ -65,6 +70,10 @@ class _Homes(unittest.TestCase):
         price = price or 2 * (amount or 100_000)
         down = HomePurchase(down_payment=price - amount) if purchase else None
         return Home(owner, name, price, value_growth_pct=0, mortgage=loan, expenses=expenses, purchase=down)
+
+    def insured(self, owner, amount=300_000, *, monthly=200, **options):
+        """A home whose loan is 90% of its price, with a premium of $200 a month."""
+        return self.home(owner, amount, price=round(amount / 0.9), pmi_monthly=monthly, **options)
 
     def at(self, month, action, stage="events"):
         self.events.append(LifeEvent(2026, f"event {len(self.events)}", action, month=month, stage=stage))
@@ -224,3 +233,152 @@ class TestTwoHomes(_Homes):
         # The new loan is first paid in August; July is a month with three homes, two of them with a payment.
         expected = year_of(300_000) + year_of(200_000, 13, 18) + year_of(400_000, 1, 5)
         self.assertEqual(self.part("mortgage_interest"), {"Kim": round(expected, 2)})
+
+    def test_no_insurance_on_a_third_home(self):
+        kim = self.people()
+        self.homes((kim, 300_000), (kim, 200_000))
+        self.insured(kim, 100_000, name="Small")
+        self.assertEqual(self.part("mortgage_insurance"), {"Kim": 0})
+
+
+class TestThePhaseOut(unittest.TestCase):
+    """The worksheet for line 8d of Schedule A: AGI over the threshold rounded up to the next step, a tenth for each."""
+
+    def test_by_income(self):
+        config = FinancialConfig()
+        single, separate = FilingStatus.SINGLE, FilingStatus.MARRIED_FILING_SEPARATELY
+        for status, income, left in (
+            (single, 100_000, 1_000),
+            (single, 100_000.004, 1_000),  # float noise, less than a cent
+            (single, 100_425, 900),
+            (single, 101_000, 900),
+            (single, 102_025, 700),
+            (single, 109_000, 100),
+            (single, 109_001, 0),
+            (single, 500_000, 0),
+            (FilingStatus.MARRIED_FILING_JOINTLY, 104_500, 500),
+            (separate, 50_000, 1_000),
+            (separate, 50_425, 900),
+            (separate, 52_025, 500),
+            (separate, 54_500, 100),
+            (separate, 54_501, 0),
+        ):
+            with self.subTest(status=status, income=income):
+                self.assertAlmostEqual(deductible_mortgage_insurance(1_000, status, income, config), left, places=9)
+
+
+class TestMortgageInsurance(_Homes):
+    def test_from_2026_on(self):
+        for year, expected in ((2025, 0), (2026, 2_400), (2027, 2_400)):
+            with self.subTest(year=year):
+                self.insured(self.people(year=year))
+                self.assertEqual(self.part("mortgage_insurance", year), {"Kim": expected})
+
+    def test_the_tax(self):
+        # 2026, by hand: 90,000 of income, itemized; 5,800 on the first 50,400 and 22% of the rest.
+        self.insured(self.people(), tax=12_000)
+        filed = self.file()["Kim"]
+        deducted = 12_000 + year_of(300_000) + 2_400
+        self.assertAlmostEqual(filed.itemized_deductions, deducted, places=2)
+        self.assertEqual(filed.deduction_taken, "itemized")
+        self.assertAlmostEqual(filed.federal_tax, 5_800 + 0.22 * (90_000 - deducted - 50_400), places=2)
+        # Interest on the loan that bought the home is deducted for the alternative minimum tax too (§56(e)).
+        self.assertAlmostEqual(filed.alternative_minimum_taxable_income, 90_000 - deducted + 12_000, places=2)
+
+    def test_the_lines_of_schedule_a(self):
+        self.insured(self.people(income=104_500))
+        filed = self.file()["Kim"]
+        lines = schedule_lines(filed)["A"]
+        self.assertEqual(lines["8d"], 1_200)
+        self.assertAlmostEqual(lines["8e"], lines["8a"] + 1_200)
+        self.assertEqual(lines["10"], lines["8e"])
+
+    def test_one_phase_out_for_a_couple(self):
+        # 60,000 each: over 109,000 together. On separate returns each is over 54,500.
+        for status, income, expected in (
+            (None, 60_000, {"Kim+Lee": 0}),
+            (None, 51_000, {"Kim+Lee": 0.8 * 3_600}),
+            (FilingStatus.MARRIED_FILING_SEPARATELY, 51_000, {"Kim": 0.8 * 2_400, "Lee": 0.8 * 1_200}),
+        ):
+            with self.subTest(status=status, income=income):
+                kim, lee = self.people(names=("Kim", "Lee"), income=income, status=status)
+                self.insured(kim)
+                self.insured(lee, 200_000, monthly=100, name="Cabin")
+                self.assertEqual(self.part("mortgage_insurance"), expected)
+
+    def test_each_home_and_each_spouse_adds_up(self):
+        kim, lee = self.people(names=("Kim", "Lee"), income=51_000)
+        homes = [self.insured(kim), self.insured(lee, 200_000, monthly=100, name="Cabin")]
+        found = []
+
+        def ask():
+            for person, home in zip((kim, lee), homes, strict=True):
+                found.append(US_TAX_SYSTEM.housing_items(home, person, 2026).deductible_insurance)
+                found.append(US_TAX_SYSTEM.housing_items(None, person, 2026).deductible_insurance)
+                found.append(person.itemized_deduction_components()["mortgage_insurance"])
+
+        self.at(12, ask)
+        self.file()
+        # Eleven months at the start of December, less a fifth for an income of 102,000.
+        self.assertEqual([round(part, 2) for part in found], [1_760] * 3 + [880] * 3)
+
+    def test_the_seller_and_the_buyer(self):
+        kim = self.people()
+        house = self.insured(kim)
+        self.at(7, house.sell)
+        self.at(7, lambda: self.insured(kim, monthly=100, name="New", purchase=True))
+        # Six months of 200, and five of 100: the new loan is first paid in August.
+        self.assertEqual(self.part("mortgage_insurance"), {"Kim": 1_700})
+
+    def test_the_deceased_and_the_heir(self):
+        kim, _lee = self.people(names=("Kim", "Lee"), married=False)
+        self.insured(kim)
+        self.at(9, kim.die)
+        self.assertEqual(self.part("mortgage_insurance"), {"Kim": 1_600, "Lee": 800})
+
+    def test_a_joint_return_in_the_year_of_a_death_has_all(self):
+        kim, _lee = self.people(names=("Kim", "Lee"), income=40_000)
+        self.insured(kim)
+        self.at(9, kim.die)
+        self.assertEqual(list(self.part("mortgage_insurance").values()), [2_400])
+
+    def test_the_part_for_cash_spent_elsewhere(self):
+        # Refinanced in January at 89% of the home's value: the old balance is home debt, the cash of 60,000 is not.
+        loan = self.home(self.people(), 300_000, price=400_000).mortgage
+        kept = {}
+
+        def refinance():
+            kept["old"] = loan.principal
+            loan.refinance(6, term_years=30, cash_out=60_000)
+            loan.pmi_monthly = 200
+
+        self.at(1, refinance)
+        (deducted,) = self.part("mortgage_insurance").values()
+        average = sum(start.balance for start in loan.lien.month_starts) / 12
+        self.assertAlmostEqual(deducted, 2_400 * kept["old"] / average, places=2)
+
+    def test_the_debt_limit_does_not_cut_it(self):
+        self.insured(self.people(), 900_000, monthly=500)
+        self.assertEqual(self.part("mortgage_insurance"), {"Kim": 6_000})
+
+    def test_a_contract_from_before_2007(self):
+        for origination, expected in (("2006-12", 0), ("2007-01", 2_400)):
+            with self.subTest(origination=origination):
+                house = self.insured(self.people(), origination=origination)
+                house.pmi_active = lambda: True  # the law ends it at the middle of the term, before 2026
+                self.assertEqual(self.part("mortgage_insurance"), {"Kim": expected})
+
+    def test_insurance_of_another_country(self):
+        # The law names U.S. agencies and private insurance under the Homeowners Protection Act (§163(h)(4)(E)).
+        house = self.insured(self.people())
+        house.jurisdiction = Jurisdiction("CA")
+        self.assertEqual(self.part("mortgage_insurance"), {"Kim": 0})
+        self.assertEqual(house.mortgage.insurance_paid_this_year, 2_400)
+
+    def test_a_run_that_starts_mid_year(self):
+        self.insured(self.people(month=7))
+        self.assertEqual(self.part("mortgage_insurance"), {"Kim": 1_200})
+
+
+if __name__ == "__main__":
+    unittest.main()

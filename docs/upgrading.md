@@ -173,6 +173,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The $750,000 limit on mortgage debt** is one for a joint return. Each spouse had their own. A couple with $300,000 of
   income and a mortgage of $700,000 at 6% each deducts $45,000 of interest in place of $82,472, and pays $40,636 of federal
   tax for 2026 in place of $32,000. Loans on two homes that a move puts one after the other no longer count together.
+- **Mortgage insurance premiums** are deducted from 2026, as the law now allows, for those who itemize: 10% less for each
+  $1,000, or part of it, of income over $100,000, so nothing above $109,000 (half of these amounts on a separate return).
+  With an income of $90,000, a mortgage of $300,000 at 6%, a property tax of $12,000 and $200 a month of insurance, the
+  federal tax for 2026 is $7,456 in place of $7,984. A return for an earlier year does not change.
 - **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
   the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
   in place of $43,592. The property tax of every home still counts.

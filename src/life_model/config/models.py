@@ -67,6 +67,7 @@ _US_MODELS = frozenset(
         "MedicareIRMAATierConfig",
         "MedicareYear",
         "MedicareThresholdConfig",
+        "MortgageInsuranceConfig",
         "NIITConfig",
         "PensionConfig",
         "Phaseout",

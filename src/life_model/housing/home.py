@@ -547,8 +547,9 @@ class Home(LifeModelAgent):
         self.total_improvements += self.expenses.improvement_amount / 12
         mortgage = self.mortgage if self.mortgage is not None and self.mortgage.payment_due else None
         pmi = self._pmi_for_year() / 12 if mortgage is not None else 0.0
-        if pmi:
+        if mortgage is not None and pmi:
             lines["pmi"] = pmi
+            mortgage.insurance_paid_this_year += pmi
         total = sum(lines.values())
         if mortgage is not None:
             before = mortgage.principal
@@ -581,8 +582,9 @@ class Home(LifeModelAgent):
         pmi_paid = self._pmi_for_year()
         mortgage_paid = 0.0
         self.year_payment = self.expenses.year_lines()
-        if pmi_paid:
+        if self.mortgage is not None and pmi_paid:
             self.year_payment["pmi"] = pmi_paid
+            self.mortgage.insurance_paid_this_year = pmi_paid
         if self.mortgage is not None:
             principal_before = self.mortgage.principal
             mortgage_paid = self.mortgage.make_yearly_payment(self.mortgage.monthly_payment, extra_to_principal)

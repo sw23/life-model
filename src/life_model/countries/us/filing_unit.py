@@ -52,7 +52,13 @@ from .income_rules import (
     special_distributions,
 )
 from .profile import us_profile, us_record
-from .tax.deductions import additional_standard_deduction, charitable_deduction, salt_cap, senior_deduction
+from .tax.deductions import (
+    additional_standard_deduction,
+    charitable_deduction,
+    deductible_mortgage_insurance,
+    salt_cap,
+    senior_deduction,
+)
 from .tax.federal import FilingStatus, capital_loss_limit, get_federal_standard_deduction
 from .tax.fica import medicare_tax, social_security_tax
 from .tax.household import (
@@ -408,6 +414,7 @@ class USFilingUnit:
             for m in self.members
         )
         itemized += self.mortgage_interest_deduction()
+        itemized += self.mortgage_insurance_deduction(additional_income)
         itemized += self.medical_deduction(additional_income)
         itemized += self.salt_deduction(state_income_tax_paid, additional_income)
         itemized += self.charitable(additional_income).itemized
@@ -425,6 +432,13 @@ class USFilingUnit:
         """The return's home mortgage interest: on the members' debts together, within one debt limit."""
         return person_rules.residence_interest(self.members, self.filing_status)
 
+    def mortgage_insurance_deduction(self, additional_income: float = 0.0) -> float:
+        """The return's deduction for mortgage insurance premiums (from 2026), phased out by its AGI."""
+        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status)
+        if not premiums:
+            return 0.0
+        return deductible_mortgage_insurance(premiums, self.filing_status, self.agi(additional_income), self.config)
+
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
         """The return's SALT deduction: the members' property taxes plus the unit's state income tax,
         capped once per return at the year's cap (phased down by the return's MAGI from 2025)."""
@@ -436,12 +450,13 @@ class USFilingUnit:
     def itemized_components(self, state_income_tax_paid: float = 0.0) -> dict[str, float]:
         """Itemized deductions by line for the return (state income tax in the head's SALT, charity
         capped at the return's AGI limit). Reporting only: :meth:`_deduction_choice` is the value used."""
-        components = {"mortgage_interest": 0.0, "salt": 0.0, "medical": 0.0, "unrecovered_annuity_basis": 0.0}
-        for member in self.members:
-            for name, amount in person_rules.itemized_deduction_components(member, 0.0).items():
-                if name not in ("mortgage_interest", "salt", "medical"):
-                    components[name] += amount
-        components["mortgage_interest"] = self.mortgage_interest_deduction()
+        components = {
+            "mortgage_interest": self.mortgage_interest_deduction(),
+            "mortgage_insurance": self.mortgage_insurance_deduction(),
+            "salt": 0.0,
+            "medical": 0.0,
+            "unrecovered_annuity_basis": sum(person_rules.unrecovered_annuity_basis(m) for m in self.members),
+        }
         components["medical"] = self.medical_deduction()
         components["salt"] = self.salt_deduction(state_income_tax_paid)
         charity = self.charitable()
