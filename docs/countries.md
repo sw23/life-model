@@ -1458,8 +1458,9 @@ another country) cannot be told apart.
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
-  registered account unless its `beneficiary` is set from Python. When no one inherits, the estate pays the Estate
-  Administration Tax and then the tax of the last return, at the death.
+  registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is owed on its
+  lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of the last
+  return, at the death.
 
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 

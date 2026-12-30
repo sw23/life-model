@@ -5,6 +5,7 @@
 
 """A death in Ontario: the final return, what a spouse takes over, and the Estate Administration Tax, by hand."""
 
+import copy
 import itertools
 import random
 import unittest
@@ -128,6 +129,11 @@ def alone(*accounts, **options):
 def house(key: str, value: float, cost: float, year: int = 2016) -> dict:
     home = {"kind": "home", "id": key, "purchase_price": cost, "current_value": value, "purchase_year": year}
     return {**home, "value_growth_pct": 0, "expenses": {"property_tax_pct": 0, "insurance_pct": 0}}
+
+
+def line(home: str, balance: float) -> dict:
+    """A line of credit on ``home`` with twice as much to draw."""
+    return {"kind": "heloc", "id": "line", "home": home, "balance": balance, "rate_pct": 0, "credit_limit": 2 * balance}
 
 
 class TestNoOneToInherit(unittest.TestCase):
@@ -349,6 +355,34 @@ class TestProbateWhenNobodyInherits(unittest.TestCase):
         model, _ = alone(housing=[home])
         model.run()
         self.assertAlmostEqual(sum(e.amount for e in self.charges(model)), 5100, places=2)
+
+    def test_a_home_less_what_is_owed_on_its_line_of_credit(self):
+        # What is owed, not the limit: 90,000 + 500,000 - 100,000 = 490,000, so 440 x 15.
+        spec = household(married=False, housing=[house("house", 500000, 300000)])
+        for heir in (True, False):
+            with self.subTest(heir=heir):
+                self.assertAlmostEqual(self.charged(spec, line("house", 100000), heir=heir), 6600, places=2)
+
+    def test_a_home_that_is_worth_less_than_its_debts(self):
+        # 500,000 - 450,000 - 120,000 is less than nothing, and counts: 200,000 + 90,000 - 70,000 = 220,000, so 170 x 15.
+        owned = house("house", 500000, 300000)
+        owned["mortgage"] = {"balance": 450000, "original_amount": 450000, "rate_pct": 0, "remaining_months": 300}
+        spec = household(fund("fund", 200000, 200000), married=False, housing=[owned])
+        self.assertAlmostEqual(self.charged(spec, line("house", 120000), heir=False), 2550, places=2)
+
+    def test_a_home_owned_with_the_spouse_is_not_counted_nor_its_line(self):
+        # The bank only, less five months of both budgets: 80,000, so 30 x 15.
+        spec = household(married=True, housing=[house("house", 500000, 300000)])
+        self.assertAlmostEqual(self.charged(spec, line("house", 100000), heir=True), 450, places=2)
+
+    def charged(self, spec, debt, *, heir: bool) -> float:
+        spec = copy.deepcopy(spec)
+        spec["people"][0]["debts"] = [debt]
+        if not heir:
+            del spec["people"][1]
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.run()
+        return sum(e.amount for e in self.charges(model))
 
     def test_a_small_estate_pays_none(self):
         spec = household(married=False)
