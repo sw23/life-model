@@ -15,9 +15,10 @@ const refuse = () => {
 /** Run what an HTML file does about the theme before it is painted. */
 function load(html: string) {
   vi.stubGlobal("document", { documentElement: { dataset: {} } });
-  const script = [...html.matchAll(/<script>([^]*?)<\/script>/g)].find(([, code]) => code.includes("life-model.theme"));
+  const scripts = html.split("<script>").slice(1).map((rest) => rest.split("</script>")[0]);
+  const script = scripts.find((code) => code.includes("life-model.theme"));
   if (!script) throw new Error("The page does not load the theme");
-  new Function(script[1])();
+  new Function(script)();
 }
 
 beforeEach(() => {
