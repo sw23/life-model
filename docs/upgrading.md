@@ -11,7 +11,8 @@ results. Each field is now on what it describes: public pensions are entries of 
 elections (separate returns included) are in the household's `tax_elections` with the years they are in effect, a
 business is one of the `jobs`, mortgage insurance is on the mortgage, and the `people[].us` and `people[].canada` blocks
 are gone.
-[Migrating household specs](migrating-specs.md) lists every move, with the Python and country-pack changes.
+[Migrating household specs](migrating-specs.md) lists every move, and [Migrating Python code](migrating-python.md) the
+Python and country-pack changes.
 
 ### Engine classes hold only their own terms
 
@@ -19,9 +20,9 @@ The terms of a health, disability or long-term care policy are on the policy's c
 `DisabilityCoverage`, `LongTermCareCoverage`), those of a business of one's own are on how its job pays
 (`Job(pay=BusinessProfit(...))`), a debt's are on its interest, its repayment and the lien of the home that secures it
 (`life_model.debt`), a stock purchase plan is a class of its own (`ESPP`), and what U.S. rules count about a
-person is on their U.S. record. [Python code](migrating-specs.md#python-code) has the table of old and
-new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that year's
-price, where it paid the price of the January before.
+person is on their U.S. record. [Migrating Python code](migrating-python.md#classes-and-arguments) has the tables of
+old and new names. Results are the same with one exception: a stock purchase plan that buys in January now pays that
+year's price, where it paid the price of the January before.
 
 ### One residence timeline
 
@@ -90,8 +91,8 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
 
 The U.S. modules and names that moved in 0.6.0 raise a `DeprecationWarning` when they are imported by their old path,
 such as `life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. They still work, and will be removed in
-the next minor release. The warning names the new path, and [Moved import paths](#moved-import-paths) lists them all. To
-find each use, run your code with `python -W error::DeprecationWarning your_script.py`. `life_model.FilingStatus` stays.
+the next minor release. The warning names the new path. [Migrating Python code](migrating-python.md#import-paths) lists them
+all, with commands that find and rewrite them in your code. `life_model.FilingStatus` stays.
 
 ### Four ignored configuration keys are removed
 
@@ -719,63 +720,12 @@ module itself (`import life_model.tax.federal` and `import life_model.countries.
 object), so `from old import name`, private names and `mock.patch("old.name")` all keep working.
 
 The old paths are silent in 0.6.0. From 0.7.0 they raise a `DeprecationWarning` on first import, and they are removed
-one release after that. To find each import, run your code on 0.7.0 with `python -W error::DeprecationWarning`.
+one release after that. A few names that moved out of modules that stayed, such as `life_model.policies.RothConversionPolicy`,
+follow the same schedule. `life_model.FilingStatus`, a top-level name, stays.
 
-An alias module fills itself in when it is imported, so tools that read the source without running it (an IDE's
-completion and go-to-definition, a type checker pointed at the source) see no names in it:
-`from life_model.account.job401k import Job401kAccount` runs, but such a tool reports the name as missing. Import
-from the new path to keep those tools working.
-
-| Old path | New path |
-|---|---|
-| `life_model.tax.amt` | `life_model.countries.us.tax.amt` |
-| `life_model.tax.credits` | `life_model.countries.us.tax.credits` |
-| `life_model.tax.deductions` | `life_model.countries.us.tax.deductions` |
-| `life_model.tax.federal` | `life_model.countries.us.tax.federal` |
-| `life_model.tax.fica` | `life_model.countries.us.tax.fica` |
-| `life_model.tax.household` | `life_model.countries.us.tax.household` |
-| `life_model.tax.payments` | `life_model.countries.us.tax.payments` |
-| `life_model.tax.ptc` | `life_model.countries.us.tax.ptc` |
-| `life_model.tax.qbi` | `life_model.countries.us.tax.qbi` |
-| `life_model.tax.return_record` | `life_model.countries.us.tax.return_record` |
-| `life_model.tax.self_employment` | `life_model.countries.us.tax.self_employment` |
-| `life_model.tax.state` | `life_model.countries.us.tax.state` |
-| `life_model.tax.tax` | `life_model.countries.us.tax.tax` |
-| `life_model.account.job401k` | `life_model.countries.us.agents.job401k` |
-| `life_model.account.traditional_IRA` | `life_model.countries.us.agents.traditional_ira` |
-| `life_model.account.roth_IRA` | `life_model.countries.us.agents.roth_ira` |
-| `life_model.account.hsa` | `life_model.countries.us.agents.hsa` |
-| `life_model.account.inherited` | `life_model.countries.us.agents.inherited` |
-| `life_model.dependents.plan529` | `life_model.countries.us.agents.plan529` |
-| `life_model.insurance.social_security` | `life_model.countries.us.agents.social_security` |
-| `life_model.healthcare.medicare` | `life_model.countries.us.agents.medicare` |
-| `life_model.limits` | `life_model.countries.us.accounts` |
-| `life_model.people.mortality` | `life_model.countries.us.mortality` |
-| `life_model.people.tax_unit` | `life_model.countries.us.tax_unit` |
-| `life_model.reconciliation` | `life_model.countries.us.reconcile.reconciliation` |
-| `life_model.work.payroll` | `life_model.countries.us.payroll_deductions` |
-| `life_model.services.payment_service` | `life_model.countries.us.services.payment_service` |
-| `life_model.services.tax_calculation_service` | `life_model.countries.us.services.tax_calculation_service` |
-
-`life_model.tax` keeps the shared income vocabulary (`life_model.tax.income`) and the bracket engine
-(`life_model.tax.brackets`). `life_model.spec.actuals` keeps the actual records, and the U.S. tax forms in them are in
+[Migrating Python code](migrating-python.md#import-paths) lists each old path with its new one, and has commands that rewrite
+your imports. `life_model.spec.actuals` keeps the actual records, and the U.S. tax forms in them are in
 `life_model.countries.us.reconcile.actuals`.
-
-Some moved names are still importable from the modules that stay, through a lazy re-export (the module imports the
-U.S. pack only when you read the name). They follow the same schedule, except `life_model.FilingStatus`, a
-top-level name, which stays:
-
-| Old name | New module |
-|---|---|
-| `life_model.config.models`: the U.S. config models (`FinancialConfigModel`, `US_STATE_CODES`, `UnknownStateError`, the tax, retirement and Social Security sections, ...) | `life_model.countries.us.config` |
-| `life_model.config.financial_config.YEAR_ONLY_FEDERAL_FIELDS` | `life_model.countries.us.config` |
-| `life_model.base_classes.TaxAdvantagedAccount`, `RetirementAccount` | `life_model.countries.us.agents.base` |
-| `life_model.policies.RothConversionPolicy`, `bracket_top`, `conversion_room`, `convert_to_roth` | `life_model.countries.us.policies` |
-| `life_model.healthcare.Medicare` | `life_model.countries.us.agents.medicare` |
-| `life_model.dependents.Plan529` | `life_model.countries.us.agents.plan529` |
-| `life_model.housing.home.qualified_residence_interest` | `life_model.countries.us.person_rules` |
-| `life_model.tax.income.PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES`, `US_TAX_CURRENCY`, `entry_in_usd` | `life_model.countries.us.income_rules` |
-| `life_model.FilingStatus` (kept) | `life_model.countries.us.tax.federal` |
 
 ### Neutral names you may meet
 

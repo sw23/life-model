@@ -179,5 +179,6 @@ If you use life-model in your research, please cite it with the version you ran,
 
    Upgrading <upgrading>
    Migrating household specs <migrating-specs>
+   Migrating Python code <migrating-python>
    Contributing <https://github.com/sw23/life-model/blob/main/CONTRIBUTING.md>
    License <license>

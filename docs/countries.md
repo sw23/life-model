@@ -1331,7 +1331,8 @@ lacks.
 - **Import paths** (kept through the deprecation schedule): the modules that moved into the pack keep their old
   paths as alias modules (`life_model.tax.federal`, `life_model.account.job401k`, `life_model.limits`, ...), and
   moved names stay importable from the modules that remain (`life_model.healthcare.Medicare`,
-  `life_model.config.models.USConfigModel`, ...). [Upgrading](upgrading.md) lists each with its new path.
+  `life_model.config.models.USConfigModel`, ...). [Migrating Python code](migrating-python.md) lists each with its
+  new path.
 
 ## Compatibility: the alias tiers
 
@@ -1339,7 +1340,7 @@ lacks.
 |---|---|---|---|
 | A: user data and outputs | Spec keys (by `spec_version`), CLI flags, `life_model.*` top-level names, frame column titles, `tax_returns[(year, unit_id)]`, `result.json` fields, event and ledger kinds. | Permanent, without a warning; a spec key moves only with a new `spec_version`, which `life-model migrate` applies to a file. | `life-model migrate` (`spec/migrate.py`) for spec keys, `Country.frame_replaces_neutral`, `Country.legacy_return_keys`. |
 | B: Python names on neutral classes | `person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`, `model.config`, `withdraw_from_pretax_accounts`, `TaxUnit` and every other name in the alias table (`countries/us/aliases.py`). | Permanent, without a warning. | The pack's `AliasTable` (`Country.aliases`), installed on the classes that accept aliases. |
-| C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
+| C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. [Migrating Python code](migrating-python.md) lists each and has commands that rewrite them. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
 
 Tier B is for code written against the U.S. names. The U.S. pack's own code calls its functions, the profile and
 the filing unit directly, and code outside the pack is written against the neutral API.
@@ -1347,11 +1348,12 @@ the filing unit directly, and code outside the pack is written against the neutr
 An **alias module** is a file at the old path that holds only its license header, a docstring and
 `alias_module(__name__, "<new path>")`, which puts the new module object into `sys.modules` under the old name: `old
 is new`, private names, `mock.patch` through the old path and module state all hold, in either import order.
-`tests/test_alias_modules.py` lists every one (`MOVED`) and checks each file's shape. `_aliases.DEPRECATED_IN` is the
-one switch for their warnings and those of the lazy re-exports (`warn_moved_name`), on since 0.7.0; the Sphinx API reference documents each module once, at its new path. A
-**lazy re-export** is a module-level `__getattr__` in a neutral module that imports the pack only when one of its
-listed names is read, so importing the neutral module never imports the pack. `life_model.FilingStatus` is a
-top-level name, and so in tier A.
+`tests/test_alias_modules.py` lists every one (`MOVED`), and checks each file's shape and that the guide lists it.
+`_aliases.DEPRECATED_IN` is the one switch for their warnings and those of the lazy re-exports (`warn_moved_name`),
+on since 0.7.0; the Sphinx API reference documents each module once, at its new path. A **lazy re-export** is a
+module-level `__getattr__` in a neutral module that imports the pack only when one of its listed names is read, so
+importing the neutral module never imports the pack. `life_model.FilingStatus` is a top-level name, and so in tier
+A.
 
 ## What neutral code may name
 

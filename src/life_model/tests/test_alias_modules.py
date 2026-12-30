@@ -14,6 +14,7 @@ import ast
 import importlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -395,6 +396,110 @@ class TestAliasHelper(unittest.TestCase):
                 for name in [m for m in sys.modules if m == "aliasprobe" or m.startswith("aliasprobe.")]:
                     del sys.modules[name]
                 _aliases.ALIASES.pop("aliasprobe.old", None)
+
+
+GUIDE = PACKAGE.parents[1] / "docs" / "migrating-python.md"
+
+#: Modules whose ``__getattr__`` answers something other than a name on its way out (``life_model.FilingStatus`` stays).
+NOT_MOVED = {"life_model", "life_model.invariants", "life_model.spec.schema", "life_model.tools"}
+
+
+@unittest.skipUnless(GUIDE.is_file(), "the docs are not installed")
+class TestMigrationGuide(unittest.TestCase):
+    """``docs/migrating-python.md`` lists every old import path, and its commands rewrite them all."""
+
+    def setUp(self):
+        self.text = GUIDE.read_text(encoding="utf-8")
+
+    def _section(self, heading: str) -> str:
+        return re.split(r"\n##+ ", self.text.split(f"\n### {heading}\n", 1)[1], maxsplit=1)[0]
+
+    def _rewrite(self, text: str) -> str:
+        """``text`` after the guide's ``sed`` rules, whose patterns Python reads the same way."""
+        rules = self._section("Rewrite the module paths").split("```sed\n", 1)[1].split("```", 1)[0].splitlines()
+        self.assertTrue(rules)
+        for rule in rules:
+            command, pattern, replacement, flags = rule.split("/")
+            self.assertEqual((command, flags), ("s", "g"), rule)
+            text = re.sub(pattern, replacement, text, flags=re.MULTILINE)
+        return text
+
+    def test_the_module_table_lists_every_moved_module(self):
+        rows = re.findall(r"^\| `(life_model[\w.]+)` \| `(life_model[\w.]+)` \|$", self.text, re.MULTILINE)
+        self.assertEqual(len(rows), len(MOVED))
+        self.assertEqual(dict(rows), MOVED)
+
+    def test_the_name_table_lists_every_moved_name(self):
+        section = self._section("Names that moved")
+        config_names = set(re.split(r",\s+", section.split("```text\n", 1)[1].split("```", 1)[0].strip()))
+        found = {}
+        for old, names, new in re.findall(r"^\| `([\w.]+)` \| (.+) \| `([\w.]+)` \|$", section, re.MULTILINE):
+            found[old] = (new, set(re.findall(r"`(\w+)`", names)) or config_names)
+        self.assertEqual(found, {old: (new, set(names)) for old, (new, names) in MOVED_NAMES.items()})
+
+    def test_every_lazy_re_export_is_known(self):
+        """A module that answers names of the U.S. pack is in ``MOVED_NAMES``, or is one that moves no name."""
+        lazy = {
+            _module_name(path.relative_to(PACKAGE))
+            for path in PACKAGE.rglob("*.py")
+            if path.relative_to(PACKAGE).parts[0] not in ("tests", "countries")
+            and any(
+                isinstance(node, ast.FunctionDef) and node.name == "__getattr__"
+                for node in ast.parse(path.read_text(encoding="utf-8")).body
+            )
+        }
+        self.assertEqual(lazy - set(MOVED_NAMES), NOT_MOVED)
+
+    def test_the_rules_rewrite_every_moved_module(self):
+        for old, new in MOVED.items():
+            for before in (
+                "from {} import name",
+                "import {}",
+                "import {} as short",
+                "{}.name()",
+                'mock.patch("{}.name")',
+                "import {}, {}",
+            ):
+                with self.subTest(old=old, before=before):
+                    after = self._rewrite(before.replace("{}", old) + "\n")
+                    self.assertEqual(after, before.replace("{}", new) + "\n")
+                    self.assertEqual(self._rewrite(after), after, "running the rules twice changes nothing more")
+
+    def test_the_rules_leave_other_paths_alone(self):
+        for path in (
+            "life_model.tax.income",
+            "life_model.tax.brackets",
+            "life_model.tax.taxes",
+            "life_model.account.bank",
+            "life_model.people.person",
+            "life_model.limits_of_mine",
+            *MOVED_NAMES,
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self._rewrite(f"from {path} import name"), f"from {path} import name")
+
+    def test_the_searches_find_each_import_the_rules_leave(self):
+        modules, names = re.findall(r"git grep -nE '([^']+)'", self._section("Change the rest by hand"))
+        for old in MOVED:
+            package, _, name = old.rpartition(".")
+            with self.subTest(old=old):
+                self.assertRegex(f"from {package} import {name}", modules)
+        for old in MOVED_NAMES:
+            with self.subTest(old=old):
+                self.assertRegex(f"from {old} import name", names)
+
+    def test_the_examples_run(self):
+        for block in re.findall(r"```python\n(.*?)```", self.text.split("## Classes and arguments")[0], re.DOTALL):
+            before, after = ({}, {})
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                exec(block.split("# After")[0], before)  # noqa: S102
+            exec(block.split("# After")[1], after)  # noqa: S102
+            before["roth_ira"] = before.pop("roth_IRA", None)
+            after.setdefault("roth_ira", None)
+            for name in set(after) - {"__builtins__"}:
+                with self.subTest(name=name):
+                    self.assertIs(after[name], before[name])
 
 
 if __name__ == "__main__":
