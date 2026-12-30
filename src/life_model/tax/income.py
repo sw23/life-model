@@ -34,6 +34,7 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
+from .._aliases import warn_moved_name
 from ..people.country_profile import accepts_aliases
 
 
@@ -478,6 +479,7 @@ def __getattr__(name: str) -> Any:
     if name in _LEGACY_NAMES:
         from ..countries.us import income_rules
 
+        warn_moved_name(__name__, name, "life_model.countries.us.income_rules")
         return getattr(income_rules, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

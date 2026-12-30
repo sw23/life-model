@@ -11,6 +11,7 @@ The release process uses GitHub Actions workflows that are triggered by Git tags
 - All changes are merged to the `main` branch
 - All tests are passing
 - Version number is decided (e.g., `1.2.3`)
+- The citation in `README.md` names that version (PyPI shows the README of the release)
 
 ## Release Steps
 

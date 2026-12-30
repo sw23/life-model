@@ -69,6 +69,13 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
   `economy: {cash_yield_pct: 0, stochastic: {cash_yield_mean_pct: 0}}`.
 - The packaged `boom` scenario pays 5% on cash in 2027-2029 (it was 3%), to stay above the new default.
 
+### Old import paths warn
+
+The U.S. modules and names that moved in 0.6.0 raise a `DeprecationWarning` when they are imported by their old path,
+such as `life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. They still work, and will be removed in
+the next minor release. The warning names the new path, and [Moved import paths](#moved-import-paths) lists them all. To
+find each use, run your code with `python -W error::DeprecationWarning your_script.py`. `life_model.FilingStatus` stays.
+
 ### The Solara dashboard is removed
 
 The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, with nothing to install.
@@ -635,9 +642,8 @@ The U.S. code moved into the U.S. pack. Each old module path is an *alias module
 module itself (`import life_model.tax.federal` and `import life_model.countries.us.tax.federal` are one module
 object), so `from old import name`, private names and `mock.patch("old.name")` all keep working.
 
-The old paths are silent in 0.6.0. From the next minor release they raise a `DeprecationWarning` on first import,
-and they are removed one release after that. Switch to the new paths now; to find each import, run your code with
-`python -W error::DeprecationWarning` once the warnings are on.
+The old paths are silent in 0.6.0. From 0.7.0 they raise a `DeprecationWarning` on first import, and they are removed
+one release after that. To find each import, run your code on 0.7.0 with `python -W error::DeprecationWarning`.
 
 An alias module fills itself in when it is imported, so tools that read the source without running it (an IDE's
 completion and go-to-definition, a type checker pointed at the source) see no names in it:
@@ -692,7 +698,7 @@ top-level name, which stays:
 | `life_model.healthcare.Medicare` | `life_model.countries.us.agents.medicare` |
 | `life_model.dependents.Plan529` | `life_model.countries.us.agents.plan529` |
 | `life_model.housing.home.qualified_residence_interest` | `life_model.countries.us.person_rules` |
-| `life_model.tax.income.PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES` | `life_model.countries.us.income_rules` |
+| `life_model.tax.income.PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES`, `US_TAX_CURRENCY`, `entry_in_usd` | `life_model.countries.us.income_rules` |
 | `life_model.FilingStatus` (kept) | `life_model.countries.us.tax.federal` |
 
 ### Neutral names you may meet

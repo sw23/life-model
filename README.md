@@ -129,7 +129,7 @@ If you use this package in your research, please cite it with the version you ra
   author = {Spencer Williams},
   title = {life-model: Personal Finance Simulation Framework},
   url = {https://github.com/sw23/life-model},
-  version = {0.6.0},
+  version = {0.7.0},
   year = 2026
 }
 ```

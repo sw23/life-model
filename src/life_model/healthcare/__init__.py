@@ -11,6 +11,7 @@ flows through ``person.spending.add_expense`` so it participates in the tax unit
 settlement (withdrawal sizing, ``stat_money_spent``) rather than bypassing it.
 """
 
+from .._aliases import warn_moved_name
 from .long_term_care import LongTermCare
 from .medical_costs import MedicalCosts
 from .public_coverage import PublicHealthCoverage
@@ -23,5 +24,6 @@ def __getattr__(name: str):
     if name == "Medicare":
         from ..countries.us.agents.medicare import Medicare
 
+        warn_moved_name(__name__, name, "life_model.countries.us.agents.medicare")
         return Medicare
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

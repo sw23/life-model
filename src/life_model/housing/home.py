@@ -12,6 +12,7 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
+from .._aliases import warn_moved_name
 from ..base_classes import Loan
 from ..countries import get_country
 from ..currency import format_amount
@@ -1250,6 +1251,7 @@ def __getattr__(name: str):
     if name == "qualified_residence_interest":
         from ..countries.us.person_rules import qualified_residence_interest
 
+        warn_moved_name(__name__, name, "life_model.countries.us.person_rules")
         return qualified_residence_interest
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 

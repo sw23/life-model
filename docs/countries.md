@@ -1338,7 +1338,7 @@ An **alias module** is a file at the old path that holds only its license header
 `alias_module(__name__, "<new path>")`, which puts the new module object into `sys.modules` under the old name: `old
 is new`, private names, `mock.patch` through the old path and module state all hold, in either import order.
 `tests/test_alias_modules.py` lists every one (`MOVED`) and checks each file's shape. `_aliases.DEPRECATED_IN` is the
-one switch that turns their warnings on; the Sphinx API reference documents each module once, at its new path. A
+one switch for their warnings and those of the lazy re-exports (`warn_moved_name`), on since 0.7.0; the Sphinx API reference documents each module once, at its new path. A
 **lazy re-export** is a module-level `__getattr__` in a neutral module that imports the pack only when one of its
 listed names is read, so importing the neutral module never imports the pack. `life_model.FilingStatus` is a
 top-level name, and so in tier A.

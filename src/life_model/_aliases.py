@@ -18,9 +18,10 @@ one call::
 so ``import`` and ``from ... import`` of the old path give the same module: its private names, its module-level
 state, ``is`` identity and ``unittest.mock.patch("<old path>.name")`` (which patches the one module) all hold.
 
-**Deprecation.** :data:`DEPRECATED_IN` is the switch: None (the default) imports every alias silently; a release
-string makes each alias module warn with a ``DeprecationWarning`` the first time it is imported, naming the new
-path. An alias module may pass its own ``deprecated_in=`` to override the switch.
+**Deprecation.** :data:`DEPRECATED_IN` is the switch: None imports every alias silently; a release string makes each
+alias module warn with a ``DeprecationWarning`` the first time it is imported, naming the new path. An alias module may
+pass its own ``deprecated_in=`` to override the switch. A moved name that a remaining module still answers (its
+``__getattr__``) warns by the same switch, through :func:`warn_moved_name`.
 """
 
 import importlib
@@ -28,10 +29,10 @@ import sys
 import warnings
 from types import ModuleType
 
-__all__ = ["ALIASES", "DEPRECATED_IN", "alias_module"]
+__all__ = ["ALIASES", "DEPRECATED_IN", "alias_module", "warn_moved_name"]
 
-#: The release from which every alias module warns when imported (None: no warning).
-DEPRECATED_IN: str | None = None
+#: The release from which every alias module warns when imported, and every moved name when read (None: no warning).
+DEPRECATED_IN: str | None = "0.7.0"
 
 #: The alias modules imported so far: ``{old path: new path}``.
 ALIASES: dict[str, str] = {}
@@ -57,3 +58,16 @@ def alias_module(old: str, new: str, *, deprecated_in: str | None = None) -> Mod
     if parent in sys.modules:
         setattr(sys.modules[parent], name, module)
     return module
+
+
+def warn_moved_name(old: str, name: str, new: str) -> None:
+    """Warn that ``name`` is read from ``old`` and now lives in ``new``, while :data:`DEPRECATED_IN` is set.
+
+    Called from the ``__getattr__`` of a module that kept its neutral part, so the warning names the code reading it.
+    """
+    if DEPRECATED_IN is not None:
+        warnings.warn(
+            f"{old}.{name} is deprecated since {DEPRECATED_IN}; import {name} from {new} instead",
+            DeprecationWarning,
+            stacklevel=3,
+        )

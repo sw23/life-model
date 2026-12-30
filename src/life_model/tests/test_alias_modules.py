@@ -22,8 +22,10 @@ import warnings
 from pathlib import Path
 from unittest import mock
 
-from .. import _aliases
+from .. import _aliases, base_classes, policies
 from .._aliases import alias_module
+from ..config import models
+from ..tax import income
 
 PACKAGE = Path(__file__).resolve().parents[1]
 
@@ -57,6 +59,19 @@ MOVED = {
     "life_model.work.payroll": "life_model.countries.us.payroll_deductions",
     "life_model.services.payment_service": "life_model.countries.us.services.payment_service",
     "life_model.services.tax_calculation_service": "life_model.countries.us.services.tax_calculation_service",
+}
+
+#: Every moved name a remaining module still answers: ``{old module: (new module, names)}``. ``life_model.FilingStatus``
+#: is a top-level name, which stays and never warns.
+MOVED_NAMES = {
+    "life_model.base_classes": ("life_model.countries.us.agents.base", base_classes._US_BASES),
+    "life_model.config.financial_config": ("life_model.countries.us.config", ("YEAR_ONLY_FEDERAL_FIELDS",)),
+    "life_model.config.models": ("life_model.countries.us.config", sorted(models._US_MODELS)),
+    "life_model.dependents": ("life_model.countries.us.agents.plan529", ("Plan529",)),
+    "life_model.healthcare": ("life_model.countries.us.agents.medicare", ("Medicare",)),
+    "life_model.housing.home": ("life_model.countries.us.person_rules", ("qualified_residence_interest",)),
+    "life_model.policies": ("life_model.countries.us.policies", sorted(policies._US_POLICIES)),
+    "life_model.tax.income": ("life_model.countries.us.income_rules", sorted(income._LEGACY_NAMES)),
 }
 
 
@@ -185,7 +200,6 @@ class TestLazyReExports(unittest.TestCase):
     imported from the U.S. pack on first use (a module ``__getattr__``)."""
 
     def test_the_us_config_models_answer_under_config_models(self):
-        from ..config import models
         from ..countries.us import config
 
         defined = {
@@ -203,13 +217,65 @@ class TestLazyReExports(unittest.TestCase):
                     getattr(__import__("life_model.config.models", fromlist=[name]), name), getattr(config, name)
                 )
 
-    def test_another_name_is_not_answered(self):
-        from ..config import models
+    def test_every_moved_name_warns_and_is_the_new_object(self):
+        for old, (new, names) in MOVED_NAMES.items():
+            for name in names:
+                with self.subTest(old=old, name=name), warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    found = getattr(importlib.import_module(old), name)
+                    self.assertIs(found, getattr(importlib.import_module(new), name))
+                    self.assertEqual(
+                        [str(w.message) for w in caught],
+                        [
+                            f"{old}.{name} is deprecated since {_aliases.DEPRECATED_IN}; import {name} from {new} instead"
+                        ],
+                    )
+                    self.assertEqual((caught[0].category, caught[0].filename), (DeprecationWarning, __file__))
 
+    def test_moved_names_are_silent_while_the_switch_is_off(self):
+        with mock.patch.object(_aliases, "DEPRECATED_IN", None), warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for old, (_, names) in MOVED_NAMES.items():
+                for name in names:
+                    getattr(importlib.import_module(old), name)
+
+    def test_the_top_level_filing_status_stays_without_a_warning(self):
+        import life_model
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(life_model.FilingStatus.__name__, "FilingStatus")
+
+    def test_another_name_is_not_answered(self):
         with self.assertRaises(AttributeError):
             models.NoSuchConfig  # noqa: B018
         with self.assertRaises(AttributeError):
             models.__path__  # noqa: B018
+
+
+class TestTheLibraryUsesTheNewPaths(unittest.TestCase):
+    """The package never imports a moved module or name by its old path, so only a user's own code gets the warnings."""
+
+    def test_no_module_imports_an_old_path(self):
+        old_paths = set(MOVED) | {f"{old}.{name}" for old, (_, names) in MOVED_NAMES.items() for name in names}
+        aliases = set(alias_files().values())
+        found = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            rel = path.relative_to(PACKAGE)
+            if rel.parts[0] == "tests" or path in aliases:
+                continue
+            package = ["life_model", *rel.parts[:-1]]
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Import):
+                    imported = {alias.name for alias in node.names}
+                elif isinstance(node, ast.ImportFrom):
+                    base = package[: len(package) - node.level + 1] if node.level else []
+                    module = ".".join([*base, *([node.module] if node.module else [])])
+                    imported = {module, *(f"{module}.{alias.name}" for alias in node.names)}
+                else:
+                    continue
+                found += [f"{rel}:{node.lineno} {name}" for name in sorted(imported & old_paths)]
+        self.assertEqual(found, [])
 
 
 _FRESH = r"""
@@ -255,7 +321,7 @@ class TestAliasInAFreshInterpreter(unittest.TestCase):
 
 
 class TestAliasHelper(unittest.TestCase):
-    """``alias_module`` itself: silent by default, a ``DeprecationWarning`` once the switch is set."""
+    """``alias_module`` itself: a ``DeprecationWarning`` while the switch is set, silent without it."""
 
     OLD = "life_model._alias_probe"
 
@@ -268,8 +334,10 @@ class TestAliasHelper(unittest.TestCase):
             delattr(life_model, "_alias_probe")
 
     def test_silent_while_the_switch_is_off(self):
-        self.assertIsNone(_aliases.DEPRECATED_IN)
-        with warnings.catch_warnings(record=True) as caught:
+        with (
+            mock.patch.object(_aliases, "DEPRECATED_IN", None),
+            warnings.catch_warnings(record=True) as caught,
+        ):
             warnings.simplefilter("always")
             module = alias_module(self.OLD, "life_model.currency")
         self.assertEqual(caught, [])
