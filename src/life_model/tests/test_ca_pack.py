@@ -25,6 +25,7 @@ import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import yaml
@@ -408,11 +409,7 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).eligible(None), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).patient_pay(None, 1.0), "health"),
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).after_month(None), "health"),
-            (lambda: CA_PROPERTY_RULES.transfer_tax(None, 1.0), "housing"),
-            (lambda: CA_PROPERTY_RULES.financed_premium(None, 1.0, 1.0), "housing"),
-            (lambda: CA_PROPERTY_RULES.probate(None), "death"),
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
-            (lambda: person.profile("CA").acb_pools.record(None), "non_registered_acb"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
             (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
@@ -689,6 +686,25 @@ class TestEngineGaps(unittest.TestCase):
         rae = model.household.people["rae"]
         model.household.items["rrif"].pay_out(1000)  # the minimum is 5,000
         self.assertEqual(rae.profile("CA").payments[2026].withheld, 0)
+
+    @unittest.expectedFailure
+    def test_the_closing_cash_check_knows_the_purchase(self):
+        """The land transfer tax a cash-funded purchase is checked against is the one it pays. ``closing_transfer_tax``
+        asks without the home or the purchase, so Toronto's tax and a first-time buyer's refund are not in it."""
+        from ..account.bank import BankAccount
+        from ..housing.closing import closing_transfer_tax
+        from ..housing.home import Home, HomeExpenses, HomePurchase
+        from ..jurisdiction import Jurisdiction
+
+        model = LifeModel(start_year=2026, end_year=2026)
+        family = Family(model)
+        ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
+        person = Person(family, "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
+        BankAccount(person, "Community Bank", balance=600000)
+        purchase = HomePurchase(down_payment=500000)
+        purchase.country_blocks = {"CA": SimpleNamespace(municipality="Toronto", first_time_buyer=None)}
+        home = Home(person, "Flat", 500000, expenses=HomeExpenses(), purchase=purchase)
+        self.assertEqual(closing_transfer_tax(person, 500000), CA_PROPERTY_RULES.transfer_tax(home, 500000).amount)
 
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}

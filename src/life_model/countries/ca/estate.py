@@ -1,0 +1,139 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""A death in Canada (feature ``death``).
+
+Canada has no estate tax. The person is taken to have sold what they owned at its value just before the death, and
+their final return, which the spouse or heir settles with the year's, taxes the gain:
+
+* **To a spouse resident in Canada** nothing is taxed yet: holdings and homes pass at their cost
+  (:func:`pass_holding`), and an RRSP, a RRIF or a TFSA simply becomes the spouse's.
+* **To anyone else** the gain on each holding is the decedent's (:func:`pass_holding`, :func:`pass_home`, after the
+  principal residence exemption), the heir's cost is the value, and the value of an RRSP or a RRIF is the decedent's income (:func:`pay_out_plans`); the
+  heir receives it whole, and pays the tax with the final return. A TFSA is paid out untaxed.
+
+On the final return net capital losses reduce any income, gifts are limited to the whole net income, and there is no
+minimum tax (``T1Facts.final``). A loss is not carried back to an earlier year.
+
+:func:`estate_administration_tax` is Ontario's tax on the value of the estate that passes by the will
+(:func:`probate_value`): not an account with a designated beneficiary, a joint account, or a home owned with the
+spouse. Every estate is taken to go through probate.
+"""
+
+import math
+from typing import Any
+
+from ...ledger import FlowKind
+from ...tax.income import IncomeType
+from .config import CADeathYear
+from .profile import ca_profile
+from .property import exempt_share
+from .t1 import pct
+
+__all__ = ["estate_administration_tax", "heir_of", "pass_holding", "pass_home", "pay_out_plans", "probate_value"]
+
+CA = "CA"
+
+
+def heir_of(person: Any, account: Any = None) -> Any:
+    """Who ``account`` (or, without one, the rest of the estate) passes to at ``person``'s death: a living designated
+    beneficiary, else the spouse, else the household's beneficiary; None for nobody."""
+    named = None if account is None else person._designated_beneficiary(account)
+    if named is not None and named is not person and not named.is_deceased:
+        return named
+    spouse = person.spouse
+    if spouse is not None and not spouse.is_deceased:
+        return spouse
+    return person._find_beneficiary()
+
+
+def _resident(person: Any) -> bool:
+    model = person.model
+    return person.residence_at(model.year, model.month).country == CA
+
+
+def _rolls_over(person: Any, heir: Any) -> bool:
+    """Whether what passes from ``person`` to ``heir`` is taxed only when the heir sells it: a spouse resident in Canada."""
+    return heir is not None and heir is person.spouse and _resident(heir)
+
+
+def pass_holding(person: Any, account: Any) -> float | None:
+    """Pass a brokerage account or a bond fund of ``person``, who died, to its heir for tax: the gain is booked and the heir's
+    cost is the value, or a spouse takes over the cost. Returns how far the engine's own basis moves to the value (all the way or
+    None: not at all)."""
+    joint = getattr(account, "joint_owner", None)
+    heir = joint if joint is not None else heir_of(person, account)
+    if heir is None:
+        return None
+    rolls = _rolls_over(person, heir)
+    model = account.model
+    month = (model.year, model.month)
+    if hasattr(account, "lots"):
+        ca_profile(person).acb_pools.pass_on(account, heir if _resident(heir) else None, month, sold=not rolls)
+    elif not rolls:
+        gain = account.balance - account.cost_basis
+        if gain:
+            person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gain, source="deemed_sale", origin=account)
+    return None if rolls else 1.0
+
+
+def pass_home(person: Any, home: Any, share: float) -> float | None:
+    """Pass ``person``'s ``share`` of ``home`` to the heir: at its cost to a spouse, else with the gain the principal
+    residence exemption leaves on the final return, and the heir's cost at the value."""
+    if _rolls_over(person, heir_of(person)):
+        return None
+    gain = (home.home_value - home.cost_basis - home.total_improvements) * share
+    taxable = max(0.0, gain) * (1 - exempt_share(home, person, home.model.year, final=True))
+    if taxable > 0:
+        person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, taxable, source="deemed_sale", origin=home)
+    return share
+
+
+def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
+    """End ``person``'s registered ``accounts`` that pass to an ``heir`` who is not the spouse: the value is the heir's cash,
+    and that of an RRSP or a RRIF is income on the final return. Nothing is withheld."""
+    for account in accounts:
+        amount = account.withdraw(account.balance)
+        if amount > 0:
+            if account.kind.code != "tfsa":
+                person.income.add(
+                    IncomeType.PRETAX_DISTRIBUTION,
+                    amount,
+                    source=account.kind.code,
+                    origin=account,
+                    attributes={"payment": "lump_sum"},
+                )
+            cause = f"estate of {person.name}"
+            heir.receive_cash(amount, kind=FlowKind.INHERITANCE, from_account=account, cause=cause)
+        account.model.registries.accounts_by_kind.unregister(account)
+        account.model.registries.registered_accounts.unregister(person, account)
+        account.remove()
+
+
+def probate_value(person: Any) -> float:
+    """The value of what passes by ``person``'s will in Canada, in CAD, before anything has passed: the accounts without a
+    living designated beneficiary, and the homes that are not the spouse's too, less their mortgages."""
+    fx = person.model.fx
+    spouse = person.spouse if person.spouse is not None and not person.spouse.is_deceased else None
+    total = 0.0
+    for account in person._owned_financial_agents():
+        named = person._designated_beneficiary(account)
+        if named is not None and named is not person and not named.is_deceased:
+            continue
+        if account.jurisdiction.country == CA:
+            total += fx.convert(account.balance, account.currency, "CAD")
+    for home in person.homes:
+        if home.jurisdiction.country == CA and not (home.joint and spouse is not None):
+            owed = home.mortgage.principal if home.mortgage is not None else 0.0
+            total += fx.convert(max(0.0, home.home_value - owed), home.currency, "CAD")
+    return total
+
+
+def estate_administration_tax(value: float, law: CADeathYear) -> float:
+    """Ontario's tax on an estate of ``value``: a percent of the part above the exempt value, each step of the value begun
+    counting in full."""
+    step = law.estate_administration_tax_step
+    taxed = math.ceil(max(0.0, value - law.estate_administration_tax_exempt) / step) * step
+    return taxed * pct(law.estate_administration_tax_pct)

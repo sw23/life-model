@@ -229,6 +229,7 @@ FEATURES: tuple[Feature, ...] = (
             "ACBPools.record (CATaxSystem.record_basis)",
             "ACBPools.gain (CATaxSystem.capital_gain)",
         ),
+        DONE,
     ),
     Feature(
         "cpp",
@@ -282,9 +283,11 @@ FEATURES: tuple[Feature, ...] = (
         (
             "CAPropertyRules.mortgage_insurance",
             "CAPropertyRules.financed_premium",
-            "CAPropertyRules.transfer_tax (reads housing[].canada)",
+            "CAPropertyRules.transfer_tax (reads a buy_home event's canada)",
             "CATaxSystem.housing_items",
         ),
+        PARTIAL,
+        "Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged.",
     ),
     Feature(
         "death",
@@ -294,7 +297,13 @@ FEATURES: tuple[Feature, ...] = (
         "Tax.",
         "A death in the run: a death_age it reaches, a die event, or stochastic mortality.",
         ("tax_years.<year>.death",),
-        ("CATaxSystem.on_death", "CATaxSystem.basis_at_death", "CAPropertyRules.probate"),
+        (
+            "CATaxSystem.on_death",
+            "CATaxSystem.basis_at_death",
+            "CATaxSystem.inherit_deferred",
+            "CAPropertyRules.probate",
+        ),
+        DONE,
     ),
     Feature(
         "health",

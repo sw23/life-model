@@ -4,8 +4,8 @@ life-model taxes a household through the tax systems of the countries it is conn
 *pack* under `life_model/countries/<cc>/`, and the engine outside the packs names none of them: it reaches a country
 through the registry, the person's residence, an account's kind or a tax system. The United States is the first and
 most complete pack, on the same footing as any other: everything it does goes through a slot or hook any pack can
-fill (see [The United States pack](#the-united-states-pack)). Canada's pack has its structure in place with its law
-being filled in (see [Canada](#canada)).
+fill (see [The United States pack](#the-united-states-pack)). Canada's pack taxes a household in Ontario, with its
+public pensions and family benefits still to be filled in (see [Canada](#canada)).
 
 This page describes what each country supports, how to add a country, the protocols and who owns which rule, the
 tax-system protocol, its result record, how the tax coordinator orders and combines systems, the calendar rule, the
@@ -17,10 +17,10 @@ in `life_model/countries/__init__.py`.
 ## Support matrix
 
 What each registered pack models, and which tools support a household in it (generated from the packs by
-`scripts/generate_country_status.py`). The United States is complete. Canada is a scaffold: its structure is in
-place and its law is filled in one feature at a time, and the validator refuses a household that needs a feature not
-yet filled in (`country_data_incomplete`; every Canadian resident needs the federal and Ontario income tax
-features). "Can be lived in" is `Country.simulated`; "Parts" are the protocol slots the pack fills.
+`scripts/generate_country_status.py`). The United States is complete. Canada's law is filled in one feature at a time:
+income tax, payroll, the RRSP, the RRIF, the TFSA, investments, homes and deaths in Ontario work, and the validator
+refuses a household that needs a feature not yet filled in (`country_data_incomplete`), such as a child or a public
+pension. "Can be lived in" is `Country.simulated`; "Parts" are the protocol slots the pack fills.
 The simulator, `explain`, `compare`, Monte Carlo and the validator support every country; any other tool supports
 the countries whose pack lists it in `Country.supported_tools`, and refuses a household that involves any other
 country, even through one item (see **Tools** under [Outputs](#outputs)).
@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | a scaffold: 7 of 21 features done (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 9 of 21 features done, 1 partial (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -335,7 +335,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `withdrawal_withholding`, `inherit_deferred` | The account kind's country. | None withheld; nothing (the accounts pass as they are). |
 | `withholds_at_payment`, `payment_withholding` | The payer's country (a pension or a public pension claim). | False; none. |
 | `pension_exclusion` | Each system taxing the owner of an employer pension with an employee basis, once, at the first payment it taxes (at commencement for the systems taxing the owner then). The tax-free part of each payment, in the pension's currency; each system recovers the basis on its own (`Pension.monthly_exclusions`, `Pension.remaining_bases`, by country code; less what the payments since a `payout_start` recovered before the run), and each payment's income entry carries every system's part (`IncomeEntry.taxable_for`; see "Income" under [The protocol](#the-protocol)). | 0: every payment taxable. |
-| `housing_items` | Every system taxing the seller that year, at a home sale, for its `sale_exclusion` (`Home.sale_exclusions()`); in the system's currency, converted into the home's at the sale month's rate. Each system taxes the gain less its own part. A scaffold pack whose `housing_items` raises `CountryFeatureMissing` (Canada's, until its `housing` feature is filled in) stops a sale by anyone it taxes, resident or not. | `HousingItems()`: nothing allowed. |
+| `housing_items` | Every system taxing the seller that year, at a home sale, for its `sale_exclusion` (`Home.sale_exclusions()`); in the system's currency, converted into the home's at the sale month's rate. Each system taxes the gain less its own part. A pack whose `housing_items` raises `CountryFeatureMissing` (one with that feature not filled in) stops a sale by anyone it taxes, resident or not. | `HousingItems()`: nothing allowed. |
 | `dependent_income_limit` | Every system taxing the supporter that year (`Dependent.qualifies(year)`: the dependent qualifies when each finds the income under its limit), or only the country named (`Dependent.qualifies(year, cc)`, a system's own return). In the system's currency; the income is converted at the year's average rate. | None: no income test. |
 | `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
 | `mortgage_grandfather_month` | Only the system whose grandfathered balance is read, when it is read (`Mortgage.grandfathered_cap_for(cc)`; a system's return reads it through `Mortgage.acquisition_split(cc)`). `Mortgage.grandfathered_caps` lists the caps of the systems taxing the borrower that year. The answer depends on the loan, not on where the borrower lives; `Mortgage.set_grandfathered_cap(cc, value)` overrides it. | None: no grandfathered balance. |
@@ -1400,7 +1400,8 @@ What is real today:
   and the events `convert_rrsp_to_rrif` and `hbp_withdrawal`. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
-  with one typed section per area, every value optional and none filled in. Each section names its primary source.
+  with one typed section per area, for 2026 and 2027, each naming its primary source. A section is empty until its
+  feature is filled in, and the `indexation` section grows the last published year's amounts with prices.
 - **The other parts.** The Canada Pension Plan (`ca_cpp`, a coverage record) and Old Age Security (`ca_oas`, a
   residence record), the account kinds, the health system, the property rules, the mortality table, and the person
   profile (`person.profile("CA")`), which keeps the year's payments, the settled returns and the adjusted cost base
@@ -1414,6 +1415,21 @@ event): a common-law partner (ITA s.248(1), a "spouse or common-law partner" thr
 marriage, which also makes the pair one payment unit and one family for the benefits. There is no separate partner
 relationship, so a household where the distinction matters outside the tax (a U.S. return, survivor benefits of
 another country) cannot be told apart.
+
+**What the returns leave out.** These hold for the features marked done:
+
+- *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
+  A net capital loss is carried forward, never back. The 2027 amounts the CRA marks as proposed are used as published.
+- *Payroll.* Income tax is withheld on the basic claim only (no spouse amount on the TD1), and tax withheld on pension
+  income that a couple splits stays with the spouse who received it. Instalments follow the prior-year option.
+- *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
+- *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
+- *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
+  exemption, and a home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
+  transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
+- *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
+  the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
+  registered account unless its `beneficiary` is set from Python.
 
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 
@@ -1430,13 +1446,13 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `tfsa` (Tax-Free Savings Account) | done | TFSA room from the eligibility age or arrival, carried forward, a withdrawal restored on the next January 1, and the over-contribution tax. | A tfsa account. |
 | `fhsa` (First Home Savings Account) | missing | The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit. | An fhsa account. |
 | `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
-| `non_registered_acb` (Non-registered accounts (adjusted cost base)) | missing | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
+| `non_registered_acb` (Non-registered accounts (adjusted cost base)) | done | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
 | `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
 | `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | missing | The benefit per child by age band, phased out on adjusted family net income, paid monthly over the July-to-June benefit year. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | missing | The credit on adjusted family net income, paid quarterly over the July-to-June benefit year. | Every Canadian resident household (a warning: a credit the household may receive is left out). |
-| `housing` (Housing) | missing | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
-| `death` (Death and estates) | missing | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
+| `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
+| `death` (Death and estates) | done | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
 | `cost_levels` (Cost levels) | missing | What a household in Canada costs unless the spec enters its own, in CAD: the child cost bands and their ages, the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
 | `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada. | Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a Canadian resident. |

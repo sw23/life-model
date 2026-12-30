@@ -295,7 +295,11 @@ class CAHousingYear(StrictModel):
     cmhc_premiums: list[tuple[float, float]] | None = _field(
         "The CMHC premium by loan-to-value: ``(loan-to-value up to, percent; premium, percent of the loan)`` rows."
     )
-    insured_price_cap: float | None = _field("The highest purchase price an insured mortgage may have.")
+    insured_price_cap: float | None = _field("The purchase price from which a mortgage cannot be insured.")
+    uninsured_loan_to_value_pct: float | None = _field("The highest loan-to-value without mortgage insurance, percent.")
+    minimum_down_payment: list[BracketRow] | None = _field(
+        "The least down payment on an insured mortgage, as brackets on the price."
+    )
     cmhc_long_amortization_surcharge_pct: float | None = _field(
         "The premium surcharge for an amortization above the standard (percent of the loan, added to the premium)."
     )
@@ -311,6 +315,7 @@ class CADeathYear(StrictModel):
 
     estate_administration_tax_exempt: float | None = _field("The estate value on which no tax is charged.")
     estate_administration_tax_pct: float | None = _field("The tax on the value above it, percent.")
+    estate_administration_tax_step: float | None = _field("The multiple the value above it is rounded up to.")
 
 
 class CAHealthYear(StrictModel):

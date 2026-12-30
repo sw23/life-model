@@ -16,12 +16,14 @@ from typing import Any
 from ...tax.income import IncomeType
 from .config import CATaxYear
 from .features import missing
-from .payroll import CPP, CPP2, EI, ReturnContributions, pensionable_months, settle_contributions
+from .payroll import CPP, CPP2, EI, MONTHS, ReturnContributions, pensionable_months, settle_contributions
+from .property import is_flipped
 from .t1 import T1Facts, T1Return
 
 __all__ = [
     "NO_CARRYFORWARDS",
     "Carryforwards",
+    "age_on_return",
     "carry_forward",
     "return_contributions",
     "spousal_income",
@@ -120,6 +122,8 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
                 add("other_dividends", item.amount)
         elif kind in _INTEREST:
             add("interest", item.amount)
+        elif kind in _GAINS and source == "home_sale" and is_flipped(item.entry.origin, year, item.month):
+            add("other_income", item.amount)
         elif kind in _GAINS:
             add("capital_gains", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FUND_KINDS:
@@ -130,7 +134,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
             add("other_income", item.amount)
     pay = return_contributions(member, year, amounts.get("self_employment", 0.0), law)
     return T1Facts(
-        age=member.age_in(year),
+        age=age_on_return(member, year),
         cpp_credit_base=pay.cpp_credit_base,
         ei_credit_base=pay.ei_credit_base,
         enhanced_cpp_deduction=pay.enhanced_deduction,
@@ -140,9 +144,28 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         capital_losses_carried=carried.capital_losses,
         minimum_tax_carried=sum(amount for _, amount in carried.minimum_tax),
         rrsp_deduction=_rrsp_deduction(member, year),
+        final=_died_in(member, year),
+        split_share=_months_married(member, year),
         dependants=_dependants(member, year, law.ontario.tax_reduction_dependant_age),
         **amounts,
     )
+
+
+def _died_in(member: Any, year: int) -> bool:
+    return member.death_period is not None and member.death_period[0] == year
+
+
+def age_on_return(member: Any, year: int) -> int:
+    """``member``'s age at the end of ``year``, or at their death in it."""
+    return member.age if _died_in(member, year) else member.age_in(year)
+
+
+def _months_married(member: Any, year: int) -> float:
+    """The part of ``year`` a survivor was married, through the month their spouse died (Form T1032, line 18); 1.0 for anyone
+    else, the spouse who died included."""
+    if getattr(member, "spouse_death_year", None) != year:
+        return 1.0
+    return member.spouse_death_month / MONTHS
 
 
 def _rrsp_deduction(member: Any, year: int) -> float:
@@ -185,8 +208,15 @@ def return_contributions(member: Any, year: int, profit: float, law: CATaxYear) 
         ei=withheld.get(EI, 0.0),
         profit=profit,
         law=law.payroll,
-        months=len(pensionable_months(member.birth_year, member.birth_month, year, law.payroll)),
+        months=_pensionable(member, year, law),
     )
+
+
+def _pensionable(member: Any, year: int, law: CATaxYear) -> int:
+    """How many months of ``year`` CPP applies to: through the month of a death in it (Schedule 8, Part 2)."""
+    months = pensionable_months(member.birth_year, member.birth_month, year, law.payroll)
+    last = member.death_period[1] if _died_in(member, year) else MONTHS
+    return sum(month <= last for month in months)
 
 
 def _periodic(entry: Any) -> bool:

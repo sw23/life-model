@@ -90,13 +90,12 @@ def run_ca_golden(directory: Path) -> "list[tuple[str, float | None, float, floa
     ``(key, engine value or None, golden value, tolerance, xfail reason or None)`` for every stated line; the engine's
     value is that line of the person's Canadian return for the year (``CAReturn.lines``)."""
     from ..api import build
-    from ..people.person import Person
 
     expected = json.loads((directory / "expected.json").read_text(encoding="utf-8"))
     year = expected["year"]
     model = build(load(directory / "spec.yaml"), seed=1, checks="strict")
     result = model.run()
-    people = {agent.spec_id: agent for agent in model.agents if isinstance(agent, Person)}
+    people = model.household.people  # someone who died in the year included
     tolerances = expected.get("tolerance", {})
     xfail = expected.get("xfail", {})
     rows = []

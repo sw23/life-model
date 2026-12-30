@@ -1068,11 +1068,11 @@ Builds: `HomeExpenses`.
 
 ## CanadaHome
 
-Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing feature; a spec that sets one is refused (country_data_incomplete) until it is filled in.
+Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). They describe the home; the land transfer tax on a purchase reads the municipality of the event's own canada block.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). Read by the housing feature. |
+| `municipality` | string (optional) |  | — |  | The municipality the home is in (a record: a buy_home event's canada.municipality is what a municipal land transfer tax reads). |
 
 ## Rental
 
@@ -1610,11 +1610,12 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 
 ## CanadaHomePurchase
 
-Canadian fields of a home purchase (a buy_home event's canada). Read by the housing feature; a spec that sets one is refused (country_data_incomplete) until it is filled in.
+Canadian fields of a home purchase (a buy_home event's canada).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). Read by the housing feature. |
+| `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). |
+| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). |
 
 ## SellHomeEvent
 

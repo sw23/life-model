@@ -1,0 +1,30 @@
+# An Ontario resident who dies in June and leaves an RRSP and a fund with a gain to an heir who is not a spouse.
+meta: {name: ca-final-return-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, fixed_growth, unmarried_adults, country_feature_not_modeled, opening_room_not_given]}
+people:
+  - id: pat
+    name: Pat
+    age: 65
+    birth: '1960-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 100000, interest_pct: 0}
+      - {kind: rrsp, country: CA, id: rrsp, balance: 60000, growth_pct: 0}
+      - {kind: tfsa, country: CA, id: tfsa, balance: 20000, growth_pct: 0}
+      - kind: brokerage
+        id: fund
+        company: Example Brokerage
+        growth_pct: 0
+        lots: [{value: 50000, cost_basis: 30000, acquired_year: 2020, acquired_month: 1}]
+  - id: robin
+    name: Robin
+    age: 45
+    birth: '1980-06'
+    retirement_age: 45
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: savings, company: Credit Union, balance: 50000, interest_pct: 0}
+events:
+  - {action: die, person: pat, at: {year: 2026}}

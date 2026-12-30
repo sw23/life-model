@@ -22,7 +22,11 @@ from typing import TYPE_CHECKING, Any
 
 from ...health_system import HealthSystemDefaults
 from ...property_rules import PropertyRulesDefaults
+from .facts import year_law
 from .features import missing
+from .profile import ca_profile
+from .property import insurance_premium, is_toronto, land_transfer_tax
+from .provinces import require_pack
 
 if TYPE_CHECKING:
     from ...death import Charge, EstateInCountry
@@ -38,6 +42,18 @@ __all__ = [
     "CAMortalityTable",
     "CAPropertyRules",
 ]
+
+
+#: Who is paid the land transfer taxes and the Estate Administration Tax.
+_ONTARIO = "CA: Ontario Ministry of Finance"
+
+
+def _first_year() -> Any:
+    """The first published year of the packaged table."""
+    from .config import CAConfigModel
+
+    config = CAConfigModel.load_defaults()
+    return config.tax_years[min(config.tax_years)]
 
 
 class CALongTermCare:
@@ -99,28 +115,55 @@ class CAPropertyRules(PropertyRulesDefaults):
     currency = "CAD"
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
-        """Raises until the ``housing`` feature is filled in (CMHC insurance is a premium added to the principal at
-        purchase, :meth:`financed_premium`, so it fills this in as none)."""
-        raise missing("housing")
+        """None: CMHC insurance is a premium added to the principal at purchase (:meth:`financed_premium`)."""
+        return 0.0
 
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
-        """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds. The home's ``canada``
-        block has the ``municipality`` (``countries.item_block(home, "CA")``), the purchase's the ``first_time_buyer``
-        (``countries.item_block(home.purchase, "CA")``).
+        """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds
+        (:func:`~life_model.countries.ca.property.land_transfer_tax`). The purchase's ``canada`` block has the
+        ``municipality`` and ``first_time_buyer``. The engine asks without a ``home`` when it sizes a down payment from
+        bank cash: the answer is then Ontario's tax in the first published year, with no refund."""
+        from ...death import Charge
+        from .. import item_block
 
-        Raises until the ``housing`` feature is filled in."""
-        raise missing("housing")
+        if home is None:
+            law = _first_year()
+            block = None
+        else:
+            require_pack(home.jurisdiction.region)
+            law = year_law(home, home.model.year)
+            block = item_block(home.purchase, "CA")
+        tax = land_transfer_tax(
+            price if home is None or home.currency == "CAD" else home.model.fx.convert(price, home.currency, "CAD"),
+            law.housing,
+            toronto=is_toronto(getattr(block, "municipality", None)),
+            first_time=bool(getattr(block, "first_time_buyer", None)),
+        )
+        return Charge(tax, "CAD", _ONTARIO, "land transfer tax")
 
     def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
-        """CMHC mortgage-default insurance on a purchase with less than the insured down payment, added to the
-        principal at closing (and the surcharge on a longer amortization).
+        """CMHC mortgage-default insurance on a loan above the uninsured loan-to-value, added to the principal at closing,
+        with the surcharge on a longer amortization (:func:`~life_model.countries.ca.property.insurance_premium`)."""
+        from ...death import Charge
 
-        Raises until the ``housing`` feature is filled in."""
-        raise missing("housing")
+        fx, currency = home.model.fx, home.currency
+        rate = 1.0 if currency == "CAD" else fx.rate(currency, "CAD")
+        law = year_law(home, home.model.year).housing
+        premium = insurance_premium(price * rate, loan * rate, home.mortgage.length_years, law)
+        return Charge(premium, "CAD", "CA: CMHC", "mortgage default insurance") if premium else None
 
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
-        """Raises until the ``death`` feature is filled in."""
-        raise missing("death")
+        """Ontario's Estate Administration Tax on what passed by the decedent's will
+        (:func:`~life_model.countries.ca.estate.estate_administration_tax`)."""
+        from ...death import Charge
+        from .estate import estate_administration_tax
+
+        decedent = estate_in_country.estate.decedent
+        value = ca_profile(decedent).probate_value
+        if value is None:
+            raise missing("cross_border")
+        tax = estate_administration_tax(value, year_law(decedent, decedent.model.year).death)
+        return Charge(tax, "CAD", _ONTARIO, "Estate Administration Tax") if tax else None
 
 
 class CAMortalityTable:

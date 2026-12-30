@@ -19,7 +19,9 @@ reports each one that is not filled in:
 * ``unknown_reference`` (an error) for a ``convert_rrsp_to_rrif`` or ``hbp_withdrawal`` event whose ``account`` is
   not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person;
 * ``opening_room_not_given`` (a warning) for an RRSP or a TFSA contributed to without its opening room, and
-  ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's.
+  ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
+* ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
+  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -32,6 +34,7 @@ from typing import Any
 
 from .accounts import KIND_FEATURES
 from .features import DONE, GUIDE, MISSING, PARTIAL, feature
+from .property import is_toronto, minimum_down_payment
 from .provinces import PROVINCES
 
 __all__ = ["check_spec", "needed_features"]
@@ -308,6 +311,7 @@ def check_spec(spec, config) -> list:
     from ...spec.validate import ERROR, WARNING, Finding
 
     findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
+    findings += _purchase_findings(spec, config)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -407,6 +411,51 @@ def _room_findings(spec) -> Iterator:
                     "give opening_room on the account: the room for the first year, from the CRA's My Account.",
                     "opening_room_not_given",
                 )
+
+
+def _purchase_findings(spec, config) -> Iterator:
+    """What a home purchase in Canada gets wrong or leaves out: the municipality given where the tax does not read it, a down
+    payment too small for a lender, and Toronto's tax with a down payment sized from bank cash."""
+    from ...spec import schema as s
+    from ...spec.validate import ERROR, WARNING, Finding
+
+    table = _country_config(config).tax_years
+    law = table[min(table)].housing if table else None
+    residents = {person.id for person in spec.people if _residences(spec, person)[0][1][0] == CA}
+    for i, event in enumerate(spec.events):
+        if not isinstance(event, s.BuyHomeEvent) or event.person not in residents:
+            continue
+        path = f"events[{i}]"
+        municipality = getattr(event.canada, "municipality", None)
+        if municipality is None and getattr(event.home.canada, "municipality", None) is not None:
+            yield Finding(
+                ERROR,
+                f"{path}.home.canada.municipality",
+                "the land transfer tax on a purchase reads the municipality from the event's own canada block.",
+                f"give it as {path}.canada.municipality.",
+                "purchase_municipality_misplaced",
+            )
+        if event.cash_funding is not None:
+            if is_toronto(municipality):
+                yield Finding(
+                    WARNING,
+                    f"{path}.cash_funding",
+                    "the down payment is sized from bank cash before Toronto's land transfer tax, which is then taken "
+                    "on as debt if the bank does not hold it.",
+                    "raise cash_funding.cash_floor by the tax.",
+                    "municipal_tax_not_in_closing_cash",
+                )
+            continue
+        price = float(event.home.purchase_price)
+        least = 0.0 if law is None else minimum_down_payment(price, law)
+        if float(event.down_payment) < least - 1:
+            yield Finding(
+                WARNING,
+                f"{path}.down_payment",
+                f"a lender in Canada needs a down payment of at least {least:,.0f} on a home of {price:,.0f}.",
+                "raise the down payment.",
+                "down_payment_below_minimum",
+            )
 
 
 def _event_account_findings(spec) -> Iterator:

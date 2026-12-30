@@ -37,6 +37,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ...ledger import FlowKind
+from ...property_rules import HousingItems
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import (
     NONRESIDENT,
@@ -60,6 +61,7 @@ from .accounts import CA_TREATMENTS, KIND_FEATURES, excess_tax
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS, benefit_year_months
 from .config import CATaxYear
 from .couple import settle_couple
+from .estate import pass_holding, pass_home, pay_out_plans, probate_value
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import MISSING, feature, missing
 from .on428 import ontario_return
@@ -77,6 +79,7 @@ from .payroll import (
 )
 from .pensions import CA_CPP, CA_OAS
 from .profile import Withheld, ca_profile
+from .property import exempt_gain
 from .provinces import PROVINCES, require_pack
 from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
 from .t1 import SINGLE, federal_return
@@ -163,8 +166,7 @@ class CATaxSystem(TaxSystemDefaults):
 
         A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains.
 
-        This conversion is the scaffold's; the CRA's rule for foreign-currency income (the rate on the day, or the
-        year's average) is the ``cross_border`` feature's to set."""
+        The CRA's own rule for foreign-currency income (the rate on the day, or the year's average) is the ``cross_border`` feature's to set."""
         model = member.model
         fx = model.fx
 
@@ -353,7 +355,7 @@ class CATaxSystem(TaxSystemDefaults):
         its :class:`~life_model.countries.ca.t1.CoupleTerms`, as ``{"terms": terms}``
         (:func:`~life_model.countries.ca.couple.settle_couple`)."""
         members = [unit.members[0] for unit in units]
-        if len(members) != 2 or getattr(members[0], "spouse", None) is not members[1]:
+        if len(members) != 2 or not (members[0].spouse is members[1] or members[1].spouse is members[0]):
             return None
         law = year_law(members[0], year)
         facts = [
@@ -705,23 +707,33 @@ class CATaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def housing_items(self, home: Any, person: Any, year: int):
-        """No mortgage-interest deduction, and the principal residence exemption on a sale.
-
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``housing`` feature is
-        filled in."""
-        raise missing("housing")
+        """No mortgage-interest deduction, and the principal residence exemption on a sale
+        (:func:`~life_model.countries.ca.property.exempt_gain`)."""
+        if home is None:  # asked for the year's interest on every home
+            return HousingItems()
+        exempt = exempt_gain(home, person, year)
+        return HousingItems(sale_exclusion=exempt * self._cad_rate(home.model, home.currency))
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """The deemed disposition at death and the final return.
-
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``death`` feature is filled
-        in."""
-        raise missing("death")
+        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax). The
+        deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s."""
+        ca_profile(person).probate_value = probate_value(person)
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
-        """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``death`` feature is
-        filled in."""
-        raise missing("death")
+        """The deemed sale at death of a holding or a home (:mod:`life_model.countries.ca.estate`): its gain is on the
+        final return and the basis moves to the value, or a spouse resident in Canada takes over the cost (None)."""
+        if hasattr(asset, "home_value"):
+            owners = (asset.person, asset.person.spouse)
+            decedent = next(who for who in owners if who is not None and who.is_deceased)
+            return pass_home(decedent, asset, share)
+        if not asset.person.is_deceased or not hasattr(asset, "step_up_basis_at_death"):
+            return None  # the surviving owner's joint account, or an account with no gain to tax
+        return pass_holding(asset.person, asset)
+
+    def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
+        """The registered accounts passing to someone who is not the spouse end
+        (:func:`~life_model.countries.ca.estate.pay_out_plans`)."""
+        pay_out_plans(decedent, beneficiary, accounts)
 
     def estate_tax(self, estate: Any) -> None:
         """None: Canada levies no estate or inheritance tax (a death's tax is on the final return,

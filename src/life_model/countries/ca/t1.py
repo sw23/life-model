@@ -103,6 +103,8 @@ class T1Facts:
     dependants: int = 0
     #: Whether this is the return of the year of death.
     final: bool = False
+    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18).
+    split_share: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -216,9 +218,10 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         "22215": facts.enhanced_cpp_deduction,
     }
     net_income = max(0.0, total_income - sum(deductions.values()))
-    # An earlier year's net capital loss reduces taxable gains; in the year of death, any income.
+    # An earlier year's net capital loss reduces taxable gains; in the year of death it, and the year's, any income.
+    losses = facts.capital_losses_carried + (max(0.0, -facts.capital_gains) if facts.final else 0.0)
     loss_limit = net_income if facts.final else min(gains, net_income)
-    loss_deduction = min(facts.capital_losses_carried * inclusion, loss_limit)
+    loss_deduction = min(losses * inclusion, loss_limit)
     taxable_income = net_income - loss_deduction
 
     # Non-refundable credits

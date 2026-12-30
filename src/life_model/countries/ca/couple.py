@@ -39,7 +39,7 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     eligible = amount
     if facts[receiver].age < law.federal.senior_age:
         # Only a pension plan's payments support the pension income amount of a younger receiver (T1032, note 1).
-        eligible = min(amount, pct(law.federal.pension_split_max_pct) * facts[giver].pension)
+        eligible = min(amount, pct(law.federal.pension_split_max_pct) * facts[giver].pension * facts[giver].split_share)
     split = [CoupleTerms(), CoupleTerms()]
     if amount:
         split[giver] = CoupleTerms(split_out=amount)
@@ -100,10 +100,10 @@ def _splits(facts, elections, law: CATaxYear) -> "Iterator[tuple[int, float]]":
     if stated:
         giver = stated[0]
         share = min(float(elections[giver]), law.federal.pension_split_max_pct)
-        yield giver, pct(share) * eligible_pension_income(facts[giver], law.federal)
+        yield giver, pct(share) * eligible_pension_income(facts[giver], law.federal) * facts[giver].split_share
         return
     for giver in (0, 1):
-        pension = eligible_pension_income(facts[giver], law.federal)
+        pension = eligible_pension_income(facts[giver], law.federal) * facts[giver].split_share
         if elections[giver] == "none" or pension <= 0:
             continue
         for share in range(1, int(law.federal.pension_split_max_pct) + 1):
