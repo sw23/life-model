@@ -675,7 +675,10 @@ it the others' minimums (`combined_with`). How a withdrawal takes money that was
 401(k)).
 In the spec a pack lists its registered kinds' codes in its fragment (`SpecFragment.account_kinds`), and each
 account is written `{kind: <code>, country: <cc>}` (the `RegisteredAccount` entry); the validator checks that the kind
-is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`).
+is the country's (`unknown_account_kind`) and that its currency is allowed (`currency_not_allowed`). `opening_room` is the
+owner's, shared by their accounts of one room: it can be on any of those the run starts with. Two different figures are
+refused (`opening_room_conflict`), and one on an account opened later, when the room is there already, is not used
+(`opening_room_not_used`, a warning).
 
 A registered account is drawn by the household waterfall in the classes its treatments give it (below): a
 `tax_deferred` one in the tax-deferred step, a tax-free one in the tax-free steps, at its kind's draw rank.

@@ -542,6 +542,18 @@ def _citizenships(entries: "list[str | s.Citizenship] | None") -> "list[Citizens
     ]
 
 
+def _opening_room(person: s.Person, account: s.RegisteredAccount) -> float | None:
+    """The ``opening_room`` of ``account``, or the one given on another account that shares its room: the first account built
+    opens the room for all of them."""
+    from ..account.rules import shared_room
+
+    if account.opening_room is not None:
+        return account.opening_room
+    room = shared_room(account.country, account.kind)
+    others = (one for one in person.accounts if isinstance(one, s.RegisteredAccount) and one.opening_room is not None)
+    return next((one.opening_room for one in others if room and shared_room(one.country, one.kind) == room), None)
+
+
 def _situs(item: Any) -> dict[str, Any]:
     """The ``jurisdiction=`` / ``currency=`` keywords for an item's optional ``country`` / ``currency``:
     only those set, so an item without them constructs with the constructor's defaults."""
@@ -1045,7 +1057,7 @@ class _Builder:
                 balance=account.balance,
                 basis=account.basis,
                 growth_pct=_growth(account.growth_pct),
-                opening_room=account.opening_room,
+                opening_room=_opening_room(person_spec, account),
                 **invest,
                 **_situs(account),
             )

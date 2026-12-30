@@ -710,6 +710,18 @@ def has_room(kind: AccountKind) -> bool:
     return kind.rules.room is not None
 
 
+def shared_room(country: str, code: str) -> tuple[str, str] | None:
+    """What identifies the room of ``country``'s kind ``code``: one owner's accounts with the same one share it
+    (:meth:`AccountKind.room_key`). None for a kind that is not known or has no room."""
+    from ..countries import UnknownCountryError
+
+    try:
+        kind = kind_for(country, code)
+    except (UnknownAccountKindError, UnknownCountryError):
+        return None
+    return (country, kind.room_key()) if has_room(kind) else None
+
+
 def takes_cash_contributions(kind: AccountKind) -> bool:
     """Whether accounts of ``kind`` take a contribution of cash charged to their room (``account.contribute``): the kind
     has a room and does not take its contributions only as payroll elections (an IRA, an HSA, a 529, a TFSA; not a
