@@ -617,6 +617,13 @@ class USTaxSystem(TaxSystemDefaults):
 
         return us_housing_items(home, person, year)
 
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> Any:
+        """The whole ``gain`` on the return of the owner the home is listed under, less the §121 exclusion
+        (:func:`~life_model.countries.us.property.us_home_sale_shares`)."""
+        from .property import us_home_sale_shares
+
+        return us_home_sale_shares(home, gain)
+
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         """The §152(d)(1)(B) exemption amount: the year's ``qualifying_relative_income_limit``, projected past the
         published table (None when the table carries none)."""
