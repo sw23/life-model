@@ -80,6 +80,7 @@ __all__ = [
     "MedicareIRMAATierConfig",
     "MedicareThresholdConfig",
     "MedicareYear",
+    "MortgageInsuranceConfig",
     "NIITConfig",
     "PensionConfig",
     "Phaseout",
@@ -222,6 +223,21 @@ class CharitableConfig(StrictModel):
     # lesser of the deductions or the taxable income (plus the deductions) above the 37% bracket start,
     # tax years after 2025. None: off.
     itemized_limit_first_year: int | None = None
+
+
+class MortgageInsuranceConfig(StrictModel):
+    """The deduction for mortgage insurance premiums, treated as home mortgage interest (IRC §163(h)(3)(E)). A separate
+    return has half of ``phaseout_start`` and of ``phaseout_step``."""
+
+    # vintage: 2026, source: IRC §163(h)(3)(F)(i)(III) as amended by P.L. 119-21 §70108 (taxable years beginning after 2025)
+    first_year: int = 2026
+    # vintage: statutory, source: IRC §163(h)(3)(E)(ii) (not indexed): 10% less for each $1,000, or part of it, of AGI over
+    # $100,000
+    phaseout_start: float = Field(default=100000, ge=0)
+    phaseout_step: float = Field(default=1000, gt=0)
+    phaseout_rate: float = Field(default=10.0, ge=0, le=100)
+    # vintage: statutory, source: IRC §163(h)(3)(E)(iii) (no contract issued before 2007)
+    contracts_from_year: int = 2007
 
 
 class SaltCapStatuteConfig(StrictModel):
@@ -558,6 +574,7 @@ class FederalTaxConfig(StrictModel):
     # the $750,000 limit of later debt (IRC §163(h)(3)(F)(i)(IV)). vintage: statutory, source: IRC §163(h)(3).
     mortgage_interest_grandfathered_debt_limit: int = Field(default=1000000, ge=0)
     mortgage_interest_grandfather_date: str = Field(default="2017-12", pattern=r"^\d{4}-\d{2}$")
+    mortgage_insurance: MortgageInsuranceConfig = Field(default_factory=MortgageInsuranceConfig)
     # SALT cap per return (§164(b)(6)/(7)). Simulated years read the year's values from ``tax_years``
     # (``salt``): the cap, and from 2025 (OBBBA) its phase-down by ``salt_phaseout_rate`` percent of
     # MAGI over ``salt_phaseout_threshold``, not below ``salt_cap_floor``. A separate return

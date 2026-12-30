@@ -84,6 +84,8 @@ class Debt(LifeModelAgent):
         # Interest actually charged over the current year, captured payment by payment, so the interest deductions and
         # stats aren't understated by reading the balance after the payments.
         self.interest_paid_this_year = 0.0
+        #: Mortgage insurance premiums paid with this year's payments so far.
+        self.insurance_paid_this_year = 0.0
         #: How far the year's payments had come when it left each owner of this year.
         self.paid_through: list[PaidThrough] = []
         # One entry per payment, and the balance at each year end.
@@ -133,7 +135,8 @@ class Debt(LifeModelAgent):
         what the owner paid this year, and note here how far that came."""
         as_it_stood = self._as_it_stands()
         months = 0 if self.lien is None else len(self.lien.month_starts)
-        self.paid_through.append(PaidThrough(self.person, self.interest_paid_this_year, months))
+        paid = PaidThrough(self.person, self.interest_paid_this_year, months, self.insurance_paid_this_year)
+        self.paid_through.append(paid)
         return as_it_stood
 
     def paid_since(self, start: "PaidThrough | None") -> "Self":
@@ -142,21 +145,24 @@ class Debt(LifeModelAgent):
             return self
         part = self._as_it_stands()
         part.interest_paid_this_year -= start.amount
+        part.insurance_paid_this_year -= start.insurance
         if part.lien is not None:
             del part.lien.month_starts[: start.months]
         return part
 
     def paid_in(self, months: "Container[int]") -> "Self":
-        """This debt, secured by a home, with only the payments of the year made in ``months``: the interest is divided
-        by the balances it was charged on."""
+        """This debt, secured by a home, with only the payments of the year made in ``months``: the interest and the
+        insurance are divided by the balances they were charged on."""
         part = self._as_it_stands()
         lien = part.lien
         if lien is None:
             return part
-        year = math.fsum(balance for _, balance in lien.month_starts)
-        lien.month_starts = [(month, balance) for month, balance in lien.month_starts if month in months]
-        kept = math.fsum(balance for _, balance in lien.month_starts)
-        part.interest_paid_this_year *= kept / year if year > 0 else 0.0
+        year = math.fsum(start.balance for start in lien.month_starts)
+        lien.month_starts = [start for start in lien.month_starts if start.month in months]
+        kept = math.fsum(start.balance for start in lien.month_starts)
+        share = kept / year if year > 0 else 0.0
+        part.interest_paid_this_year *= share
+        part.insurance_paid_this_year *= share
         return part
 
     def _as_it_stands(self) -> "Self":
@@ -182,6 +188,7 @@ class Debt(LifeModelAgent):
     def on_year_start(self):
         # The year's interest accumulates from zero (the deduction and stats read it at year end).
         self.interest_paid_this_year = 0.0
+        self.insurance_paid_this_year = 0.0
         self.paid_through = []
         self.repayment.start_year()
         if self.lien is not None:
