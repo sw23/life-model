@@ -1487,6 +1487,16 @@ of both spouses:
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
   then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
   to the heir, who has their benefits from the next month.
+- A small benefit is paid at once: less than $240 a year of the Canada Child Benefit, less than $50 a quarter of the credit, or
+  at most $500 a year of the Ontario Trillium Benefit ($360 to June 2026). That is in July, or in the first month with an amount when
+  the family begins to have it later: a first child is born, or somebody turns 19. The CRA says "or at a later date" for the child
+  benefit and does not name the month; the model takes the first one that is due. A later birth does not change that payment: what
+  the child adds is paid in its own months. When the family changes after the payment, what it had for the months left comes off
+  what the family is due for them.
+- The one-time payment of June 2026 is twice January 2026's credit, for January's family. After a marriage each of the two has their
+  own, and after a death the surviving spouse has it. That of a person who leaves no spouse is not paid: the CRA pays no credit to the
+  estate of somebody who died before the month of a payment. Its pages do not say whether this one, which the law dates to January,
+  is an exception.
 - The run's first months are paid on returns from before it. Enter them, from the notices of assessment:
 
   ```yaml
@@ -1499,6 +1509,9 @@ of both spouses:
   Without them these benefits start in July of the second year. The validator warns a family with a child
   (`earlier_returns_not_given`); a household without one gets no warning, and may miss the credits. A run that starts after
   January also needs its first year's whole net income.
+  A run takes the family it starts with to have been the same since the July before. A small benefit due before the start is taken as paid,
+  and the payment of June 2026 goes by the family at the start. So a household saved between a marriage or a death and June 2026,
+  and loaded again, has that payment once, but for the family as it is then.
 - The federal amounts of July 2027 are the CRA's. Ontario's are not published yet, and are the last ones grown with prices.
 
 **What the returns leave out.** These hold for the features marked done:
@@ -1644,7 +1657,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `oas` (Old Age Security) | done | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return and its withholding, and the residence rule for payment abroad. The Guaranteed Income Supplement and the Allowances are not paid: a household whose income would give them is warned. | A ca_oas entry in people[].public_pensions; a claim on ca_oas (by a non-resident too, with cross_border). |
 | `ccb` (Canada Child Benefit) | done | The benefit per child by age band, phased out on adjusted family net income by the number of children, and the Ontario Child Benefit paid with it, monthly over the July-to-June benefit year, for the children of each month; figured again when the parents marry or one dies. The child disability benefit and shared custody are left out. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | done | The credit on adjusted family net income, with the single supplement, paid quarterly over the July-to-June benefit year. From July 2026 it is the Canada Groceries and Essentials Benefit, 25% higher to the 2029 return, with a one-time payment in June 2026. | Every Canadian resident household. |
-| `trillium` (Ontario Trillium Benefit) | done | The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once in July). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out. | Every Ontario resident household. |
+| `trillium` (Ontario Trillium Benefit) | done | The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out. | Every Ontario resident household. |
 | `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
 | `death` (Death and estates) | done | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |

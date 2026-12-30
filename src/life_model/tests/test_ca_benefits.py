@@ -364,6 +364,193 @@ class TestAFamilyThatChanges(unittest.TestCase):
             self.assertAlmostEqual(credit[when], 83.35, places=2)
 
 
+class TestASmallBenefitThatBeginsLater(unittest.TestCase):
+    """It is paid in the first month with an amount: Guide T4114, "one lump-sum payment on July 20, 2026 or at a later date"."""
+
+    def paid_to_june(self, spec: dict, kind: str) -> dict:
+        """What is paid of the first benefit years, to June 2027, to the cent."""
+        found = paid(ran(spec), kind)
+        return {when: round(amount, 2) for when, amount in sorted(found.items()) if when <= (2027, 6)}
+
+    def test_a_birth_late_in_the_benefit_year(self):
+        # Born in May 2027, 165,000: (8,157 - 3,123 - 3.2% x 82,153 = 2,628.896) / 12 = 200.43 for June, the only month.
+        spec = parent(kit(2027, 5), end=2027, canada=returns(y2024=165000, y2025=165000))
+        self.assertEqual(self.paid_to_june(spec, "ccb"), {(2027, 6): 200.43})
+
+    def test_a_birth_in_the_first_year_of_a_run(self):
+        # Born in May 2026, 150,000: (7,997 - 3,061 - 3.2% x 68,778 = 2,200.896) / 12 = 227.93 for June; then
+        # (8,157 - 3,123 - 3.2% x 67,153 = 2,148.896) / 12 = 240.43.
+        spec = parent(kit(2026, 5), end=2026, canada=returns(y2024=150000, y2025=150000))
+        found = self.paid_to_june(spec, "ccb")
+        self.assertEqual(
+            {when: found.get(when) for when in ((2026, 6), (2026, 7))}, {(2026, 6): 227.93, (2026, 7): 240.43}
+        )
+        self.assertEqual(min(found), (2026, 6))
+
+    def test_several_months_are_one_payment(self):
+        # Born in March 2027, 230,000: 8,157 - 3,123 - 3.2% x 147,153 = 325.104 a year, 27.09 a month, for April to June.
+        spec = parent(kit(2027, 3), end=2027, canada=returns(y2024=230000, y2025=230000))
+        self.assertEqual(self.paid_to_june(spec, "ccb"), {(2027, 4): 81.28})
+
+    def test_a_nineteenth_birthday(self):
+        # 19 in February 2026, 15,001: 349 + 2% x 3,664 = 422.28, 105.57 for April; June's payment is for January, when they were
+        # 18. From July, 15,000: 445 + 2% x 3,436 = 513.72.
+        spec = parent(canada=returns(y2024=15001, y2025=15000))
+        spec["people"][0].update(age=18, birth="2007-02")
+        self.assertEqual(
+            self.paid_to_june(spec, "gst_credit"), {(2026, 4): 105.57, (2026, 7): 128.43, (2026, 10): 128.43}
+        )
+
+    def test_a_birth_after_the_one_payment_of_july(self):
+        """The credit of July 2026 is 679 - 5% x (57,000 - 46,432) = 150.60, 37.65 a quarter: at once. With a child it is
+        445 + 445 + 234 - 528.40 = 595.60. Born in September: 148.90 a quarter from October, of which July's had 37.65."""
+        spec = parent(kit(2026, 9), end=2027, canada=returns(y2024=0, y2025=57000))
+        found = self.paid_to_june(spec, "gst_credit")
+        expected = {(2026, 7): 150.60, (2026, 10): 111.25, (2027, 1): 111.25, (2027, 4): 111.25}
+        self.assertEqual({when: amount for when, amount in found.items() if when >= (2026, 7)}, expected)
+
+    def test_what_a_birth_adds_to_a_benefit_paid_before_the_run(self):
+        """A couple's credit at 57,001 in 2024 is 698 - 5% x 11,480 = 124, paid in July 2025. A child born in February
+        2026 adds 184 a year: 46 in April."""
+        spec = with_robin(parent(kit(2026, 2), canada=returns(y2024=57001, y2025=0)), canada=returns(y2024=0, y2025=0))
+        found = self.paid_to_june(spec, "gst_credit")
+        self.assertEqual({when: found[when] for when in found if when < (2026, 7)}, {(2026, 4): 46.0, (2026, 6): 62.0})
+
+    def test_a_birthday_does_not_move_the_one_payment(self):
+        # Two children, 240,000: 8,157 + 6,883 - 6,022 - 5.7% x 157,153 = 60.279 a year; from the 18th birthday in September one
+        # child of 5 is left: 8,157 - 3,123 - 3.2% x 157,153 = 5.104 a year. Three months and nine: 15.07 + 3.83.
+        spec = parent(kit(2008, 9), kit(2021, 12), end=2027, canada=returns(y2024=240000, y2025=240000))
+        self.assertEqual(self.paid_to_june(spec, "ccb")[(2026, 7)], 18.90)
+
+    def test_a_marriage_before_the_payment(self):
+        """The one payment of June 2027 is still to come when the parents marry in April, so nothing was paid ahead: 60,000
+        more makes it 200.4253 - 3.2% x 60,000 / 12 = 40.43."""
+        spec = parent(kit(2027, 5), end=2027, canada=returns(y2024=165000, y2025=165000))
+        spec = with_robin(spec, year=2027, month=4, canada=returns(y2024=60000, y2025=60000))
+        self.assertEqual(self.paid_to_june(spec, "ccb"), {(2027, 6): 40.43})
+
+    def test_a_marriage_after_the_payment(self):
+        """Born in February 2027, 220,000: 645.104 a year, 53.7587 a month for March to June: 215.03 in March. In April they marry
+        and Robin has no income: May and June are paid already."""
+        spec = parent(kit(2027, 2), end=2027, canada=returns(y2024=220000, y2025=220000))
+        spec = with_robin(spec, year=2027, month=4, canada=returns(y2024=0, y2025=0))
+        self.assertEqual(self.paid_to_june(spec, "ccb"), {(2027, 3): 215.03})
+
+    def test_a_death_after_the_payment(self):
+        """The same with the couple married, and Robin, who has 175,000 of the 220,000, dies in April. Pat's own is
+        8,157 - 7% x (45,000 - 38,237) = 7,683.59, 640.299 a month, less the 53.7587 a month that March's payment had."""
+        spec = parent(kit(2027, 2), end=2027, canada=returns(y2024=0, y2025=45000))
+        spec = dies(with_robin(spec, canada=returns(y2024=0, y2025=175000)), "robin", 2027, 4)
+        self.assertEqual(self.paid_to_june(spec, "ccb"), {(2027, 3): 215.03, (2027, 5): 586.54, (2027, 6): 586.54})
+
+    def test_two_changes_in_one_month(self):
+        """Robin (0 income) and Pat (62,000) had 111.60 in July 2026, 27.90 a quarter. They have a child in August, and in the same
+        month Robin dies. Pat's credit is 890 + 234 - 5% x 15,568 = 345.60, 86.40 a quarter, less 27.90."""
+        spec = with_robin(
+            parent(kit(2026, 8), end=2027, canada=returns(y2024=0, y2025=62000)), canada=returns(y2024=0, y2025=0)
+        )
+        found = self.paid_to_june(dies(spec, "robin", 2026, 8), "gst_credit")
+        expected = {(2026, 7): 111.60, (2026, 10): 58.50, (2027, 1): 58.50, (2027, 4): 58.50}
+        self.assertEqual({when: amount for when, amount in found.items() if when >= (2026, 7)}, expected)
+
+    def test_the_trillium_benefit(self):
+        """At most 500 a year is one payment. At 38,497 without rent, one adult has 378 - 4% x 9,450 = 0; with a child born in
+        March 2027 the threshold is 37,273 (rather than 29,047): 756 - 4% x 1,224 = 707.04 a year, 58.92 for each of April to June."""
+        law = JULY_2026.ontario_benefits
+        year = trillium_amount(1, 1, False, 38497, HousingPaid(), law)
+        self.assertLess(year / 4, law.single_payment_max)
+        self.assertEqual(trillium_amount(1, 0, False, 38497, HousingPaid(), law), 0)
+        spec = parent(kit(2027, 3), end=2027, canada=returns(y2024=38497, y2025=38497))
+        self.assertEqual(self.paid_to_june(spec, "trillium"), {(2027, 4): round(year / 4, 2)})
+
+    def test_the_least_trillium_benefit(self):
+        """378 - 4% x 9,300 = 6 a year is paid as 10, in July."""
+        spec = parent(canada=returns(y2024=100000, y2025=38347))
+        self.assertEqual(self.paid_to_june(spec, "trillium"), {(2026, 7): 10.0})
+
+
+class TestTheOneTimePayment(unittest.TestCase):
+    """Twice January 2026's credit, for January's family (ITA s.122.5(3.004) and (4.4), "the month specified ... is January 2026")."""
+
+    @staticmethod
+    def june(spec: dict) -> tuple:
+        """June 2026's payment and who has it, by id."""
+        model = ran(spec)
+        names = {person.unique_id: name for name, person in model.household.people.items()}
+        found = [
+            (names[entry.agent_id], round(entry.amount, 2))
+            for entry in model.ledger.entries
+            if entry.source == "CA: gst_credit" and (entry.year, entry.month) == (2026, 6)
+        ]
+        return tuple(sorted(found))
+
+    def couple(self, **more) -> dict:
+        spec = parent(kit(2020), canada=returns(y2024=20000, y2025=20000))
+        return with_robin(spec, canada=returns(y2024=30001, y2025=30001), **more)
+
+    def test_a_marriage(self):
+        # Pat with a child: 882 a year. Robin alone: 349 + 184 = 533. Half of each, also when they marry in January.
+        for month in (1, 3, 5):
+            with self.subTest(month=month):
+                spec = self.couple(year=2026, month=month)
+                self.assertEqual(self.june(spec), (("pat", 441.0), ("robin", 266.5)))
+
+    def test_a_death(self):
+        # The couple's year: 698 + 184 - 5% x (50,001 - 45,521) = 658. Whoever dies, the other has half of it.
+        for one, other in (("pat", "robin"), ("robin", "pat")):
+            for month in (1, 3, 5, 6):
+                with self.subTest(dies=one, month=month):
+                    self.assertEqual(self.june(dies(self.couple(), one, 2026, month)), ((other, 329.0),))
+
+    def test_a_marriage_and_a_death(self):
+        """Robin has their own and the one of the spouse who died."""
+        spec = dies(self.couple(year=2026, month=2), "pat", 2026, 4)
+        self.assertEqual(self.june(spec), (("robin", 266.5), ("robin", 441.0)))
+
+    def test_both_die(self):
+        spec = dies(dies(self.couple(), "pat", 2026, 2), "robin", 2026, 4)
+        self.assertEqual(self.june(spec), ())
+
+    def test_nobody_has_the_payment_of_a_person_without_a_spouse(self):
+        """The heir takes the child, but has the payment of their own January only."""
+        spec = dies(self.couple(married=False), "pat", 2026, 3)
+        self.assertEqual(self.june(spec), (("robin", 266.5),))
+        self.assertEqual(self.june(dies(parent(canada=returns(y2024=0, y2025=0)), "pat", 2026, 3)), ())
+
+    def test_a_run_that_starts_after_january(self):
+        """The family of the start is January's, and what changes later does not count."""
+        for start, month in ((2, 3), (5, 5), (6, 6)):
+            with self.subTest(start=start):
+                spec = self.couple(year=2026, month=month)
+                for person in ("pat", "robin"):
+                    add_returns(spec, person, returns(y2026=0))
+                spec["meta"].update(start=f"2026-{start:02}")
+                self.assertEqual(self.june(spec), (("pat", 441.0), ("robin", 266.5)))
+        spec = self.couple()
+        for person in ("pat", "robin"):
+            add_returns(spec, person, returns(y2026=0))
+        spec["meta"].update(start="2026-07", end_year=2027)
+        spec["canada"]["earlier_returns"] = [one for one in spec["canada"]["earlier_returns"] if one["year"] > 2024]
+        self.assertEqual(self.june(spec), ())
+
+    def test_a_household_saved_and_loaded_has_it_once(self):
+        """Saved after each month from January to June, and after a marriage in March: the couple's 329 of the family at the start."""
+        cases = [(months, {}, 329) for months in range(1, 7)]
+        cases += [(months, {"year": 2026, "month": 3}, 329) for months in (3, 5)]
+        cases += [(6, {"year": 2026, "month": 3}, 441 + 266.5)]
+        for months, married, due in cases:
+            with self.subTest(months=months, married=married):
+                spec = self.couple(**married)
+                model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+                for _ in range(months):
+                    model.step()
+                before = paid(model, "gst_credit").get((2026, 6), 0.0)
+                saved = spec_from_model(model)
+                again = build(saved, seed=1)
+                again.run()
+                self.assertAlmostEqual(before + paid(again, "gst_credit").get((2026, 6), 0.0), due, places=2)
+
+
 class TestTheSpec(unittest.TestCase):
     def test_a_family_is_accepted(self):
         found = codes(parent(kit(2020), canada=returns(y2024=0, y2025=0)))
