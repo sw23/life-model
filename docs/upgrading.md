@@ -224,6 +224,11 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   success rate of a Monte Carlo run. Now $2,127.66 comes off the CD and nothing is owed.
 - **An I bond cashed in parts** forfeits three months of interest on each part. What was left still counted the interest of
   the part already cashed: cashing 90% of a bond worth $102,000 at 4% and then the rest cost $1,909 instead of $1,005.
+- **An I bond bought before the run** forfeits three months of interest from the first month, never more than its
+  `accrued_interest`. In the first two months it lost only the interest of the months simulated: $331 in place of $988 on
+  $100,000 at 4% cashed in January. The months before the run are estimated at the bond's rate. The `face` of an I bond
+  includes those three months: TreasuryDirect leaves them out of the value it shows for a bond less than five years old,
+  so add them.
 - **The strict check that nothing is sold while there is cash** covers sales of CDs, bonds and bond funds too.
 - **A `die` event with a `month`** happens in that month, and **a claim** (`claim_social_security`,
   `claim_public_pension`) starts in it. Both were moved to the person's birth month without a word: someone born in March

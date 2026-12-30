@@ -20,8 +20,10 @@ interest is ordinary income); it keeps each instrument's own rules:
   (``rate_pct`` is the fixed rate; the semiannual inflation rate is half the economy's annual inflation)
   resets every six months from the issue month and never goes below zero; interest accrues monthly and
   its federal tax is deferred to redemption (state-exempt). An I bond cannot be cashed in its first 12
-  months, a redemption within five years forfeits the last three months of interest, and it stops
-  earning at 30 years (TreasuryDirect).
+  months, a redemption within five years forfeits the last three months of interest (never more than it has
+  earned, 31 CFR §359.7), and it stops earning at 30 years (TreasuryDirect). ``face`` includes those three
+  months, which TreasuryDirect leaves out of the value it shows. Those of them that lie before the run are
+  estimated at the rate of its first month.
 * **bond_fund**: total return at the economy's bond return (or ``growth_pct``); ``rate_pct`` is the
   distribution yield, carved out of that return and paid monthly as interest (``tax_exempt`` for a
   municipal fund, ``state_tax_exempt`` for a Treasury fund), reinvested by default. Basis is the
@@ -125,7 +127,8 @@ class FixedIncomeHolding(FinancialAccount):
             owner: The owner.
             kind: ``"cd"``, ``"treasury"``, ``"i_bond"`` or ``"bond_fund"``.
             face: The current value from the statement (a CD's or I bond's current value, a Treasury's
-                face, a fund's market value).
+                face, a fund's market value). An I bond's with all its interest: for a bond less than five
+                years old TreasuryDirect shows a value without the last three months of it, so add them.
             rate_pct: The CD's APR, the Treasury's coupon, the I bond's fixed rate, or the fund's
                 distribution yield (percent a year).
             maturity: ``"YYYY-MM"`` (or a year: its December) the CD or Treasury matures; None never
@@ -141,9 +144,9 @@ class FixedIncomeHolding(FinancialAccount):
             reinvest: Whether interest stays in the holding (default: True for a CD, bond fund and I
                 bond; a Treasury's coupon is paid to the bank).
             accrued_interest: An I bond's interest included in ``face`` (its federal tax is deferred to
-                redemption). For a CD: interest earned before the model's start that ``face`` (the principal
-                on the statement) does not include, added to the holding's value and taxed when it is paid
-                (at maturity or an early redemption). Defaults to 0.
+                redemption, and an early one forfeits no more than this). For a CD: interest earned before the
+                model's start that ``face`` (the principal on the statement) does not include, added to the
+                holding's value and taxed when it is paid (at maturity or an early redemption). Defaults to 0.
             cost_basis: A bond fund's cost basis (defaults to ``face``: no embedded gain).
             growth_pct: A bond fund's total return (percent a year); None follows the economy's bond return in the
                 holding's currency.
@@ -184,7 +187,8 @@ class FixedIncomeHolding(FinancialAccount):
         self.cost_basis = float(face if cost_basis is None else cost_basis)
         self._growth_override = growth_pct
         self.matured = False
-        #: An I bond's interest by month (for the three-month forfeiture), most recent last.
+        #: An I bond's interest by month (for the three-month forfeiture), most recent last: empty until the first month
+        #: of the run, which fills in the months before it (:meth:`_interest_before_the_run`).
         self._recent_interest: list[float] = []
         self._i_bond_rate: float | None = None
         self.stat_fixed_income_balance = 0.0
@@ -220,6 +224,21 @@ class FixedIncomeHolding(FinancialAccount):
         semiannual_inflation = economy.inflation(self.model.year, currency=self.currency) / 2 / 100 if known else 0.0
         fixed = self.rate_pct / 100
         return max(0.0, fixed + 2 * semiannual_inflation + fixed * semiannual_inflation) * 100
+
+    def _i_bond_month(self) -> float:
+        """The I bond's interest for a month, as a part of its value: compounded semiannually, accrued monthly."""
+        rate = self.i_bond_composite_rate() if self._i_bond_rate is None else self._i_bond_rate
+        return (1 + rate / 100 / 2) ** (1 / 6) - 1
+
+    def _interest_before_the_run(self) -> list[float]:
+        """The interest an I bond earned in the last three months before the run (fewer when it was bought later than
+        that), which nothing states: estimated from its value at the rate of the run's first month."""
+        interest: list[float] = []
+        value, month = self.balance, self._i_bond_month()
+        for _ in range(min(I_BOND_PENALTY_MONTHS, self.months_held)):
+            interest.insert(0, value - value / (1 + month))
+            value /= 1 + month
+        return interest
 
     @property
     def is_mature_now(self) -> bool:
@@ -261,9 +280,9 @@ class FixedIncomeHolding(FinancialAccount):
             return
         if self._i_bond_rate is None or self.months_held % 6 == 0:
             self._i_bond_rate = self.i_bond_composite_rate()
-        # Semiannual compounding, accrued monthly: (1 + rate / 2)^(1/6) - 1 a month.
-        monthly = (1 + self._i_bond_rate / 100 / 2) ** (1 / 6) - 1
-        interest = self.balance * monthly
+        if not self._recent_interest:
+            self._recent_interest = self._interest_before_the_run()
+        interest = self.balance * self._i_bond_month()
         self.balance += interest
         self.accrued_interest += interest
         self._recent_interest = [*self._recent_interest[-(I_BOND_PENALTY_MONTHS - 1) :], interest]
@@ -321,12 +340,14 @@ class FixedIncomeHolding(FinancialAccount):
     @property
     def _forfeited_share(self) -> float:
         """The part of the value cashed now that is forfeited (0 to 1): a CD's penalty before maturity, an I bond's
-        last three months of interest within five years."""
+        last three months of interest within five years, never more than all it has earned (31 CFR §359.7: the bond is
+        worth what it was three months earlier, and no less than its issue price)."""
         share = 0.0
         if self.kind == "cd" and not self.is_mature_now:
             share = self.rate_pct / 12 / 100 * self.early_withdrawal_penalty_months
         elif self.kind == "i_bond" and self.balance > 0 and self.months_held < I_BOND_PENALTY_YEARS * 12:
-            share = sum(self._recent_interest) / self.balance
+            lost = sum(self._recent_interest or self._interest_before_the_run())
+            share = min(lost, self.accrued_interest) / self.balance
         return min(1.0, max(0.0, share))
 
     def quote_for(self, cash: float, *, max_value: float | None = None) -> Redemption:

@@ -502,7 +502,7 @@ Builds: `FixedIncomeHolding`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. |
 | `name` | string (optional) |  | — | `FixedIncomeHolding.name` | Issuer or fund name. |
-| `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). |
+| `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). An I bond's value with all its interest: TreasuryDirect shows a bond less than five years old without the last three months of interest, so add them. |
 | `rate_pct` | number | percent | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
 | `maturity` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.maturity` | Maturity month (unset: never; an I bond's is 30 years). |
 | `purchased` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.purchased` | Purchase / issue month (an I bond's lock, penalty and rate resets; a fund's holding period). Defaults to the first simulated month. |
@@ -510,7 +510,7 @@ Builds: `FixedIncomeHolding`.
 | `tax_exempt` | boolean |  | `False` | `FixedIncomeHolding.tax_exempt` | Interest exempt from federal tax (a municipal fund). |
 | `early_withdrawal_penalty_months` | integer |  | `0` | `FixedIncomeHolding.early_withdrawal_penalty_months` | CD penalty in months of interest. |
 | `reserve` | boolean |  | `True` | `FixedIncomeHolding.reserve` | Not drawn by the waterfall unless all else is exhausted (false: drawn right after the bank). |
-| `accrued_interest` | number | money | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
+| `accrued_interest` | number | money | `0.0` | `FixedIncomeHolding.accrued_interest` | An I bond's interest included in face (taxed at redemption; cashing the bond within five years forfeits the last three months of it). A CD's interest earned before the start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added to the value and taxed when paid (at maturity). |
 | `cost_basis` | number (optional) | money | — | `FixedIncomeHolding.cost_basis` | A bond fund's cost basis (defaults to face). It moves to the fund's value at the owner's death. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this holding; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the holding's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
