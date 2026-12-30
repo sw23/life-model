@@ -252,6 +252,41 @@ class TestACouple(unittest.TestCase):
         self.assertAlmostEqual(terms.transferred, 5660, places=6)
         self.assertEqual(terms.ontario_transferred, 0)
 
+    def test_the_higher_income_can_have_the_unused_amounts(self):
+        # Schedule 2 does not compare the incomes. 26,000 of pension at 72 needs all but 11,208 - (26,000 - 16,452) =
+        # 1,660. With it, 25,000 of interest at 60 is taxed (25,000 - 16,452 - 1,660) x 14% = 964.32.
+        facts = (T1Facts(age=72, pension=26000), T1Facts(age=60, interest=25000))
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(order=order):
+                settled = couple_terms((facts[order[0]], facts[order[1]]), 0, 0.0, LAW)
+                pat, robin = settled.terms[order[0]], settled.terms[order[1]]
+                self.assertAlmostEqual(robin.transferred, 1660, places=6)
+                self.assertEqual((robin.ontario_transferred, robin.spouse_amount_income), (0, None))
+                self.assertEqual((pat.transferred, pat.spouse_amount_income), (0, 25000))
+                federal, ontario = figure(facts[1], robin)
+                self.assertAlmostEqual(federal.tax, 964.32, places=6)
+                # The couple's tax counts it: Pat owes no tax on 26,000 but Ontario's.
+                own = [figure(facts[0], pat), (federal, ontario)]
+                total = sum(f.tax + o.tax + o.health_premium for f, o in own)
+                self.assertAlmostEqual(settled.tax, total, places=6)
+
+    def test_ontarios_unused_amounts_move_to_the_lower_income_too(self):
+        # 20,200 of pension at 72: 6,342 + 1,796 - (20,200 - 12,989) = 927 is unused. 20,000 of interest at 60:
+        # (20,000 - 12,989 - 927) x 5.05% = 307.242, and the reduction 600 - 307.242 = 292.758 leaves 14.484.
+        facts = (T1Facts(age=72, pension=20200), T1Facts(age=60, interest=20000))
+        robin = couple_terms(facts, 0, 0.0, LAW).terms[1]
+        self.assertAlmostEqual(robin.ontario_transferred, 927, places=6)
+        federal, ontario = figure(facts[1], robin)
+        self.assertEqual(federal.tax, 0)
+        self.assertAlmostEqual(ontario.tax, 14.484, places=6)
+
+    def test_two_spouses_with_unused_amounts_owe_no_federal_tax(self):
+        facts = (T1Facts(age=70, pension=20000), T1Facts(age=70, pension=19000))
+        settled = couple_terms(facts, 0, 0.0, LAW)
+        for own, terms in zip(facts, settled.terms, strict=True):
+            self.assertGreater(terms.transferred, 0)
+            self.assertEqual(figure(own, terms)[0].tax, 0)
+
     def test_auto_splits_a_pension_to_the_lowest_combined_tax(self):
         facts = (T1Facts(age=70, pension=100000), T1Facts(age=68, interest=5000))
         none = settle_couple(facts, ("none", "auto"), LAW)

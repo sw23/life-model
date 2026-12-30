@@ -48,26 +48,31 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     higher = 0 if first[0].net_income >= first[1].net_income else 1
     lower = 1 - higher
 
-    unused = _unused_amounts(facts[lower], first[lower], law)
+    # Either spouse may claim what the other does not need, whoever has more income. What a spouse needs does not depend
+    # on what they receive, so the two do not go around in a circle.
+    unused = [_unused_amounts(facts[i], first[i], law) for i in (0, 1)]
     terms = [
-        replace(split[i], spouse_net_income=first[1 - i].net_income, claims_dependants=i == higher) for i in (0, 1)
+        replace(
+            split[i],
+            spouse_net_income=first[1 - i].net_income,
+            claims_dependants=i == higher,
+            transferred=unused[1 - i][0],
+            ontario_transferred=unused[1 - i][1],
+        )
+        for i in (0, 1)
     ]
-    terms[higher] = replace(
-        terms[higher],
-        spouse_amount_income=first[lower].net_income,
-        transferred=unused[0],
-        ontario_transferred=unused[1],
-    )
+    # Only one of the two may claim the spouse amount.
+    terms[higher] = replace(terms[higher], spouse_amount_income=first[lower].net_income)
     tax = 0.0
     for i in (0, 1):
-        federal = federal_return(facts[i], terms[i], law.federal) if i == higher else first[i]
+        federal = federal_return(facts[i], terms[i], law.federal)
         ontario = ontario_return(facts[i], terms[i], federal, law.federal.senior_age, law.ontario)
         tax += federal.tax + ontario.tax + ontario.health_premium
     return CoupleReturns((terms[0], terms[1]), tax)
 
 
 def _unused_amounts(facts: T1Facts, federal, law: CATaxYear) -> tuple[float, float]:
-    """The federal and Ontario age and pension amounts the lower-income spouse does not need."""
+    """The federal and Ontario age and pension amounts a spouse does not need (Schedule 2, line 13)."""
     lines = federal.lines
     amounts = lines.get("T1:30100", 0.0) + lines.get("T1:31400", 0.0)
     own = lines["T1:30000"] + federal.contribution_credit_base + lines.get("T1:31260", 0.0)
