@@ -23,7 +23,7 @@ It implements every :class:`~life_model.tax_system.TaxSystem` method. What does 
   is a neutral ``TaxResult`` in CAD whose ``detail`` is a :class:`~life_model.countries.ca.returns.CAReturn`.
 * **Settlement** (:meth:`settle`): a year paid as it went (withholding or instalments) accrues its balance to
   ``TaxDue:<id>:CA`` / ``TaxRefund:<id>:CA``, settled on April 30; otherwise the year's tax is paid as a December
-  lump, the same rule the engine applies to every system.
+  lump, the same rule the engine applies to every system, less what is withheld from the withdrawal that pays it.
 
 Each method that needs Canadian law raises :class:`~life_model.countries.ca.features.CountryFeatureMissing`, naming
 its feature, until that feature is filled in; its docstring says which. The validator refuses a household that
@@ -272,6 +272,11 @@ class CATaxSystem(TaxSystemDefaults):
             ),
         )
 
+    def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
+        """What is left to pay of the year's tax: a withdrawal that pays it in December has tax withheld, which the later
+        steps of the waterfall need not raise again."""
+        return self.compute(unit, year, inputs).balance_due
+
     def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
         """The federal part of ``member``'s T1 for ``year`` (:func:`~life_model.countries.ca.t1.federal_return`, on the
         terms the household pass settled), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`. The
@@ -359,8 +364,8 @@ class CATaxSystem(TaxSystemDefaults):
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         """Figure ``unit``'s return for ``year``, record it in the member's profile and return the line its payment
-        unit pays: the balance after withholding and instalments when the year was paid as it went, else the year's
-        tax."""
+        unit pays: the balance after withholding and instalments. In a year that was not paid as it went, that is the
+        year's tax less what was withheld from the withdrawal that pays it (a refund when more was)."""
         from ...people.payment_unit import BillLine
 
         (member,) = unit.members
@@ -375,9 +380,8 @@ class CATaxSystem(TaxSystemDefaults):
             attributed = spousal_income(member, result.detail.income)
             if attributed:
                 profile.attributed[year] = attributed
-        owed = result.balance_due if paid_as_you_go else result.total
-        line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
-        return YearEndSettlement(self.currency, result.total, [line], result=result)
+        line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
+        return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
 
     def household_pass(
         self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"

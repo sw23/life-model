@@ -92,8 +92,9 @@ def _entries(person: Any, owner: Any) -> list:
 
 
 def spousal_attribution(account: Any, amount: float, year: int) -> dict:
-    """The part of a withdrawal of ``amount`` just made that is the contributor's income, by the contributions made so far
-    (the kinds' ``attribution`` rule)."""
+    """The part of a withdrawal of ``amount`` that is the contributor's income, by the contributions made so far (the kinds'
+    ``attribution`` rule). It is asked about a withdrawal being sized as well as one just made, so what the year's
+    withdrawals come to is read from the income booked for the others."""
     owner = account.person
     contributor = owner.spouse
     if contributor is None or contributor.is_deceased or "CA" not in contributor.profiles or not is_spousal(account):
@@ -102,7 +103,8 @@ def spousal_attribution(account: Any, amount: float, year: int) -> dict:
         return {}
     part = min(amount, _pool(owner, contributor, year) - sum(one.amount for one in _entries(contributor, owner)))
     if part > 0 and account.kind.code == _FUND:
-        part = min(part, account.withdrawals_ytd - account.minimum.amount)
+        earlier = [one for who in (owner, contributor) for one in _entries(who, owner) if one.origin is account]
+        part = min(part, sum(one.amount for one in earlier) + amount - account.minimum.amount)
     return {contributor: part} if part > 0 else {}
 
 

@@ -709,6 +709,18 @@ class TestEngineGaps(unittest.TestCase):
         self.assertEqual(rae.profile("CA").payments[2026].withheld, 0)
 
     @unittest.expectedFailure
+    def test_a_december_withdrawal_that_empties_an_account_pays_the_tax(self):
+        """The withdrawals that pay the year's tax cover it when the first account runs out. ``prospective_entries`` counts
+        that one at its balance, but the tax withheld from it never reaches the bank: the next account is asked for more
+        than was sized, and the tax on it is not covered."""
+        from .test_ca_accounts import account
+        from .test_ca_december_tax import interest, lived, penniless
+
+        spec = penniless(account("rrsp", balance=5000), robins=[account("rrsp", balance=200000) | {"id": "robins"}])
+        model = lived(spec, {(2026, 5): interest(60000), (2026, 6): interest(90000, "robin")})
+        self.assertAlmostEqual(sum(person.debt for person in model.household.people.values()), 0, places=2)
+
+    @unittest.expectedFailure
     def test_the_closing_cash_check_knows_the_purchase(self):
         """The land transfer tax a cash-funded purchase is checked against is the one it pays. ``closing_transfer_tax``
         asks without the home or the purchase, so Toronto's tax and a first-time buyer's refund are not in it."""

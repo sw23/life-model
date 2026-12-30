@@ -506,7 +506,7 @@ the optional methods.
 | `connections(person, year)` | The months the system taxes the person, as `Segment`s tagged `RESIDENT`, `NONRESIDENT` or `CITIZEN_ABROAD`; only through a tie to its country (see **Which systems are asked, and in what currency** under [Adding a country](#adding-a-country)). |
 | `filing_units(people, year, household)` | The returns the people file. |
 | `compute(unit, year, inputs)` | The return, as a `TaxResult` in the system's currency. |
-| `preview(unit, year, inputs)` | `compute(...).total`, cheaply: the waterfall's sizing question. |
+| `preview(unit, year, inputs)` | `compute(...).total`, cheaply: the waterfall's sizing question. A system that withholds from the withdrawals a December lump is paid with (Canada) gives what is left to pay after it. |
 | `prepare_year_end`, `realize_gains` | The year-end ledger steps (the U.S.: half of SE tax, capital-loss netting). |
 | `settle(unit, year, inputs, *, paid_as_you_go)` | Records the year's return and returns a `YearEndSettlement`: the bill lines the payment unit pays. |
 | `expected_unpaid(unit, year)` | Tax owed so far beyond what was withheld or paid. |
@@ -881,7 +881,7 @@ benefit_years)`.
   payment unit's banks at that month's exchange rate. The U.S. keeps its bare labels, `TaxDue:<id>` and
   `TaxRefund:<id>`, settled in April and kept in dollars (also for a person whose own currency is another; they pass
   to an heir in dollars too). A unit that pays nothing during the year settles every system as a
-  December lump.
+  December lump. When the withdrawal that pays it has tax withheld, the system's line is the rest (Canada).
 - **Instalments** are due in the calendar's instalment months; the payment unit pays them with the month's
   bills.
 
@@ -1256,7 +1256,9 @@ records hold (`SpecFragment.documents`; the household's default country when the
   only a moved budget follows its currency's CPI.
 - **Sizing a tax-deferred draw** walks each member's sources up to the member's balance added in the accounts' own
   currencies; a registered account's part is converted into its currency at this month's rate. A member whose
-  accounts are in several currencies can be drained in the walk before or after the real draw drains them. The U.S.
+  accounts are in several currencies can be drained in the walk before or after the real draw drains them. An account
+  with tax withheld that the draw empties is counted at its whole balance, so the next account pays out more than was
+  sized for, and the tax on that is unpaid until the next month. The U.S.
   return figures a prospective penalty on a registered account at its own country's rate as a U.S. penalty
   (`Person.prospective_penalty`), so a household on a joint U.S. return sizes a foreign plan's penalty there too.
   Withdrawal withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills)
@@ -1424,7 +1426,8 @@ What is real today:
   modeled.
 - **The tax system** (`CATaxSystem`). Canada taxes a person connected to it (a residence, an account or a job there)
   as a resident in the months they live in Canada and a non-resident otherwise; everyone files their own return; the
-  year settles on April 30 of the next year, or as a December lump when nothing was withheld or paid in instalments;
+  year settles on April 30 of the next year, or as a December lump when nothing was withheld or paid in instalments (the tax
+  withheld from an RRSP or a RRIF withdrawal that pays it is part of the payment, and what is over comes back at once);
   benefits run over the July-to-June benefit year that a return determines. A return is its income in CAD, the
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
