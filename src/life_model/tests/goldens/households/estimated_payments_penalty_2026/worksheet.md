@@ -53,8 +53,8 @@ Single retiree on a $90,000 pension paying $2,000 quarterly estimates against a 
 | Form 2210 line 4 | tax after credits + other taxes - refundable credits | $10,976.00 |
 | Form 2210 line 6 | withholding (deemed paid a quarter on each due date) | $0.00 |
 | Form 2210 line 9 | smaller of 90% of line 4 ($9,878.40) and last year's tax ($14,000.00) | $9,878.40 |
-| | Form 2210: required installments $2,469.60 each (line 9 / 4); paid by each due date (withholding / 4 + estimate): $2,000.00, $2,000.00, $2,000.00, $2,000.00; penalty worksheet: $469.60 x 76/365 x 0.06 + $469.60 x 92/365 x 0.07 + $469.60 x 92/365 x 0.07 + $469.60 x 105/365 x 0.07 + $469.60 x 15/365 x 0.06 + $469.60 x 92/365 x 0.07 + $469.60 x 92/365 x 0.07 + $469.60 x 105/365 x 0.07 + $469.60 x 15/365 x 0.07 + $469.60 x 92/365 x 0.07 + $469.60 x 105/365 x 0.07 + $469.60 x 90/365 x 0.07 | |
-| Form 2210 line 19 | Penalty Worksheet line 14 | $86.28 |
+| | Form 2210: required installments $2,469.60 each (line 9 / 4); paid by each due date (withholding / 4 + estimate): $2,000.00, $2,000.00, $2,000.00, $2,000.00; penalty worksheet: $469.60 x 76/365 x 0.06 + $469.60 x 92/365 x 0.07 + $469.60 x 92/365 x 0.07 + $469.60 x 105/365 x 0.08 + $469.60 x 15/365 x 0.06 + $469.60 x 92/365 x 0.07 + $469.60 x 92/365 x 0.07 + $469.60 x 105/365 x 0.08 + $469.60 x 15/365 x 0.07 + $469.60 x 92/365 x 0.07 + $469.60 x 105/365 x 0.08 + $469.60 x 90/365 x 0.08 | |
+| Form 2210 line 19 | Penalty Worksheet line 14 | $91.49 |
 | Form 1040 line 34 | no overpayment | $0.00 |
-| Form 1040 line 37 | 24c - 33 + the line 38 penalty | $3,062.28 |
-| Form 1040 line 38 | Form 2210 line 19 | $86.28 |
+| Form 1040 line 37 | 24c - 33 + the line 38 penalty | $3,067.49 |
+| Form 1040 line 38 | Form 2210 line 19 | $91.49 |

@@ -35,7 +35,7 @@ class TestAnEstateInTwoCurrencies(unittest.TestCase):
     def setUp(self):
         register_stub_countries(self)
         config = stub_fx_config()
-        config.model.tax.federal.estate_tax_exemption = EXEMPTION
+        config.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": EXEMPTION}}})
         config.model.tax.federal.estate_tax_rate = RATE_PCT
         self.model = LifeModel(start_year=2026, end_year=2026, seed=1, checks="strict", config=config)
         family = Family(self.model)

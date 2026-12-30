@@ -396,7 +396,9 @@ class TestDeath(unittest.TestCase):
         model = LifeModel(start_year=2026, end_year=2027)
         person = Person(Family(model), "Rich", 80, 60, Spending(model, base_annual=0))
         heir = Person(Family(model), "Heir", 50, 60, Spending(model, base_annual=0))
-        federal = model.config.tax.federal
+        federal = model.config_for_year(2026).tax.federal
+        self.assertEqual(federal.estate_tax_exemption, 15_000_000)
+        self.assertEqual(model.config_for_year(2027).tax.federal.estate_tax_exemption, 15_480_000)
         base = federal.estate_tax_exemption + 1_000_000.0
         estate = Estate(person, heir, False, (2026, 1), base, base)
         charge = US_TAX_SYSTEM.estate_tax(estate)

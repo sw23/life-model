@@ -202,18 +202,18 @@ class TestTaxIndexation(unittest.TestCase):
     def test_projection_default_is_frozen(self):
         cfg = FinancialConfig()
         frozen = cfg.tax_year(2050)
-        latest = cfg.tax_year(2026)
+        latest = cfg.tax_year(2027)
         self.assertEqual(frozen.standard_deduction.single, latest.standard_deduction.single)
 
     def test_projection_scales_and_rounds(self):
         cfg = FinancialConfig()
-        base = cfg.tax_year(2026).standard_deduction.single
+        base = cfg.tax_year(2027).standard_deduction.single
         projected = cfg.tax_year(2050, inflation_factor=2.0)
         self.assertEqual(projected.standard_deduction.single, int(round(base * 2 / 50) * 50))
         # Top bracket's infinite ceiling stays infinite; rates are unchanged.
         top = projected.tax_brackets.single[-1]
         self.assertEqual(top[1], float("inf"))
-        self.assertEqual(top[2], cfg.tax_year(2026).tax_brackets.single[-1][2])
+        self.assertEqual(top[2], cfg.tax_year(2027).tax_brackets.single[-1][2])
 
     def test_model_projects_with_realized_inflation(self):
         cfg = _config(mode="fixed", inflation=3.0)

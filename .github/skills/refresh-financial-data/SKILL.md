@@ -33,7 +33,7 @@ there — don't add live values to it.
 
 | Config path | Values | Primary source (typical release) |
 |---|---|---|
-| `tax_years.<year>` core | standard deduction and brackets per status (separate = joint halved unless set), §63(f) `additional_standard_deduction`, `capital_gains` breakpoints, SS wage base, `gift_exclusion`, `ctc_per_child` / `ctc_refundable_max`, `salt` cap and phase-out threshold, `kiddie_tax`, `ltc_premium_limits`, `student_loan_phaseout`, `amt`, `qbi`, `eitc` | IRS Rev. Proc. inflation adjustments (Oct; e.g. Rev. Proc. 2025-32 for 2026); SSA COLA fact sheet (Oct) for the wage base |
+| `tax_years.<year>` core | standard deduction and brackets per status (separate = joint halved unless set), §63(f) `additional_standard_deduction`, `capital_gains` breakpoints, SS wage base, `gift_exclusion`, `estate_tax_exemption`, `ctc_per_child` / `ctc_refundable_max`, `salt` cap and phase-out threshold, `kiddie_tax`, `ltc_premium_limits`, `student_loan_phaseout`, `amt`, `qbi`, `eitc` | IRS Rev. Proc. inflation adjustments (Oct; e.g. Rev. Proc. 2025-32 for 2026); SSA COLA fact sheet (Oct) for the wage base |
 | `tax_years.<year>` retirement | `limit_401k_base`, `limit_401k_catch_up`, `limit_401k_catch_up_60_63`, `limit_415c`, `limit_ira`, `limit_ira_catch_up`, `ira_phaseouts`, `savers_credit`, `qcd_limit`, `compensation_limit`, `roth_catch_up_wage_threshold`, `rmd_start_age` | IRS retirement-limits notice (Nov; e.g. Notice 2025-67) |
 | `tax_years.<year>` health & payroll | `limit_hsa_self` / `limit_hsa_family` (May Rev. Proc.), `limit_health_fsa`, `limit_commuter_monthly`, `dependent_care`, `foreign_earned_income_exclusion` (§911, Form 2555) | IRS Rev. Procs.; IRC §21/§129 as amended by OBBBA |
 | `tax_years.<year>.withholding` | Pub. 15-T Worksheet 1A amounts and annual percentage-method tables; supplemental rates | IRS Pub. 15-T (Dec), Pub. 15 |
@@ -41,7 +41,7 @@ there — don't add live values to it.
 | `tax.federal.estimated_tax.underpayment_rates` | IRS individual underpayment rate per quarter (append quarters) | IRS quarterly interest-rate news releases (IRC §6621(a)(2)) |
 | static mirrors | `tax.federal.standard_deduction` / `tax_brackets` / `capital_gains`, `tax.fica.social_security_max_income`, `retirement.*`, `accounts.hsa.*` | same as the latest `tax_years` entry |
 | `social_security` | AWI, COLA, bend points — **append** the new year, never overwrite history; the `last_*_year` markers; `wage_base` for a year without a `tax_years` entry yet (drop it when the entry is added) | ssa.gov OACT (AWI series, COLA, bend points) |
-| `healthcare.medicare` | `part_b_base_monthly_premium`, `part_d_base_monthly_premium`, every `irmaa_tiers` row (single + joint thresholds, Part B, Part D surcharge; copy the published totals, they are not exact multiples of the base premium), `irmaa_mfs_top_threshold` | CMS Medicare Parts B premiums fact sheet (Nov); CMS Part D national base beneficiary premium (Jul); SSA POMS HI 01101.020 |
+| `healthcare.medicare.years.<year>` (append; the section's own amounts stay 2026's) | `part_b_base_monthly_premium`, `part_d_base_monthly_premium`, every `irmaa_tiers` row (single + joint thresholds, Part B, Part D surcharge; copy the published totals, they are not exact multiples of the base premium), `irmaa_mfs_top_threshold` | CMS Medicare Parts B premiums fact sheet (Nov); CMS Part D national base beneficiary premium (Jul); SSA POMS HI 01101.020 |
 | `healthcare.long_term_care` | `annual_cost`, `mean_duration_years`, incidence hazard bands | Genworth/CareScout Cost of Care Survey; ASPE LTC risk studies |
 | `healthcare.funeral_cost`, `final_year_medical_multiplier`, `medical_cost_bands`, `medical_inflation_premium` | end-of-life and age-banded medical costs | NFDA General Price List study (funeral); CMS NHE / MEPS (medical) |
 | `tax.state.packs.<STATE>.years.<year>` | brackets or flat rate per status, state standard deduction, exemptions/credits, retirement-income and Social Security treatment, capital gains | each state's department of revenue (every pack is stamped with its sources); clear `TODO(verify)` items once the state publishes |
@@ -111,7 +111,7 @@ the table (feature `indexation`); Bank of Canada annual average exchange rates f
    cross-check against the page's redundant columns, and say in the vintage stamp that the capture
    was the source.
 2. **Append, don't overwrite, year-keyed tables** (`tax_years`, state pack `years`, SS AWI/COLA/bend
-   points, underpayment-rate quarters). Scalar values: update in place.
+   points, `healthcare.medicare.years`, underpayment-rate quarters). Scalar values: update in place.
 3. **Stamp vintage comments** on every section touched:
    `# vintage: 2027, source: Rev. Proc. 2026-XX` — this convention is how staleness gets caught.
    Mark anything not yet published `TODO(verify)` rather than guessing.
@@ -123,7 +123,7 @@ the table (feature `indexation`); Bank of Canada annual average exchange rates f
    re-pinned. Tests that check the live table itself (year coverage, mirror consistency, projection
    rounding) get the new values from the source document.
 6. **Household goldens.** `scripts/household_goldens.py` works each golden's return independently of
-   the library from its own table of published amounts (2024-2026 today). For a new tax year, add the
+   the library from its own table of published amounts (2024-2027 today). For a new tax year, add the
    year's amounts there from the same primary sources, generate the year's goldens, and require
    `test_household_goldens.py` to pass: a mismatch means the YAML or the worksheet is wrong.
 7. **Re-run the full suite and the example notebook** (see `dev-setup` and `verify-simulation`);

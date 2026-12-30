@@ -1,7 +1,7 @@
 # Household goldens
 
 Synthetic households whose full-year federal return was worked from the IRS forms, independently of
-the library, for 2024, 2025 and 2026. They are the external ground truth for the tax engine:
+the library, for 2024 to 2027. They are the external ground truth for the tax engine:
 `test_household_goldens.py` reconciles each one and requires every line to match.
 
 | Household | Exercises |
@@ -9,20 +9,20 @@ the library, for 2024, 2025 and 2026. They are the external ground truth for the
 | `single_renter` | W-2 with a pre-tax 401(k) deferral, savings interest, student loan interest over the $2,500 cap (Schedule 1 line 21), Tax Table |
 | `married_homeowners` | married filing jointly, itemizing (Schedule A: SALT cap $10,000 in 2024 vs $40,000/$40,400 after, 1098 mortgage interest, cash gifts), child tax credit for two children ($2,000 vs $2,200), Additional Medicare Tax (Form 8959), NIIT (Form 8960), Tax Computation Worksheet |
 | `head_of_household` | head-of-household brackets and standard deduction, one child (CTC) |
-| `retiree_couple` | RMDs from two traditional IRAs (Pub. 590-B), the Social Security Benefits Worksheet, the OBBBA senior deduction (Schedule 1-A, 2025-2026), the §63(f) amount for 65+, Medicare premiums with IRMAA (2026, expected failure) |
+| `retiree_couple` | RMDs from two traditional IRAs (Pub. 590-B), the Social Security Benefits Worksheet, the OBBBA senior deduction (Schedule 1-A, from 2025), the §63(f) amount for 65+, Medicare premiums with IRMAA (2026, expected failure) |
 | `early_retiree` | qualified dividends and a long-term gain straddling the 0%/15% brackets (QDCGT worksheet), a brokerage sale sized to pay the year |
 | `married_separately` | two separate returns, separate-return brackets and deduction, student loan interest disallowed on a separate return |
 | `eitc_head_of_household` | earned income credit from the EIC Table, the child tax credit limited by the tax (Credit Limit Worksheet A) and the additional child tax credit (Schedule 8812 Part II-A) |
 | `dependent_care_mfj` | a dependent-care FSA (W-2 box 10, Form 2441 Part III exclusion: $5,000; $7,500 limit in 2026), the child and dependent care credit on what is left of the $6,000 limit (35%-20% rate, OBBBA's 50%-35% schedule in 2026) |
 | `education_aotc_mfj` | the American opportunity credit (Form 8863: 40% refundable on line 29), the 529 plan leaving $4,000 of expenses for it (Pub. 970 coordination), the credit for other dependents ($500) |
-| `savers_credit_single` | the retirement savings contributions credit (Form 8880, 10% tier), a cash gift: the non-itemizer charitable deduction in 2026 (line 12f) |
-| `iso_amt_single` | an incentive stock option exercise held: AMT (Form 6251 line 2i, the 2026 50% exemption phase-out from $500,000) and the minimum tax credit it creates (Form 8801 Part I) |
-| `iso_amt_credit` | (2025 and 2026, two simulated years) the year after the exercise: the prior-year minimum tax credit (Form 8801 Part II, Schedule 3 line 6b) |
+| `savers_credit_single` | (2024 to 2026: the credit for retirement savings ends with 2026) the retirement savings contributions credit (Form 8880, 10% tier), a cash gift: the non-itemizer charitable deduction in 2026 (line 12f) |
+| `iso_amt_single` | an incentive stock option exercise held: AMT (Form 6251 line 2i, from 2026 the 50% exemption phase-out from $500,000) and the minimum tax credit it creates (Form 8801 Part I) |
+| `iso_amt_credit` | (from 2025, two simulated years) the year after the exercise: the prior-year minimum tax credit (Form 8801 Part II, Schedule 3 line 6b) |
 | `self_employed_single` | $150,000 Schedule C profit: Schedule SE, half of SE tax (Schedule 1 line 15), a SEP at a 25% plan rate (Pub. 560 worksheet, line 16), the QBI deduction (Form 8995) |
 | `kiddie_tax_mfj` | a child's interest and qualified dividends on the parents' return (Form 8814: line 3a share, Schedule 1 line 8z, the 10% tax on line 16) |
 | `appreciated_stock_gift` | long-term appreciated shares given at fair market value, limited to 30% of AGI with a carryover and no gain; in 2026 the 0.5% floor and the §68 2/37 limit |
 | `qcd_retiree` | a qualified charitable distribution counting toward the RMD (line 4a vs 4b), the §63(f) amount for a single 65+ filer |
-| `elderly_credit_single` | a retiree on a small pension with no Social Security: the credit for the elderly (Schedule R, Schedule 3 line 6d); 2025 and 2026 state it as zero, the senior deduction leaving no tax to lower |
+| `elderly_credit_single` | a retiree on a small pension with no Social Security: the credit for the elderly (Schedule R, Schedule 3 line 6d); from 2025 it is stated as zero, the senior deduction leaving no tax to lower |
 | `ira_deduction_phaseout` | a traditional IRA contribution (a `contribute` event) by a worker covered by a 401(k): the deduction phased out by MAGI (Pub. 590-A Worksheet 1-2, rounded up to $10), the rest nondeductible basis |
 | `student_loan_phaseout` | the student loan interest deduction inside its MAGI phase-out (the worksheet's three-decimal fraction) |
 | `withholding_single` | a default Form W-4: W-2 box 2 by IRS Pub. 15-T's percentage method (Worksheet 1A, twelve monthly paychecks; the 2025 tables predate OBBBA's 2025 standard deduction), and 1040 lines 25a-37: the refund or balance due (settled in April) |
@@ -58,7 +58,8 @@ of the 2024 and 2025 tables). The engine always computes the exact rate schedule
 both: line 16 as the filer enters it (Tax Table, compared within the marginal rate x $25 + $0.50, set
 per return in `tolerance`), and `exact` (compared to the cent). The 2026 instructions are not
 published yet (October 2026); 2026 goldens apply the same rule to the Rev. Proc. 2025-32 schedule and
-the 2026 draft forms' line numbers.
+the 2026 draft forms' line numbers. There are no 2027 forms yet: 2027 goldens use the Rev. Proc. 2026-35 schedule on 2026's
+forms.
 
 ## Inputs that are not tax law
 
@@ -79,14 +80,15 @@ the 2026 draft forms' line numbers.
 * `iso_amt_credit`: the spec starts the year before (the exercise year), so the credit carryforward is
   the engine's own; the script works that prior return the same way (`iso_amt_single`).
 * `estimated_payments_penalty`: the prior year's tax and AGI are spec inputs (`estimated_payments.prior_year_tax`,
-  `prior_year_agi`); the 2026 penalty's last rate period (January 1 - April 15, 2027) uses 7%, the 2027 first-quarter
-  underpayment rate not being announced (TODO(verify)). Form 2210 line 4 starts from line 22 (the Tax Table
+  `prior_year_agi`); the 2026 penalty's last rate period (January 1 - April 15, 2027) uses the 8% of the first
+  quarter of 2027, and the 2027 penalty uses it for every period, as later rates are not announced (TODO(verify)). Form 2210 line 4 starts from line 22 (the Tax Table
   amount), so it, the penalty (within $0.50) and lines 34-37 carry line 16's tolerance.
 * `aca_ptc_early_retirees`: the second-lowest-cost silver plan premium and the advance payments are Form
   1095-A inputs (`marketplace.slcsp_monthly`, `advance_monthly`). The 2026 table and poverty line are Rev. Proc.
-  2025-25's and the 2025 HHS guidelines (the 2026 Form 8962 instructions are not published yet).
+  2025-25's and the 2025 HHS guidelines (the 2026 Form 8962 instructions are not published yet); 2027's are Rev. Proc.
+  2026-26's and the 2026 guidelines.
 * `state_<code>`, `part_year_mover`: state packs are year-keyed for 2025 and 2026 only, so these goldens have no 2024
-  year. The 540NR's lines are computed unrounded (the engine's ratio method is the form's).
+  or 2027 year. The 540NR's lines are computed unrounded (the engine's ratio method is the form's).
 
 On the monthly engine the goldens reproduce every line of the year's documents: the profit, wages and
 dependent-care FSA are paid a twelfth a month and sum to the year's documents; the SEP contribution is

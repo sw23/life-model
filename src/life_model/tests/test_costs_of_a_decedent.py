@@ -25,6 +25,7 @@ import unittest
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.agents.hsa import HealthSavingsAccount
+from ..countries.us.agents.medicare import medicare_annual_premium
 from ..countries.us.person_rules import unreimbursed_medical_expenses
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.deductions import deductible_insurance_premiums
@@ -277,7 +278,7 @@ class TestMedicalCosts(_Household):
         # With an exemption of 0 the estate owes tax, and its own deduction took the 75,000. 25,000 less 9,000 is left,
         # less than the standard deduction.
         config = FinancialConfig()
-        config.model.tax.federal.estate_tax_exemption = 0
+        config.apply_scenario("exemption", {"tax": {"federal": {"estate_tax_exemption": 0}}})
         filed = self.returned("child", config=config)
         kim = self.people[0]
         self.assertTrue(us_profile(kim).estate_tax_due)
@@ -301,9 +302,10 @@ class TestMedicalCosts(_Household):
         for stage, months in (("events", 6), ("post_step", 7)):
             with self.subTest(stage=stage):
                 kim, _lee = self.household(stage=stage)
-                medicare = Medicare(kim)
+                Medicare(kim)
                 self.run_model()
-                self.assertAlmostEqual(unreimbursed_medical_expenses(kim), months * medicare.annual_premium() / 12, 2)
+                premium = medicare_annual_premium(kim, 2026)
+                self.assertAlmostEqual(unreimbursed_medical_expenses(kim), months * premium / 12, 2)
 
     def test_the_premium_of_the_long_term_care_policy_is_the_decedents(self):
         # An heir other than the spouse does not deduct it. 2026: at most 6,200 over 70.

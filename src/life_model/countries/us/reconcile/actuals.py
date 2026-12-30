@@ -243,7 +243,7 @@ _SCHEDULE_1A_2026 = {
     "44": "Total additional deductions (to Form 1040 line 13a)",
 }
 
-#: Schedules and forms whose lines read here have the same numbers in every tabled year (2024-2026):
+#: Schedules and forms whose lines read here have the same numbers in every year with forms (2024-2026):
 #: Schedules C and SE, the credit forms, AMT, QBI, the premium tax credit and the underpayment penalty.
 _FORMS_SAME_EVERY_YEAR = {
     "C": {"31": "Net profit or (loss)"},

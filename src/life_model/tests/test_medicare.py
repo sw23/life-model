@@ -10,7 +10,12 @@ from types import SimpleNamespace
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
-from ..countries.us.agents.medicare import irmaa_thresholds, medicare_lookback_magi, medicare_tier
+from ..countries.us.agents.medicare import (
+    irmaa_thresholds,
+    medicare_annual_premium,
+    medicare_lookback_magi,
+    medicare_tier,
+)
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.federal import FilingStatus
 from ..healthcare import Medicare
@@ -19,10 +24,15 @@ from ..people.family import Family
 from ..people.person import Person, Spending
 from ..tax.income import IncomeType
 
+#: A scenario that sets a Medicare amount drops the published amounts of later years: 2026's are kept in all of them.
+ONLY_2026 = {"healthcare": {"medicare": {"part_b_base_monthly_premium": 202.90}}}
+
 
 def _flat_model(start_year=2026, end_year=2040):
-    """A model with zero CPI and zero medical inflation premium so factors are exactly 1.0."""
+    """A model with zero CPI and zero medical inflation premium, so factors are exactly 1.0, and 2026's Medicare
+    amounts."""
     cfg = FinancialConfig()
+    cfg.apply_scenario("2026", ONLY_2026)
     cfg.apply_scenario("flat", {"economy": {"inflation": 0.0}, "healthcare": {"medical_inflation_premium": 0.0}})
     return LifeModel(start_year=start_year, end_year=end_year, config=cfg)
 
@@ -208,6 +218,7 @@ class TestSurchargeTable(unittest.TestCase):
 
     def setUp(self):
         config = FinancialConfig()
+        config.apply_scenario("2026", ONLY_2026)
         config.apply_scenario("rate", {"economy": {"inflation": 2.5}})
         self.model = LifeModel(start_year=2026, end_year=2032, config=config)
         self.person = _make_person(self.model, age=70)
@@ -257,6 +268,62 @@ class TestSurchargeTable(unittest.TestCase):
             self.assertEqual(_tiers_paid(self.model, self.person, (900_000, self.J), 2026), paid)
 
 
+class TestPublishedYears(unittest.TestCase):
+    """CMS, "2027 Medicare Parts A & B Premiums and Deductibles" (17 November 2026), and what follows it."""
+
+    S, J, M = FilingStatus.SINGLE, FilingStatus.MARRIED_FILING_JOINTLY, FilingStatus.MARRIED_FILING_SEPARATELY
+
+    def _model(self, start_year, **medicare):
+        config = FinancialConfig()
+        healthcare = {"medical_inflation_premium": 1.0, **({"medicare": medicare} if medicare else {})}
+        config.apply_scenario("rates", {"economy": {"inflation": 2.5}, "healthcare": healthcare})
+        return LifeModel(start_year=start_year, end_year=start_year + 8, config=config)
+
+    def assert_paid(self, model, year, rows):
+        person = _make_person(model, age=70)
+        for magi, status, expected in rows:
+            with self.subTest(year=year, magi=magi, status=status):
+                self.assertEqual(_tiers_paid(model, person, (magi, status), year), expected)
+
+    def test_2027_amounts(self):
+        single = [(112_000, 209.40), (112_001, 293.10), (141_001, 418.80), (177_001, 544.40), (212_001, 670.00)]
+        rows = [(magi, self.S, paid) for magi, paid in [*single, (500_000, 711.80)]]
+        rows += [
+            (224_000, self.J, 209.40),
+            (224_001, self.J, 293.10),
+            (424_001, self.J, 670.00),
+            (750_000, self.J, 711.80),
+        ]
+        rows += [(112_001, self.M, 670.00), (387_999, self.M, 670.00), (388_000, self.M, 711.80)]
+        for start_year in (2026, 2027):  # whatever year the run starts
+            self.assert_paid(self._model(start_year), 2027, rows)
+
+    def test_2026_keeps_its_own(self):
+        self.assert_paid(self._model(2026), 2026, [(109_001, self.S, 284.10), (112_001, self.S, 284.10)])
+
+    def test_later_years_grow_from_2027(self):
+        model = self._model(2026)
+        # 112,000 x 1.025^2 = 117,670 -> 118,000; the top one from 2027's too: 500,000 x 1.025^2 = 525,312 -> 525,000.
+        self.assertEqual([irmaa_thresholds(model, self.S, 2029)[i] for i in (0, -1)], [118_000, 525_000])
+        person = _make_person(model, age=70)
+        # 12 x (209.40 + 41.33), up 3.5% a year (2.5% inflation and the 1% medical premium).
+        for year, growth in ((2026, None), (2027, 1), (2028, 1.035), (2029, 1.035**2)):
+            expected = 12 * 241.89 if growth is None else 12 * 250.73 * growth
+            self.assertAlmostEqual(medicare_annual_premium(person, year), expected, places=6)
+
+    def test_a_run_that_starts_after_the_last_published_year_starts_from_its_amounts(self):
+        person = _make_person(self._model(2030), age=70)
+        self.assertAlmostEqual(medicare_annual_premium(person, 2030), 12 * 250.73, places=6)
+        self.assertAlmostEqual(medicare_annual_premium(person, 2031), 12 * 250.73 * 1.035, places=6)
+
+    def test_a_scenario_s_amounts_hold_past_a_published_year(self):
+        model = self._model(2026, part_d_base_monthly_premium=0.0)
+        person = _make_person(model, age=70)
+        self.assertAlmostEqual(medicare_annual_premium(person, 2027), 12 * 202.90 * 1.035, places=6)
+        # The eligibility age is not one of the amounts.
+        self.assertIn(2027, self._model(2026, eligibility_age=67).config.healthcare.medicare.years)
+
+
 class TestSurchargeFilingStatus(unittest.TestCase):
     """The thresholds are those of the filing status on the return the income comes from (20 CFR 418.1120(b))."""
 
@@ -285,6 +352,7 @@ class TestSurchargeFilingStatus(unittest.TestCase):
     def _couple(self, end_year=2032):
         """A couple of 76 with a 150,000 pension, and prices that rise 2% a year for medical care only."""
         cfg = FinancialConfig()
+        cfg.apply_scenario("2026", ONLY_2026)
         cfg.apply_scenario("flat", {"economy": {"inflation": 0.0}, "healthcare": {"medical_inflation_premium": 2.0}})
         model = LifeModel(start_year=2026, end_year=end_year, config=cfg)
         family = Family(model)
@@ -315,17 +383,17 @@ class TestSurchargeFilingStatus(unittest.TestCase):
         paid = self._premiums(model, a, b.die)
         self.assertEqual(us_profile(a).tax_returns[2028].filing_status, "MARRIED_FILING_JOINTLY")
         self.assertEqual(us_profile(a).tax_returns[2029].filing_status, "SINGLE")
-        # 12 x (202.90 + 34.50), up 2% a year, for the joint returns of 2027 and 2028 (150,000 is under 218,000).
-        self.assertAlmostEqual(paid[2029], 3_023.17, delta=0.06)
-        self.assertAlmostEqual(paid[2030], 3_083.63, delta=0.06)
-        # From 2031 the income is on the survivor's own return: 12 x (405.80 + 34.50 + 37.50).
-        self.assertAlmostEqual(paid[2031], 12 * 477.80 * 1.02**5, delta=0.06)
+        # 12 x (202.90 + 38.99), up 2% a year, for the joint returns of 2027 and 2028 (150,000 is under 218,000).
+        self.assertAlmostEqual(paid[2029], 12 * 241.89 * 1.02**3, delta=0.06)
+        self.assertAlmostEqual(paid[2030], 12 * 241.89 * 1.02**4, delta=0.06)
+        # From 2031 the income is on the survivor's own return: 12 x (405.80 + 38.99 + 37.50).
+        self.assertAlmostEqual(paid[2031], 12 * 482.29 * 1.02**5, delta=0.06)
 
     def test_a_marriage_waits_two_years_too(self):
         model, a, b = self._couple()
         paid = self._premiums(model, a, lambda: a.get_married(b))
-        self.assertAlmostEqual(paid[2029], 12 * 477.80 * 1.02**3, delta=0.06)  # 2027's single return
-        self.assertAlmostEqual(paid[2030], 3_083.63, delta=0.06)  # 2028's joint one
+        self.assertAlmostEqual(paid[2029], 12 * 482.29 * 1.02**3, delta=0.06)  # 2027's single return
+        self.assertAlmostEqual(paid[2030], 12 * 241.89 * 1.02**4, delta=0.06)  # 2028's joint one
 
 
 if __name__ == "__main__":

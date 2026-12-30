@@ -474,9 +474,11 @@ class TestRothCatchUp(unittest.TestCase):
 
     def test_the_threshold_is_projected_down_to_5000(self):
         config = FinancialConfig()
-        self.assertEqual([config.tax_year(y).roth_catch_up_wage_threshold for y in (2025, 2026)], [None, 150_000])
+        self.assertEqual(
+            [config.tax_year(y).roth_catch_up_wage_threshold for y in (2025, 2026, 2027)], [None, 150_000, 155_000]
+        )
         # 26 CFR 1.414(v)-2(a)(3): an increase is rounded to the next lower multiple of 5,000.
-        self.assertEqual(config.tax_year(2028, inflation_factor=1.06).roth_catch_up_wage_threshold, 155_000)
+        self.assertEqual(config.tax_year(2029, inflation_factor=1.06).roth_catch_up_wage_threshold, 160_000)
 
 
 class TestTheCheckerAfterADeath(unittest.TestCase):

@@ -487,7 +487,7 @@ def schedule_lines(r: "TaxReturn") -> dict[str, dict[str, float]]:
             "9": r.required_annual_payment,
             "19": r.estimated_tax_penalty,
         }
-    if year == 2026:
+    if year >= 2026:  # the 2026 layout, until a later year's forms are published
         se_medicare = r.additional_medicare_tax_self_employment
         schedules["2"] = {
             "1a": r.excess_advance_ptc_repayment,

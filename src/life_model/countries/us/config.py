@@ -79,6 +79,7 @@ __all__ = [
     "MedicareConfig",
     "MedicareIRMAATierConfig",
     "MedicareThresholdConfig",
+    "MedicareYear",
     "NIITConfig",
     "PensionConfig",
     "Phaseout",
@@ -1384,6 +1385,8 @@ class YearlyTaxParameters(StrictModel):
     limit_hsa_self: int = Field(ge=0)
     limit_hsa_family: int = Field(ge=0)
     gift_exclusion: int = Field(ge=0)
+    #: IRC §2010(c)(3) basic exclusion amount. None keeps the static ``tax.federal.estate_tax_exemption``.
+    estate_tax_exemption: int | None = Field(default=None, ge=0)
     rmd_start_age: int = Field(ge=0)
     #: IRC §415(c)(1)(A) annual-additions limit for defined contribution plans (employee + employer
     #: money per plan). Optional so older tables still load; None keeps the static
@@ -1465,6 +1468,15 @@ class MedicareIRMAATierConfig(StrictModel):
     part_d_monthly_surcharge: float = Field(ge=0)
 
 
+class MedicareYear(StrictModel):
+    """One published year's Medicare amounts (monthly premiums, IRMAA tiers)."""
+
+    part_b_base_monthly_premium: float = Field(ge=0)
+    part_d_base_monthly_premium: float = Field(ge=0)
+    irmaa_mfs_top_threshold: float = Field(ge=0)
+    irmaa_tiers: list[MedicareIRMAATierConfig]
+
+
 class MedicareConfig(StrictModel):
     eligibility_age: int = Field(default=65, ge=0)
     # A separate filer who lived with their spouse skips the middle IRMAA tiers: above the first
@@ -1474,7 +1486,7 @@ class MedicareConfig(StrictModel):
     irmaa_mfs_top_threshold: float = Field(default=391000, ge=0)
     # Part A is premium-free for people with sufficient work history (documented simplification).
     part_b_base_monthly_premium: float = Field(default=202.90, ge=0)
-    part_d_base_monthly_premium: float = Field(default=34.50, ge=0)
+    part_d_base_monthly_premium: float = Field(default=38.99, ge=0)
     irmaa_tiers: list[MedicareIRMAATierConfig] = Field(
         default_factory=lambda: [
             # vintage: 2026, source: CMS 2026 Parts B Premiums fact sheet; Part D IRMAA (SSA).
@@ -1516,6 +1528,14 @@ class MedicareConfig(StrictModel):
             ),
         ]
     )
+    #: The published amounts of later years than the ones above, by year. A run reads a year's own; past the last
+    #: published year, amounts grow from it.
+    years: dict[int, MedicareYear] = Field(default_factory=dict)
+
+    def published(self, year: int) -> "tuple[MedicareConfig | MedicareYear, int | None]":
+        """The latest amounts published by ``year``, with their year (None: the ones of this section itself)."""
+        latest = max((y for y in self.years if y <= year), default=None)
+        return (self, None) if latest is None else (self.years[latest], latest)
 
 
 class MedicaidLTCConfig(StrictModel):
@@ -1861,6 +1881,8 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
             federal_updates["salt_phaseout_threshold"] = params.salt.phaseout_threshold
         if params.niit is not None:
             federal_updates["niit"] = params.niit
+        if params.estate_tax_exemption is not None:
+            federal_updates["estate_tax_exemption"] = params.estate_tax_exemption
         for name in YEAR_ONLY_FEDERAL_FIELDS:
             value = getattr(params, name)
             if value is not None:
@@ -1956,7 +1978,8 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
         for status in ("single", "married_filing_jointly", "head_of_household", "married_filing_separately"):
             if data["tax_brackets"].get(status) is not None:
                 data["tax_brackets"][status] = [scale_bracket(b) for b in data["tax_brackets"][status]]
-        data["ss_wage_base"] = round_to(data["ss_wage_base"] * factor, 300)
+        # 42 U.S.C. 430(a): never below the year before's.
+        data["ss_wage_base"] = max(data["ss_wage_base"], round_to(data["ss_wage_base"] * factor, 300))
         data["limit_401k_base"] = round_to(data["limit_401k_base"] * factor, 500)
         data["limit_401k_catch_up"] = round_to(data["limit_401k_catch_up"] * factor, 500)
         data["limit_ira"] = round_to(data["limit_ira"] * factor, 500)
@@ -1979,6 +2002,9 @@ class USConfigModel(BaseFinancialConfigModel, CountryConfigModel):
         data["limit_hsa_self"] = round_to(data["limit_hsa_self"] * factor, 50)
         data["limit_hsa_family"] = round_to(data["limit_hsa_family"] * factor, 50)
         data["gift_exclusion"] = round_to(data["gift_exclusion"] * factor, 1000)
+        if data.get("estate_tax_exemption") is not None:
+            # §2010(c)(3)(B): indexed after 2026, to the nearest $10,000.
+            data["estate_tax_exemption"] = round_to(data["estate_tax_exemption"] * factor, 10_000)
         if data.get("limit_415c") is not None:
             # §415(d)(4)(B): the defined-contribution limit is adjusted in $1,000 increments.
             data["limit_415c"] = round_to(data["limit_415c"] * factor, 1000)

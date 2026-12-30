@@ -1,0 +1,93 @@
+{
+  "golden": "eitc_head_of_household_2027",
+  "year": 2027,
+  "description": "head of household with two school-age children and $28,000 of wages: earned income credit, child tax credit limited by the tax and the additional child tax credit",
+  "method": "Worked by scripts/household_goldens.py from the year's Form 1040 and instructions (see worksheet.md); independent of the library.",
+  "actuals": {
+    "documents": [
+      {
+        "form": "1040",
+        "lines": {
+          "1a": 28000.0,
+          "1z": 28000.0,
+          "2a": 0.0,
+          "2b": 0.0,
+          "3a": 0.0,
+          "3b": 0.0,
+          "4a": 0.0,
+          "4b": 0.0,
+          "5b": 0.0,
+          "7a": 0.0,
+          "8": 0.0,
+          "6a": 0.0,
+          "10": 0.0,
+          "6b": 0.0,
+          "9": 28000.0,
+          "11a": 28000.0,
+          "11b": 28000.0,
+          "12e": 24925.0,
+          "12f": 0.0,
+          "13a": 0.0,
+          "13b": 0.0,
+          "14": 24925.0,
+          "15": 3075.0,
+          "16": 308.0,
+          "17": 0.0,
+          "18": 308.0,
+          "19": 308.0,
+          "20": 0.0,
+          "21": 308.0,
+          "22": 0.0,
+          "23": 0.0,
+          "24a": 0.0,
+          "24c": 0.0,
+          "27a": 6843.0,
+          "28": 3600.0
+        },
+        "schedules": {
+          "1": {
+            "26": 0.0
+          },
+          "8812": {
+            "14": 308.0,
+            "27": 3600.0
+          },
+          "2": {
+            "21": 0.0
+          }
+        }
+      },
+      {
+        "form": "W-2",
+        "person": "robin",
+        "employer": "Example County",
+        "boxes": {
+          "1": 28000.0,
+          "3": 28000.0,
+          "4": 1736.0,
+          "5": 28000.0,
+          "6": 406.0
+        },
+        "box12": {}
+      }
+    ]
+  },
+  "exact": {
+    "1040:16": 307.5
+  },
+  "tolerance": {
+    "default": 0.01,
+    "1040:16": 3.0,
+    "1040:18": 3.0,
+    "1040:22": 3.0,
+    "1040:24a": 3.0,
+    "1040:24c": 3.0,
+    "1040:19": 3.0,
+    "1040:20": 3.0,
+    "1040:21": 3.0,
+    "1040:28": 3.0,
+    "schedule 8812:14": 3.0,
+    "schedule 8812:27": 3.0
+  },
+  "xfail": {}
+}

@@ -48,9 +48,11 @@ from ..tax.federal import FilingStatus
 __all__ = [
     "Medicare",
     "irmaa_thresholds",
+    "medicare_amounts",
     "medicare_annual_premium",
     "medicare_lookback_magi",
     "medicare_lookback_status",
+    "medicare_price_factor",
     "medicare_tier",
 ]
 
@@ -89,6 +91,19 @@ def medicare_lookback_status(person: Person, year: int | None = None) -> FilingS
     return record.filing_status if tax_return is None else FilingStatus[tax_return.filing_status]
 
 
+def medicare_amounts(model, year: int):
+    """``(amounts, base)``: the latest Medicare amounts published by ``year``, and the year they are projected from: the
+    year they were published for or, when that is before the run, its start year."""
+    amounts, published = model.config.healthcare.medicare.published(year)
+    return amounts, model.start_year if published is None else max(published, model.start_year)
+
+
+def medicare_price_factor(model, year: int) -> float:
+    """What the premiums of :func:`medicare_amounts` are multiplied by in ``year``: medical prices since their year."""
+    _, base = medicare_amounts(model, year)
+    return medical_inflation_factor(model, year) / medical_inflation_factor(model, base)
+
+
 def _indexed(threshold: float, factor: float) -> float:
     """A threshold times ``factor``, to the nearest $1,000 (42 USC 1395r(i)(5)(B))."""
     return threshold if factor == 1 else math.floor(round(threshold * factor / 1000, 6) + 0.5) * 1000
@@ -97,17 +112,18 @@ def _indexed(threshold: float, factor: float) -> float:
 def irmaa_thresholds(model, status: FilingStatus, year: int | None = None) -> list[float]:
     """The MAGI each tier after the first starts from in ``year`` for a return of ``status``, one per tier.
 
-    The single amounts follow the CPI from the start year, rounded to $1,000 (the top one from 2028); a joint return's
+    The single amounts of the latest published year follow the CPI from it, rounded to $1,000 (the top one from 2028); a joint return's
     are the configured multiple of them (twice, and one and a half times for the top one). For a separate return only
     the last two tiers exist: the lower starts from the first single amount, and the top one at the top single amount
     less the first (42 USC 1395r(i)(3)(C), (5))."""
-    config = model.config.healthcare.medicare
-    tiers = config.irmaa_tiers[1:]
+    year = model.year if year is None else year
+    amounts, base = medicare_amounts(model, year)
+    tiers = amounts.irmaa_tiers[1:]
     if not tiers:
         return []
-    year = model.year if year is None else year
     inflation = model.economy.cumulative_inflation
-    cpi, top_cpi = inflation(year), inflation(year) / inflation(min(year, TOP_TIER_INDEXED_FROM - 1))
+    cpi = inflation(year) / inflation(base)
+    top_cpi = inflation(year) / inflation(max(base, min(year, TOP_TIER_INDEXED_FROM - 1)))
     single = [_indexed(tier.magi_min_single, cpi) for tier in tiers[:-1]]
     single.append(_indexed(tiers[-1].magi_min_single, top_cpi))
     if status == FilingStatus.MARRIED_FILING_JOINTLY:
@@ -117,7 +133,7 @@ def irmaa_thresholds(model, status: FilingStatus, year: int | None = None) -> li
         ]
     if status == FilingStatus.MARRIED_FILING_SEPARATELY and len(tiers) >= 2:
         moved = (single[-1] - tiers[-1].magi_min_single) - (single[0] - tiers[0].magi_min_single)
-        return [single[0]] * (len(tiers) - 1) + [config.irmaa_mfs_top_threshold + moved]
+        return [single[0]] * (len(tiers) - 1) + [amounts.irmaa_mfs_top_threshold + moved]
     return single
 
 
@@ -125,7 +141,8 @@ def medicare_tier(person: Person, magi: float, year: int | None = None):
     """The IRMAA tier of this MAGI in ``year``, by the filing status on the return it comes from
     (:func:`medicare_lookback_status`): the last whose threshold (:func:`irmaa_thresholds`) it exceeds, or, for the top
     one, reaches."""
-    tiers = person.model.config.healthcare.medicare.irmaa_tiers
+    year = person.model.year if year is None else year
+    tiers = medicare_amounts(person.model, year)[0].irmaa_tiers
     thresholds = irmaa_thresholds(person.model, medicare_lookback_status(person, year), year)
     if thresholds and magi >= thresholds[-1]:
         return tiers[-1]
@@ -136,10 +153,10 @@ def medicare_annual_premium(person: Person, year: int | None = None) -> float:
     """The year's total Medicare premium (Part B + Part D base + Part D IRMAA surcharge)."""
     model = person.model
     year = model.year if year is None else year
-    config = model.config.healthcare.medicare
+    amounts, _ = medicare_amounts(model, year)
     tier = medicare_tier(person, medicare_lookback_magi(person, year), year)
-    monthly = tier.part_b_monthly + config.part_d_base_monthly_premium + tier.part_d_monthly_surcharge
-    return monthly * 12 * medical_inflation_factor(model, year)
+    monthly = tier.part_b_monthly + amounts.part_d_base_monthly_premium + tier.part_d_monthly_surcharge
+    return monthly * 12 * medicare_price_factor(model, year)
 
 
 class Medicare(PublicHealthCoverage):

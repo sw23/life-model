@@ -32,10 +32,14 @@ from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 
 
-def _model(start_month: int = 1, years: int = 3) -> LifeModel:
+def _model(start_month: int = 1, years: int = 3, start_year: int = 2026) -> LifeModel:
     config = FinancialConfig()
+    # A scenario that sets a Medicare amount drops the published amounts of later years: 2026's are kept in all of them.
+    config.apply_scenario("2026", {"healthcare": {"medicare": {"part_b_base_monthly_premium": 202.90}}})
     config.apply_scenario("flat", {"economy": {"inflation": 0.0}, "healthcare": {"medical_inflation_premium": 0.0}})
-    return LifeModel(start_year=2026, start_month=start_month, end_year=2025 + years, config=config, checks="strict")
+    return LifeModel(
+        start_year=start_year, start_month=start_month, end_year=start_year + years - 1, config=config, checks="strict"
+    )
 
 
 def _person(model: LifeModel, age: int, balance: float = 500000, spending: float = 0) -> Person:
@@ -286,8 +290,9 @@ class TestDeductionsOfAPartYear(unittest.TestCase):
 
 
 class TestMarketplaceAdvance(unittest.TestCase):
-    def _advance(self, *, start_month: int = 1, year: int = 2026) -> float:
-        model = _model(start_month=start_month)
+    def _advance(self, *, start_month: int = 1, year: int = 2027) -> float:
+        # From 2027, the last published year, so that the second year's table is the first's.
+        model = _model(start_month=start_month, start_year=2027)
         person = _person(model, 50)
         policy = Insurance(
             person,
@@ -304,10 +309,10 @@ class TestMarketplaceAdvance(unittest.TestCase):
 
     def test_the_first_year_has_an_estimate(self):
         self.assertGreater(self._advance(), 0)
-        self.assertAlmostEqual(self._advance(), self._advance(year=2027), places=2)
+        self.assertAlmostEqual(self._advance(), self._advance(year=2028), places=2)
 
     def test_a_mid_year_start_does_not_raise_the_second_year_s(self):
-        self.assertAlmostEqual(self._advance(start_month=7, year=2027), self._advance(year=2027), places=2)
+        self.assertAlmostEqual(self._advance(start_month=7, year=2028), self._advance(year=2028), places=2)
 
     def test_a_deduction_the_full_year_s_pay_phases_out_does_not_earn_a_credit(self):
         # Two people: 400% of the poverty line is 84,600 (2025 guidelines, 21,150). 92,000 less a 7,500 IRA deduction is under it.

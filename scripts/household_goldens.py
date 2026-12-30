@@ -6,7 +6,7 @@
 """Compute the household goldens' expected returns from the IRS forms.
 
 This script is deliberately independent of ``life_model`` (it imports nothing from it, and a test
-checks that): it works the 2024, 2025 and 2026 Form 1040 line by line, with the Social Security
+checks that): it works the 2024 to 2027 Form 1040 line by line, with the Social Security
 Benefits Worksheet, the Qualified Dividends and Capital Gain Tax Worksheet, the Tax Table / Tax
 Computation Worksheet rule, Schedule A, Schedule 8812, Form 8959 and Form 8960, and the EIC
 Table, Schedule R, Forms 2441, 8863, 8880, 8814, 6251 (with Part III), 8801 and 8995, Schedules C and SE, Pub.
@@ -28,7 +28,8 @@ rounded to the dollar (checked against every row of the 2024 and 2025 tables). T
 the exact rate schedule, so line 16 is recorded twice: the Tax Table amount a filer enters (compared
 with a tolerance of the marginal rate x $25 + $0.50) and the exact schedule amount (compared to the
 cent). The 2026 Tax Table is not published yet (no 2026 instructions as of October 2026); 2026
-goldens apply the same rule to the 2026 rate schedule (Rev. Proc. 2025-32).
+goldens apply the same rule to the 2026 rate schedule (Rev. Proc. 2025-32), and 2027 goldens to 2027's (Rev. Proc.
+2026-35), on the 2026 form's lines.
 """
 
 import json
@@ -69,43 +70,52 @@ BRACKETS = {
         "hoh": (17700, 67450, 105700, 201750, 256200, 640600),
         "mfs": (12400, 50400, 105700, 201775, 256225, 384350),
     },
+    # Rev. Proc. 2026-35 §3.01 Tables 1-4
+    2027: {
+        "single": (12800, 52025, 109125, 208325, 264550, 661375),
+        "mfj": (25600, 104050, 218250, 416650, 529100, 793650),
+        "hoh": (18250, 69650, 109100, 208300, 264550, 661350),
+        "mfs": (12800, 52025, 109125, 208325, 264550, 396825),
+    },
 }
 RATES = (0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
 
 #: Standard deduction. 2024: Rev. Proc. 2023-34 §3.15(1); 2025: OBBBA §70102 as stated in Rev. Proc.
-#: 2025-32 §3.01; 2026: Rev. Proc. 2025-32 §4.14(1).
+#: 2025-32 §3.01; 2026: Rev. Proc. 2025-32 §4.14(1); 2027: Rev. Proc. 2026-35 §3.15(1).
 STANDARD = {
     2024: {"single": 14600, "mfj": 29200, "hoh": 21900, "mfs": 14600},
     2025: {"single": 15750, "mfj": 31500, "hoh": 23625, "mfs": 15750},
     2026: {"single": 16100, "mfj": 32200, "hoh": 24150, "mfs": 16100},
+    2027: {"single": 16600, "mfj": 33200, "hoh": 24925, "mfs": 16600},
 }
 #: §63(f) additional standard deduction per box (married, unmarried). Rev. Procs. 2023-34 §3.15(3),
-#: 2024-40 §2.15(3), 2025-32 §4.14(3).
-ADDITIONAL_65 = {2024: (1550, 1950), 2025: (1600, 2000), 2026: (1650, 2050)}
+#: 2024-40 §2.15(3), 2025-32 §4.14(3), 2026-35 §3.15(3).
+ADDITIONAL_65 = {2024: (1550, 1950), 2025: (1600, 2000), 2026: (1650, 2050), 2027: (1700, 2100)}
 #: QDCGT worksheet lines 6 (0% top) and 13 (15% top). Rev. Procs. 2023-34 §3.03, 2024-40 §2.03,
-#: 2025-32 §4.03.
+#: 2025-32 §4.03, 2026-35 §3.03.
 CAPITAL_GAINS = {
     2024: {"single": (47025, 518900), "mfj": (94050, 583750), "hoh": (63000, 551350), "mfs": (47025, 291850)},
     2025: {"single": (48350, 533400), "mfj": (96700, 600050), "hoh": (64750, 566700), "mfs": (48350, 300000)},
     2026: {"single": (49450, 545500), "mfj": (98900, 613700), "hoh": (66200, 579600), "mfs": (49450, 306850)},
+    2027: {"single": (51050, 563200), "mfj": (102100, 633600), "hoh": (68350, 598400), "mfs": (51050, 316800)},
 }
 #: Child tax credit per child. 2024: IRC §24(h)(2) before OBBBA; 2025: OBBBA §70104; 2026: Rev. Proc.
-#: 2025-32 §4.05. Phase-out from $400,000 (joint) / $200,000 (§24(h)(3)).
-CTC = {2024: 2000, 2025: 2200, 2026: 2200}
-#: SALT cap (§164(b)(6)/(7)): 2024 $10,000; OBBBA §70120: 2025 $40,000, 2026 $40,400 (phase-down above
-#: $500,000 / $505,000 MAGI, not reached here).
-SALT_CAP = {2024: 10000, 2025: 40000, 2026: 40400}
-#: Social Security wage base (SSA contribution and benefit base).
-WAGE_BASE = {2024: 168600, 2025: 176100, 2026: 184500}
+#: 2025-32 §4.05; 2027: Rev. Proc. 2026-35 §3.05. Phase-out from $400,000 (joint) / $200,000 (§24(h)(3)).
+CTC = {2024: 2000, 2025: 2200, 2026: 2200, 2027: 2300}
+#: SALT cap (§164(b)(6)/(7)): 2024 $10,000; OBBBA §70120: 2025 $40,000, 2026 $40,400, 2027 101% of that
+#: (phase-down above $500,000 / $505,000 / $510,050 MAGI, not reached here).
+SALT_CAP = {2024: 10000, 2025: 40000, 2026: 40400, 2027: 40804}
+#: Social Security wage base (SSA contribution and benefit base; 2027: 91 FR 67380).
+WAGE_BASE = {2024: 168600, 2025: 176100, 2026: 184500, 2027: 192300}
 #: OBBBA §70103 senior deduction (2025-2028): $6,000 per person 65+, less 6% of MAGI over $75,000 /
 #: $150,000 (joint).
-SENIOR = {2025: 6000, 2026: 6000}
+SENIOR = {2025: 6000, 2026: 6000, 2027: 6000}
 #: Medicare Part B standard premium, Part D base premium and the second IRMAA tier for 2026 (monthly),
-#: and the joint MAGI that starts it: CMS 2026 Medicare Parts B premiums fact sheet (the values the
-#: package config carries, stamped with that source).
+#: and the joint MAGI that starts it: CMS 2026 Medicare Parts A & B premiums fact sheet; the Part D base
+#: beneficiary premium from CMS's 2027 Part D bid announcement (2026-07-28), which states 2026's.
 MEDICARE_2026 = {
     "part_b": 202.90,
-    "part_d": 34.50,
+    "part_d": 38.99,
     "tier2_part_b": 284.10,
     "tier2_part_d_add": 14.50,
     "tier2_mfj": 218000,
@@ -115,7 +125,7 @@ MEDICARE_2026 = {
 
 #: Earned income credit table amounts for 0 / 1 / 2 / 3+ children: earned income amount, maximum credit,
 #: phase-out threshold (all but joint), threshold (joint). Rev. Procs. 2023-34 §3.06, 2024-40 §2.06,
-#: 2025-32 §4.06. Credit / phase-out percentages: IRC §32(b)(1). Investment income limit: §32(i) (same
+#: 2025-32 §4.06, 2026-35 §3.06. Credit / phase-out percentages: IRC §32(b)(1). Investment income limit: §32(i) (same
 #: Rev. Proc. sections).
 EITC = {
     2024: {
@@ -139,34 +149,46 @@ EITC = {
         "start_mfj": (18140, 31160, 31160, 31160),
         "investment_limit": 12200,
     },
+    2027: {
+        "eia": (8960, 13450, 18880, 18880),
+        "max": (685, 4573, 7552, 8496),
+        "start": (11210, 24660, 24660, 24660),
+        "start_mfj": (18730, 32170, 32170, 32170),
+        "investment_limit": 12600,
+    },
 }
 EITC_RATES = (0.0765, 0.34, 0.40, 0.45)
 EITC_PHASEOUT = (0.0765, 0.1598, 0.2106, 0.2106)
 #: Additional child tax credit: refundable maximum per child (Rev. Procs. 2023-34 §3.05, 2024-40 §2.05,
-#: 2025-32 §4.05), 15% of earned income over $2,500 (§24(d)(1)(B), §24(h)(6)); credit for other
+#: 2025-32 §4.05, 2026-35 §3.05), 15% of earned income over $2,500 (§24(d)(1)(B), §24(h)(6)); credit for other
 #: dependents $500 (§24(h)(4)).
-ACTC_MAX = {2024: 1700, 2025: 1700, 2026: 1700}
+ACTC_MAX = {2024: 1700, 2025: 1700, 2026: 1700, 2027: 1800}
 ODC = 500
 #: AMT (Form 6251; IRC §55): exemption (unmarried, mfj, mfs), phase-out start, 28% breakpoint (mfs half)
-#: and the phase-out rate. Rev. Procs. 2023-34 §3.11, 2024-40 §2.11, 2025-32 §4.10; the 50% rate from
+#: and the phase-out rate. Rev. Procs. 2023-34 §3.11, 2024-40 §2.11, 2025-32 §4.10, 2026-35 §3.11; the 50% rate from
 #: OBBBA §70107 (IRC §55(d)(4)(A)(ii)(IV)).
 AMT = {
     2024: {"exemption": (85700, 133300, 66650), "start": (609350, 1218700, 609350), "break": 232600, "rate": 0.25},
     2025: {"exemption": (88100, 137000, 68500), "start": (626350, 1252700, 626350), "break": 239100, "rate": 0.25},
     2026: {"exemption": (90100, 140200, 70100), "start": (500000, 1000000, 500000), "break": 244500, "rate": 0.50},
+    2027: {"exemption": (93000, 144700, 72350), "start": (515950, 1031900, 515950), "break": 252500, "rate": 0.50},
 }
 #: §199A threshold and phase-in width (unmarried, mfj). Rev. Procs. 2023-34 §3.27, 2024-40 §2.27,
-#: 2025-32 §4.26 (OBBBA §70105: $75,000 / $150,000 widths and the $400 minimum from 2026).
+#: 2025-32 §4.26, 2026-35 §3.28 (OBBBA §70105: $75,000 / $150,000 widths and a minimum deduction from 2026).
 QBI = {
     2024: (191950, 383900, 50000, 100000),
     2025: (197300, 394600, 50000, 100000),
     2026: (201750, 403500, 75000, 150000),
+    2027: (208300, 416600, 75000, 150000),
 }
-#: §1(g) kiddie-tax base (Form 8814 line 13): Rev. Procs. 2023-34 §3.02, 2024-40 §2.02, 2025-32 §4.02.
-KIDDIE = {2024: 1300, 2025: 1350, 2026: 1350}
+#: §199A(i): the minimum deduction and the active business income it takes (same sections).
+QBI_MINIMUM = {2026: (400, 1000), 2027: (415, 1030)}
+#: §1(g) kiddie-tax base (Form 8814 line 13): Rev. Procs. 2023-34 §3.02, 2024-40 §2.02, 2025-32 §4.02,
+#: 2026-35 §3.02.
+KIDDIE = {2024: 1300, 2025: 1350, 2026: 1350, 2027: 1400}
 #: §221 student loan interest phase-out start and width (single, mfj): Rev. Procs. 2023-34 §3.30,
-#: 2024-40 §2.30, 2025-32 §4.29.
-STUDENT_LOAN = {2024: (80000, 165000), 2025: (85000, 170000), 2026: (85000, 175000)}
+#: 2024-40 §2.30, 2025-32 §4.29, 2026-35 §3.31.
+STUDENT_LOAN = {2024: (80000, 165000), 2025: (85000, 170000), 2026: (85000, 175000), 2027: (90000, 180000)}
 #: §25B saver's credit AGI ceilings of the 50/20/10% tiers (mfj, hoh, others): Notices 2023-75, 2024-80,
 #: 2025-67.
 SAVERS = {
@@ -175,16 +197,16 @@ SAVERS = {
     2026: {"mfj": (48500, 52500, 80500), "hoh": (36375, 39375, 60375), "other": (24250, 26250, 40250)},
 }
 #: Dependent care: §129 exclusion ($5,000; OBBBA §70404 $7,500 from 2026), §21(c) $3,000 / $6,000.
-CARE_EXCLUSION = {2024: 5000, 2025: 5000, 2026: 7500}
-#: §401(a)(17) compensation limit and §415(c) limit: Notices 2023-75, 2024-80, 2025-67.
-COMPENSATION_LIMIT = {2024: 345000, 2025: 350000, 2026: 360000}
-LIMIT_415C = {2024: 69000, 2025: 70000, 2026: 72000}
-#: §408(d)(8) qualified charitable distribution limit: Notices 2023-75, 2024-80, 2025-67.
-QCD_LIMIT = {2024: 105000, 2025: 108000, 2026: 111000}
+CARE_EXCLUSION = {2024: 5000, 2025: 5000, 2026: 7500, 2027: 7500}
+#: §401(a)(17) compensation limit and §415(c) limit: Notices 2023-75, 2024-80, 2025-67, 2026-66.
+COMPENSATION_LIMIT = {2024: 345000, 2025: 350000, 2026: 360000, 2027: 375000}
+LIMIT_415C = {2024: 69000, 2025: 70000, 2026: 72000, 2027: 75000}
+#: §408(d)(8) qualified charitable distribution limit: Notices 2023-75, 2024-80, 2025-67, 2026-66.
+QCD_LIMIT = {2024: 105000, 2025: 108000, 2026: 111000, 2027: 114000}
 #: Traditional IRA deduction phase-out for a single active participant (§219(g)) and the IRA limit
-#: (§219(b)(5)(A)): Notices 2023-75, 2024-80, 2025-67.
-IRA_PHASEOUT_SINGLE = {2024: (77000, 87000), 2025: (79000, 89000), 2026: (81000, 91000)}
-IRA_LIMIT = {2024: 7000, 2025: 7000, 2026: 7500}
+#: (§219(b)(5)(A)): Notices 2023-75, 2024-80, 2025-67, 2026-66.
+IRA_PHASEOUT_SINGLE = {2024: (77000, 87000), 2025: (79000, 89000), 2026: (81000, 91000), 2027: (83000, 93000)}
+IRA_LIMIT = {2024: 7000, 2025: 7000, 2026: 7500, 2027: 7500}
 
 # --- Payments, the premium tax credit, states (fetched 2026-10-18) ---------------------------------
 
@@ -195,7 +217,7 @@ for _table in (BRACKETS, STANDARD, CAPITAL_GAINS):
     for _year in _table:
         _table[_year]["qss"] = _table[_year]["mfj"]
 
-#: IRS Pub. 15-T (2024, 2025, 2026) Worksheet 1A: Step 1g ($12,900 joint, $8,600 otherwise) and the annual
+#: IRS Pub. 15-T (2024 to 2027) Worksheet 1A: Step 1g ($12,900 joint, $8,600 otherwise) and the annual
 #: percentage method tables (standard schedules): rows (over, tentative amount, percent). The 2025 tables
 #: were published before OBBBA raised the 2025 standard deduction, so they still reflect $15,000 / $30,000.
 STEP_1G = {"married_filing_jointly": 12900, "single": 8600, "head_of_household": 8600}
@@ -266,19 +288,47 @@ PUB_15T = {
             (788000, 206583.50, 37),
         ],
     },
+    2027: {
+        "single": [
+            (0, 0, 0),
+            (8000, 0, 10),
+            (20800, 1280, 12),
+            (60025, 5987, 22),
+            (117125, 18549, 24),
+            (216325, 42357, 32),
+            (272550, 60349, 35),
+            (669375, 199237.75, 37),
+        ],
+        "married_filing_jointly": [
+            (0, 0, 0),
+            (20300, 0, 10),
+            (45900, 2560, 12),
+            (124350, 11974, 22),
+            (238550, 37098, 24),
+            (436950, 84714, 32),
+            (549400, 120698, 35),
+            (813950, 213290.50, 37),
+        ],
+    },
 }
 #: Form 2210 (2024, 2025) penalty worksheet: rate periods April 16-June 30, July-September, October-December,
 #: January 1-April 15 of the next year, each at that period's underpayment rate (IR-2023-219 ... IR-2026-98,
 #: Rev. Rul. 2026-5, -10), simple interest over the days of the period's year. 2024: 8% (366 days), then 7%
 #: from January 2025; 2025: 7%; 2026: 7% (Q2 2026 is 6%, but April 1-15 is in rate period 4 of 2025's form)
-#: through 2026, and the 2027 first-quarter rate is not announced: 7% assumed (TODO(verify)).
-PENALTY_RATES = {2024: (0.08, 0.08, 0.08, 0.07), 2025: (0.07, 0.07, 0.07, 0.07), 2026: (0.06, 0.07, 0.07, 0.07)}
+#: through 2026, and 8% from January 2027 (Rev. Rul. 2026-25). 2027's later quarters are not announced: 8% is carried
+#: forward, as the engine does (TODO(verify)).
+PENALTY_RATES = {
+    2024: (0.08, 0.08, 0.08, 0.07),
+    2025: (0.07, 0.07, 0.07, 0.07),
+    2026: (0.06, 0.07, 0.07, 0.08),
+    2027: (0.08,) * 4,
+}
 #: Form 8962: HHS poverty guidelines the year's return uses (base, per additional person): 2024 return the
 #: 2023 guidelines, 2025 the 2024 ones (Instructions for Form 8962 Table 1-1), 2026 the 2025 ones (90 FR 5917,
-#: IRC §36B(d)(3)(B)). Applicable percentage bands (low, high, initial, final): 2024-2025 Table 2 (ARPA/IRA);
-#: 2026 Rev. Proc. 2025-25. Repayment limits (low, high, single, other): Rev. Procs. 2023-34 §3.07, 2024-40
+#: IRC §36B(d)(3)(B)), 2027 the 2026 ones (91 FR 1797). Applicable percentage bands (low, high, initial, final): 2024-2025 Table 2 (ARPA/IRA);
+#: 2026 Rev. Proc. 2025-25; 2027 Rev. Proc. 2026-26. Repayment limits (low, high, single, other): Rev. Procs. 2023-34 §3.07, 2024-40
 #: §3.07; none from 2026 (OBBBA §71305).
-POVERTY = {2024: (14580, 5140), 2025: (15060, 5380), 2026: (15650, 5500)}
+POVERTY = {2024: (14580, 5140), 2025: (15060, 5380), 2026: (15650, 5500), 2027: (15960, 5680)}
 APPLICABLE = {
     2024: [
         (0, 150, 0, 0),
@@ -296,19 +346,29 @@ APPLICABLE = {
         (250, 300, 8.44, 9.96),
         (300, 400, 9.96, 9.96),
     ],
+    2027: [
+        (0, 133, 2.15, 2.15),
+        (133, 150, 3.23, 4.30),
+        (150, 200, 4.30, 6.78),
+        (200, 250, 6.78, 8.66),
+        (250, 300, 8.66, 10.22),
+        (300, 400, 10.22, 10.22),
+    ],
 }
 APPLICABLE[2025] = APPLICABLE[2024]
 REPAYMENT = {
     2024: [(0, 200, 375, 750), (200, 300, 950, 1900), (300, 400, 1575, 3150)],
     2025: [(0, 200, 375, 750), (200, 300, 975, 1950), (300, 400, 1625, 3250)],
     2026: [],
+    2027: [],
 }
 #: Schedule R (Form 1040) 2024-2026, credit for the elderly (IRC §22(c)(2)(A), (d); not indexed): line 10 for one filer
 #: of 65 or older and for both spouses, line 15 for a joint return and for the others.
 ELDERLY_INITIAL = (5000.0, 7500.0)
 ELDERLY_THRESHOLD = (10000.0, 7500.0)
-#: §152(d)(1)(B) qualifying relative gross income limit: Rev. Procs. 2023-34 §3.24, 2024-40 §3.24, 2025-32 §3.23.
-RELATIVE_LIMIT = {2024: 5050, 2025: 5200, 2026: 5300}
+#: §152(d)(1)(B) qualifying relative gross income limit: Rev. Procs. 2023-34 §3.24, 2024-40 §3.24, 2025-32 §3.23,
+#: 2026-35 §3.25.
+RELATIVE_LIMIT = {2024: 5050, 2025: 5200, 2026: 5300, 2027: 5500}
 
 
 # --------------------------------------------------------------------------------------------------
@@ -799,8 +859,8 @@ def work_return(r: "Return") -> "Return":
         net_gain = qd + max(l7, 0.0)
         income_limit = max(ti_before - net_gain, 0.0) * 0.20
         qbi_deduction = min(component, income_limit)
-        if y >= 2026 and qbi_amount >= 1000:
-            qbi_deduction = max(qbi_deduction, 400.0)
+        if y >= 2026 and qbi_amount >= QBI_MINIMUM[y][1]:
+            qbi_deduction = max(qbi_deduction, float(QBI_MINIMUM[y][0]))
     if itemized:
         if y >= 2026:
             top = BRACKETS[y][status][5]
@@ -811,10 +871,14 @@ def work_return(r: "Return") -> "Return":
                     f"IRC §68 (OBBBA): 2/37 x min(itemized {money(itemized)}, taxable income before §68 plus itemized "
                     f"{money(income_before)} - 37% bracket start {money(top)}) = {money(limitation)}"
                 )
+        unrounded = itemized - limitation
         itemized = r.line(
             "SA:17", itemized - limitation, "5e/7 + 10 + 14" + (" less the §68 reduction" if limitation else "")
         )
     itemizes = itemized > std_total + non_itemizer
+    # What rounding the §68 reduction to the cent takes from the deductions: the engine keeps the fraction, so the exact
+    # tax does too (half a cent of tax can depend on it).
+    kept_fraction = unrounded - itemized if itemizes else 0.0
     if extra_65:
         r.note(f"standard deduction {money(standard)} + §63(f) {r.ages_65_plus} x {money(extra_65 / r.ages_65_plus)}")
     deduction = itemized if itemizes else std_total
@@ -892,12 +956,12 @@ def work_return(r: "Return") -> "Return":
             f"18 = 15% {money(q18)}; 19 {money(q19)}; 20 {money(q20)}; 21 = 20% {money(q21)}; "
             f"22 = tax on line 5 {money(q22)} ({how22}); 23 {money(q23)}; 24 = tax on line 1 {money(q24)}; 25 = min"
         )
-        exact = schedule_tax(q5, y, status) + q18 + q21
+        exact = schedule_tax(max(q5 - kept_fraction, 0.0), y, status) + q18 + q21
         r.tax_table_note = how22
         bound_income = q5
     else:
         tax, how = table_tax(l15, y, status)
-        exact = schedule_tax(l15, y, status)
+        exact = schedule_tax(max(l15 - kept_fraction, 0.0), y, status)
         r.tax_table_note = how
         bound_income = l15
     r.exact_tax = cents(exact + kiddie_tax)
@@ -1121,7 +1185,7 @@ def work_return(r: "Return") -> "Return":
     nii = r.interest + qd + max(r.long_term_gain, 0.0)
     niit_threshold = {"mfj": 250000.0, "qss": 250000.0, "mfs": 125000.0}.get(status, 200000.0)
     niit = min(nii, max(agi - niit_threshold, 0.0)) * 0.038
-    lines_2026 = y == 2026
+    lines_2026 = y >= 2026  # 2027's forms are not published: 2026's numbering
     if se_tax:
         r.line("S2:4", se_tax, "Schedule SE line 12")
     if add_medicare:
@@ -1383,7 +1447,7 @@ def rmd(balance: float, age: int) -> float:
 #: benefit the engine's SSA formula pays for the spec's earnings records (that formula is verified
 #: against SSA's own worked examples in test_social_security). Each year's spec is a separate
 #: household (same ages, so different birth years and benefits). Pat's $30,000 is over the wage base in 1978-1981.
-RETIREE_BENEFITS = {2024: 52380.00, 2025: 53640.00, 2026: 55464.00}
+RETIREE_BENEFITS = {2024: 52380.00, 2025: 53640.00, 2026: 55464.00, 2027: 58848.00}
 
 
 def households(year: int) -> dict[str, dict]:
@@ -1694,7 +1758,7 @@ def payment_and_regime_households(year: int) -> dict[str, dict]:
             Return(year, "single", pension=90000.0, estimated=(2000.0,) * 4, prior_tax=14000.0, prior_agi=95000.0)
         ],
     }
-    advance = {2024: 0.0, 2025: 1800.0, 2026: 1600.0}[year]
+    advance = {2024: 0.0, 2025: 1800.0}.get(year, 1600.0)
     out["aca_ptc_early_retirees"] = {
         "description": "pre-65 couple filing jointly on a $48,000 pension with marketplace coverage ($22,000 premium, "
         "$1,700 a month second-lowest-cost silver plan): the premium tax credit (Form 8962)"
@@ -1716,7 +1780,7 @@ def payment_and_regime_households(year: int) -> dict[str, dict]:
         "who lives elsewhere: head of household and the $500 credit for other dependents",
         "returns": [Return(year, "hoh", w2=[riley], relatives=1)],
     }
-    if year >= 2025:
+    if year in (2025, 2026):  # the years the state packs carry
         mover = W2("alex", "Example Analytics", 120000.0)
         out["part_year_mover"] = {
             "description": "single W-2 earner who moves from California to Texas at the start of July: the federal "
@@ -1776,20 +1840,21 @@ def credit_and_deduction_households(year: int) -> dict[str, dict]:
             )
         ],
     }
-    out["savers_credit_single"] = {
-        "description": "single 24-year-old with $30,000 of wages and a 10% pre-tax 401(k) deferral: retirement savings "
-        "contributions credit at the 10% tier, and a $500 cash gift (the non-itemizer deduction from 2026)",
-        "returns": [
-            Return(
-                year,
-                "single",
-                w2=[W2("alex", "Example Analytics", 30000.0, 3000.0)],
-                charity_cash=500.0,
-                savers_contributions=[3000.0],
-                filer_ages=(24,),
-            )
-        ],
-    }
+    if year <= 2026:  # the credit for retirement contributions ended with 2026 (SECURE 2.0 §103)
+        out["savers_credit_single"] = {
+            "description": "single 24-year-old with $30,000 of wages and a 10% pre-tax 401(k) deferral: retirement savings "
+            "contributions credit at the 10% tier, and a $500 cash gift (the non-itemizer deduction from 2026)",
+            "returns": [
+                Return(
+                    year,
+                    "single",
+                    w2=[W2("alex", "Example Analytics", 30000.0, 3000.0)],
+                    charity_cash=500.0,
+                    savers_contributions=[3000.0],
+                    filer_ages=(24,),
+                )
+            ],
+        }
     out["iso_amt_single"] = {
         "description": "single filer with $200,000 of wages who exercises incentive stock options and holds the shares "
         "(a $400,000 bargain element): alternative minimum tax and the minimum tax credit it creates",
@@ -2051,7 +2116,7 @@ def write(name: str, year: int, info: dict) -> None:
         ]
     if name == "retiree_couple" and year == 2026:
         # Medicare: the 2024 joint MAGI on file was $230,000 (synthetic), over the $218,000 2026 IRMAA
-        # threshold, so both pay the second tier: (Part B $284.10 + Part D base $34.50 + IRMAA $14.50) x 12.
+        # threshold, so both pay the second tier: (Part B $284.10 + Part D base $38.99 + IRMAA $14.50) x 12.
         m = MEDICARE_2026
         premium = cents(2 * 12 * (m["tier2_part_b"] + m["part_d"] + m["tier2_part_d_add"]))
         expected["actuals"]["spending"] = {"medicare_premiums_annual": premium}
@@ -2135,7 +2200,7 @@ def write(name: str, year: int, info: dict) -> None:
 
 def main(argv: list[str]) -> None:
     pattern = argv[0] if argv else ""
-    for year in (2024, 2025, 2026):
+    for year in (2024, 2025, 2026, 2027):
         for name, info in households(year).items():
             if pattern in f"{name}_{year}":
                 write(name, year, info)

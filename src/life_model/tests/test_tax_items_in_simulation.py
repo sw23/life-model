@@ -352,8 +352,8 @@ class TestProjection(unittest.TestCase):
 
         config = default_financial_config()
         params = config.tax_year(2030, inflation_factor=1.10)
-        self.assertEqual(params.eitc.earned_income_amount[1], round(13020 * 1.1 / 10) * 10)
-        self.assertEqual(params.qcd_limit, 122000)  # 111,000 x 1.1 = 122,100 rounded down to $1,000
+        self.assertEqual(params.eitc.earned_income_amount[1], round(13450 * 1.1 / 10) * 10)
+        self.assertEqual(params.qcd_limit, 125000)  # 114,000 x 1.1 = 125,400 rounded down to $1,000
         self.assertEqual(params.ira_phaseouts.roth_single.end - params.ira_phaseouts.roth_single.start, 15000)
         self.assertEqual(params.amt.phaseout_rate, 50)
         self.assertEqual(params.dependent_care.max_rate, 50)  # statutory, not indexed
