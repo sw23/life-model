@@ -15,6 +15,8 @@ It holds what Canada keeps about a person across years, and stays with them afte
 * :attr:`CAProfile.returns`: each settled year's ``TaxResult``;
 * :attr:`CAProfile.carryforwards`: the gifts, net capital losses and minimum tax each settled return left for later
   ones;
+* :attr:`CAProfile.pension_adjustments` and :attr:`CAProfile.attributed`: what the RRSP room and the spousal RRSP's
+  attribution read of earlier years;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
   ``security``; an account without one is its own pool). This is the Canadian tax system's own record of basis
@@ -108,6 +110,10 @@ class CAProfile(CountryProfile):
         self.returns: dict[int, Any] = {}
         #: What each settled return left for later ones, by the first year it is for (:meth:`carried_into`).
         self.carryforwards: dict[int, Carryforwards] = {}
+        #: The pension adjustments of each closed year (they reduce the next year's RRSP room).
+        self.pension_adjustments: dict[int, float] = {}
+        #: What the person reported of a spouse's withdrawals from spousal plans, by year (Form T2205).
+        self.attributed: dict[int, float] = {}
         #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
 

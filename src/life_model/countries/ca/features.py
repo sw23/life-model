@@ -137,50 +137,62 @@ FEATURES: tuple[Feature, ...] = (
         "rrsp",
         "Registered Retirement Savings Plan",
         "RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution "
-        "allowance and its monthly tax), the deduction, withholding on withdrawals, spousal attribution, and "
-        "defined-contribution registered pension plans.",
-        "An rrsp, spousal_rrsp or rpp_dc account; jobs[].canada.pension_adjustment.",
+        "allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, "
+        "and the attribution of a spousal plan's withdrawals.",
+        "An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment.",
         ("tax_years.<year>.accounts.rrsp",),
         (
-            "accounts: rrsp, spousal_rrsp, rpp_dc rules",
-            "the rrsp room: EarnedIncomeRoom with accrues_without_account",
-            "the rrsp room's adjustment: the pension adjustment (jobs[].canada.pension_adjustment)",
-            "spousal_rrsp: its contributors (the spouse's room, s.146(5.1)) and attribution (s.146(8.3)) rules",
-            "the monthly over-contribution tax on RoomState.highest_excess",
-            "CAGroupPlan.on_paycheck and apply (a group RRSP or DC RPP on a job: its contributions within the room)",
+            "accounts: rrsp, spousal_rrsp rules (RRSPRoom, spousal_attribution, excess_tax)",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
+            "CATaxSystem.registered_plan_taxes",
         ),
+        DONE,
     ),
     Feature(
         "rrif",
         "Registered Retirement Income Fund",
-        "The conversion of an RRSP by the end of the year the owner reaches the conversion age, the minimum "
-        "withdrawal by age (with the younger-spouse election), withholding above the minimum, and the locked-in "
-        "LIRA and its conversion to a LIF.",
-        "An rrif or lira account; an RRSP (which must convert); a convert_rrsp_to_rrif event.",
+        "The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an "
+        "event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals.",
+        "An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election.",
         ("tax_years.<year>.accounts.rrif",),
         (
-            "accounts: rrif, lira rules",
+            "accounts: rrif rules, RRIFConversion",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
             "events.convert_to_rrif (convert_rrsp_to_rrif)",
+        ),
+        DONE,
+    ),
+    Feature(
+        "group_plans",
+        "Group and locked-in pension plans",
+        "A group RRSP or a defined-contribution registered pension plan on a job (its contributions within the room or "
+        "the money purchase limit, the employer's share, the pension adjustment it reports), and the locked-in LIRA "
+        "with its conversion to a LIF and the LIF's maximum withdrawal.",
+        "An rpp_dc or lira account.",
+        ("tax_years.<year>.accounts.rrsp",),
+        (
+            "accounts: rpp_dc, lira rules",
+            "CAGroupPlan.on_paycheck and apply",
+            "CATaxSystem.treatment",
+            "CATaxSystem.withdrawal_withholding",
         ),
     ),
     Feature(
         "tfsa",
         "Tax-Free Savings Account",
-        "TFSA room accrual from the age of majority or arrival, a withdrawal restored on the next January 1, the "
-        "over-contribution tax, and the successor holder at death.",
+        "TFSA room from the eligibility age or arrival, carried forward, a withdrawal restored on the next January 1, "
+        "and the over-contribution tax.",
         "A tfsa account.",
         ("tax_years.<year>.accounts.tfsa",),
         (
-            "accounts: tfsa rules",
-            "the tfsa room: CumulativeRoom with withdrawals_reduce_excess and accrues_without_account",
-            "the monthly excess tax on RoomState.highest_excess",
+            "accounts: tfsa rules (TFSARoom, excess_tax)",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
+            "CATaxSystem.registered_plan_taxes",
         ),
+        DONE,
     ),
     Feature(
         "fhsa",

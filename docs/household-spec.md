@@ -71,7 +71,7 @@ Region field: `province`. Currency: CAD.
 
 - Blocks: `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job).
 - Public pensions (`people[].public_pensions`): `ca_cpp`.
-- Tax elections (`tax_elections`): `pension_split`.
+- Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
 
@@ -88,7 +88,7 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
-| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
+| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection), [RrifSpouseAgeElection](#rrifspouseageelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
 | `estimated_payments` | list[[EstimatedPayments](#estimatedpayments)] (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments, one entry for each person who pays them. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [StartRentalEvent](#startrentalevent), [EndRentalEvent](#endrentalevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (the filed return, the forms behind it, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
@@ -1454,6 +1454,17 @@ Split eligible pension income with a spouse (Form T1032). Made by the spouse who
 | `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
 | `election` | `"pension_split"` |  | **required** |  |  |
 | `share` | `"auto"` \\| `"none"` \\| number |  | **required** |  | auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). |
+
+## RrifSpouseAgeElection
+
+Figure the minimum withdrawals of the person's RRIFs on their spouse's age, when the spouse is younger. In law the choice is made when a RRIF is set up and is final. Read by the rrif feature.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"rrif_spouse_age"` |  | **required** |  |  |
 
 ## EstimatedPayments
 

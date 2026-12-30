@@ -111,11 +111,14 @@ class CAReturn:
     payroll: TaxPart = NO_PART
     withheld: float = 0.0
     instalments: float = 0.0
+    #: The taxes on over-contributions to registered plans, on returns of their own (not part of the T1's lines).
+    registered: TaxPart = NO_PART
 
     @property
     def lines(self) -> dict[str, float]:
         """Every form line the parts report (the federal part's first), then the return's own: total payable (43500), tax
-        deducted (43700), instalments (47600) and the balance owing or refund (48500)."""
+        deducted (43700), instalments (47600) and the balance owing or refund (48500), then the taxes with returns of
+        their own (T1-OVP, RC243)."""
         payable = self.federal.total + self.provincial.total + self.payroll.other_taxes
         balance = payable - self.payroll.credits_refundable - self.withheld - self.instalments
         out = {**self.federal.lines, **self.provincial.lines, **self.payroll.lines, "T1:43500": payable}
@@ -124,6 +127,7 @@ class CAReturn:
         if self.instalments:
             out["T1:47600"] = self.instalments
         out["T1:48500"] = balance
+        out.update(self.registered.lines)
         return out
 
     def explain_lines(self) -> list[str]:
@@ -132,6 +136,7 @@ class CAReturn:
         out = [
             f"- Federal tax {money(self.federal.total)}; {self.province} tax {money(self.provincial.total)}"
             + (f"; payroll on the return {money(self.payroll.total)}" if self.payroll is not NO_PART else "")
+            + (f"; over-contributions {money(self.registered.total)}" if self.registered is not NO_PART else "")
         ]
         out += [f"- {key}: {money(value)}" for key, value in self.lines.items()]
         return out
@@ -146,6 +151,7 @@ class CAReturn:
             "federal": self.federal.total,
             "provincial": self.provincial.total,
             "payroll": self.payroll.total,
+            "registered": self.registered.total,
             "withheld": self.withheld,
             "instalments": self.instalments,
             "lines": self.lines,

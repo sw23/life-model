@@ -196,7 +196,12 @@ class CARRIFYear(StrictModel):
     """RRIF conversion and minimums (feature ``rrif``). Source: the CRA (RRIF minimum amount factors)."""
 
     conversion_age: int | None = _field("The age by the end of which an RRSP must become a RRIF.")
-    minimum_pct_by_age: dict[int, float] | None = _field("The minimum withdrawal, percent of January 1 value, by age.")
+    minimum_pct_by_age: dict[int, float] | None = _field(
+        "The minimum withdrawal, percent of January 1 value, by age then (the last one applies to every later age)."
+    )
+    minimum_divisor_age: int | None = _field(
+        "Below the table's first age the minimum is the January 1 value over this less the age."
+    )
 
 
 class CATFSAYear(StrictModel):

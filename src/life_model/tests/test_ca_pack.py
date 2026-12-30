@@ -197,7 +197,8 @@ class TestTheSpecFragment(unittest.TestCase):
 
 class TestCountryDataIncomplete(unittest.TestCase):
     def test_a_tfsa_account_names_the_tfsa_feature(self):
-        findings = validate_spec(ca_spec(accounts=[{"kind": "tfsa", "country": "CA", "balance": 1000}]))
+        with unfilled("tfsa"):
+            findings = validate_spec(ca_spec(accounts=[{"kind": "tfsa", "country": "CA", "balance": 1000}]))
         missing = incomplete(findings)
         self.assertIn("tfsa", missing)
         self.assertIn("Tax-Free Savings Account", missing["tfsa"])
@@ -234,6 +235,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
             },
             "rrsp": {"accounts": [{"kind": "rrsp", "country": "CA"}]},
             "rrif": {"accounts": [{"kind": "rrif", "country": "CA"}]},
+            "tfsa": {"accounts": [{"kind": "tfsa", "country": "CA"}]},
+            "group_plans": {"accounts": [{"kind": "rpp_dc", "country": "CA"}]},
+            "group_plans ": {"accounts": [{"kind": "lira", "country": "CA"}]},
             "fhsa": {"accounts": [{"kind": "fhsa", "country": "CA"}]},
             "non_registered_acb": {"accounts": [{"kind": "brokerage", "company": "Broker", "balance": 1000}]},
             "cpp": {"public_pensions": [{"program": "ca_cpp", "statement_at_65_monthly": 900}]},
@@ -349,7 +353,6 @@ class TestCountryDataIncomplete(unittest.TestCase):
 
     def test_a_filled_feature_is_let_through_and_a_partial_one_warns(self):
         spec = ca_spec(accounts=[{"kind": "tfsa", "country": "CA"}])
-        fill(self, "tfsa")
         self.assertNotIn("tfsa", incomplete(validate_spec(spec)))
         partial = tuple(
             replace(f, status=features.PARTIAL, note="No successor holder yet.") if f.code == "tfsa" else f
@@ -396,8 +399,9 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
     def test_parts_raise(self):
         person = self._person()
         for call, feature in (
-            (lambda: RegisteredAccount(person, "tfsa", country="CA"), "tfsa"),
-            (lambda: RegisteredAccount(person, "rrsp", country="CA"), "rrsp"),
+            (lambda: RegisteredAccount(person, "fhsa", country="CA"), "fhsa"),
+            (lambda: RegisteredAccount(person, "lira", country="CA"), "group_plans"),
+            (lambda: RegisteredAccount(person, "rpp_dc", country="CA"), "group_plans"),
             (lambda: CA_CPP.claim_range(person), "cpp"),
             (lambda: CA_OAS.record_for(person), "oas"),
             (lambda: CA_HEALTH_SYSTEM.coverage(person, 2026, 1), "health"),
@@ -654,20 +658,37 @@ class TestEngineGaps(unittest.TestCase):
         self.assertEqual(chosen, ["auto", "none", "auto"])
 
     def test_a_canadian_event_compiles(self):
-        """The CA fragment's builder compiles convert_rrsp_to_rrif into an engine event in the event's month; the
-        conversion raises when it fires until the rrif feature is filled in."""
-        fill(self, *MINIMAL_FEATURES, "rrif")
-        event = {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2026, "month": 3}}
-        model = build(_minimal(events=[event]), seed=1, checks="strict")
+        """The CA fragment's builder compiles hbp_withdrawal into an engine event in the event's month; the withdrawal
+        raises when it fires until the hbp feature is filled in."""
+        fill(self, *MINIMAL_FEATURES, "hbp")
+        rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 10000, "growth_pct": 0}
+        accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrsp]
+        event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026, "month": 3}}
+        event |= {"account": "rrsp", "amount": 1000}
+        model = build(_minimal(person={"accounts": accounts}, events=[event]), seed=1, checks="strict")
         (life_event,) = model.household.life_events.life_events
-        self.assertEqual(life_event.spec_source.action, "convert_rrsp_to_rrif")
+        self.assertEqual(life_event.spec_source.action, "hbp_withdrawal")
         self.assertEqual(
-            (life_event.year, life_event.month, life_event.name), (2026, 3, "Rae converts an RRSP to a RRIF")
+            (life_event.year, life_event.month, life_event.name),
+            (2026, 3, "Rae withdraws from an RRSP under the Home Buyers' Plan"),
         )
         with self.assertRaises(CountryFeatureMissing) as raised:
             model.run()
-        self.assertEqual(raised.exception.feature, "rrif")
+        self.assertEqual(raised.exception.feature, "hbp")
         self.assertEqual((model.year, model.month), (2026, 3))
+
+    @unittest.expectedFailure
+    def test_nothing_is_withheld_from_a_withdrawal_within_a_rrifs_minimum(self):
+        """No tax is withheld from what a RRIF pays toward the year's minimum, asked for or not. ``pay_out`` figures the
+        withholding after the withdrawal has counted toward the minimum, so the rule cannot tell what was left of it."""
+        fill(self, *MINIMAL_FEATURES)
+        rrif = {"kind": "rrif", "country": "CA", "id": "rrif", "balance": 100000, "growth_pct": 0}
+        accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrif]
+        model = build(_minimal(person={"accounts": accounts}), seed=1, checks="strict")
+        model.step()
+        rae = model.household.people["rae"]
+        model.household.items["rrif"].pay_out(1000)  # the minimum is 5,000
+        self.assertEqual(rae.profile("CA").payments[2026].withheld, 0)
 
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}

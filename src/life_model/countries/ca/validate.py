@@ -17,7 +17,9 @@ reports each one that is not filled in:
   without a tax pack;
 * ``country_year_not_published`` (an error) for a run that starts before the first year of the ``tax_years`` table;
 * ``unknown_reference`` (an error) for a ``convert_rrsp_to_rrif`` or ``hbp_withdrawal`` event whose ``account`` is
-  not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person.
+  not an RRSP (``rrsp`` or ``spousal_rrsp``) of the event's person;
+* ``opening_room_not_given`` (a warning) for an RRSP or a TFSA contributed to without its opening room, and
+  ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -54,8 +56,8 @@ _RRSP_EVENTS = ("convert_rrsp_to_rrif", "hbp_withdrawal")
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
 #: The feature a claim on each Canadian public pension needs, by program.
 _PENSION_FEATURES = {"ca_cpp": "cpp", "ca_oas": "oas"}
-#: The Canadian tax election.
-_PENSION_SPLIT = "pension_split"
+#: The feature each Canadian tax election belongs to.
+_ELECTION_FEATURES = {"pension_split": "federal_tax", "rrif_spouse_age": "rrif"}
 
 
 def _claimed_program(event: Any) -> str | None:
@@ -116,7 +118,7 @@ def _involves_canada(spec) -> bool:
                 return True
         if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing)):
             return True
-    if any(made.election == _PENSION_SPLIT for made in spec.tax_elections):
+    if any(made.election in _ELECTION_FEATURES for made in spec.tax_elections):
         return True
     for event in spec.events:
         if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
@@ -226,11 +228,11 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             need("cost_levels", f"{path}.children", "a child's cost bands")
 
     for i, made in enumerate(spec.tax_elections):
-        if made.election == _PENSION_SPLIT:
+        if made.election in _ELECTION_FEATURES:
             path = f"tax_elections[{i}]"
-            need("federal_tax", path, "a pension_split election")
+            need(_ELECTION_FEATURES[made.election], path, f"a {made.election} election")
             if made.person not in residents:
-                need("cross_border", path, "a non-resident's pension_split election")
+                need("cross_border", path, f"a non-resident's {made.election} election")
 
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
@@ -305,7 +307,7 @@ def check_spec(spec, config) -> list:
         return references
     from ...spec.validate import ERROR, WARNING, Finding
 
-    findings = [*_region_findings(spec), *_first_year_findings(spec, config)]
+    findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -364,6 +366,47 @@ def _first_year_findings(spec, config) -> Iterator:
             f"start the run in {published[0]} or later.",
             "country_year_not_published",
         )
+
+
+def _room_findings(spec) -> Iterator:
+    """Warnings on what a run cannot know of a registered plan's contributions: the room earned before it, and who pays
+    into a spousal RRSP."""
+    from ...spec import schema as s
+    from ...spec.validate import WARNING, Finding
+
+    groups = {"rrsp": "rrsp", "spousal_rrsp": "rrsp", "tfsa": "tfsa"}
+    for i, person in enumerate(spec.people):
+        mine = {}
+        for account in person.accounts:
+            if isinstance(account, s.RegisteredAccount) and account.country == CA and account.kind in groups:
+                mine[account.id] = account
+        given = {groups[account.kind] for account in mine.values() if account.opening_room is not None}
+        for k, plan in enumerate(person.contribution_plans or ()):
+            account = mine.get(plan.account)
+            if account is None:
+                continue
+            path = f"people[{i}].contribution_plans[{k}]"
+            if account.kind == "spousal_rrsp":
+                yield Finding(
+                    WARNING,
+                    path,
+                    f"{person.name}'s contributions to their own spousal RRSP use {person.name}'s own room, not the "
+                    "spouse's: a spec cannot say yet that the spouse contributes.",
+                    "contribute to an rrsp instead, or call account.contribute(contributor=) from Python.",
+                    "spousal_contributor_not_modeled",
+                )
+            group = groups[account.kind]
+            if group not in given:
+                given.add(group)
+                known = "nothing" if group == "rrsp" else "only that year's limit"
+                yield Finding(
+                    WARNING,
+                    path,
+                    f"{person.name}'s {group.upper()} has no opening_room, so {known} can be contributed in the first "
+                    "simulated year: the run does not know the room earned before it.",
+                    "give opening_room on the account: the room for the first year, from the CRA's My Account.",
+                    "opening_room_not_given",
+                )
 
 
 def _event_account_findings(spec) -> Iterator:

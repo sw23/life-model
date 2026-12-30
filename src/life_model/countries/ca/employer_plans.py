@@ -10,7 +10,7 @@
 paycheque's gross pay, into the employee's ``rrsp`` (a group RRSP) or ``rpp_dc`` account. Its items are ``ca_employee``
 and ``ca_employer``; the employee's part leaves the take-home pay.
 
-What the law decides is part of the ``rrsp`` feature (:mod:`~life_model.countries.ca.features`) and raises
+What the law decides is part of the ``group_plans`` feature (:mod:`~life_model.countries.ca.features`) and raises
 :class:`~life_model.countries.ca.features.CountryFeatureMissing` until it is filled in: each paycheque's contributions
 within the room (the RRSP room; an RPP's money purchase limit), whether the employer's group RRSP contribution is a
 taxable benefit, the deduction and the withholding relief at source, and the pension adjustment the plan reports for
@@ -42,8 +42,8 @@ class CAGroupPlan(EmployerPlan):
         self.employer_pct = employer_pct
 
     def on_paycheck(self, job: Any, paycheck: Any, booked: Any) -> Any:
-        """The paycheque's contributions within the room: the ``rrsp`` feature."""
-        raise missing("rrsp")
+        """The paycheque's contributions within the room: the ``group_plans`` feature."""
+        raise missing("group_plans")
 
     def deductions(self, paycheck: Any) -> tuple[float, ...]:
         return (paycheck.ca_employee,)
@@ -52,5 +52,5 @@ class CAGroupPlan(EmployerPlan):
         return (paycheck.ca_employee, paycheck.ca_employer)
 
     def apply(self, job: Any, delta: Any, pay_to: Any) -> None:
-        """The contributions into the account, the deduction and the pension adjustment: the ``rrsp`` feature."""
-        raise missing("rrsp")
+        """The contributions into the account, the deduction and the pension adjustment: the ``group_plans`` feature."""
+        raise missing("group_plans")

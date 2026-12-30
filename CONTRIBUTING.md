@@ -211,9 +211,9 @@ expected failure until the engine closes it. The known limitations today:
 - **Common-law partners** are entered as a marriage; there is no separate partner relationship.
 - **The spec** has no event for a contribution by someone other than the owner (a spousal RRSP contribution) or for a
   transfer between registered accounts: both exist in the engine (`contribute(..., contributor=)`, `transfer_to`)
-  and need a spec event when the features land.
-- **Rooms without an account.** Turning on `accrues_without_account` for the RRSP or TFSA room makes every resident
-  need that feature, so the scaffold leaves it off until the feature is filled in.
+  and need a spec event.
+- **A RRIF withdrawal toward the year's minimum** has tax withheld when the owner asks for it: `pay_out` figures the
+  withholding after the withdrawal has counted toward the minimum. The year's return is right either way.
 
 ## Code style
 

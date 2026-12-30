@@ -32,6 +32,7 @@ class CASpecModels(NamedTuple):
 
     CanadaCPP: Any
     PensionSplitElection: Any
+    RrifSpouseAgeElection: Any
     CanadaHome: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
@@ -65,6 +66,12 @@ def models() -> CASpecModels:
             description="auto (the split, in whole percent, that gives the couple the lowest tax), none, or the "
             "percent of eligible pension income to split (0 to 50)."
         )
+
+    class RrifSpouseAgeElection(s.ElectionBase):
+        """Figure the minimum withdrawals of the person's RRIFs on their spouse's age, when the spouse is younger. In law
+        the choice is made when a RRIF is set up and is final. Read by the rrif feature."""
+
+        election: Literal["rrif_spouse_age"]
 
     class CanadaHome(s.SpecModel):
         """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). Read by the housing
@@ -118,6 +125,7 @@ def models() -> CASpecModels:
     return CASpecModels(
         CanadaCPP,
         PensionSplitElection,
+        RrifSpouseAgeElection,
         CanadaHome,
         CanadaHomePurchase,
         CanadaJob,

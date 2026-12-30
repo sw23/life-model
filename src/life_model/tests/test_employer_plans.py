@@ -202,7 +202,7 @@ class TestCAGroupPlan(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not a tfsa"):
             CAGroupPlan(SimpleNamespace(kind=self.kinds["tfsa"]), employee_pct=5)
 
-    def test_its_contributions_are_the_rrsp_feature(self):
+    def test_its_contributions_are_the_group_plans_feature(self):
         plan = CAGroupPlan(SimpleNamespace(kind=self.kinds["rpp_dc"]), employee_pct=5, employer_pct=5)
         job = SimpleNamespace()
         for call in (
@@ -211,7 +211,7 @@ class TestCAGroupPlan(unittest.TestCase):
         ):
             with self.assertRaises(CountryFeatureMissing) as caught:
                 call()
-            self.assertEqual(caught.exception.feature, "rrsp")
+            self.assertEqual(caught.exception.feature, "group_plans")
 
 
 class TestPaycheck(unittest.TestCase):

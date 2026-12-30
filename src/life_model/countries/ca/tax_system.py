@@ -56,11 +56,11 @@ from ...tax_system import (
     WithheldTax,
     YearEndSettlement,
 )
-from .accounts import KIND_FEATURES
+from .accounts import CA_TREATMENTS, KIND_FEATURES, excess_tax
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS, benefit_year_months
 from .config import CATaxYear
 from .couple import settle_couple
-from .facts import carry_forward, return_contributions, t1_facts, year_law
+from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import MISSING, feature, missing
 from .on428 import ontario_return
 from .payroll import (
@@ -218,11 +218,12 @@ class CATaxSystem(TaxSystemDefaults):
         federal = self.federal_tax(member, year, income, inputs)
         provincial = self.provincial_tax(province, member, year, income, federal, inputs)
         payroll = self.payroll_settlement(member, year, income) if income.total(*PAY_TYPES) else NO_PART
+        registered = self.registered_plan_taxes(member, year)
         payments = ca_profile(member).payments.get(year)
         withheld = payments.withheld if payments is not None else 0.0
         instalments = payments.instalments if payments is not None else 0.0
-        parts = (federal, provincial)
-        total = federal.total + provincial.total + payroll.total
+        parts = (federal, provincial, registered)
+        total = sum(part.total for part in parts) + payroll.total
         return TaxResult(
             self.country,
             year,
@@ -240,7 +241,16 @@ class CATaxSystem(TaxSystemDefaults):
             marginal_rate=federal.marginal_rate + provincial.marginal_rate,
             by_member={member.unique_id: total},
             detail=CAReturn(
-                member.unique_id, year, province, income, federal, provincial, payroll, withheld, instalments
+                member.unique_id,
+                year,
+                province,
+                income,
+                federal,
+                provincial,
+                payroll,
+                withheld,
+                instalments,
+                registered,
             ),
         )
 
@@ -306,6 +316,12 @@ class CATaxSystem(TaxSystemDefaults):
             detail=settled,
         )
 
+    def registered_plan_taxes(self, member: Any, year: int) -> TaxPart:
+        """The monthly taxes on ``member``'s over-contributions, which have returns of their own (T1-OVP and RC243) but are
+        settled with the year's tax (:func:`~life_model.countries.ca.accounts.excess_tax`)."""
+        taxes = excess_tax(member, year)
+        return TaxPart(other_taxes=sum(taxes.values()), lines=taxes) if taxes else NO_PART
+
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         """Figure ``unit``'s return for ``year``, record it in the member's profile and return the line its payment
         unit pays: the balance after withholding and instalments when the year was paid as it went, else the year's
@@ -321,6 +337,9 @@ class CATaxSystem(TaxSystemDefaults):
             law, carried = year_law(member, year), profile.carried_into(year)
             facts = t1_facts(member, year, result.detail.income, law, carried)
             profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
+            attributed = spousal_income(member, result.detail.income)
+            if attributed:
+                profile.attributed[year] = attributed
         owed = result.balance_due if paid_as_you_go else result.total
         line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
         return YearEndSettlement(self.currency, result.total, [line], result=result)
@@ -509,11 +528,13 @@ class CATaxSystem(TaxSystemDefaults):
 
     def _lump_sum_items(self, payer: Any, person: Any, amount: float, law: CATaxYear, *, record: bool) -> list:
         """The tax withheld from a lump sum of ``amount`` (in the payer's currency): one item for the federal and the
-        Ontario tax together, at the rate for the payer's lump sums of the year. ``record`` adds this one to them."""
+        Ontario tax together. With ``record`` the rate is for the payer's lump sums of the year together, this one added
+        to them (a pension's instalments of one lump sum); without, for this amount alone (a withdrawal the owner
+        asks for)."""
         model = person.model
         rate = self._cad_rate(model, getattr(payer, "currency", None))
         paid = ca_profile(person).payments_for(model.year).lump_sums
-        earlier = paid.get(payer.unique_id, 0.0)
+        earlier = paid.get(payer.unique_id, 0.0) if record else 0.0
         tax = lump_sum_tax(amount * rate, law.payroll, earlier=earlier)
         if record:
             paid[payer.unique_id] = earlier + amount * rate
@@ -524,12 +545,24 @@ class CATaxSystem(TaxSystemDefaults):
         ]
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> list[PayrollItem]:
-        """What is withheld from a withdrawal from a Canadian registered account (a lump-sum withdrawal's withholding,
-        the amount above a RRIF's minimum).
+        """What is withheld from a withdrawal from a Canadian registered account: the lump-sum rate for the amount from an
+        RRSP and from a RRIF, except from the RRIF's minimum (``required``); nothing from a TFSA.
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the kind's feature is filled
-        in (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`)."""
-        raise missing(KIND_FEATURES[account.kind.code])
+        A RRIF withdrawal made before the year's minimum is paid counts toward it, but has tax withheld here: the engine
+        asks about a withdrawal both before and after making it, so what is left of the minimum has no one answer.
+        The year's return is the same either way.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a kind that is not filled in
+        (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`), and for a non-resident (``cross_border``)."""
+        code = account.kind.code
+        if code not in CA_TREATMENTS:
+            raise missing(KIND_FEATURES[code])
+        model, person = account.model, account.person
+        if person.residence_at(model.year, model.month).country != self.country:
+            raise missing("cross_border")
+        if code == "tfsa" or required:
+            return []
+        return self._lump_sum_items(account, person, amount, year_law(person, model.year), record=False)
 
     def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
         """Each employer's CPP, CPP2 and EI on a worker's pay for ``year``: exactly the rate on the wages up to the
@@ -602,13 +635,15 @@ class CATaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def treatment(self, kind: Any, person: Any, year: int) -> AccountTreatment | None:
-        """How Canada taxes an account of ``kind``.
+        """How Canada taxes an account of ``kind`` (:data:`~life_model.countries.ca.accounts.CA_TREATMENTS`).
 
-        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the kind's feature is filled in
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a kind that is not filled in
         (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`; ``cross_border`` for another country's kind)."""
-        if kind.country == self.country:
+        if kind.country != self.country:
+            raise missing("cross_border")
+        if kind.code not in CA_TREATMENTS:
             raise missing(KIND_FEATURES[kind.code])
-        raise missing("cross_border")
+        return CA_TREATMENTS[kind.code]
 
     #: Canada keeps its own basis of non-registered holdings: the ACB pools (``person.profile("CA").acb_pools``).
     keeps_basis = True

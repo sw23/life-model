@@ -19,7 +19,15 @@ from .features import missing
 from .payroll import CPP, CPP2, EI, ReturnContributions, pensionable_months, settle_contributions
 from .t1 import T1Facts, T1Return
 
-__all__ = ["NO_CARRYFORWARDS", "Carryforwards", "carry_forward", "return_contributions", "t1_facts", "year_law"]
+__all__ = [
+    "NO_CARRYFORWARDS",
+    "Carryforwards",
+    "carry_forward",
+    "return_contributions",
+    "spousal_income",
+    "t1_facts",
+    "year_law",
+]
 
 #: Interest of any kind is taxed alike in Canada.
 _INTEREST = frozenset({IncomeType.INTEREST, IncomeType.TREASURY_INTEREST, IncomeType.TAX_EXEMPT_INTEREST})
@@ -131,9 +139,31 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         gifts=_given(member, year) + sum(amount for _, amount in carried.gifts),
         capital_losses_carried=carried.capital_losses,
         minimum_tax_carried=sum(amount for _, amount in carried.minimum_tax),
+        rrsp_deduction=_rrsp_deduction(member, year),
         dependants=_dependants(member, year, law.ontario.tax_reduction_dependant_age),
         **amounts,
     )
+
+
+def _rrsp_deduction(member: Any, year: int) -> float:
+    """``member``'s RRSP deduction for ``year``, for the contributions made so far."""
+    from .accounts import rrsp_deduction
+
+    state = member.profile("CA").rooms.get("rrsp")
+    return rrsp_deduction(state) if state is not None and state.year == year else 0.0
+
+
+def spousal_income(member: Any, income: Any) -> float:
+    """What ``member``'s ``income`` has of withdrawals from a spouse's plans (attributed on Form T2205)."""
+    owners = (
+        (item.amount, getattr(item.entry.origin, "person", None)) for item in income.items if _of_plan(item.entry)
+    )
+    return sum(amount for amount, owner in owners if owner is not member)
+
+
+def _of_plan(entry: Any) -> bool:
+    """Whether the entry is a withdrawal from an RRSP or a RRIF."""
+    return entry.income_type is IncomeType.PRETAX_DISTRIBUTION and entry.source in _RRSP_KINDS | _FUND_KINDS
 
 
 def return_contributions(member: Any, year: int, profit: float, law: CATaxYear) -> ReturnContributions:

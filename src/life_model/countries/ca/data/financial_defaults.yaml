@@ -150,6 +150,30 @@ tax_years:
         - [5000, 15000, 20.0]
         - [15000, null, 30.0]
       instalment_threshold: 3000
+    # vintage: 2026, source: CRA, "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE" (the dollar limits), and the
+    #   documents named in each part
+    accounts:
+      # Guide T4040 (2025), Chart 3 (the percent), "Tax on RRSP excess contributions" (the allowance and the monthly tax)
+      rrsp:
+        earned_income_pct: 18.0
+        dollar_limit: 33810
+        over_contribution_allowance: 2000
+        over_contribution_tax_pct_per_month: 1.0
+      # CRA, "Chart - Prescribed factors" (page of 2025-10-01, all other RRIFs); Guide T4040 (2025) for the age an RRSP matures by.
+      rrif:
+        conversion_age: 71
+        minimum_divisor_age: 90
+        minimum_pct_by_age: {
+            71: 5.28, 72: 5.4, 73: 5.53, 74: 5.67, 75: 5.82, 76: 5.98, 77: 6.17, 78: 6.36, 79: 6.58,
+            80: 6.82, 81: 7.08, 82: 7.38, 83: 7.71, 84: 8.08, 85: 8.51, 86: 8.99, 87: 9.55, 88: 10.21,
+            89: 10.99, 90: 11.92, 91: 13.06, 92: 14.49, 93: 16.34, 94: 18.79, 95: 20.0
+          }
+      # CRA, "Before you contribute to a TFSA" (page of 2026-02-20: the age), "If you over-contribute to a TFSA" (page
+      #   of 2026-01-06: the monthly tax)
+      tfsa:
+        annual_limit: 7000
+        eligibility_age: 18
+        over_contribution_tax_pct_per_month: 1.0
   2027:
     # vintage: 2027, source: CRA, "Adjustment of the personal income tax and benefit amounts" (page of 2026-12-14:
     #   brackets, basic personal amount, age amount, medical ceiling), T4127 Payroll Deductions Formulas (124th edition,
@@ -268,6 +292,30 @@ tax_years:
         - [5000, 15000, 20.0]
         - [15000, null, 30.0]
       instalment_threshold: 3000
+    # vintage: 2027, source: CRA, "MP, DB, RRSP, DPSP, ALDA, TFSA limits, YMPE and the YAMPE" (the dollar limits), and the
+    #   documents named in each part
+    accounts:
+      # Guide T4040 (2025), Chart 3 (the percent), "Tax on RRSP excess contributions" (the allowance and the monthly tax)
+      rrsp:
+        earned_income_pct: 18.0
+        dollar_limit: 35390
+        over_contribution_allowance: 2000
+        over_contribution_tax_pct_per_month: 1.0
+      # CRA, "Chart - Prescribed factors" (page of 2025-10-01, all other RRIFs); Guide T4040 (2025) for the age an RRSP matures by.
+      rrif:
+        conversion_age: 71
+        minimum_divisor_age: 90
+        minimum_pct_by_age: {
+            71: 5.28, 72: 5.4, 73: 5.53, 74: 5.67, 75: 5.82, 76: 5.98, 77: 6.17, 78: 6.36, 79: 6.58,
+            80: 6.82, 81: 7.08, 82: 7.38, 83: 7.71, 84: 8.08, 85: 8.51, 86: 8.99, 87: 9.55, 88: 10.21,
+            89: 10.99, 90: 11.92, 91: 13.06, 92: 14.49, 93: 16.34, 94: 18.79, 95: 20.0
+          }
+      # CRA, "Before you contribute to a TFSA" (page of 2026-02-20: the age), "If you over-contribute to a TFSA" (page
+      #   of 2026-01-06: the monthly tax)
+      tfsa:
+        annual_limit: 7500
+        eligibility_age: 18
+        over_contribution_tax_pct_per_month: 1.0
 
 # What is indexed past the last published year, and the multiple each amount is rounded to: the amounts that T4127
 # (124th edition, Tables 8.2 and 8.23) and the CRA's indexation page show growing by the year's indexing factor, each
@@ -302,5 +350,10 @@ indexation:
       cpp_ympe: 100
       cpp2_yampe: 100
       ei_max_insurable_earnings: 100
+    # The RRSP limit follows average wages too. The TFSA limit moves in steps of 500.
+    accounts.rrsp:
+      dollar_limit: 10
+    accounts.tfsa:
+      annual_limit: 500
   fixed_brackets:
     ontario: [150000, 220000]
