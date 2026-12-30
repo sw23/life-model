@@ -61,7 +61,7 @@ from .accounts import CA_TREATMENTS, KIND_FEATURES, excess_tax
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS, benefit_year_months
 from .config import CATaxYear
 from .couple import settle_couple
-from .estate import pass_holding, pass_home, pay_out_plans, probate_value
+from .estate import heir_of, leave_holdings, leave_plans, pass_holding, pass_home, pay_out_plans, probate_value
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import MISSING, feature, missing
 from .on428 import ontario_return
@@ -717,15 +717,13 @@ class CATaxSystem(TaxSystemDefaults):
         exempt = exempt_gain(home, person, year)
         return HousingItems(sale_exclusion=exempt * self._cad_rate(home.model, home.currency))
 
-    #: No last return when no one inherits. It would leave out the deemed sales and the end of the registered accounts:
-    #: :meth:`basis_at_death` and :meth:`inherit_deferred` are asked only when someone inherits, and there is no
-    #: ``end_deferred`` yet.
-    last_return_at_death = False
-
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax). The
-        deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s."""
+        deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody
+        inherits: when nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans."""
         ca_profile(person).probate_value = probate_value(person)
+        if heir_of(person) is None:
+            leave_holdings(person)
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """The deemed sale at death of a holding or a home (:mod:`life_model.countries.ca.estate`): its gain is on the
@@ -742,6 +740,11 @@ class CATaxSystem(TaxSystemDefaults):
         """The registered accounts passing to someone who is not the spouse end
         (:func:`~life_model.countries.ca.estate.pay_out_plans`)."""
         pay_out_plans(decedent, beneficiary, accounts)
+
+    def end_deferred(self, decedent: Any, accounts: list) -> None:
+        """The registered accounts nobody inherits end: an RRSP's or a RRIF's value is income of the last return
+        (:func:`~life_model.countries.ca.estate.leave_plans`)."""
+        leave_plans(decedent, accounts)
 
     def estate_tax(self, estate: Any) -> None:
         """None: Canada levies no estate or inheritance tax (a death's tax is on the final return,

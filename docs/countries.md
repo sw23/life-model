@@ -1059,9 +1059,11 @@ decedent and anybody whose final return they were settling (`Person._settle_last
    refund goes to the decedent's tax balances, and no benefit is scheduled from it;
 6. the estate pays the balances due from what it holds, and is dissolved.
 
+`basis_at_death` is asked only for what somebody inherits. A system that taxes a gain at the death books the gains on the rest
+in `on_death`, as the Canadian one does; its `end_deferred` books the value of an RRSP or a RRIF.
+
 A system that cannot do this yet sets `last_return_at_death` to False. While one that taxes any of them does, no system
-makes a last return. The Canadian system does so: it has no `end_deferred` for registered accounts, and its deemed sales are
-`basis_at_death`'s, which is asked only when someone inherits.
+makes a last return.
 
 ### Property
 
@@ -1449,7 +1451,8 @@ another country) cannot be told apart.
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
-  registered account unless its `beneficiary` is set from Python. No last return is made for someone with no one to inherit.
+  registered account unless its `beneficiary` is set from Python. When no one inherits, the estate pays the tax of
+  the last return at the death, but no Estate Administration Tax.
 
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 

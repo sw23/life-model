@@ -628,10 +628,10 @@ class TestOtherSystems(_Case):
         self.assertEqual((self.taxes(), self.returns(), self.paid()), (0, {}, 0))
         self.assertAlmostEqual(self.flows(sink="dissolved estate"), 650_000, places=2)
 
-    def test_canada_makes_none_yet(self):
-        # Its deemed sales and the end of its registered accounts are asked for only when someone inherits.
+    def test_both_countries_make_one(self):
+        # Canada's: test_ca_death.TestNoOneToInherit.
         self.assertTrue(US_TAX_SYSTEM.last_return_at_death)
-        self.assertFalse(get_country("CA").tax_system.last_return_at_death)
+        self.assertTrue(get_country("CA").tax_system.last_return_at_death)
 
     def test_the_hooks_of_another_system(self):
         # 20,000 ZYD: 10% of 10,000 and 30% of the rest.
