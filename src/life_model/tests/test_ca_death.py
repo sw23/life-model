@@ -5,6 +5,7 @@
 
 """A death in Ontario: the final return, what a spouse takes over, and the Estate Administration Tax, by hand."""
 
+import copy
 import itertools
 import random
 import unittest
@@ -130,6 +131,11 @@ def house(key: str, value: float, cost: float, year: int = 2016) -> dict:
     return {**home, "value_growth_pct": 0, "expenses": {"property_tax_pct": 0, "insurance_pct": 0}}
 
 
+def line(home: str, balance: float) -> dict:
+    """A line of credit on ``home`` with twice as much to draw."""
+    return {"kind": "heloc", "id": "line", "home": home, "balance": balance, "rate_pct": 0, "credit_limit": 2 * balance}
+
+
 class TestNoOneToInherit(unittest.TestCase):
     """The last return is figured at the death, and the estate pays it."""
 
@@ -196,9 +202,14 @@ def by_brute_force(homes, taken) -> float:
     years = sorted(set().union(*(owned for owned, _ in homes)) - taken)
     choices = [[None, *(i for i, (owned, _) in enumerate(homes) if year in owned)] for year in years]
     return max(
-        sum(gain * min(1, (1 + given.count(i)) / len(owned)) for i, (owned, gain) in enumerate(homes))
+        sum(gain * exempt_part(given.count(i), len(owned)) for i, (owned, gain) in enumerate(homes))
         for given in itertools.product(*choices)
     )
+
+
+def exempt_part(designated: int, owned: int) -> float:
+    """What the exemption covers of a gain: nothing without a year designated (S1-F3-C2, 2.13 and 2.17)."""
+    return min(1.0, (1 + designated) / owned) if designated else 0.0
 
 
 class TestTwoHomes(unittest.TestCase):
@@ -236,8 +247,8 @@ class TestTwoHomes(unittest.TestCase):
         self.assertAlmostEqual(self.taxed(*homes), 67500, places=6)
 
     def test_years_an_earlier_sale_used(self):
-        # A flat sold in February takes 2016 to 2025. Only 2026 is left in June: 2/11 of 220,000 and 1/11 of 198,000 are
-        # exempt, and half of 180,000 + 180,000 is taxed.
+        # A flat sold in February takes 2016 to 2025. Only 2026 is left in June: 2/11 of 220,000 is exempt and nothing of
+        # the other home's gain, and half of 180,000 + 198,000 is taxed.
         sale = {"action": "sell_home", "person": "pat", "at": {"year": 2026, "month": 2}, "home": "flat"}
         found = []
         for keys in ("ab", "ba"):
@@ -249,7 +260,14 @@ class TestTwoHomes(unittest.TestCase):
             model.run()
             found.append(final_return(model.household.people["pat"]).detail.lines["T1:12700"])
         for one in found:
-            self.assertAlmostEqual(one, 180000, places=6)
+            self.assertAlmostEqual(one, 189000, places=6)
+
+    def test_the_first_year_of_a_home_exempts_the_most(self):
+        # Only 2025 and 2026 are left. With one each, 2/11 of both gains is exempt: 40,000 and 36,000. (Both to the first
+        # would exempt 3/11 of its gain, 60,000.)
+        homes = [(range(2016, 2027), 220000.0), (range(2016, 2027), 198000.0)]
+        given = designate_years(homes, range(2016, 2025))
+        self.assertEqual([len(years) for years in given], [1, 1])
 
     def couple(self, *housing, sold=()) -> float:
         """The taxable gains on the return of Robin, who inherits Pat's homes in 2026 and dies in June 2027."""
@@ -308,7 +326,7 @@ class TestTwoHomes(unittest.TestCase):
                 for (owned, _), years in zip(homes, given, strict=True):
                     self.assertLessEqual(years, set(owned))
                 exempt = sum(
-                    gain * min(1, (1 + len(years)) / len(owned))
+                    gain * exempt_part(len(years), len(owned))
                     for (owned, gain), years in zip(homes, given, strict=True)
                 )
                 self.assertAlmostEqual(exempt, by_brute_force(homes, taken), places=4)
@@ -349,6 +367,34 @@ class TestProbateWhenNobodyInherits(unittest.TestCase):
         model, _ = alone(housing=[home])
         model.run()
         self.assertAlmostEqual(sum(e.amount for e in self.charges(model)), 5100, places=2)
+
+    def test_a_home_less_what_is_owed_on_its_line_of_credit(self):
+        # What is owed, not the limit: 90,000 + 500,000 - 100,000 = 490,000, so 440 x 15.
+        spec = household(married=False, housing=[house("house", 500000, 300000)])
+        for heir in (True, False):
+            with self.subTest(heir=heir):
+                self.assertAlmostEqual(self.charged(spec, line("house", 100000), heir=heir), 6600, places=2)
+
+    def test_a_home_that_is_worth_less_than_its_debts(self):
+        # 500,000 - 450,000 - 120,000 is less than nothing, and counts: 200,000 + 90,000 - 70,000 = 220,000, so 170 x 15.
+        owned = house("house", 500000, 300000)
+        owned["mortgage"] = {"balance": 450000, "original_amount": 450000, "rate_pct": 0, "remaining_months": 300}
+        spec = household(fund("fund", 200000, 200000), married=False, housing=[owned])
+        self.assertAlmostEqual(self.charged(spec, line("house", 120000), heir=False), 2550, places=2)
+
+    def test_a_home_owned_with_the_spouse_is_not_counted_nor_its_line(self):
+        # The bank only, less five months of both budgets: 80,000, so 30 x 15.
+        spec = household(married=True, housing=[house("house", 500000, 300000)])
+        self.assertAlmostEqual(self.charged(spec, line("house", 100000), heir=True), 450, places=2)
+
+    def charged(self, spec, debt, *, heir: bool) -> float:
+        spec = copy.deepcopy(spec)
+        spec["people"][0]["debts"] = [debt]
+        if not heir:
+            del spec["people"][1]
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.run()
+        return sum(e.amount for e in self.charges(model))
 
     def test_a_small_estate_pays_none(self):
         spec = household(married=False)

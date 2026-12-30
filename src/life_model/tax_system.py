@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from .death import Charge, Estate
-    from .property_rules import HousingItems
+    from .property_rules import HomeSaleShare, HousingItems
     from .tax.income import IncomeEntry
 
 __all__ = [
@@ -1126,6 +1126,13 @@ class TaxSystem(Protocol):
         return)."""
         ...
 
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> "list[HomeSaleShare]":
+        """Whose returns the ``gain`` on a sale of ``home`` now is on, and what each excludes
+        (:class:`~life_model.property_rules.HomeSaleShare`). ``gain`` is after the selling costs, in the home's currency
+        (negative for a loss). The default is all of it on the return of the owner the home is listed under
+        (``home.person``), less the exclusion of :meth:`housing_items`."""
+        ...
+
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         """The gross income (``Dependent.gross_income``) at or above which ``dependent`` is not a qualifying relative of
         a person this system taxes in ``year`` (the U.S.: the §152(d)(1)(B) exemption amount), in this system's
@@ -1209,6 +1216,9 @@ class TaxSystemDefaults:
     #: Whether the system keeps its own basis record for taxable accounts (:meth:`record_basis` is then told of every
     #: purchase, sale, gift and step-up). The default reads the engine's lots alone.
     keeps_basis: bool = False
+    #: Whether what a buyer pays besides the price, the closing costs and a transfer tax, is part of a home's cost. A home
+    #: has one cost basis: the first system taxing the buyer (registry order) decides.
+    home_costs_in_basis: bool = False
     #: Whether the system credits foreign tax it is passed beyond the earlier systems' non-resident tax: a later
     #: system's non-resident tax in a year both tax the person, and a residence system's tax for a citizen abroad.
     credits_foreign_tax: bool = True
@@ -1347,6 +1357,11 @@ class TaxSystemDefaults:
         from .property_rules import HousingItems
 
         return HousingItems()
+
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> "list[HomeSaleShare]":
+        from .property_rules import HomeSaleShare
+
+        return [HomeSaleShare(home.person, gain, home.sale_exclusion(self))]
 
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         return None

@@ -337,6 +337,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `withdrawal_withholding`, `inherit_deferred` | The account kind's country. | None withheld; nothing (the accounts pass as they are). |
 | `withholds_at_payment`, `payment_withholding` | The payer's country (a pension or a public pension claim). | False; none. |
 | `pension_exclusion` | Each system taxing the owner of an employer pension with an employee basis, once, at the first payment it taxes (at commencement for the systems taxing the owner then). The tax-free part of each payment, in the pension's currency; each system recovers the basis on its own (`Pension.monthly_exclusions`, `Pension.remaining_bases`, by country code; less what the payments since a `payout_start` recovered before the run), and each payment's income entry carries every system's part (`IncomeEntry.taxable_for`; see "Income" under [The protocol](#the-protocol)). | 0: every payment taxable. |
+| `home_sale_shares` | Every system taxing the owner the home is listed under that year, at a home sale. | The whole gain on that owner's return, less `housing_items`'s `sale_exclusion`. |
 | `housing_items` | Every system taxing the seller that year, at a home sale, for its `sale_exclusion` (`Home.sale_exclusions()`); in the system's currency, converted into the home's at the sale month's rate. Each system taxes the gain less its own part. A pack whose `housing_items` raises `CountryFeatureMissing` (one with that feature not filled in) stops a sale by anyone it taxes, resident or not. | `HousingItems()`: nothing allowed. |
 | `dependent_income_limit` | Every system taxing the supporter that year (`Dependent.qualifies(year)`: the dependent qualifies when each finds the income under its limit), or only the country named (`Dependent.qualifies(year, cc)`, a system's own return). In the system's currency; the income is converted at the year's average rate. | None: no income test. |
 | `gift_exclusion`, `record_taxable_gift` | Every system taxing the grantor that year, at each gift to an irrevocable trust (`Trust.fund`); `record_taxable_gift` only of a system whose exclusion is not None, with the part of the year's gifts newly above it. In the system's currency; the gifts are converted, each at its month. | None (no gift tax); nothing recorded. |
@@ -358,7 +359,9 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `load_return` | The system whose pack sets `legacy_return_keys`, when a saved result is loaded. | Raises `NotImplementedError`. |
 
 Flags a system may set: `payroll_on_return` (False: the contributions withheld for it are added to the neutral
-`Payroll Contributions` column), `keeps_basis` (False), `credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
+`Payroll Contributions` column), `keeps_basis` (False), `home_costs_in_basis` (False: a home's cost is its price; True
+adds the closing costs and the transfer tax of a purchase, when the system is the first one taxing the buyer),
+`credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
 `last_return_at_death` (True: it can figure a last return at the death; see [Death and estate](#health-mortality-death-and-property))
 and `taxes_nonresident_estates` (read with a False default). The other protocols have defaults too:
 `HealthSystemDefaults` (no coverage, premium, curve, care program or subsidy, `reimburse_medical` 0, no waiting
@@ -519,6 +522,7 @@ the optional methods.
 | `end_deferred(decedent, accounts)` | The rule for the decedent's accounts of the country's kinds when no one inherits: it books what is income of the last return (the U.S.: an HSA). Default: nothing. |
 | `pension_exclusion(pension)` | The tax-free part of each monthly payment of an employer pension whose owner made after-tax contributions (`Pension.employee_basis`), in the pension's currency (the U.S.: the Simplified Method), by the ages at its `payout_start` when it has one (`Pension.age_at_payout_start`). Default: 0, every payment taxable. |
 | `housing_items(home, person, year)` | A home's tax items, `HousingItems(deductible_interest, sale_exclusion, deductible_insurance)`, in the system's currency; `home` None figures them over every home the person owned this year (the U.S.: §163(h)(3), with mortgage insurance premiums from 2026, and §121). |
+| `home_sale_shares(home, gain, year)` | Whose returns a home sale's `gain` (after the selling costs, in the home's currency) is on, and what each excludes: a `HomeSaleShare(person, gain, exclusion)` for each owner. Default: all of it on the return of the owner the home is listed under, less `housing_items`'s `sale_exclusion`. |
 | `dependent_income_limit(dependent, year)` | The gross income, in the system's currency, at or above which a dependent is not a qualifying relative (the U.S.: §152(d)(1)(B)). Default: None, no income test. |
 | `gift_exclusion(donor, year)`, `record_taxable_gift(donor, year, amount)` | The gifts to one recipient a year that use none of the donor's lifetime exemption, and the system's record of the excess, both in the system's currency (the U.S.: the annual exclusion for a donor it taxes as a resident or citizen, None for a non-resident; the excess recorded as `estate_exemption_used` on the U.S. record). Default: None, no gift tax. |
 | `mortgage_grandfather_month(mortgage)` | The `(year, month)` on or before which a home loan's origination keeps its balance under the system's earlier interest-deduction limit (`Mortgage.grandfathered_cap_for(cc)`; the U.S.: debt incurred by 2017-12-15 keeps the $1,000,000 limit). Default: None. |
@@ -1091,8 +1095,9 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 How a home is taxed is each system's `housing_items`, in that system's currency. At a sale, every system taxing the
 seller that year gives its `sale_exclusion` (`Home.sale_exclusions()`, by country code, each converted into the
 home's currency at the sale month's rate), and each system taxes the gain less its own part, as with a pension's
-basis (see "Income" under [The protocol](#the-protocol)). When every system excludes the same part, the gain entry
-is the gain less that part; when the parts differ, it is booked at the gross gain with each system's part in
+basis (see "Income" under [The protocol](#the-protocol)). `home_sale_shares` puts the gain on a return: a system
+overrides it to split the gain between a home's owners. When every system excludes the same part, the gain entry is the
+gain less that part; when the parts differ, it is booked at the gross gain with each system's part in
 `attributes["excluded"]`, so a pack reads `IncomeEntry.taxable_for(country)`. `Home.section_121_exclusion()` and the
 sale event's `taxable_gain` give the first taxing system's view (registry order: the U.S. for a U.S. taxpayer).
 
@@ -1431,7 +1436,8 @@ What is real today:
   `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
-  block with the people's returns from before the run (`canada.earlier_returns`). What an owner did with a first-home plan
+  block with the people's returns from before the run (`canada.earlier_returns`) and what the principal residence exemption
+  needs from then (`canada.designated_years`, `canada.home_purchases`). What an owner did with a first-home plan
   before the run is in the account's `canada` block. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1514,14 +1520,30 @@ of both spouses:
   run and after the claim are taken to have been lived in Canada.
 - *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
-- *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
-  exemption. Homes that pass together at a death to someone other than the spouse, or to nobody, have the years where they
-  exempt the most gain. A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
+  The part of a loss it denies is by value, what was bought over what was sold, where the CRA counts units. The two are
+  the same at a steady price or within a month. After a fall in the price since the sale too little is denied, after a rise
+  too much, and the other way round for a purchase in the month before the sale.
+- *Homes.* Every home is taken to be lived in. A couple's joint home is half each spouse's, and each reports half of the gain
+  (`joint: false` for a home of one of them). The home sold first takes the years it needs for the principal residence
+  exemption, and a home sold when no year is left has none. That is so for homes sold in the same year too, where the
+  owner may choose on the return and could do better by giving the years to the home that gained more a year. A couple
+  shares the years they were married throughout, so the years up to and including that of a marriage in the run stay each
+  one's own. A marriage from before the run is taken to have lasted throughout, and so is one of the run in a household
+  saved after it. A home without a `purchase_year` counts from the first year of the run, also of one saved and run on. Homes that
+  pass together at a death to someone other than the spouse, or to nobody, have the years where they exempt the most gain.
+  A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
+  That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
+  `cost_basis` or the U.S. taxes the buyer too: a home has one cost, and for a U.S. citizen in Canada it is the price, so
+  Canada's gain is too large by those costs. Prepaid property tax and the costs of the mortgage are no cost of the home, so
+  leave them out of the closing costs; the mortgage insurance premium is not counted. The years that homes sold before the run used, and the month a
+  home was bought in when that was in the twelve months before it, are in the household's `canada` block
+  (`designated_years`, `home_purchases`). A household saved during a run has them, a home without an `id` left out.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
-  registered account unless its `beneficiary` is set from Python. When no one inherits, the estate pays the Estate
-  Administration Tax and then the tax of the last return, at the death.
+  registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is owed on its
+  lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of the last
+  return, at the death.
 
 **Buying a first home.** An `hbp_withdrawal` and an `fhsa_withdrawal` with a `home` name the home of a `buy_home` event, and
 both can pay for the same one.

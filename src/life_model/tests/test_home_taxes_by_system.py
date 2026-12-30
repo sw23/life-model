@@ -17,10 +17,11 @@ import unittest
 from ..account.bank import BankAccount
 from ..countries.us.income_rules import ledger_preferential_income
 from ..countries.us.person_rules import itemized_deduction_components, salt_paid
-from ..housing.home import Home, HomeExpenses
+from ..housing.home import Home, HomeExpenses, HomePurchase
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
+from ..property_rules import HomeSaleShare
 from ..tax.income import IncomeType
 from .stub_countries import register_stub_countries, stub_fx_config
 from .stub_countries._common import booked_entries
@@ -115,6 +116,53 @@ class TestAUSCitizenAbroadSellsAHome(unittest.TestCase):
         self.assertEqual(entry.amount, 0.0)
         self.assertAlmostEqual(ledger_preferential_income(abe.income), 0.0, places=6)
         self.assertAlmostEqual(_taxed_by(abe, "ZZ", "ZZD"), 400_000, places=6)
+
+
+class TestASystemThatSplitsTheGain(unittest.TestCase):
+    """ZY puts half of a couple's gain on each return (``TaxSystem.home_sale_shares``); the U.S. puts it on the owner's the home
+    is listed under."""
+
+    class Splitting(ZYTaxSystem):
+        def home_sale_shares(self, home, gain, year):
+            return [HomeSaleShare(who, gain / 2, ZY_HOME_EXEMPTION / 2) for who in (home.person, home.person.spouse)]
+
+    def couple(self, citizenships: list[str]) -> tuple[Person, Person]:
+        register_stub_countries(self, zy=self.Splitting())
+        model = _model()
+        abe, bea = _owner(model, "ZY", citizenships, "ZYD"), _owner(model, "ZY", ["ZY"], "ZYD")
+        abe.get_married(bea)
+        return abe, bea
+
+    def test_each_owner_has_an_entry(self):
+        abe, bea = self.couple(["ZY"])
+        # 1,000,000 of gain: 500,000 each, less half of the exemption.
+        home = _sell(abe, 1_000_000, 2_000_000)
+        for one in (abe, bea):
+            (entry,) = _gain_entries(one)
+            self.assertEqual((entry.amount, entry.attributes), (500_000 - ZY_HOME_EXEMPTION / 2, None))
+            self.assertEqual((entry.currency, entry.source_country), ("ZYD", "ZY"))
+        (sold,) = home.model.event_log.of_kind("home_sold")
+        self.assertEqual(sold.details["taxable_gain"], 1_000_000 - ZY_HOME_EXEMPTION)
+
+    def test_beside_a_system_that_does_not(self):
+        abe, bea = self.couple(["US", "ZY"])
+        # The U.S. taxes Abe on the 8,000,000 ($1,000,000) less a couple's section 121, ZY each of them on their half less
+        # half of the exemption.
+        _sell(abe, 1_000_000, 9_000_000)
+        self.assertAlmostEqual(ledger_preferential_income(abe.income), 1_000_000 - 2 * SECTION_121_SINGLE, places=6)
+        for one in (abe, bea):
+            self.assertAlmostEqual(_taxed_by(one, "ZY", "ZYD"), 4_000_000 - ZY_HOME_EXEMPTION / 2, places=6)
+        (entry,) = _gain_entries(bea)
+        self.assertEqual(entry.taxable_for("US"), 0.0)
+
+
+class TestTheCostsOfBuying(unittest.TestCase):
+    def test_a_us_home_costs_its_price(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        lee = _owner(model, None, None, "USD")
+        purchase = HomePurchase(down_payment=50_000, closing_cost_pct=3)
+        home = Home(lee, "House", 50_000, expenses=_expenses(model), purchase=purchase)
+        self.assertEqual(home.cost_basis, 50_000)
 
 
 class TestOneSystem(unittest.TestCase):

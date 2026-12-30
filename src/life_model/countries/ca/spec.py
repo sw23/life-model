@@ -12,8 +12,9 @@ Canada contributes:
   claimed: it counts the person's residence, ``people[].prior_residence`` included), items of ``people[].public_pensions``;
 * the tax elections ``pension_split``, ``rrif_spouse_age``, ``hbp_repayment`` and ``fhsa_deduction``, items of ``tax_elections``;
 * the household's block (``canada``, ``CanadaHousehold``: the people's returns from before the run, which the benefits of the
-  first months are figured on), recorded in each person's profile (:func:`build_earlier_returns`) and written back from it
-  (:func:`earlier_returns`);
+  first months are figured on, and what the principal residence exemption needs of homes sold or bought before it), recorded in
+  each person's profile and homes (:func:`build_earlier_returns`, :func:`build_home_history`) and written back from them
+  (:func:`household_block`);
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
   event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
   pension adjustment) and on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
@@ -53,9 +54,60 @@ def build_earlier_returns(build: Any) -> None:
             )
 
 
+def build_home_history(build: Any) -> None:
+    """Record the years the spec person designated homes sold before the run for, and the months their homes were bought in."""
+    from .profile import ca_profile
+
+    block = build.builder.spec.canada
+    if block is None:
+        return
+    for one in block.designated_years or ():
+        if one.person == build.spec.id:
+            ca_profile(build.person).designated_before |= frozenset(one.years)
+    for bought in block.home_purchases or ():
+        if any(getattr(home, "id", None) == bought.home for home in build.spec.housing):
+            year, month = bought.month.split("-")
+            build.builder.built.items[bought.home].purchase_period = (int(year), int(month))
+
+
+def _build_policies(build: Any) -> None:
+    build_earlier_returns(build)
+    build_home_history(build)
+
+
+def household_block(extract: Any) -> dict[str, Any]:
+    """The household's ``canada`` block: what a run from this month needs from before it."""
+    from .spec_models import models
+
+    fields = {**earlier_returns(extract), **home_history(extract)}
+    return {"canada": models().CanadaHousehold(**fields)} if fields else {}
+
+
+def home_history(extract: Any) -> dict[str, Any]:
+    """The years each person has designated a sold home for (their spouse's of the marriage too), and the month each home was
+    bought in: a ``purchase_year`` alone is read as January. A home without an id cannot be named, or sold by an event."""
+    from .property import years_used
+    from .spec_models import models
+
+    m = models()
+    residents = [person for person in extract.people if "CA" in person.profiles]
+    years = [(extract.extractor.pid(person), sorted(years_used(person))) for person in residents]
+    purchases = [
+        m.HomePurchaseMonth(home=extract.item_id(home), month="{:04d}-{:02d}".format(*home.purchase_period))
+        for person in residents
+        for home in person.homes
+        if home.purchase_period is not None and home.purchase_period[1] != 1 and extract.item_id(home) is not None
+    ]
+    found = {
+        "designated_years": [m.DesignatedYears(person=person, years=taken) for person, taken in years if taken],
+        "home_purchases": purchases,
+    }
+    return {name: items for name, items in found.items() if items}
+
+
 def earlier_returns(extract: Any) -> dict[str, Any]:
-    """The household's ``canada`` block: the returns that a run from this month needs from before it, as entered or as
-    settled so far."""
+    """The ``earlier_returns`` of the household's ``canada`` block: the returns that a run from this month needs from before
+    it, as entered or as settled so far."""
     from .benefits import earlier_years
     from .spec_models import models
 
@@ -77,7 +129,7 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
                 housing = {"rent_annual": paid.rent, "property_tax_annual": paid.property_tax}
             whose = extract.extractor.pid(person)
             found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing))
-    return {"canada": m.CanadaHousehold(earlier_returns=found)} if found else {}
+    return {"earlier_returns": found} if found else {}
 
 
 def fragment() -> Any:
@@ -101,8 +153,8 @@ def fragment() -> Any:
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
         },
-        person_builders={**PERSON_BUILDERS, "policies": build_earlier_returns},
-        extractors={"household": earlier_returns},
+        person_builders={**PERSON_BUILDERS, "policies": _build_policies},
+        extractors={"household": household_block},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,

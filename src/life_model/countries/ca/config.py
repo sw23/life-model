@@ -39,6 +39,7 @@ __all__ = [
     "CAChildBands",
     "CAConfigModel",
     "CADeathYear",
+    "CAEarlierRates",
     "CAFederalYear",
     "CAHealthYear",
     "CAHousingYear",
@@ -444,6 +445,13 @@ class CAOntarioBenefitsYear(StrictModel):
 # --------------------------------------------------------------------------------------------------
 
 
+class CAEarlierRates(StrictModel):
+    """The rates of a tax that changed during the year, as they were before."""
+
+    through_month: int = Field(description="The last month they applied to.", ge=1, le=12)
+    brackets: list[BracketRow] = Field(description="The brackets.")
+
+
 class CAHousingYear(StrictModel):
     """Mortgage insurance and land transfer tax (feature ``housing``). Source: CMHC (premium schedule) and the
     Ontario Ministry of Finance (land transfer tax), the City of Toronto (municipal land transfer tax)."""
@@ -461,7 +469,12 @@ class CAHousingYear(StrictModel):
     )
     cmhc_standard_amortization_years: int | None = _field("The longest amortization without the surcharge.")
     ontario_land_transfer_tax: list[BracketRow] | None = _field("Ontario land transfer tax brackets on the price.")
-    toronto_land_transfer_tax: list[BracketRow] | None = _field("Toronto's municipal land transfer tax brackets.")
+    toronto_land_transfer_tax: list[BracketRow] | None = _field(
+        "Toronto's municipal land transfer tax brackets, at the end of the year."
+    )
+    toronto_land_transfer_tax_earlier: CAEarlierRates | None = _field(
+        "Toronto's brackets before a change during the year (None: they did not change)."
+    )
     ontario_first_time_buyer_refund_max: float | None = _field("The most Ontario refunds a first-time buyer.")
     toronto_first_time_buyer_rebate_max: float | None = _field("The most Toronto rebates a first-time buyer.")
 

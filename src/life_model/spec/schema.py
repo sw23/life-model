@@ -2617,7 +2617,9 @@ class Home(SpecModel):
     )
     cost_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Section 121 cost basis: price plus improvements so far (defaults to purchase_price).",
+        description="Section 121 cost basis: price plus improvements so far (defaults to purchase_price). For a home in "
+        "a buy_home event of a buyer taxed by Canada, the default adds the land transfer tax and the closing costs (not for "
+        "a buyer the U.S. taxes too, a U.S. citizen in Canada: a home has one cost, and the U.S. rule makes it the price).",
         unit="money",
         core="Home.cost_basis",
     )
@@ -3858,7 +3860,11 @@ ClosingMoney = Annotated[NonNegativeMoney, Field(multiple_of=0.01, allow_inf_nan
 class HomeCashFunding(SpecModel):
     """Size a purchase from available bank cash after protecting cash and paying costs."""
 
-    closing_costs: ClosingMoney = spec_field(description="Total cash cost of closing.", unit="money")
+    closing_costs: ClosingMoney = spec_field(
+        description="Total cash cost of closing. For a buyer taxed by Canada, and not by the U.S. too, it joins the "
+        "home's cost: leave out prepaid property tax and the costs of the mortgage.",
+        unit="money",
+    )
     cash_floor: ClosingMoney = spec_field(description="Bank cash to retain at closing.", unit="money")
     minimum_down_payment: ClosingMoney = spec_field(description="Minimum cash down payment.", unit="money")
     mortgage_limit: ClosingMoney = spec_field(description="Maximum financing available at closing.", unit="money")
@@ -3886,7 +3892,8 @@ class BuyHomeEvent(EventBase):
     )
     closing_cost_pct: NonNegativePercent | None = spec_field(
         None,
-        description="Closing costs, percent of the price (configured default when unset).",
+        description="Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada, "
+        "and not by the U.S. too, they join the home's cost: leave out prepaid property tax and the costs of the mortgage.",
         unit="percent",
         core="HomePurchase.closing_cost_pct",
     )

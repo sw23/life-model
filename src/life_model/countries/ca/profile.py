@@ -22,7 +22,9 @@ It holds what Canada keeps about a person across years, and stays with them afte
 * :attr:`CAProfile.earlier_returns` and :attr:`CAProfile.housing`: the returns from before the run and the rent and property
   tax of each year, which the benefits are figured on (:mod:`~life_model.countries.ca.benefits`);
 * :attr:`CAProfile.hbp`: the Home Buyers' Plan's record (:class:`~life_model.countries.ca.hbp.HomeBuyersPlan`);
-* :attr:`CAProfile.residences`: the years each home was designated a principal residence for;
+* :attr:`CAProfile.residences`: the years each home was designated a principal residence for, with
+  :attr:`CAProfile.designated_before` for homes sold before the run and :attr:`CAProfile.married_in`, since when a couple
+  shares them;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
   ``security``; an account without one is its own pool). This is the Canadian tax system's own record of basis
@@ -34,8 +36,9 @@ The pool's rules are the neutral :class:`~life_model.cross_border.PoolBasis`'s (
 transaction's rate, by value) and the superficial-loss rule, which the pools add: a loss is denied for the part sold
 that the person or their spouse also bought within 30 days before or after the sale and still holds, and the denied
 loss is added to the cost of what was bought. The model has months, not days: a purchase in the month of the sale, the
-one before or the one after counts. A purchase in January cannot deny a loss of the December before, whose year is
-settled.
+one before or the one after counts. The part is by value, where the CRA counts units (its administrative position, document
+2023-0972451E5): the two differ when the price moved between the sale and the purchase in another month. A purchase in
+January cannot deny a loss of the December before, whose year is settled.
 """
 
 from dataclasses import dataclass, field
@@ -46,6 +49,7 @@ from ...people.country_profile import CountryProfile
 from ...tax_system import ACQUIRED, DISPOSED
 from .benefits import EarlierReturn, HousingPaid, family_of, refigure
 from .facts import NO_CARRYFORWARDS, Carryforwards
+from .first_home import has_started
 from .hbp import HomeBuyersPlan
 from .payroll import MONTHS
 
@@ -276,6 +280,10 @@ class CAProfile(CountryProfile):
         self.attributed: dict[int, float] = {}
         #: The years the exemption covered of each home sold or asked about, ``id(home) -> (home, years, settled)``.
         self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
+        #: The years that homes sold before the run took of the person's, their spouse's homes included.
+        self.designated_before: frozenset[int] = frozenset()
+        #: The year the person married their spouse, None for a marriage from before the run.
+        self.married_in: int | None = None
         #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.
         self.cpp = CPPStanding()
         #: Old Age Security: the years stated and the pension awarded.
@@ -345,8 +353,10 @@ class CAProfile(CountryProfile):
         return self.housing.get(year) if entered is None else entered.housing
 
     def on_marriage(self, spouse: "Person") -> None:
-        """The couple's benefits are figured on both incomes from the next month (once both are married: the engine tells
-        each in turn)."""
+        """Keep the year of a marriage in the run. The couple's benefits are figured on both incomes from the next month (once
+        both are married: the engine tells each in turn)."""
+        model = self.person.model
+        self.married_in = model.year if has_started(model) else None
         if spouse.spouse is self.person and self.country in spouse.profiles:
             refigure(family_of(self.person))
 

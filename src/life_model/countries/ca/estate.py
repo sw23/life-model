@@ -269,7 +269,9 @@ def _tax_heir(heir: Any, account: Any, amount: float) -> float:
 
 def probate_value(person: Any) -> float:
     """The value of what passes by ``person``'s will in Canada, in CAD, before anything has passed: the accounts without a
-    living designated beneficiary, and the homes that are not the spouse's too, less their mortgages."""
+    living designated beneficiary, and the homes that are not the spouse's too, less the mortgage and what is owed on the lines
+    of credit secured by each. A home that is worth less than that reduces the rest (Ontario Ministry of Finance, Guide to the
+    Estate Information Return, 9955E, "Encumbrances" and "Net Value")."""
     fx = person.model.fx
     spouse = person.spouse if person.spouse is not None and not person.spouse.is_deceased else None
     total = 0.0
@@ -281,8 +283,11 @@ def probate_value(person: Any) -> float:
             total += fx.convert(account.balance, account.currency, "CAD")
     for home in person.homes:
         if home.jurisdiction.country == CA and not (home.joint and spouse is not None):
-            owed = home.mortgage.principal if home.mortgage is not None else 0.0
-            total += fx.convert(max(0.0, home.home_value - owed), home.currency, "CAD")
+            secured = [line for line in person.home_equity_lines if line.home is home]
+            for debt in (home.mortgage, *secured):
+                if debt is not None:
+                    total -= fx.convert(debt.principal, debt.currency, "CAD")
+            total += fx.convert(home.home_value, home.currency, "CAD")
     return total
 
 
