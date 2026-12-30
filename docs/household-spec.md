@@ -44,8 +44,9 @@ the event dated that month in the spec. `die` and `divorce` cannot be applied li
 refused once the claim has started or when it would start before that month.
 
 **Saving a household during a run.** `spec_from_model(model)` writes the household as it is then: its balances, loans,
-jobs, policies and the events still to come. The spec has no field for the following, so a household that is saved and
-loaded goes on without them, and nothing warns about it:
+jobs, policies and the events still to come. Amounts are in the money of the year it is saved in, with the growth since the
+start: a child's costs, medical costs, insurance premiums, a statement's Social Security or CPP. The spec has no field for the
+following, so a household that is saved and loaded goes on without them, and nothing warns about it:
 
 - what earlier returns carry forward: capital losses, net operating losses, the losses of a qualified business, charitable
   gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
@@ -57,6 +58,13 @@ loaded goes on without them, and nothing warns about it:
 - for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
   home of the loaded household counts as the main one since its purchase. That the main home was sold in the last year is
   not kept either, so a home bought after the load does not take its place;
+- the growth of costs that go by the model's own tables, which start again at their start-year level: a child's costs before
+  the age of 6, medical costs by age (`medical_costs: true`), long-term care, funeral costs, and Medicare premiums and
+  Medicaid limits after the last published year. Amounts entered in their place keep their growth;
+- how long an insurance policy other than life insurance has run: its premium stays level for the first year after loading.
+  An age-banded life insurance premium is the one at issue for that year;
+- the wages and prices of a year between the last published one and the save: Social Security from an earnings record goes by the
+  published trend of wages for them, and a stochastic economy draws new rates for the years after the save;
 - beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
   and 529 plans are written.
 
@@ -1566,7 +1574,7 @@ Builds: `EstimatedPayments`.
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | Who pays them. |
 | `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
-| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's projected tax; each less the withholding expected, a quarter per installment. |
+| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
 | `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year. A household saved during a run has that of its last return. |
 | `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
 

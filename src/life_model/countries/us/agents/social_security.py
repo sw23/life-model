@@ -44,7 +44,7 @@
 
 
 import math
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from ....config.financial_config import resolve_financial_config as _fin
@@ -846,22 +846,24 @@ class SocialSecurity(LifeModelAgent):
         pia += max(0, aime - bend_points[1]) * 0.15
         return _to_the_dime(pia)
 
-    def statement_assumed_history(self) -> list[Income]:
-        """The earnings record an SSA statement's estimate assumes: the statement's history plus, for every
-        year from the model's first year until the year before full retirement age, the latest year's
+    def statement_assumed_history(
+        self, record: "Sequence[tuple[int, float]] | None" = None, start_year: int | None = None
+    ) -> list[Income]:
+        """The earnings record an SSA statement's estimate assumes: the statement's history (or ``record``) plus, for every
+        year from the model's first year (or ``start_year``) until the year before full retirement age, the latest year's
         earnings (wage-indexed, capped at each year's wage base). Empty without a statement history."""
         if not self._statement_history:
             return []
+        record = self._statement_history if record is None else record
+        start_year = self.model.start_year if start_year is None else start_year
         config, economy = self.model.config, self.model.economy
-        history = [Income(year, amount) for year, amount in self._statement_history]
-        last_year, last_amount = max(
-            ((year, amount) for year, amount in self._statement_history if amount > 0), default=(None, 0.0)
-        )
+        history = [Income(year, amount) for year, amount in record]
+        last_year, last_amount = max(((year, amount) for year, amount in record if amount > 0), default=(None, 0.0))
         if last_year is None:
             return history
         fra_year = self._fra_period()[0]
-        known = {year for year, _ in self._statement_history}
-        for year in range(max(self.model.start_year, last_year + 1), fra_year):
+        known = {year for year, _ in record}
+        for year in range(max(start_year, last_year + 1), fra_year):
             if year in known:
                 continue
             amount = (
@@ -891,6 +893,34 @@ class SocialSecurity(LifeModelAgent):
             assumed *= get_avg_wage_index(year - 2, config, economy=economy)
             assumed /= get_avg_wage_index(year_of_age_62 - 2, config, economy=economy)
         return recorded / assumed
+
+    def statement_benefit(self, year: int) -> float | None:
+        """The statement's benefit (``pia_override_monthly``) as a statement of ``year`` would give it: grown by the average
+        wage index to the year the person turns 62, then by the cost-of-living adjustments, and, when it came with an
+        earnings record, for the record as it is now. None without one."""
+        given, given_in = self.pia_override, self._override_year
+        if given is None or year == given_in:
+            return given
+        config, economy = self.model.config, self.model.economy
+        eligibility_year = self._retirement_basis.eligibility_year
+        pia, first_cola_year = float(given), given_in
+        if given_in < eligibility_year:
+            pia *= get_avg_wage_index(min(year, eligibility_year) - 2, config, economy=economy)
+            pia /= get_avg_wage_index(given_in - 2, config, economy=economy)
+            first_cola_year = eligibility_year
+            if year >= eligibility_year:
+                pia = _to_the_dime(pia)
+        for cola_year in range(first_cola_year, year):
+            pia = _to_the_dime(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0))
+        if self._statement_history:
+            now = [(income.year, income.amount) for income in self.income_history]
+            before, after = (
+                self._formula_pia(self.get_aime(assumed), eligibility_year)
+                for assumed in (self.statement_assumed_history(), self.statement_assumed_history(now, year))
+            )
+            if before > 0 and after > 0:
+                pia *= after / before
+        return round(pia, 2)
 
     @property
     def normal_retirement_age(self) -> float:

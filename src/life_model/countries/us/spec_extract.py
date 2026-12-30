@@ -114,9 +114,8 @@ def social_security(context: Any) -> Any:
             if getattr(ss, "_statement_history", None)
             else None
         )
-        return s.SocialSecurity(
-            claim_age=claim, pia_override_monthly=ss.pia_override, earnings_history=history, **flags
-        )
+        pia = ss.statement_benefit(context.extractor.start)
+        return s.SocialSecurity(claim_age=claim, pia_override_monthly=pia, earnings_history=history, **flags)
     synthesized = getattr(ss, "spec_synthesized_history", None)
     if synthesized is not None and len(ss.income_history) == synthesized[1]:
         return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
@@ -169,15 +168,15 @@ def job_fields(context: Any) -> dict[str, Any]:
 
 
 def insurance_fields(context: Any) -> dict[str, Any]:
-    """A health policy's ACA ``marketplace`` coverage."""
+    """A health policy's ACA ``marketplace`` coverage, with this year's benchmark premium."""
     from ...spec import schema as s
+    from .agents.marketplace import benchmark_premium
 
     coverage = getattr(context.item.coverage, "marketplace", None)
     if coverage is None:
         return {}
-    return {
-        "marketplace": s.Marketplace(slcsp_monthly=coverage.slcsp_monthly, advance_monthly=coverage.advance_monthly)
-    }
+    slcsp = benchmark_premium(context.item)
+    return {"marketplace": s.Marketplace(slcsp_monthly=slcsp, advance_monthly=coverage.advance_monthly)}
 
 
 # --- accounts --------------------------------------------------------------------------------------

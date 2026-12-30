@@ -19,19 +19,22 @@ coverage, figured once a year (in a run's first year, a year's income at the cur
 
 from typing import Any
 
-__all__ = ["advance_premium_credit"]
+__all__ = ["advance_premium_credit", "benchmark_premium"]
 
 
 def advance_premium_credit(policy: Any, premium: float) -> float:
-    """Record ``policy``'s covered month at ``premium`` (its coverage's ``ptc_months``) and return the month's advance credit.
-
-    The benchmark (second-lowest-cost silver plan) premium grows with the policy's premium.
-    """
-    growth = policy.annual_premium / policy.base_annual_premium if policy.base_annual_premium else 1.0
-    slcsp = policy.coverage.marketplace.slcsp_monthly * growth
+    """Record ``policy``'s covered month at ``premium`` (its coverage's ``ptc_months``) and return the month's advance credit."""
+    slcsp = benchmark_premium(policy)
     advance = _advance_monthly(policy, premium, slcsp)
     policy.coverage.ptc_months.append((premium, slcsp, advance))
     return advance
+
+
+def benchmark_premium(policy: Any) -> float:
+    """This year's monthly premium of the benchmark (second-lowest-cost silver) plan of ``policy``, which grows with the
+    policy's premium."""
+    growth = policy.annual_premium / policy.base_annual_premium if policy.base_annual_premium else 1.0
+    return policy.coverage.marketplace.slcsp_monthly * growth
 
 
 def _advance_monthly(policy: Any, premium: float, slcsp: float) -> float:

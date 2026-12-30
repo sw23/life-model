@@ -18,7 +18,7 @@ and the payment unit's waterfall draws in the order :func:`~life_model.people.pa
 gives, which the prospective penalties here follow.
 """
 
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING
@@ -67,6 +67,7 @@ from .tax.household import (
     finish_federal,
     has_dependent_child,
     plan_deductions,
+    post_projected_deductions,
     post_year_end_adjustments,
     qualifies_for_head_of_household,
     record_year_end,
@@ -273,8 +274,11 @@ class USFilingUnit:
         #: member's year crosses the border; None otherwise.
         self.abroad = None
         #: What the costs paid month by month (mortgage interest, property tax, medical and care costs) are multiplied by:
-        #: 1, or twelve over the months simulated while :meth:`_full_year_income` stands for a year the run began within.
+        #: 1, or twelve over the months simulated while :meth:`_full_year_income` stands for a year the run began within, or
+        #: the year's months over those so far while :meth:`_projected_year` stands for the rest of it.
         self.year_over_months = 1.0
+        #: Whether :attr:`year_over_months` stands for months to come, which a cost that has ended does not have.
+        self.looks_ahead = False
 
     def filing_unit(self, year: int) -> FilingUnit:
         """This return's :class:`~life_model.tax_system.FilingUnit` record for ``year`` (made once)."""
@@ -428,15 +432,26 @@ class USFilingUnit:
 
     def medical_deduction(self, additional_income: float = 0.0) -> float:
         """The return's medical deduction: the members' costs above one floor, on the return's AGI."""
-        return person_rules.deductible_medical(self.members, self.agi(additional_income), self.year_over_months)
+        return person_rules.deductible_medical(
+            self.members, self.agi(additional_income), self.year_over_months, looks_ahead=self.looks_ahead
+        )
+
+    @property
+    def _loans_year_over_months(self) -> float:
+        """:attr:`year_over_months` for what the loans on the members' homes cost: ahead of the year end, by the payments
+        each loan still has to come."""
+        if self.looks_ahead:
+            return person_rules.home_loans_year_over_paid(self.members)
+        return self.year_over_months
 
     def mortgage_interest_deduction(self) -> float:
         """The return's home mortgage interest: on the members' debts together, within one debt limit."""
-        return person_rules.residence_interest(self.members, self.filing_status) * self.year_over_months
+        return person_rules.residence_interest(self.members, self.filing_status) * self._loans_year_over_months
 
     def mortgage_insurance_deduction(self, additional_income: float = 0.0) -> float:
         """The return's deduction for mortgage insurance premiums (from 2026), phased out by its AGI."""
-        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status) * self.year_over_months
+        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status)
+        premiums *= self._loans_year_over_months
         if not premiums:
             return 0.0
         return deductible_mortgage_insurance(premiums, self.filing_status, self.agi(additional_income), self.config)
@@ -444,7 +459,10 @@ class USFilingUnit:
     def salt_deduction(self, state_income_tax_paid: float = 0.0, additional_income: float = 0.0) -> float:
         """The return's SALT deduction: the members' property taxes plus the unit's state income tax,
         capped once per return at the year's cap (phased down by the return's MAGI from 2025)."""
-        paid = state_income_tax_paid + sum(person_rules.salt_paid(m) for m in self.members) * self.year_over_months
+        property_tax = sum(person_rules.salt_paid(m) for m in self.members)
+        if not self.looks_ahead:  # a home still owned already has the whole year's
+            property_tax *= self.year_over_months
+        paid = state_income_tax_paid + property_tax
         return min(paid, salt_cap(self.filing_status, self.agi(additional_income), self.config))
 
     def itemized_components(self, state_income_tax_paid: float = 0.0) -> dict[str, float]:
@@ -532,13 +550,14 @@ class USFilingUnit:
             yield
 
     @contextmanager
-    def _costs_multiplied_by(self, factor: float) -> "Iterator[None]":
-        """The return with :attr:`year_over_months` set to ``factor``, put back afterwards."""
-        before, self.year_over_months = self.year_over_months, factor
+    def _costs_multiplied_by(self, factor: float, *, looks_ahead: bool = False) -> "Iterator[None]":
+        """The return with :attr:`year_over_months` set to ``factor`` (and :attr:`looks_ahead`), put back afterwards."""
+        before = self.year_over_months, self.looks_ahead
+        self.year_over_months, self.looks_ahead = factor, looks_ahead
         try:
             yield
         finally:
-            self.year_over_months = before
+            self.year_over_months, self.looks_ahead = before
 
     @property
     def num_qualifying_children(self) -> int:
@@ -913,7 +932,11 @@ class USFilingUnit:
         that gives the lowest total tax on the two together, this one by ``figure`` and the spouse's on their income so
         far. On equal totals they itemize when either one's itemized deductions are the larger."""
         other = USFilingUnit([spouse], FilingStatus.MARRIED_FILING_SEPARATELY)
-        full_year = other._full_year_income(settled=True) if self.year_over_months != 1 else nullcontext()
+        full_year: AbstractContextManager[None] = nullcontext()
+        if self.looks_ahead:
+            full_year = other._projected_year()
+        elif self.year_over_months != 1:
+            full_year = other._full_year_income(settled=True)
         with preserved_income(self.members), other.capital_losses_netted(), full_year:
             mine, theirs = figure(None), other._taxes_with(None)
             default = mine.itemize or theirs.itemize
@@ -1325,9 +1348,10 @@ class USFilingUnit:
         )
 
     def projected_taxes(self, *, refresh_ledger: bool = False) -> TaxesDue:
-        """The year's taxes projected from the year so far: every income entry scaled to a full year (12 over
-        the months simulated through this one), taxed, and rolled back. A projection for the estimated tax
-        policy and the contribution hold-back; settlement always taxes the real ledger.
+        """The year's taxes projected from the year so far: every income entry, and the costs paid month by month that the
+        deductions and credits count, scaled to a full year (12 over the months simulated through this one), taxed, and
+        rolled back (:meth:`_projected_year`). A projection for the estimated tax policy and the contribution hold-back;
+        settlement always taxes the real ledger.
 
         A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` leaves them as
         the last computation, on the year's income so far, recorded them (the taxable share of Social Security,
@@ -1339,28 +1363,48 @@ class USFilingUnit:
 
     def _projected_taxes(self) -> TaxesDue:
         model = self.members[0].model
-        elapsed = max(1, model.months_in_year(model.year) - (12 - model.month))
-        factor = model.months_in_year(model.year) / elapsed
-        if factor <= 1.0:
+        if model.month == 12:
             return self.get_income_taxes_due()
+        try:
+            with self._projected_year():
+                return self.get_income_taxes_due()
+        finally:
+            self.get_income_taxes_due()
+
+    @contextmanager
+    def _projected_year(self) -> "Iterator[None]":
+        """The members' income ledgers, and the costs their deductions and credits count, as the year's if it goes on as it
+        has so far, put back afterwards.
+
+        Income is scaled from the months so far to the year's, and so are the costs paid month by month
+        (:attr:`year_over_months`), with the deductions for half the self-employment tax and for student loan interest
+        that the year end figures. What does not come again counts once: a gift to charity, a loan repaid or on a home
+        sold, long-term care, medical costs that a health policy caps for the year, a college or marketplace coverage that
+        has ended. Property tax is already the whole year's."""
+        model = self.members[0].model
+        simulated = model.months_in_year(model.year)
+        factor = simulated / max(1, simulated - (12 - model.month))
         saved = [(m, len(m.income.entries)) for m in self.members]
         try:
             for member in self.members:
-                extra = []
-                for entry in member.income.entries:
-                    copy = replace(entry)
-                    copy.amount = entry.amount * (factor - 1)
-                    copy.fica_wages = entry.fica_wages * (factor - 1)
-                    copy.gross = entry.gross * (factor - 1)
-                    extra.append(copy)
+                extra = [
+                    replace(
+                        entry,
+                        amount=entry.amount * (factor - 1),
+                        fica_wages=entry.fica_wages * (factor - 1),
+                        gross=entry.gross * (factor - 1),
+                    )
+                    for entry in member.income.entries
+                ]
                 member.income.entries.extend(extra)
                 member.income.touch()
-            return self.get_income_taxes_due()
+            with self._costs_multiplied_by(factor, looks_ahead=True):
+                post_projected_deductions(self)
+                yield
         finally:
             for member, length in saved:
                 del member.income.entries[length:]
                 member.income.touch()
-            self.get_income_taxes_due()
 
     def projected_tax_for_estimates(self, *, refresh_ledger: bool = False) -> float:
         """Form 2210's tax on :meth:`projected_taxes` (a pure read unless ``refresh_ledger``)."""

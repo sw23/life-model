@@ -23,7 +23,10 @@
 * **Estimated payments** (:class:`EstimatedPayments`) are federal: fixed quarterly amounts, or a policy
   (``"safe_harbor"``: 100% of last year's tax, 110% when last year's AGI was over $150,000; ``"current_year"``:
   90% of this year's projected tax), less the withholding expected, paid on the Form 1040-ES due dates (April,
-  June, September and January of the next year; the model pays in that month).
+  June, September and January of the next year; the model pays in that month). The projection takes the year so far as
+  typical of the rest: the income, and the costs paid month by month that the deductions and credits count (mortgage
+  interest, medical, care and college costs, marketplace premiums). Gifts to charity and costs that have ended count once,
+  as do long-term care and medical costs that a health policy caps for the year.
 * **Settlement.** December computes the year's return; a unit that withholds or pays estimates then
   carries the balance due (or the refund) to April of the next year, a liability (or receivable) on the
   balance sheet in between. The underpayment penalty is Form 2210's regular method (:func:`underpayment_penalty`).
@@ -304,7 +307,8 @@ class EstimatedPayments:
     Give ``quarterly`` (four dollar amounts for the April, June, September and January installments, or one
     amount for each) or ``policy``: ``"safe_harbor"`` pays a quarter of last year's tax (100%, or 110% when
     last year's AGI was over $150,000; $75,000 married filing separately) or ``"current_year"`` a quarter of
-    90% of this year's tax projected from the year so far, each less the withholding expected for the year.
+    90% of this year's tax projected from the year so far (its income and its deductions), each less the withholding
+    expected for the year.
     ``prior_year_tax`` / ``prior_year_agi`` describe the year before the first simulated year (Form 2210's
     prior-year safe harbor; without them the first year's penalty assumes the prior-year safe harbor was met).
     """

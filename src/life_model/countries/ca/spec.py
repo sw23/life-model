@@ -19,7 +19,7 @@ Canada contributes:
   event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
   pension adjustment) and on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
   first-home plans before the run), delivered to the built home, its purchase, the job or the account. The account's is
-  written back as it is now (:func:`~life_model.countries.ca.spec_extract.first_home_block`);
+  written back as it is now (:func:`~life_model.countries.ca.spec_extract.first_home_block`), as are the CPP and OAS entries;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
@@ -140,7 +140,7 @@ def fragment() -> Any:
     from ...spec.fragments import SpecFragment
     from .events import EVENT_BUILDERS
     from .spec_builders import PERSON_BUILDERS
-    from .spec_extract import first_home_block
+    from .spec_extract import first_home_block, public_pensions
     from .spec_models import models
     from .validate import check_spec
     from .validate_first_home import check_first_home
@@ -158,7 +158,7 @@ def fragment() -> Any:
             "RegisteredAccount": m.CanadaAccount,
         },
         person_builders={**PERSON_BUILDERS, "policies": _build_policies},
-        extractors={"account": first_home_block, "household": household_block},
+        extractors={"account": first_home_block, "public_pensions": public_pensions, "household": household_block},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,

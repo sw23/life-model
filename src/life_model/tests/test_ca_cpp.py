@@ -555,14 +555,15 @@ class TestTheSpec(unittest.TestCase):
     def test_a_run_can_be_written_back(self):
         from ..spec import spec_from_model
 
-        for birth, entry in (
-            ("1962-06", {"earnings_history": {2024: 50000}, "children_raised": ["1990-05"], "claim_age": 65}),
-            ("1958-06", {"pension_paid_monthly": 900.0, "post_retirement_paid_monthly": 100.0, "claim_age": 65}),
-        ):
+        paid = {"pension_paid_monthly": 900.0, "post_retirement_paid_monthly": 100.0, "claim_age": 65}
+        # What is paid in January 2027, after the increase of 2.7%.
+        paid_then = paid | {"pension_paid_monthly": 924.3, "post_retirement_paid_monthly": 102.7}
+        to_come = {"earnings_history": {2024: 50000}, "children_raised": ["1990-05"], "claim_age": 65}
+        for birth, entry, then in (("1962-06", to_come, to_come), ("1958-06", paid, paid_then)):
             with self.subTest(entry=entry):
                 model, _ = run(household({"birth": birth, "cpp": entry}, end=2026))
                 (written,) = spec_from_model(model).people[0].public_pensions
-                self.assertEqual(written.model_dump(exclude_none=True), {"program": "ca_cpp", **entry})
+                self.assertEqual(written.model_dump(exclude_none=True), {"program": "ca_cpp", **then})
 
 
 if __name__ == "__main__":

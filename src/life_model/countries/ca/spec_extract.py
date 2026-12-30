@@ -3,8 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""What a household saved during a run (:func:`life_model.spec.spec_from_model`) says of its first-home plans: each
-person's ``accounts[].canada`` block as it is now (the CA fragment's ``account`` extractor, :func:`first_home_block`).
+"""What a household saved during a run (:func:`life_model.spec.spec_from_model`) says of its CPP and OAS
+(:func:`public_pensions`, the CA fragment's ``public_pensions`` extractor) and of its first-home plans: each person's ``accounts[].canada`` block as it is now (the CA fragment's ``account`` extractor, :func:`first_home_block`).
 
 A person's FHSA fields are on their first FHSA, or, once the accounts had to close, on an RRSP or a RRIF; those of the Home
 Buyers' Plan are on an RRSP, or on a RRIF for somebody without one; and the last year they lived in a home they sold is on
@@ -21,11 +21,58 @@ from typing import Any
 from .facts import year_law
 from .fhsa import FHSAState, fhsa_accounts, fhsa_state, last_year, opening_refusal
 from .first_home import HALF_CENT, owned_homes
+from .pensions import CA_CPP, CA_OAS
 
-__all__ = ["first_home_block", "warn_of_what_is_lost"]
+__all__ = ["first_home_block", "public_pensions", "warn_of_what_is_lost"]
 
 CA = "CA"
 _RRSPS = ("rrsp", "spousal_rrsp")
+
+
+def public_pensions(extract: Any) -> list[Any]:
+    """The person's ``ca_cpp`` and ``ca_oas`` entries: as given before the first month, and after it in the money of the year
+    the saved household starts in, with the claims made since."""
+    profile = extract.person.profiles.get(CA)
+    if profile is None:
+        return []
+    given = profile.pension_inputs
+    if not extract.extractor.stepped:
+        return list(given.values())
+    entries = (_cpp(extract.person, given.get(CA_CPP.program)), _oas(extract.person, given.get(CA_OAS.program)))
+    return [entry for entry in entries if entry is not None]
+
+
+def _cpp(person: Any, given: Any) -> Any:
+    """The ``ca_cpp`` entry: what the pension pays now, once it has started, else the statement's estimate with the growth
+    of the average maximum since or the record with the run's years, and any survivor's pension paid now."""
+    from .spec_models import models
+
+    standing, claim, year = CA_CPP.standing(person), person.public_pension(CA_CPP.program), person.model.year
+    survivor = round(CA_CPP.survivor_pension(person)[0], 2) or None
+    if given is None and claim is None and survivor is None:
+        return None
+    fields: dict[str, Any] = {"claim_age": None if claim is None else claim.claim_age}
+    if CA_CPP._started(person) is not None:
+        fields["pension_paid_monthly"] = round(CA_CPP.benefit(claim), 2)
+        fields["post_retirement_paid_monthly"] = round(CA_CPP.post_retirement_benefits(claim), 2) or None
+    elif standing.statement_monthly is not None:
+        grown = CA_CPP._average(person, year) / CA_CPP._average(person, person.model.start_year)
+        fields["statement_at_65_monthly"] = round(standing.statement_monthly * grown, 2)
+    elif claim is not None or CA_CPP.record_for(person).entries:
+        fields["earnings_history"] = CA_CPP.record_for(person).by_year()
+        fields["children_raised"] = None if given is None else given.children_raised
+    return models().CanadaCPP(program=CA_CPP.program, survivor_pension_monthly=survivor, **fields)
+
+
+def _oas(person: Any, given: Any) -> Any:
+    """The ``ca_oas`` entry, with the age of the claim there is. Its amount is the law's, so it is not in it."""
+    from .spec_models import models
+
+    claim = person.public_pension(CA_OAS.program)
+    if claim is None:
+        return given
+    years = None if given is None else given.residence_years_at_claim
+    return models().CanadaOAS(program=CA_OAS.program, claim_age=claim.claim_age, residence_years_at_claim=years)
 
 
 def first_home_block(extract: Any) -> dict[str, Any]:

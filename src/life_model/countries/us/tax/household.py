@@ -158,7 +158,9 @@ def students(unit: "USFilingUnit") -> list[Student]:
             continue
         expenses = getattr(child, "education_expenses_this_year", 0.0) - getattr(child, "education_paid_by_529", 0.0)
         if expenses > 0:
-            out.append(Student(expenses * unit.year_over_months, student_record(child).aotc_years_claimed))
+            goes_on = not unit.looks_ahead or child.in_college_band_now
+            expenses *= unit.year_over_months if goes_on else 1.0
+            out.append(Student(expenses, student_record(child).aotc_years_claimed))
     return out
 
 
@@ -478,17 +480,22 @@ def _post_form_8814(unit: "USFilingUnit") -> None:
 
 def marketplace_months(unit: "USFilingUnit") -> "list[tuple[float, float, float]]":
     """The unit's marketplace coverage months this year, summed across its members' policies by month. For a year the run
-    began within (``USFilingUnit.year_over_months``), more months like the first stand for those before the run."""
+    began within (``USFilingUnit.year_over_months``), more months like the first stand for those before the run; for one
+    that is projected (``USFilingUnit.looks_ahead``), more like the last, while a policy is in force, for those to come."""
     months: list[tuple[float, float, float]] = []
+    in_force = False
     for member in unit.members:
         for policy in member.model.registries.general_insurance_policies.get_items(member):
             if getattr(policy.coverage, "marketplace", None) is None:
                 continue
+            in_force = in_force or policy.is_coverage_active
             for index, month in enumerate(policy.coverage.ptc_months):
                 if index < len(months):
                     months[index] = tuple(a + b for a, b in zip(months[index], month, strict=True))
                 else:
                     months.append(month)
+    if unit.looks_ahead:
+        return months + months[-1:] * (12 - unit.members[0].model.month if in_force else 0)
     before_the_run = round(len(months) * (unit.year_over_months - 1))
     return months[:1] * before_the_run + months
 
@@ -877,7 +884,8 @@ def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False
         return
     from ..person_rules import student_loan_interest
 
-    interest = {m.unique_id: student_loan_interest(m) for m in unit.members}
+    to_come = unit.year_over_months if unit.looks_ahead else 1.0
+    interest = {m.unique_id: student_loan_interest(m) * to_come for m in unit.members}
     total = sum(interest.values())
     if total <= 0:
         return
@@ -947,6 +955,14 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     _post_form_8814(unit)
     unit.post_net_operating_loss()
     _apply_ira_phaseouts(unit)
+    _student_loan_deduction(unit)
+
+
+def post_projected_deductions(unit: "USFilingUnit") -> None:
+    """Post the deductions from the income of a projected year (:meth:`USFilingUnit._projected_year
+    <life_model.countries.us.filing_unit.USFilingUnit._projected_year>`) that :func:`post_year_end_adjustments` figures at
+    the year end and that move no money: half the self-employment tax and student loan interest."""
+    _post_self_employment_deductions(unit)
     _student_loan_deduction(unit)
 
 
