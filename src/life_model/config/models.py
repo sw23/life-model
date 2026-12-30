@@ -16,6 +16,8 @@ The U.S. config models (the U.S. tree, ``USConfigModel``, and its sections, ``US
 too, under their legacy import path, importing the pack on first use.
 """
 
+import pickle
+from functools import cache
 from importlib.resources import files
 from typing import Any, ClassVar, Literal, Self
 
@@ -682,10 +684,21 @@ def split_neutral(
 BASE_DATA_PACKAGE = "life_model.config"
 
 
+@cache
+def _pickled_yaml(text: str) -> bytes:
+    return pickle.dumps(yaml.safe_load(text) or {})
+
+
+def _packaged_yaml(text: str) -> dict[str, Any]:
+    """The data of a packaged YAML file's ``text``. Parsing the U.S. defaults takes longer than building a model, so
+    each text is parsed once per process; every call returns its own copy, which the caller may change."""
+    return pickle.loads(_pickled_yaml(text))
+
+
 def base_defaults_data() -> dict[str, Any]:
     """The neutral base's packaged defaults (``config/data/base_defaults.yaml``), not yet validated."""
     data_file = files(BASE_DATA_PACKAGE) / "data" / "base_defaults.yaml"
-    return yaml.safe_load(data_file.read_text(encoding="utf-8")) or {}
+    return _packaged_yaml(data_file.read_text(encoding="utf-8"))
 
 
 class BaseFinancialConfigModel(StrictModel):
@@ -734,7 +747,7 @@ class CountryConfigModel(StrictModel):
             directory = files(cls.data_package) / "data"
             for entry in sorted(directory.iterdir(), key=lambda e: e.name):
                 if entry.name.endswith(".yaml"):
-                    data = deep_merge(data, yaml.safe_load(entry.read_text(encoding="utf-8")) or {})
+                    data = deep_merge(data, _packaged_yaml(entry.read_text(encoding="utf-8")))
         return data
 
     @classmethod
