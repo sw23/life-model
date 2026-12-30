@@ -34,6 +34,7 @@ feature in means replacing the ``raise missing(...)`` of its methods with the ru
 
 import datetime
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from ...ledger import FlowKind
@@ -175,7 +176,10 @@ class CATaxSystem(TaxSystemDefaults):
         """``member``'s income entries for ``year`` so far, then their hypothetical additions in ``inputs``, each in
         CAD at the rate of its own month (a hypothetical entry without a month, at the current month's), at the
         amount received (``IncomeEntry.received``: a public pension benefit's gross, never the U.S. return's
-        taxable share). A benefit's program is its entry's ``source`` (``"ca_cpp"``, ``"ca_oas"``).
+        taxable share). A benefit's program is its entry's ``source`` (``"ca_cpp"``, ``"ca_oas"``). An entry booked with
+        the part each country's system excludes (a home's gain, a pension with an employee basis) counts at the gross less
+        Canada's own part (``IncomeEntry.taxable_for``): the principal residence exemption and the gain on the other
+        owner's return, and nothing of a pension.
 
         A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains.
 
@@ -186,12 +190,17 @@ class CATaxSystem(TaxSystemDefaults):
         def sale_gain(entry) -> bool:
             return entry.income_type in _GAIN_TYPES and entry.source == "brokerage_sale"
 
+        def received(entry) -> float:
+            if entry.attributes and "excluded" in entry.attributes:
+                entry = replace(entry, amount=entry.taxable_for(self.country), gross=0.0)
+            return entry.amount_in(self.currency, fx, field="received")
+
         def item(entry) -> CAIncomeItem:
             month = entry.month if entry.month is not None else model.month
             return CAIncomeItem(
                 entry,
                 month,
-                entry.amount_in(self.currency, fx, field="received"),
+                received(entry),
                 entry.amount_in(self.currency, fx, field="gross"),
             )
 

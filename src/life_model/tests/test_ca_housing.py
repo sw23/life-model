@@ -313,5 +313,109 @@ class TestACouplesHome(unittest.TestCase):
         self.assertFalse([f for f in validate_spec(spec) if f.code == "country_data_incomplete"])
 
 
+HOUSE = home("house", 300000, current_value=500000, purchase_year=2016)
+COTTAGE = home("cottage", 200000, current_value=310000, purchase_year=2016)
+
+
+def sale(key: str, year: int, month: int, person: str = "pat") -> dict:
+    event = {"action": "sell_home", "person": person, "at": {"year": year, "month": month}, "home": key}
+    return event | {"selling_cost_pct": 0}
+
+
+def two_people(pats=(), sams=(), events=(), *, end: int = 2026, married: bool = True, citizens=()) -> dict:
+    """Pat and Sam in Ontario, each with their own list of homes; ``citizens`` are U.S. citizens too."""
+    spec = household(pats, events, bank=900000)
+    spec["meta"]["accepted_warnings"] += [] if married else ["unmarried_adults"]
+    (pat,) = spec["people"]
+    savings = {**pat["accounts"][0], "id": "savings"}
+    spec["people"].append({**pat, "id": "sam", "name": "Sam", "accounts": [savings], "housing": list(sams)})
+    spec["meta"]["end_year"] = end
+    if married:
+        spec["relationships"] = {"marriages": [{"spouses": ["pat", "sam"]}]}
+    return citizens_of_the_us(spec, *citizens)
+
+
+def citizens_of_the_us(spec: dict, *citizens: str) -> dict:
+    for person in spec["people"]:
+        if person["id"] in citizens:
+            person["citizenship"] = ["US", "CA"]
+    if citizens:
+        spec["meta"]["accepted_warnings"] += ["citizenship_unspecified", "fbar_fatca_reporting"]
+        spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
+    return spec
+
+
+def ran(spec):
+    model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+    return model, model.run()
+
+
+def line_of(spec, year: int, line: str = "T1:12700") -> list:
+    """``line`` of each person's Canadian return for ``year``."""
+    model, result = ran(spec)
+    return [returned(result, model, who, year).detail.lines.get(line, 0.0) for who in model.household.people]
+
+
+class TestAUSCitizenInCanada(unittest.TestCase):
+    """The U.S. and Canada each exempt their own part of a gain, and the Canadian return reads Canada's."""
+
+    def assert_lines(self, found, expected):
+        self.assertEqual(len(found), len(expected))
+        for one, wanted in zip(found, expected, strict=True):
+            self.assertAlmostEqual(one, wanted, places=4)
+
+    def test_two_homes(self):
+        # 2/11 of 110,000 is exempt: 90,000 is a gain, 45,000 each, half of it taxable.
+        for citizens in (("pat",), ("sam",), ("pat", "sam")):
+            with self.subTest(citizens=citizens):
+                spec = two_people([HOUSE], [COTTAGE], [sale("house", 2026, 4), sale("cottage", 2026, 5, "sam")])
+                self.assert_lines(line_of(citizens_of_the_us(spec, *citizens), 2026), [22500, 22500])
+
+    def test_the_only_home(self):
+        # The gain of 1,000,000 is exempt in Canada. The U.S. excludes 250,000 USD of it, 342,500 CAD.
+        big = HOUSE | {"current_value": 1300000}
+        dollars = {"kind": "bank", "id": "usd", "company": "Example Bank", "balance": 100, "currency": "USD"}
+        dollars["interest_pct"] = 0
+        couple = two_people([big], [], [sale("house", 2026, 4)], citizens=["pat"])
+        alone = citizens_of_the_us(household([big], [sale("house", 2026, 12)]), "pat")
+        for spec in (couple, alone):  # the U.S. taxes the rest of the gain, in its dollars
+            spec["people"][0]["accounts"] = [{**spec["people"][0]["accounts"][0], "primary": True}, dollars]
+        self.assert_lines(line_of(couple, 2026), [0, 0])
+        self.assert_lines(line_of(alone, 2026), [0])
+        model = build(yaml.safe_dump(alone), seed=1, checks="strict")
+        entries = []
+        pat = model.household.people["pat"]
+        append = pat.income.append
+        pat.income.append = lambda entry: (entries.append(entry), append(entry))
+        model.run()
+        (entry,) = [entry for entry in entries if entry.source == "home_sale"]
+        self.assertAlmostEqual(entry.taxable_for("US"), 657500, places=4)
+        self.assertAlmostEqual(entry.taxable_for("CA"), 0, places=4)
+
+    def test_a_flipped_home(self):
+        # The gain is 100,000, half on each return: the home's one cost is the U.S.'s, the price.
+        bought = purchase(600000, 600000, month=2)
+        bought["home"]["current_value"] = 700000
+        spec = two_people([], [], [bought, sale("condo", 2026, 8)], citizens=["pat"])
+        self.assert_lines(line_of(spec, 2026, "T1:13000"), [50000, 50000])
+
+    def test_a_pension_with_the_owners_own_contributions_is_taxed_in_full(self):
+        # The U.S. excludes a part of each payment for the basis of 60,000. Canada excludes nothing.
+        pension = {
+            "kind": "pension",
+            "id": "plan",
+            "company": "Example Works",
+            "vesting_years": 0,
+            "benefit_annual": 24000,
+        }
+        spec = household()
+        (pat,) = spec["people"]
+        pat |= {"age": 60, "birth": "1966-01"}
+        pat["accounts"].append(pension | {"start_age": 60, "employee_basis": 60000})
+        model, result = ran(citizens_of_the_us(spec, "pat"))
+        self.assertGreater(model.household.items["plan"].monthly_exclusions["US"], 0)
+        self.assertAlmostEqual(returned(result, model, "pat", 2026).detail.lines["T1:11500"], 24000, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -696,6 +696,21 @@ class TestEngineGaps(unittest.TestCase):
         self.assertEqual(written.canada.hbp_balance, 15000)
 
     @unittest.expectedFailure
+    def test_a_us_tax_bill_paid_in_canadian_dollars_is_posted_in_them(self):
+        """What the bank pays the IRS is what the ledger says left it. ``multi_currency`` is set by an account in a second
+        currency, not by a tax system's, so the entries have the U.S. dollar amounts, marked as CAD."""
+        fill(self, *MINIMAL_FEATURES)
+        data = yaml.safe_load(_minimal(person={"citizenship": ["US", "CA"]}))
+        data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
+        data["people"][0]["accounts"][0]["balance"] = 2000000
+        data["people"][0]["accounts"][0]["interest_pct"] = 50
+        model = build(yaml.safe_dump(data), seed=1)
+        model.run()
+        irs = [entry for entry in model.ledger.entries if (entry.sink or "").startswith("IRS")]
+        self.assertGreater(sum(entry.amount for entry in irs), 0)
+        self.assertEqual([v for v in model.invariant_violations if "conservation" in str(v)], [])
+
+    @unittest.expectedFailure
     def test_nothing_is_withheld_from_a_withdrawal_within_a_rrifs_minimum(self):
         """No tax is withheld from what a RRIF pays toward the year's minimum, asked for or not. ``pay_out`` figures the
         withholding after the withdrawal has counted toward the minimum, so the rule cannot tell what was left of it."""
