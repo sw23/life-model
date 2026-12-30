@@ -31,7 +31,8 @@ reports each one that is not filled in:
   ``cpp_record_counted_twice`` (a warning) for those of a first year the run simulates whole;
 * ``oas_residence_not_given`` and ``oas_residence_too_short`` (warnings) for an OAS claim without the years lived in Canada
   before the run, or with too few for a pension;
-* ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming.
+* ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming;
+* ``us_tax_without_credit`` (a warning) for a U.S. person who lives in Canada: the U.S. tax has no credit for Canada's.
 
 The checks of the first-home plans are in :mod:`~life_model.countries.ca.validate_first_home`.
 
@@ -374,6 +375,7 @@ def check_spec(spec, config) -> list:
     findings += _home_history_findings(spec)
     findings += _cpp_findings(spec, config)
     findings += _oas_findings(spec, config)
+    findings += _us_person_findings(spec)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -408,6 +410,28 @@ def check_spec(spec, config) -> list:
                 )
             )
     return findings + references
+
+
+def _us_person_findings(spec) -> Iterator:
+    """The Canadian returns do not say how much of their tax is on which income
+    (:attr:`~life_model.tax_system.TaxResult.taxed_by_source`), so the U.S. credits a citizen in Canada with nothing."""
+    from ...spec.validate import WARNING, Finding
+
+    for i, person in enumerate(spec.people):
+        if not any(country == CA for _, (country, _) in _residences(spec, person)):
+            continue
+        for k, country in _citizenships(person):
+            if country == US:
+                yield Finding(
+                    WARNING,
+                    f"people[{i}].citizenship[{k}]",
+                    f"{person.name} is a U.S. person who lives in Canada, and the U.S. tax is figured without the foreign tax "
+                    "credit for the Canadian tax: the same income is taxed by both countries.",
+                    "expect the U.S. tax to be far too high (Canada's is usually the larger, which would leave little or none), or "
+                    "leave the U.S. citizenship out to see the Canadian side alone.",
+                    "us_tax_without_credit",
+                )
+                break
 
 
 def first_law(config: Any) -> Any:
