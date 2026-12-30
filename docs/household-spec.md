@@ -21,8 +21,9 @@ varies under stochastic and path economies. Unknown keys are errors.
 **Not yet supported.** Fields and kinds marked *not yet supported* are declared so statements can
 be written down now; the validator rejects a spec that sets one, saying what the engine does not model.
 
-**Construction order.** The builder never uses the order lists are written in: it sorts each list
-(kind, `primary` bank first, then id and content) and builds model, family, people, bank
+**Construction order.** The builder does not use the order lists are written in, except for a person's
+homes, whose first is the main one. It sorts every other list (kind, `primary` bank first, then id and
+content) and builds model, family, people, bank
 accounts, jobs, 401ks, stock plans, other accounts, debts, housing, insurance, children, 529s,
 healthcare, Social Security, giving, marriages, then events. The head of a married tax unit is the
 first spouse listed in `relationships.marriages`; that is a modeling choice, since the household
@@ -226,7 +227,7 @@ Builds: `Person`.
 | `jobs` | list[[Job](#job) \\| [SelfEmployment](#selfemployment)] |  | [] |  | The person's work: W-2 jobs, and a business of their own (kind: self_employed). |
 | `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [InheritedRothAccount](#inheritedrothaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline), [UnpaidBills](#unpaidbills)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt). |
-| `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. |
+| `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. The first home is the main one, which matters with more than two: the U.S. return deducts mortgage interest on the main home and one other. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
 | `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |

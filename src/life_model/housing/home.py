@@ -166,6 +166,10 @@ class Home(LifeModelAgent):
         self.joint = joint
         self.community_property = community_property
         self.sold: bool = False
+        #: Its place among its owner's homes, the lowest first (:attr:`Person.homes_in_order`).
+        self.rank: int = person.next_home_rank()
+        #: On a copy kept for the return of whoever no longer has it (:meth:`pass_on`), the month it left them.
+        self.left_in: int | None = None
         #: ``(year, month)`` the home was bought (None: owned before the run, date unknown).
         self.purchase_period: tuple[int, int] | None = None if purchase_year is None else (int(purchase_year), 1)
         if purchase is not None:
@@ -563,6 +567,7 @@ class Home(LifeModelAgent):
         mortgage interest the owner paid this year, and note here how far that came. The copy is only to read."""
         as_it_stood = copy.copy(self)
         as_it_stood.paid_through = list(self.paid_through)
+        as_it_stood.left_in = self.model.month
         if self.mortgage is not None:
             as_it_stood.mortgage = self.mortgage.pass_on()
         self.paid_through.append(PaidThrough(self.person, self.property_tax_paid_this_year))

@@ -59,6 +59,11 @@ class MarketplaceCoverage:
             raise ValueError("advance_monthly must be non-negative")
 
 
+#: An income in cents times a figure of four decimals has at most six. A product is rounded to them before it is compared or
+#: rounded further: the binary product of 17,000 and 0.0215 is a little under 365.50.
+_DIGITS = 6
+
+
 def _half_up(value: float, places: int = 0) -> float:
     quantum = Decimal(1).scaleb(-places)
     return float(Decimal(str(value)).quantize(quantum, rounding=ROUND_HALF_UP))
@@ -69,7 +74,7 @@ def fpl_percent(household_income: float, family_size: int, params: "PremiumTaxCr
     poverty = params.poverty_line.for_family(max(1, family_size))
     if household_income > poverty * 4:
         return 401
-    return int(max(0.0, household_income) * 100 // poverty) if poverty > 0 else 0
+    return int(round(max(0.0, household_income) * 100, _DIGITS) // poverty) if poverty > 0 else 0
 
 
 def applicable_figure(percent: float, params: "PremiumTaxCreditYear") -> float:
@@ -108,7 +113,7 @@ def premium_tax_credit(
     advance = sum(m[2] for m in months)
     percent = fpl_percent(household_income, family_size, params)
     figure = applicable_figure(percent, params)
-    contribution = _half_up(max(0.0, household_income) * figure)
+    contribution = _half_up(round(max(0.0, household_income) * figure, _DIGITS))
     eligible = (
         months
         and filing_status.name != "MARRIED_FILING_SEPARATELY"

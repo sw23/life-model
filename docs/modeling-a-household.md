@@ -44,7 +44,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Brokerage statement | `kind: brokerage` with `lots` (`value`, `cost_basis`, `acquired_year`, `acquired_month`: the oldest lot is sold first) or a single `balance`; separate stock and bond funds as one account per fund (see "Funds in a taxable account" below); `joint: true` for a joint account. No lot can be dated after the month the account enters the run (`acquired_after_start`). At the first death half of a joint account's `cost_basis` moves to its value, or all of it in a community property state (AZ, CA, ID, LA, NV, NM, TX, WA, WI); set `community_property` when the state the couple lived in at the start does not tell. An account in one name is taken as that person's separate property in every state: list community property as `joint: true` |
 | Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events |
 | IRA / HSA / 529 statements | `kind: traditional_ira`, `roth_ira`, `hsa`, `529` |
-| Mortgage statement | `housing[]` `kind: home`: `purchase_price`, `current_value`, `cost_basis`, `purchase_year`, `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
+| Mortgage statement | `housing[]` `kind: home`, the main home first: `purchase_price`, `current_value`, `cost_basis`, `purchase_year`, `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
 | Lease | `kind: rental`: `rent_monthly`, `rent_growth_pct`; `kept_by_heir` if an heir lives there |
 | Loan statements | `debts[]` `kind: car`, `student`, `credit_card`, `heloc`: `rate_pct` (APR), then the statement's terms (`original_amount` with `term_months`/`term_years` and `origination`, or the current `balance` with `remaining_months`), `extra_principal_monthly`; `schedule: statement` when the balance is above what the original terms leave (late payments, a deferral); a student loan's `loan_type` (leave it unset when the statement does not say); a student loan's `deferment_until` and `qualifying_payments`; a card's `spending_charged_pct`; a HELOC's `home`, `improvement_balance` |
 | Insurance declarations | `insurance[]` `kind: life` (term/whole; an existing policy's `issue_year`, `cash_value`, `loan_balance`) or another kind, each with its own fields (`health` with `deductible`, `coinsurance_pct`, `oop_max_annual`; `disability` with `benefit_pct`; `auto`, `home`, `renters`, ...) |
@@ -150,11 +150,23 @@ In the year of a purchase or a sale, the U.S. return deducts the mortgage intere
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.
 
-The U.S. return deducts mortgage interest on two homes at most, the main home and one other. Nothing in the spec says which
-home is the main one, or that a home is rented out, so with more than two mortgaged homes the return takes the two with the
-most interest (spouses who file separately have two together). The deduction is too large when the main home is not one of
-those two: one without a mortgage, or an apartment you rent. From 2026 the premiums of a mortgage's `pmi` are deducted
-with the interest, up to an income of $109,000.
+The U.S. return deducts mortgage interest on two homes at most, the main home and one other. **With more than two homes,
+list the main one first** in `housing`, even when it has no mortgage: the first home is taken as the main one, and the other
+is the one of the rest with the most interest.
+
+- A couple's homes are in the order of the marriage's `spouses`: the first spouse's homes, then the other's. So list the main
+  home under the first spouse. Spouses who file separately have the same two homes together, one each or both one spouse's.
+- A home bought or inherited during the run comes after its owner's other homes. When the first home is sold, the next one
+  is the main one from that month on. After a death, a surviving spouse's homes keep the couple's order.
+- The deduction is still wrong when the main home is not the first one, when you live in an apartment you rent (the first
+  home you own then counts as the main one), and for a home that is let, which has rules of its own.
+
+From 2026 the premiums of a mortgage's `pmi` are deducted with the interest, on the same two homes, up to an income of
+$109,000.
+
+A mortgage from before December 16, 2017 keeps the $1,000,000 limit when it is refinanced, up to the balance it had. By law
+that ends with the term of the original loan (IRC §163(h)(3)(F)(ii)(II)); the model lets it go on as long as the new loan,
+so in those later years the deduction can be too large on a balance over $750,000.
 
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new

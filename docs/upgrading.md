@@ -200,9 +200,16 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   $1,000, or part of it, of income over $100,000, so nothing above $109,000 (half of these amounts on a separate return).
   With an income of $90,000, a mortgage of $300,000 at 6%, a property tax of $12,000 and $200 a month of insurance, the
   federal tax for 2026 is $7,456 in place of $7,984. A return for an earlier year does not change.
-- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
-  the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
-  in place of $43,592. The property tax of every home still counts.
+- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The main home is
+  the first one listed in `housing`, with or without a mortgage, and the other is the one with the most interest. Somebody
+  with mortgages of $200,000, $240,000 and $300,000 at 6%, in this order, deducts $29,454 in 2026 in place of $43,592. The
+  property tax of every home still counts. A spec with more than two homes should list the main one first. The builder
+  now keeps the order of a person's homes, which it sorted before, and so do the keys of homes without an `id`
+  (`alex.housing[0]`).
+- **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the
+  refinance. They went by the balance at the refinance, so a large payment before it, or a balance over $750,000, lowered the
+  deduction. A loan of $1,100,000 from December 2016 at 6%, refinanced without cash in July 2026, deducts $56,068 of
+  interest in place of $55,937.
 - **A home loan that changes during the year.** The interest of each month is deducted for what was owed in that month. The
   loan as it was in December counted for the whole year. So a home equity line of $50,000 for improvements, paid off in six
   months, deducts its $839 of interest, where it deducted nothing. A draw or a refinance for cash late in the year no longer
@@ -561,6 +568,9 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The premium tax credit under the poverty line** is allowed when part of it was paid in advance. A household whose
   income ended the year below 100% of the line lost the whole credit and repaid the advance: with $13,000 of income in
   2026 and $600 a month in advance, it now gets $1,200 where it owed $7,200. Without an advance there is still no credit.
+- **The premium tax credit** is no longer $1 too high when the household's contribution ends in exactly 50 cents: with
+  $17,000 of income in 2027 the contribution is $366 (2.15% is $365.50), not $365. An income of exactly a whole percent of
+  the poverty line, such as $33,037.20 (207%), is no longer taken as one percent less.
 - **The saver's credit** counts contributions less the distributions that Form 8880 lists. Pensions, Roth withdrawals and
   other untaxed withdrawals now reduce it: a worker of 62 who defers $900 and draws a $6,000 pension gets nothing in place
   of $450. Roth conversions and inherited accounts no longer do: converting $1,500 leaves a $575 credit where it left
