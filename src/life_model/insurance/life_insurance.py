@@ -441,6 +441,9 @@ class LifeInsurance(LifeModelAgent):
                 currency=self.currency,
             )
             paid_to = f"{insured.name}'s estate" if recipient is None else recipient.name
+            if recipient is not None:
+                # Theirs outside the estate transfer, but in the gross estate of the insured, who owned the policy.
+                insured._left_by_contract.append((self, benefit_amount, recipient))
 
             self.stat_death_benefit_paid = benefit_amount
             money = self.model.format_money(insured.in_reporting(benefit_amount, self.currency))

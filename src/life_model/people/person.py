@@ -318,8 +318,9 @@ class Person(LifeModelAgent):
         #: Set at a death with no one to inherit: what the estate paid from each of its balance-sheet lines, by label
         #: (negative for a balance due that was paid).
         self._estate_paid: dict[str, float] = {}
-        #: Set at the person's death: each annuity others are paid from after it, its value then and who gets it.
-        self._annuities_left: list[tuple[Any, float, Person]] = []
+        #: Set at the person's death: each annuity or life insurance policy that pays somebody after it, what that is
+        #: worth and who gets it.
+        self._left_by_contract: list[tuple[Any, float, Person]] = []
         # Year this person was widowed (used to switch filing status to SINGLE the following year).
         self._widowed_year: int | None = None
         # A spouse who died this year: their income so far this year is on this person's joint return.
@@ -1984,7 +1985,7 @@ class Person(LifeModelAgent):
             annuity.settle_owner_death(inheritor)
             recipient = inheritor if annuity.person is self else annuity.person  # a joint annuitant gets their own
             if value > 0 and recipient is not None:
-                self._annuities_left.append((annuity, value, recipient))
+                self._left_by_contract.append((annuity, value, recipient))
 
     def _charge_end_of_life_costs(self):
         """Charge funeral and final-year medical costs against the estate.
@@ -2173,7 +2174,7 @@ class Person(LifeModelAgent):
             Event(
                 EventKind.INHERITANCE,
                 person=inheritor,
-                amount=estate.gross_value - self._annuities_left_value(),
+                amount=estate.gross_value - self._left_by_contract_value(),
                 cause=f"estate of {self.name}",
                 message=f"{self.name}'s estate transferred to {inheritor.name}",
             )
@@ -2213,8 +2214,8 @@ class Person(LifeModelAgent):
 
         share = 0.0
         passing_outside_residual = 0.0
-        for annuity, value, recipient in self._annuities_left:
-            value = self._estate_value(value, annuity)
+        for contract, value, recipient in self._left_by_contract:
+            value = self._estate_value(value, contract)
             passing_outside_residual += value
             if recipient is spouse:
                 share += value
@@ -2287,8 +2288,8 @@ class Person(LifeModelAgent):
             )
 
     def _gross_estate_value(self) -> float:
-        """Approximate estate value (account balances, home equity and what annuities pay others after the death), in the
-        reporting currency.
+        """Approximate estate value (account balances, cash held outside a bank, home equity, and what annuities and life
+        insurance pay others after the death), in the reporting currency.
 
         Revocable-trust balances are included (the grantor keeps control, so they remain in the
         gross estate); irrevocable-trust balances are excluded — that exclusion is the modelable
@@ -2296,16 +2297,28 @@ class Person(LifeModelAgent):
         """
         from ..estate.trust import TrustType
 
-        total = sum(self._estate_value(getattr(a, "balance", 0.0), a) for a in self._owned_financial_agents())
+        total = self._estate_value(self.cash, self)
+        total += sum(self._estate_value(getattr(a, "balance", 0.0), a) for a in self._owned_financial_agents())
         for home in self.homes:
             equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
             total += self._estate_value(max(0.0, equity), home)
         total += sum(self._estate_value(t.balance, t) for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
-        return total + self._annuities_left_value()
+        return total + self._left_by_contract_value()
 
-    def _annuities_left_value(self) -> float:
-        """What this person's annuities pay others after their death (IRC §2039), in the reporting currency."""
-        return sum(self._estate_value(value, annuity) for annuity, value, _ in self._annuities_left)
+    def _left_by_contract_value(self) -> float:
+        """What this person's annuities and life insurance pay others after their death (IRC §2039, §2042(2)), in the
+        reporting currency."""
+        return sum(self._estate_value(value, contract) for contract, value, _ in self._left_by_contract)
+
+    def _insurance_left_value(self, spouse: Optional["Person"] = None) -> float:
+        """The life insurance in :meth:`_left_by_contract_value`: all of it, or what ``spouse`` gets."""
+        from ..insurance.life_insurance import LifeInsurance
+
+        return sum(
+            self._estate_value(value, contract)
+            for contract, value, recipient in self._left_by_contract
+            if isinstance(contract, LifeInsurance) and (spouse is None or recipient is spouse)
+        )
 
     def _inherit_deferred(self, beneficiary: "Person", accounts: list) -> None:
         """Pass ``accounts`` (the decedent's, going to ``beneficiary``, who is not the surviving spouse) through each
@@ -2539,6 +2552,7 @@ class Person(LifeModelAgent):
         the gross estate by the country of each asset's situs, in that country's currency."""
         from ..death import Estate
         from ..estate.trust import TrustType
+        from ..insurance.life_insurance import LifeInsurance
 
         by_country: dict[str, float] = {}
 
@@ -2559,8 +2573,9 @@ class Person(LifeModelAgent):
         for trust in self.trusts:
             if trust.trust_type == TrustType.REVOCABLE:
                 add(trust, trust.balance)
-        for annuity, value, _ in self._annuities_left:
-            add(annuity, value)
+        for contract, value, _ in self._left_by_contract:
+            if not isinstance(contract, LifeInsurance):
+                add(contract, value)
         month = (self.model.year, self.model.month)
         return Estate(
             self,
@@ -2573,6 +2588,8 @@ class Person(LifeModelAgent):
             self.model.reporting_currency,
             marital_share,
             deductions,
+            self._insurance_left_value(),
+            self._insurance_left_value(self.spouse) if self.spouse is not None else 0.0,
         )
 
     def _apply_estate_tax(self, inheritor: "Person", taxable_base: float, estate=None):
