@@ -556,6 +556,14 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **Estimated tax of a household saved during a run** (`spec_from_model`) goes by the tax of its last return. The saved
   household kept the `prior_year_tax` of the year before the run: with $10,000 given and a tax of $37,608 since, the
   first year after loading paid $10,000 of estimated tax.
+- **Deductions and credits in the `current_year` estimated tax.** The projection of the year's tax puts mortgage interest,
+  mortgage insurance, medical, care and college costs, student loan interest and marketplace premiums on a full year, as it
+  does the income, and takes the deduction for half the self-employment tax. April, June and September paid too much, and
+  January the rest, for whoever itemizes or has such a credit, and a little too much for every business. In a state without
+  income tax, with a business profit of $200,000, a mortgage of $500,000 at 6% and $10,000 of property tax, the
+  installments were $12,572, $12,141, $11,390 and $7,883; now each is about $10,997. The return does not change. A credit
+  larger than expected could make the payments for the year too high: with $12,000 of marketplace premiums and a profit of
+  $50,000 they came to $3,244, not $2,074. Contribution plans hold back a little less cash for the year's tax too.
 - **Estimated tax after a mid-year start.** The `safe_harbor` policy pays a full year's tax in the second year, where it
   paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
   months simulated, both policies spread the year over the installments due from the start on, and the underpayment

@@ -3199,7 +3199,8 @@ class EstimatedPayments(SpecModel):
     policy: Literal["safe_harbor", "current_year"] | None = spec_field(
         None,
         description="'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% "
-        "of this year's projected tax; each less the withholding expected, a quarter per installment.",
+        "of this year's tax, projected from the income and the deductible costs of the year so far; each less the "
+        "withholding expected, a quarter per installment.",
         core="EstimatedPayments.policy",
     )
     prior_year_tax: NonNegativeMoney | None = spec_field(

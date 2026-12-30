@@ -147,8 +147,7 @@ class TestEstimatedTax(unittest.TestCase):
                     self.assertEqual(first.estimated_tax_penalty, 0)
 
     def test_withholding_is_expected_for_the_months_simulated(self):
-        # Pay and a business: September's instalment is about half of what the withholding leaves (the projection
-        # leaves out the year-end deduction for half the self-employment tax, as it does in a full year).
+        # Pay and a business: September's instalment is half of what the withholding leaves.
         model = _model(start_month=7, years=1)
         person = _person(model, 45)
         us_profile(person).estimated_payments = EstimatedPayments(policy="current_year", prior_year_tax=30_000)
@@ -159,7 +158,7 @@ class TestEstimatedTax(unittest.TestCase):
         filed = us_profile(person).tax_returns[2026]
         september = payments_of(person, 2026).estimated[0][1]
         self.assertGreater(september, 0)
-        self.assertAlmostEqual(september, filed.estimated_tax_payments / 2, delta=0.1 * september)
+        self.assertAlmostEqual(september, filed.estimated_tax_payments / 2, delta=0.01 * september)
 
     def test_the_penalty_skips_the_instalments_before_the_first_one_due(self):
         def form_2210(withholding: float):

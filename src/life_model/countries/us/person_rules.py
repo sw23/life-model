@@ -90,7 +90,9 @@ def charitable_deductions(person: "Person") -> float:
     return donation_deductions + daf_contribution_deductions
 
 
-def unreimbursed_medical_expenses(person: "Person", year_over_months: float = 1.0) -> float:
+def unreimbursed_medical_expenses(
+    person: "Person", year_over_months: float = 1.0, *, looks_ahead: bool = False
+) -> float:
     """This year's unreimbursed medical spend from the healthcare agents, in dollars.
 
     Sums the ``stat_medical_costs`` stamped in ``pre_step`` by the person's opt-in healthcare
@@ -102,17 +104,26 @@ def unreimbursed_medical_expenses(person: "Person", year_over_months: float = 1.
     For somebody who died this year: what they paid before the death, and the medical costs their estate pays
     (:func:`medical_costs_paid_by_estate`).
 
-    ``year_over_months`` multiplies what is paid month by month: the agents' costs, less what an HSA reimbursed.
+    ``year_over_months`` multiplies what is paid month by month: the agents' costs, less what an HSA reimbursed. When it
+    ``looks_ahead`` to months to come, costs that need not go on count once: those of long-term care, whose end is not
+    known and whose insurance pays at the year end, and medical costs that a health policy caps for the year.
     """
     model = person.model
-    agents = [*person.medical_costs, *person.medicare, *person.long_term_care]
+
+    def paid(agents) -> float:
+        return sum(
+            booked_in_dollars(model, agent.stat_medical_costs, getattr(agent, "costs_by_currency", None))
+            for agent in agents
+        )
+
     # Costs reimbursed tax-free from an HSA can't also be deducted (IRC §213 / §223(f)(1)).
-    costs = sum(
-        booked_in_dollars(model, agent.stat_medical_costs, getattr(agent, "costs_by_currency", None))
-        for agent in agents
-    )
     record = us_record(person)
-    monthly = (costs - (0.0 if record is None else record.hsa_medical_reimbursed)) * year_over_months
+    costs = paid([*person.medical_costs, *person.medicare, *person.long_term_care])
+    costs -= 0.0 if record is None else record.hsa_medical_reimbursed
+    monthly = costs * year_over_months
+    if looks_ahead:
+        once = paid([*person.long_term_care, *(a for a in person.medical_costs if a.health_coverage() is not None)])
+        monthly = costs + max(0.0, costs - once) * (year_over_months - 1)
     return max(0.0, monthly + deductible_insurance_premiums(person) + medical_costs_paid_by_estate(person))
 
 
@@ -158,11 +169,13 @@ def medical_expense_deduction_with(person: "Person", additional_income: float = 
     return deductible_medical([person], agi(person, additional_income))
 
 
-def deductible_medical(members: "Sequence[Person]", agi: float, year_over_months: float = 1.0) -> float:
+def deductible_medical(
+    members: "Sequence[Person]", agi: float, year_over_months: float = 1.0, *, looks_ahead: bool = False
+) -> float:
     """The medical costs of a return's ``members`` above the floor, a percentage of the return's ``agi``
     (IRC §213(a), Schedule A lines 1 to 4). AGI comes before the itemized deductions, so this is not circular.
-    ``year_over_months``: see :func:`unreimbursed_medical_expenses`."""
-    medical = sum(unreimbursed_medical_expenses(member, year_over_months) for member in members)
+    ``year_over_months`` and ``looks_ahead``: see :func:`unreimbursed_medical_expenses`."""
+    medical = sum(unreimbursed_medical_expenses(m, year_over_months, looks_ahead=looks_ahead) for m in members)
     if medical <= 0:
         return 0.0
     floor_pct = members[0].model.config.healthcare.medical_deduction_agi_floor
@@ -845,6 +858,21 @@ def _home_debts(person: "Person") -> "list[Debt]":
     debts += [line for line in lines if line.lien.tracks_use]
     debts = [debt.paid_since(_paid_by_others(person, debt)) for debt in debts]
     return [debt for debt in debts if debt.interest_paid_this_year or debt.insurance_paid_this_year]
+
+
+def home_loans_year_over_paid(members: "Sequence[Person]") -> float:
+    """What the loans on the members' homes cost this year if they go on as they have, over what they have cost so far:
+    for each payment still to come this year, the average of those made. A loan that is repaid, or on a home that is sold,
+    has none to come."""
+    paid = to_come = 0.0
+    for person in members:
+        for debt in _home_debts(person):
+            months = [start.month for start in _secured_by(debt).month_starts]
+            cost = in_dollars(debt.model, debt.interest_paid_this_year + debt.insurance_paid_this_year, debt.currency)
+            paid += cost
+            if months and debt.principal > 0 and not (_home_of(debt).sold or person.is_deceased):
+                to_come += cost * (12 - months[-1]) / len(months)
+    return 1.0 + to_come / paid if paid > 0 else 1.0
 
 
 def _secured_by(debt: "Debt") -> "HomeLien":
