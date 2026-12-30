@@ -12,13 +12,13 @@ Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
 2035      $0  $6,761  $119,614  $32,810      $463,203    $0    $987,586
 2036      $0  $6,240  $124,211  $33,994      $457,800    $0  $1,082,373
 2037      $0      $0  $242,981  $34,314      $343,969    $0  $1,001,907
-2038      $0  $5,345  $241,415  $34,908      $201,886    $0    $878,127
-2039      $0  $5,468   $78,592  $36,390      $180,770    $0    $794,155
-2040      $0  $5,046   $79,028  $36,447      $157,783    $0    $755,296
-2041      $0  $4,972   $83,511  $38,484      $131,561    $0    $717,877
-2042      $0  $4,939   $85,662  $39,145      $103,555    $0    $620,200
-2043      $0  $4,361   $91,475  $41,084       $69,093    $0    $491,077
-2044      $0  $3,506   $95,321  $42,716       $28,979    $0    $533,508
+2038      $0      $0  $241,415  $34,908      $207,232    $0    $883,472
+2039      $0  $5,485   $78,592  $36,390      $186,178    $0    $799,563
+2040      $0  $5,064   $79,028  $36,447      $163,255    $0    $760,768
+2041      $0  $4,991   $83,511  $38,484      $137,097    $0    $723,413
+2042      $0  $4,958   $85,662  $39,145      $109,156    $0    $625,801
+2043      $0  $4,380   $91,475  $41,084       $74,760    $0    $496,743
+2044      $0  $3,525   $95,321  $42,716       $34,712    $0    $539,242
 2045      $0      $0        $0       $0            $0    $0          $0
 2046      $0      $0        $0       $0            $0    $0          $0
 2047      $0      $0        $0       $0            $0    $0          $0
@@ -34,7 +34,7 @@ Year  Income   Taxes  Spending  Housing  Bank Balance  Debt   Net Worth
 
 Retiree couple: 2026-2056, seed 1, nominal dollars
 final net worth (2056): $0
-totals: income $0, taxes $79,602, spending $2,119,067, housing $510,990, interest paid $0
+totals: income $0, taxes $74,368, spending $2,119,067, housing $510,990, interest paid $0
 net worth peak: $1,663,557 in 2029 (nominal); $1,550,356 in 2027 (start-year dollars)
 lowest cash (year-end bank balance): $0 in 2027 (nominal); $0 in 2027 (start-year dollars)
 shortfall years (bills carried as debt): none
@@ -142,7 +142,7 @@ All amounts in nominal dollars.
 ## Income
 - benefit from Example County pension (Pat): $14,897
 - benefit from Social Security (Pat): $59,964
-- interest from Community Bank (Pat): $2,661
+- interest from Community Bank (Pat): $2,743
 
 ## Growth and other inflows
 - growth (market): $6,140
@@ -154,24 +154,24 @@ All amounts in nominal dollars.
 - spending: medical: $3,641
 - premium: medicare premium: $5,762
 - housing: rent: Two-bedroom rental: $36,447
-- taxes: $5,046 (see the returns below)
+- taxes: $5,064 (see the returns below)
 
 ## How they were paid
-- from cash on hand (income and bank balances): $122,521
+- from cash on hand (income and bank balances): $122,539
 
 ## Savings moves
 - rmd: 2040 required minimum distribution → Pat's BankAccount (Community Bank): $22,012
 
 ## Tax returns
 ### Pat (single, FL)
-- total income $74,290, adjustments $0, AGI $74,290
-- standard deduction $29,050 → taxable income $45,240
-- federal: ordinary $5,046 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,046
-- state $0, Social Security $0, Medicare $0; total $5,046
+- total income $74,441, adjustments $0, AGI $74,441
+- standard deduction $29,050 → taxable income $45,391
+- federal: ordinary $5,064 + preferential $0 + NIIT $0 − credits (none) + penalties (none) = $5,064
+- state $0, Social Security $0, Medicare $0; total $5,064
 - marginal rate 12%, effective federal rate 6.8%
 
 ## Net worth
-- $794,155 → $755,296 (-$38,858): inflows $83,662, outflows $122,521
+- $799,563 → $760,768 (-$38,795): inflows $83,744, outflows $122,539
 
 ## Events
 - [note] Pat donated $2,000 to Food Bank
@@ -282,4 +282,5 @@ All amounts in nominal dollars.
 2044-12 Pat took a $7,421 required minimum distribution from Pat's TraditionalIRA
 2045-01 Pat died at age 87
 2045-01 Pat's estate paid $29,351 in end-of-life costs (funeral + final medical)
+2045-01 Pat's Long Term Care insurance with Example Life ended at the death
 2045-01 Pat's estate had no beneficiary; assets dissolved

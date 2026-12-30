@@ -309,7 +309,8 @@ class LongTermCare(LifeModelAgent):
         """Claim the year's care months before the estate is valued (the agent is then retired). A death in
         pre_step comes after this month's charge, which dies unpaid with the person's bills: it is not
         claimed."""
-        if self._charged_period == self.model.period and self._months_this_year:
+        unpaid = self._charged_period == self.model.period and self.person.spending.owes("long_term_care")
+        if unpaid and self._months_this_year:
             _, charged = self._months_this_year.pop()
             self._gross_charged_total -= charged
             self.stat_medical_costs = max(0.0, self.stat_medical_costs - charged)

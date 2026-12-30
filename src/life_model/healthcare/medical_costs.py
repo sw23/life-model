@@ -54,8 +54,11 @@ class MedicalCosts(LifeModelAgent):
         #: This year's costs before cost sharing, and the share charged under a health policy.
         self.gross_costs_ytd = 0.0
         self.oop_ytd = 0.0
-        # This month's charge as ``(period, gross, share under a health policy)``.
-        self._month_charge: tuple = (None, 0.0, 0.0)
+        # This month's charge as ``(period, gross, share under a health policy, amount charged, its currency)``.
+        self._month_charge: tuple = (None, 0.0, 0.0, 0.0, None)
+        #: The person's share of the rest of their final year's cost, which the estate pays (:meth:`final_year_cost`),
+        #: and its currency.
+        self.final_cost: tuple[float, str | None] = (0.0, None)
         self.model.registries.medical_costs.register(person, self)
 
     def _band_cost(self, age: int) -> float:
@@ -114,14 +117,26 @@ class MedicalCosts(LifeModelAgent):
         """The person's share of the rest of a final year's medical cost at death: ``multiplier`` times the
         year's cost in total, less the costs already incurred this year (after any health policy's cost
         sharing)."""
-        period, gross, oop = self._month_charge
-        if period == self.model.period:
+        period, gross, oop, charged, currency = self._month_charge
+        if period == self.model.period and (not charged or self.person.spending.owes("medical")):
             # A death in pre_step comes after this month's charge, which dies unpaid with the person's bills.
             self.gross_costs_ytd -= gross
             self.oop_ytd -= oop
-            self._month_charge = (None, 0.0, 0.0)
+            if charged:
+                self.stat_medical_costs = max(0.0, snap_money(self.stat_medical_costs - charged))
+                self.costs_by_currency[currency] = max(0.0, self.costs_by_currency[currency] - charged)
+            self._month_charge = (None, 0.0, 0.0, 0.0, None)
         remaining = max(0.0, multiplier * self.annual_cost() - self.gross_costs_ytd)
-        return self._share_of(remaining)
+        share = self._share_of(remaining)
+        self.final_cost = (share, self._cost_currency())
+        return share
+
+    def _cost_currency(self) -> str:
+        """The currency of the costs: the active health system's for its bands, the spending's for an entered cost."""
+        currency = None
+        if self.annual_cost_override is None:
+            currency = getattr(active_health_system(self.person), "currency", None)
+        return currency or self.person.spending.currency or self.person.currency
 
     def on_year_start(self):
         self.gross_costs_ytd = 0.0
@@ -133,16 +148,13 @@ class MedicalCosts(LifeModelAgent):
             return
         gross = self.annual_cost() / 12
         cost = self._share_of(gross)
-        self._month_charge = (self.model.period, gross, cost if self.health_coverage() is not None else 0.0)
+        currency = self._cost_currency()
+        share = cost if self.health_coverage() is not None else 0.0
+        self._month_charge = (self.model.period, gross, share, max(0.0, cost), currency)
         if cost <= 0:
             return
         self.stat_medical_costs = snap_money(self.stat_medical_costs + cost)
-        # The bands are in the active health system's currency; an entered annual cost is in the spending's.
-        currency = None
-        if self.annual_cost_override is None:
-            currency = getattr(active_health_system(self.person), "currency", None)
-        booked = currency or self.person.spending.currency or self.person.currency
-        self.costs_by_currency[booked] = self.costs_by_currency.get(booked, 0.0) + cost
+        self.costs_by_currency[currency] = self.costs_by_currency.get(currency, 0.0) + cost
         self.person.spending.add_expense(cost, category="medical", currency=currency)
 
     def _repr_html_(self):

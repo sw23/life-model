@@ -94,6 +94,9 @@ def unreimbursed_medical_expenses(person: "Person") -> float:
     and net-of-insurance long-term-care costs, plus long-term care insurance premiums up to the
     §213(d)(10) age limit. Each agent's costs are converted from the currencies they were booked in
     (``costs_by_currency``) at the year's average rate.
+
+    For somebody who died this year: what they paid before the death, and the medical costs their estate pays
+    (:func:`medical_costs_paid_by_estate`).
     """
     model = person.model
     agents = [*person.medical_costs, *person.medicare, *person.long_term_care]
@@ -101,9 +104,22 @@ def unreimbursed_medical_expenses(person: "Person") -> float:
     costs = sum(
         booked_in_dollars(model, agent.stat_medical_costs, getattr(agent, "costs_by_currency", None))
         for agent in agents
-    ) + deductible_insurance_premiums(person)
+    )
+    costs += deductible_insurance_premiums(person) + medical_costs_paid_by_estate(person)
     record = us_record(person)
     return max(0.0, costs - (0.0 if record is None else record.hsa_medical_reimbursed))
+
+
+def medical_costs_paid_by_estate(person: "Person") -> float:
+    """The final medical costs a decedent's estate pays, in dollars: treated as paid by the decedent when incurred, for
+    those paid within a year of the death (IRC §213(c)(1)). None of them for an estate that owes estate tax: it deducts
+    them there (§2053), and they cannot be deducted twice (§213(c)(2)). A funeral is no medical cost."""
+    if not person.is_deceased:
+        return 0.0
+    record = us_record(person)
+    if record is not None and record.estate_tax_due:
+        return 0.0
+    return sum(in_dollars(person.model, *medical.final_cost) for medical in person.medical_costs)
 
 
 def reimburse_medical_from_hsas(person: "Person", amount: float) -> float:

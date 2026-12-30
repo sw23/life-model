@@ -46,9 +46,21 @@ class PublicHealthCoverage(LifeModelAgent):
         #: This year's premiums (``stat_medical_costs``) by the currency each was booked in, for a tax system that
         #: deducts them in its own currency (a move can change the currency within a year).
         self.costs_by_currency: dict[str, float] = {}
+        # The last month's premium, as ``(period, amount, currency, spending category)``.
+        self._month_charge: tuple | None = None
 
     def on_year_start(self):
         self.costs_by_currency = {}
+
+    def settle_at_death(self) -> None:
+        """Take off this month's premium when it is not paid: it dies with the person's bills of the month."""
+        if self._month_charge is None:
+            return
+        period, premium, currency, category = self._month_charge
+        if period == self.model.period and self.person.spending.owes(category):
+            self._month_charge = None
+            self.stat_medical_costs = max(0.0, snap_money(self.stat_medical_costs - premium))
+            self.costs_by_currency[currency] = max(0.0, self.costs_by_currency[currency] - premium)
 
     def pre_step(self):
         person = self.person
@@ -70,6 +82,7 @@ class PublicHealthCoverage(LifeModelAgent):
             premium = model.fx.convert(premium, system.currency, currency)
         self.stat_medical_costs = snap_money(self.stat_medical_costs + premium)
         self.costs_by_currency[currency] = self.costs_by_currency.get(currency, 0.0) + premium
+        self._month_charge = (model.period, premium, currency, coverage.premium_category)
         person.spending.add_expense(premium, category=coverage.premium_category)
 
 

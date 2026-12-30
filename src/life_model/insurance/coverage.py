@@ -7,11 +7,12 @@
 
 An :class:`~life_model.insurance.general_insurance.Insurance` policy is the same thing whatever it insures: a company, a
 premium, a coverage amount and claims against it. What differs by type is its **coverage**, an object the policy holds
-(``policy.coverage``) and asks three things:
+(``policy.coverage``) and asks four things:
 
 * :meth:`InsuranceCoverage.charge_premium`: what is due for the premium this month;
 * :meth:`InsuranceCoverage.pay_benefits`: what the policy pays this month without a claim being filed;
-* :attr:`InsuranceCoverage.claim_limit`: the most one claim can be for.
+* :attr:`InsuranceCoverage.claim_limit`: the most one claim can be for;
+* :meth:`InsuranceCoverage.passes_to`: whether the policy goes on for the heir when its owner dies.
 
 :class:`InsuranceCoverage` itself has no terms of its own (auto, home, renters, umbrella, flood, earthquake). A type that
 has some is a subclass: :class:`HealthCoverage`, :class:`DisabilityCoverage` and :class:`LongTermCareCoverage`. A new
@@ -28,6 +29,7 @@ from ..model import Event, month_index, snap_money
 from ..tax.income import IncomeType
 
 if TYPE_CHECKING:
+    from ..people.person import Person
     from .general_insurance import Insurance
 
 __all__ = [
@@ -93,6 +95,14 @@ class InsuranceCoverage:
     def pay_benefits(self) -> None:
         """Pay the month's benefits of a claim in progress (none by default: claims are filed for a loss)."""
 
+    def passes_to(self, heir: "Person", *, is_spouse: bool) -> bool:
+        """Whether the policy goes on for ``heir`` when its owner dies. It does when it covers what the heir takes over
+        (a car, a home, the household's liability); a coverage of the owner's own life or health ends."""
+        return True
+
+    def drop_unpaid_month(self) -> None:
+        """Forget what this month's premium was recorded for: the owner died before it was paid."""
+
 
 class HealthCoverage(InsuranceCoverage):
     """The coverage of a health policy the person pays for themselves (a job's premiums are payroll deductions)."""
@@ -154,8 +164,19 @@ class HealthCoverage(InsuranceCoverage):
             return
         premium = policy.annual_premium / 12
         advance = health_system_for(policy.jurisdiction.country).advance_premium_credit(policy, premium)
-        policy.person.spending.add_expense(premium - advance, category="insurance_premium", currency=policy.currency)
-        policy.stat_premiums_paid += premium - advance
+        policy.charge(premium - advance)
+
+    def passes_to(self, heir: "Person", *, is_spouse: bool) -> bool:
+        """A policy covers its owner and ends with them. Marketplace coverage can be a couple's (its benchmark premium is
+        for "the people covered"), so it goes on for a surviving spouse, unless the spouse has a health policy too."""
+        if self.marketplace is None or not is_spouse:
+            return False
+        policies = heir.model.registries.general_insurance_policies.get_items(heir)
+        return not any(policy.is_active and isinstance(policy.coverage, HealthCoverage) for policy in policies)
+
+    def drop_unpaid_month(self) -> None:
+        """The month is not one of coverage for the premium tax credit (26 CFR 1.36B-3(c)(1)(ii): its premium is paid)."""
+        self.ptc_months = self.ptc_months[:-1]
 
 
 class DisabilityCoverage(InsuranceCoverage):
@@ -241,6 +262,10 @@ class DisabilityCoverage(InsuranceCoverage):
         )
         self.benefits_paid = snap_money(self.benefits_paid + benefit)
 
+    def passes_to(self, heir: "Person", *, is_spouse: bool) -> bool:
+        """No: the policy, and the benefits of an open claim, replace the owner's own pay."""
+        return False
+
 
 class LongTermCareCoverage(InsuranceCoverage):
     """The coverage of a long-term care policy: its ``coverage_amount`` is the yearly benefit while the person needs
@@ -303,6 +328,10 @@ class LongTermCareCoverage(InsuranceCoverage):
             )
         else:
             super().charge_premium()
+
+    def passes_to(self, heir: "Person", *, is_spouse: bool) -> bool:
+        """No: the policy pays for the owner's own care."""
+        return False
 
 
 #: The coverage class of each type of insurance that has terms of its own.

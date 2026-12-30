@@ -266,4 +266,5 @@ All amounts in nominal dollars.
 2061-08 Sam retired from Example Analytics
 2067-12 Sam died at age 71
 2067-12 Sam's estate paid $31,395 in end-of-life costs (funeral + final medical)
+2067-12 Sam's Renters insurance with Example Mutual ended at the death
 2067-12 Sam's estate had no beneficiary; assets dissolved

@@ -595,7 +595,11 @@ class USTaxSystem(TaxSystemDefaults):
         """The federal estate tax (:func:`~life_model.countries.us.estate.us_estate_tax`)."""
         from .estate import us_estate_tax
 
-        return us_estate_tax(estate)
+        charge = us_estate_tax(estate)
+        record = us_record(estate.decedent)
+        if charge is not None and record is not None:
+            record.estate_tax_due = True
+        return charge
 
     def housing_items(self, home: Any, person: Any, year: int) -> Any:
         """IRC §163(h)(3) qualified residence interest and the §121 exclusion

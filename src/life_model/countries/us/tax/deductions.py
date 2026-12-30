@@ -92,23 +92,22 @@ def _charitable_deductions(member: "Person") -> float:
 
 
 def deductible_insurance_premiums(person: "Person") -> float:
-    """Long-term care insurance premiums the person paid this year, or a spouse who died in it, up to the year's
-    §213(d)(10) limit for the insured's age (a medical expense, IRS Pub. 502, and a qualified HSA expense,
-    §223(d)(2)(C)(ii)). Medicare premiums are already in the person's medical costs; other health premiums are left
-    out (only some are qualified HSA expenses, and pre-tax payroll premiums are already excluded from wages)."""
+    """Long-term care insurance premiums the person paid this year, up to the year's §213(d)(10) limit for their age (a
+    medical expense, IRS Pub. 502, and a qualified HSA expense, §223(d)(2)(C)(ii)). Medicare premiums are already in the
+    person's medical costs; other health premiums are left out (only some are qualified HSA expenses, and pre-tax payroll
+    premiums are already excluded from wages)."""
     from ....insurance.coverage import LongTermCareCoverage
 
     year = person.model.year
     limits = person.model.year_config.tax.federal.ltc_premium_limits
     total = 0.0
     for policy in person.model.registries.general_insurance_policies.get_items(person):
-        paid_year, premium = getattr(policy, "premium_paid_year", (None, 0.0))
+        paid_year, premium = policy.premium_paid_year
         if paid_year != year:
             continue
         if isinstance(policy.coverage, LongTermCareCoverage) and limits is not None:
             # §213(d)(10): the insured's attained age before the close of the tax year, or by a death in it.
-            insured: Person = getattr(policy, "premium_paid_for", None) or person
-            attained = age_at_year_end(insured, year)
+            attained = age_at_year_end(person, year)
             cap = next((row.limit for row in limits if attained <= row.max_age), limits[-1].limit)
             total += min(in_dollars(person.model, premium, getattr(policy, "currency", None)), cap)
     return total

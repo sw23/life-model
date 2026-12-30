@@ -112,6 +112,14 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **Long-term care premiums in the year of a death** are deductible up to the limit for the age at death: $1,860 in place
   of $4,960 in 2026 for somebody who died at 60, before the birthday. A surviving spouse's return takes the age of the one
   who was insured, not the survivor's.
+- **Health, disability and long-term care insurance** ends when the insured person dies. The heir went on paying: $24,000
+  over three years for a policy of $8,000, after a death in the first. The heir was also paid the benefits: $36,000 a year
+  of a deceased spouse's disability claim. Marketplace coverage goes on for a surviving spouse who has no health policy.
+- **Car, home and other property insurance** goes on for the heir at once. A younger heir paid nothing until the age at
+  which the deceased's policy began, and nobody paid the premium of a January in which the owner died.
+- **Medical costs in the year of a death** count toward the itemized deduction: what the person paid before it, and the
+  final costs the estate pays, unless it owes estate tax. They were lost. With $120,000 of income, $50,000 a year of costs
+  and a death in July, a couple's federal tax for 2026 is $1,700 in place of $8,204.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country
