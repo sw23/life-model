@@ -909,7 +909,7 @@ class TaxSystem(Protocol):
         ...
 
     def realize_gains(self, unit: FilingUnit, year: int) -> None:
-        """Net ``unit``'s realized gains and losses for ``year`` (once, after the waterfall's sale step)."""
+        """Net ``unit``'s realized gains and losses for ``year`` (once, after the waterfall's last step)."""
         ...
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:

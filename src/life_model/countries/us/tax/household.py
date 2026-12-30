@@ -35,6 +35,7 @@ from ..income_rules import (
     RETIREMENT_INCOME_TYPES,
     STUDENT_LOAN_INTEREST_SOURCE,
     UNTAXED_DISTRIBUTIONS,
+    UNTAXED_PLAN_DISTRIBUTIONS,
     US_TAX_CURRENCY,
     ledger_fica_wages,
     ledger_self_employment_income,
@@ -259,7 +260,8 @@ def retirement_distributions(member: "Person") -> float:
         and e.source not in _NOT_SAVERS_DISTRIBUTIONS
         and e.source_country in (None, "US")
     )
-    return taxed + member.income.memos.get(UNTAXED_DISTRIBUTIONS, 0.0)
+    memos = member.income.memos
+    return taxed + memos.get(UNTAXED_DISTRIBUTIONS, 0.0) + memos.get(UNTAXED_PLAN_DISTRIBUTIONS, 0.0)
 
 
 def savers_contributions(unit: "USFilingUnit", additional_distribution: float = 0.0) -> list[float]:

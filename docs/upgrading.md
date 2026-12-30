@@ -194,6 +194,20 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **A bond fund** (`kind: fixed_income`) left at a death has its basis moved to its value. The heir was taxed on the gain of
   the owner's lifetime: a survivor who lives on a $400,000 fund bought for $100,000 paid $5,893 in the first two years. CDs,
   Treasuries and I bonds pass as before; the untaxed interest of an I bond stays taxable to the heir who cashes it.
+- **What is sold or withdrawn in December for the year's taxes** counts the year's gains and losses and the losses carried
+  forward, whichever account it comes from and in any withdrawal order. A single retiree who sold a bond fund at a loss
+  ended the year with a debt of $6,370 and $750,000 still in the fund. A sale from a cash reserve could also deduct more
+  than $3,000 of losses in a year.
+- **The strict check that nothing is sold while there is cash** covers sales of CDs, bonds and bond funds too.
+- **A `die` event with a `month`** happens in that month, and **a claim** (`claim_social_security`,
+  `claim_public_pension`) starts in it. Both were moved to the person's birth month without a word: someone born in March
+  who earns $120,000 and dies in November had $30,000 of wages in that year instead of $110,000. Without a month, both
+  are still in the birth month.
+- **401(k) distributions are on lines 5a and 5b** of the tax return, not with the IRAs on 4a and 4b:
+  `ira_distributions_gross` and `ira_distributions_taxable` no longer hold them, and `pensions_and_annuities` does. The new
+  `pensions_and_annuities_gross` is line 5a, the whole payments: $300,000 for a pension's lump sum of which $50,000 is the
+  employee's own money, where line 5a showed $250,000. What an annuity pays at a death moved there from other income. No
+  tax changes.
 - **A lot or a holding dated after it enters the run** (`acquired_year`, `acquired_month`, `purchased`) is an error
   (`acquired_after_start`). It was accepted, and its gain was short-term until a year after that date.
 - **The December sale for the year's taxes** counts a loss realized earlier in the year against the 3.8% tax on investment

@@ -95,7 +95,7 @@ Every `TaxReturn` field maps onto the year's lines, and each credit has its own 
 
 | Item | Lines |
 |---|---|
-| Wages, interest, dividends, IRA / pension / Social Security, capital gains | 1040 lines 1a-7a; Schedules B and D |
+| Wages, interest, dividends, IRA / pension / Social Security, capital gains | 1040 lines 1a-7a (401(k)s on 5a and 5b, with the pensions and annuities); Schedules B and D |
 | Taxable dependent care benefits (FSA over the exclusion) | 1040 line 1e; Form 2441 line 26; W-2 box 10 |
 | Schedule C profit, self-employment tax and its deductible half | Schedule 1 lines 3, 15; Schedule C line 31; Schedule SE lines 2-13; Schedule 2 line 4 (and the Additional Medicare Tax on SE income, Form 8959 Part II) |
 | SEP / solo 401(k) deduction | Schedule 1 line 16 |
@@ -153,7 +153,7 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `monthly_conservation` | The same for each month of the year (catches money that appears in one month and leaves in another). |
 | `continuity` | Between two years and between two months (outside `step()`), net worth moved only by posted ledger entries. |
 | `no_negative_balances` | At no month end an asset below zero or a liability below zero. |
-| `no_draw_above_cash_floor` | No waterfall brokerage sale or pre-tax withdrawal in a month the tax unit ends with cash above its floor, not counting money that arrived after the month's last draw (a year-end insurance payout, a refund) (the floor is $0: the waterfall spends all bank cash, and `SavingsPolicy.cash_floor` only limits the yearly sweep). The waterfall pays each month's bills, so a sale in a lean month is fine when later pay refills the bank. |
+| `no_draw_above_cash_floor` | No waterfall draw (a brokerage sale, a bond or CD redemption, a withdrawal from a retirement account, a reserve) in a month the tax unit ends with cash above its floor, not counting money that arrived after the month's last draw (a year-end insurance payout, a refund) (the floor is $0: the waterfall spends all bank cash, and `SavingsPolicy.cash_floor` only limits the yearly sweep). The waterfall pays each month's bills, so a sale in a lean month is fine when later pay refills the bank. |
 | `contribution_limits` | 402(g) deferrals (+ catch-up), 415(c) additions per employer (without the catch-up), IRA and HSA contributions within the year's limits. |
 | `no_income_after_job_end` | No wages, bonus or vests from an employer after the job ended. |
 | `payroll_maximums` | Each payroll item is its rate on the wages up to its yearly maximum, per worker, as each country's tax system sets it; no payroll tax without wages. The U.S.: Social Security tax = 6.2% of wages up to the wage base and Medicare at least 1.45%, reported as `fica_wage_base` (the old name, which `check_model(only=[...])` still accepts). |

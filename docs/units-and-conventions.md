@@ -297,6 +297,6 @@ children's ages for the credits. The qualified charitable distribution's 70½ is
 | RSU vests and exercises of nonqualified options (with withholding) | | Supplemental federal rate (22%, or the aggregate method where the employer withheld no income tax from regular wages this year or last; 37% past $1,000,000), FICA and state tax withheld by selling shares to cover them. Nothing is withheld on an incentive option (ISO) |
 | Marketplace health coverage (`marketplace`) | A twelfth of the premium, net of any advance premium tax credit, while covered | The premium tax credit on the return (Form 8962) |
 | Contribution plans (bank-sourced), tax hold-back | Each month holds back the balance due on last year's return and the month's share of the year's projected tax not yet withheld or paid | |
-| Mortality | Monthly hazard `1 - (1 - q)^(1/12)` (fixed-age deaths in the birth month); a death in month m stops pay from m+1 | |
+| Mortality | Monthly hazard `1 - (1 - q)^(1/12)` (fixed-age deaths in the birth month, a `die` event in its own month); a death in month m stops pay from m+1 | |
 | Data | Ledger entries carry their month; month-end balance sheets (the monthly conservation check); monthly rows with `collect="month"` | Model and agent frames at each year end; tax returns |
 | Invariant checks (`checks=`) | Read: monthly conservation, between-month continuity, month-end balances, the cash floor at the month of each waterfall draw | Run at each year end, after December's taxes (`life_model.invariants`) |

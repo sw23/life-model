@@ -34,13 +34,16 @@ All money is nominal dollars of the return's year; rates are percents (``22.0`` 
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any
 
-from ....tax.income import IncomeType
+from ....account.rules import KindedAccount
+from ....tax.income import UNTAXED_PENSION_PAYMENTS, IncomeEntry, IncomeType
 from ....tax_returns import TaxReturns  # noqa: F401  (importable from here too)
+from ..accounts import US_401K
 from ..income_rules import (
     CAPITAL_LOSS_CARRYFORWARD_SOURCE,
     CAPITAL_LOSS_NETTING_SOURCE,
     OTHER_UNTAXED_DISTRIBUTIONS,
     UNTAXED_DISTRIBUTIONS,
+    UNTAXED_PLAN_DISTRIBUTIONS,
     ledger_fica_wages,
     ledger_self_employment_income,
 )
@@ -167,6 +170,7 @@ class TaxReturn:
     qualified_dividends: float
     ira_distributions_gross: float
     ira_distributions_taxable: float
+    pensions_and_annuities_gross: float
     pensions_and_annuities: float
     social_security_gross: float
     social_security_taxable: float
@@ -393,10 +397,12 @@ FIELD_DOCS: dict[str, str] = {
     "tax_exempt_interest": "Tax-exempt (municipal) interest; not in total income.",
     "ordinary_dividends": "Ordinary dividends (the model's dividends are all qualified).",
     "qualified_dividends": "Qualified dividends (taxed on the preferential schedule).",
-    "ira_distributions_gross": "IRA / 401k / inherited-account distributions, gross: after-tax and Roth money "
-    "and qualified charitable distributions included.",
-    "ira_distributions_taxable": "Taxable part of those distributions.",
-    "pensions_and_annuities": "Taxable pension income and the taxable part of annuity payments.",
+    "ira_distributions_gross": "Distributions from IRAs and inherited accounts, gross (line 4a): after-tax and Roth "
+    "money and qualified charitable distributions included.",
+    "ira_distributions_taxable": "Taxable part of those distributions (line 4b).",
+    "pensions_and_annuities_gross": "Pension and annuity payments and 401(k) distributions, gross (line 5a): after-tax "
+    "and Roth money and a pension's lump sum rolled over included.",
+    "pensions_and_annuities": "Taxable part of those payments (line 5b).",
     "social_security_gross": "Social Security benefits received.",
     "social_security_taxable": "Taxable part of the benefits (IRC §86).",
     "short_term_gains_realized": "Short-term gains realized before loss netting.",
@@ -529,6 +535,18 @@ _NOT_MONEY = frozenset(
 )
 
 
+#: Sources of ordinary income that annuity contracts pay.
+_ANNUITY_SOURCES = frozenset({"annuity", "annuity_death_benefit"})
+
+
+def _from_plan(entry: IncomeEntry) -> bool:
+    """Whether a pre-tax distribution is an employer's plan's (a 401(k), or a pension plan abroad), which Form 1040 shows
+    on lines 5a and 5b, and not an IRA's (lines 4a and 4b)."""
+    if entry.source in ("401k", "roth_401k_earnings") or entry.source_country not in (None, "US"):
+        return True
+    return isinstance(entry.origin, KindedAccount) and entry.origin.kind is US_401K
+
+
 def _sum_by_source(entries, predicate) -> dict[str, float]:
     totals: dict[str, float] = {}
     for entry in entries:
@@ -555,21 +573,35 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
     taxable_interest = total(IncomeType.INTEREST, IncomeType.TREASURY_INTEREST)
     tax_exempt_interest = total(IncomeType.TAX_EXEMPT_INTEREST)
     qualified_dividends = total(IncomeType.QUALIFIED_DIVIDEND)
-    distributions = sum(
-        e.amount for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"
-    )
-    # On line 4a (gross) but not taxable (line 4b): qualified charitable distributions, after-tax and Roth money.
-    untaxed_distributions = sum(
-        member.income.memos.get(memo, 0.0)
+
+    def memos(*names: str) -> float:
+        return sum(member.income.memos.get(name, 0.0) for member in members for name in names)
+
+    # Of a year with non-resident months, the return shows only what it taxes of a pension or annuity.
+    untaxed_pensions = sum(
+        member.income.memos.get(UNTAXED_PENSION_PAYMENTS, 0.0)
         for member in members
-        for memo in (UNTAXED_DISTRIBUTIONS, OTHER_UNTAXED_DISTRIBUTIONS)
+        if member.income.view is None or not member.income.view.nonresident_months
     )
+
+    pretax = [e for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source != "hsa"]
+    plan_distributions = sum(e.amount for e in pretax if _from_plan(e))
+    distributions = sum(e.amount for e in pretax if not _from_plan(e))
+    # On line 4a (gross) but not taxable (line 4b): qualified charitable distributions, after-tax and Roth money.
+    untaxed_distributions = memos(UNTAXED_DISTRIBUTIONS, OTHER_UNTAXED_DISTRIBUTIONS)
     qcd = sum(e.gross for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == "qcd")
     hsa_distributions = sum(
         e.amount for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == "hsa"
     )
-    pensions = total(IncomeType.PENSION) + sum(
-        e.amount for e in entries if e.income_type == IncomeType.ORDINARY and e.source == "annuity"
+    # Lines 5a (the whole payments) and 5b (their taxable part): pensions, annuities and employers' plans.
+    annuities = sum(e.amount for e in entries if e.income_type == IncomeType.ORDINARY and e.source in _ANNUITY_SOURCES)
+    pensions = total(IncomeType.PENSION) + annuities + plan_distributions
+    pensions_gross = (
+        sum(e.received for e in entries if e.income_type == IncomeType.PENSION)
+        + annuities
+        + plan_distributions
+        + memos(UNTAXED_PLAN_DISTRIBUTIONS)
+        + untaxed_pensions
     )
     ss_gross = sum(e.gross for e in entries if e.income_type == IncomeType.SS_BENEFIT)
     ss_taxable = total(IncomeType.SS_BENEFIT)
@@ -600,7 +632,8 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
         lambda e: (
             e.income_type == IncomeType.ORDINARY
             and e.source not in ADJUSTMENT_SOURCES
-            and e.source not in ("annuity", "capital_loss_deduction")
+            and e.source not in _ANNUITY_SOURCES
+            and e.source != "capital_loss_deduction"
         ),
     )
     if hsa_distributions:
@@ -681,6 +714,7 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
         qualified_dividends=qualified_dividends,
         ira_distributions_gross=distributions + qcd + untaxed_distributions,
         ira_distributions_taxable=distributions,
+        pensions_and_annuities_gross=pensions_gross,
         pensions_and_annuities=pensions,
         social_security_gross=ss_gross,
         social_security_taxable=ss_taxable,

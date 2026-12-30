@@ -2396,7 +2396,7 @@ class _SpecChecker:
             return int(person.birth.split("-")[0]) + age
         return self.start + (age - person.age)
 
-    def resolve(self, at: s.At, person_id: str, by_id: dict, stack: tuple = ()) -> int | None:
+    def resolve(self, at: s.At, person_id: str, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
         if at.year is not None:
             return at.year
         if at.age is not None:
@@ -2411,6 +2411,17 @@ class _SpecChecker:
 
     def event_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
         """The month the compiler dates ``event`` in (None: the first simulated month of its year)."""
+        from .events import is_build_time
+
+        month = self._stated_month(event, by_id, stack)
+        if month is None and is_build_time(event) and (person := self.people.get(event.person)) is not None:
+            year, birth = self.resolve(event.at, event.person, by_id), self._birth(person)[1]
+            if year is not None and (year, birth) > (self.start, self.start_month):
+                return birth
+        return month
+
+    def _stated_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple) -> int | None:
+        """``at.month``, the birth month for an age, or the anchor's month."""
         at = event.at
         if at.month is not None:
             return at.month
@@ -2422,6 +2433,23 @@ class _SpecChecker:
             if anchor is not None:
                 return self.event_month(anchor, by_id, (*stack, at.relative.after))
         return None
+
+    def claim_age(self, event: s.EventBase, year: int | None) -> float | None:
+        """The exact age of the person of a claim ``event`` that resolves to ``year`` (whole without a month)."""
+        from .events import exact_age
+
+        person = self.people.get(event.person)
+        if person is None or year is None:
+            return None
+        birth_year, birth_month = self._birth(person)
+        month = self.event_month(event, {e.id: e for e in self.spec.events if e.id is not None})
+        return year - birth_year if month is None else exact_age(year - birth_year, month, birth_month)
+
+    @staticmethod
+    def age_text(age: float) -> str:
+        """An exact ``age`` in words: ``61`` or ``61 and 7 months``."""
+        years, months = divmod(round(age * 12), 12)
+        return f"{years}" if months == 0 else f"{years} and {months} month{'s' if months > 1 else ''}"
 
     def event_day(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
         """An explicit day, or the day of a relative anchor in the same year and month."""
@@ -2552,8 +2580,7 @@ class _SpecChecker:
             ):
                 self.error(
                     f"{path}.at.day",
-                    f"'{event.action}' is applied as an age when the household is built, so a day would have no "
-                    "effect.",
+                    f"'{event.action}' takes effect at the start of its month, so a day would have no effect.",
                     "remove at.day.",
                 )
             rel = event.at.relative
@@ -2763,15 +2790,13 @@ class _SpecChecker:
         person = self.people.get(event.person)
         if ages is None or person is None:
             return
-        own_age = event.at.person is None or event.at.person == event.person
-        age = event.at.age if own_age else None
-        if age is None and year is not None:
-            age = person.age + (year - self.start)
+        age = self.claim_age(event, year)
         earliest, latest = ages
         if age is not None and not earliest <= age <= latest:
             self.error(
                 f"{path}.at",
-                f"{program.name} is claimed from age {earliest:g} to {latest:g}; {person.name} would be {age:g}.",
+                f"{program.name} is claimed from age {earliest:g} to {latest:g}; {person.name} would be "
+                f"{self.age_text(age)}.",
                 f"claim between {earliest:g} and {latest:g}.",
                 "claim_age_out_of_range",
             )

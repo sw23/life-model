@@ -1491,7 +1491,7 @@ When an event happens: exactly one of ``year``, ``age`` or ``relative``, plus an
 | `age` | integer (optional) | age | — |  | Age (whole years) of the event's person. |
 | `person` | string (optional) |  | — |  | Whose age 'age' refers to. Defaults to the event's person. |
 | `relative` | [Relative](#relative) (optional) |  | — |  | Relative to another event. |
-| `month` | integer (optional) | month | — | `LifeEvent.month` | Month (1-12) the event happens in, within the resolved year. Defaults to the first simulated month of that year (January), or for 'age' to the month the person reaches that age (their birth month). |
+| `month` | integer (optional) | month | — | `LifeEvent.month` | Month (1-12) the event happens in, within the resolved year. Defaults to the first simulated month of that year (January), or for 'age' to the month the person reaches that age (their birth month). A public pension claim and 'die' without a month happen in the birth month however they are timed. |
 | `day` | integer (optional) | day | — | `LifeEvent.day` | Calendar day for ordering events within their stage. Requires an explicit year and month. An unspecified day sorts as day 1. A relative event in its anchor's year and month follows the anchor's day. |
 
 ## Relative
@@ -1669,7 +1669,7 @@ An expense added every year from ``at`` through ``until`` (inclusive). The calen
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"recurring_expense"` |  | **required** |  |  |
 | `amount_annual` | number | money/year | **required** |  | Amount per year. |
-| `until` | [At](#at) (optional) |  | — |  | Last year (inclusive); the end of the simulation when unset. |
+| `until` | [At](#at) (optional) |  | — |  | Last year (inclusive, whatever the month); the end of the simulation when unset. |
 
 ## ChangeSpendingEvent
 
@@ -1778,7 +1778,7 @@ Convert pre-tax money to a Roth IRA (``life_model.policies.convert_to_roth``): p
 
 ## ClaimSocialSecurityEvent
 
-Claim Social Security (sets the claiming age; the person needs a social_security entry in public_pensions).
+Claim Social Security from the event's month (the claiming age is the person's exact age then); without a month, from the month the person reaches the year's age. The person needs a social_security entry in public_pensions.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1790,7 +1790,7 @@ Claim Social Security (sets the claiming age; the person needs a social_security
 
 ## ClaimPublicPensionEvent
 
-Claim a public pension program from the event's age. The neutral spelling of claim_social_security: program social_security is the same event (the person needs its public_pensions entry); any other registered program gives the person a claim on it.
+Claim a public pension program, from the month claim_social_security would. The neutral spelling of that event: program social_security is the same event (the person needs its public_pensions entry); any other registered program gives the person a claim on it.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -1803,7 +1803,7 @@ Claim a public pension program from the event's age. The neutral spelling of cla
 
 ## DieEvent
 
-Death at a given time (sets fixed-age mortality).
+Death in the event's month, before that year's birthday or after it; without a month, in the person's birth month. Until then the person does not die (it replaces their ``mortality``).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|

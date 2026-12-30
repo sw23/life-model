@@ -438,6 +438,8 @@ class _Extractor:
             if event.action == "die" and event.person == pid:
                 mortality = record["previous"]["mortality"].value
                 death_age = record["previous"]["death_age"]
+        if self.dated_death(person) is not None:
+            mortality, death_age = "immortal", None  # events() gives the month
         default_state = self.source_meta.default_state if self.source_meta is not None else None
         self.name_policy_accounts(person, pid)
         jobs, job_ids = self.jobs(person)
@@ -1454,6 +1456,13 @@ class _Extractor:
             retimed.append(source.model_copy(update=update))
         return retimed
 
+    def dated_death(self, person) -> "tuple[int, int] | None":
+        """The year and month of a ``die`` event still to come in a model that has been stepped, None for a death in
+        the birth month of ``death_age``."""
+        if not self.stepped or person.death_month is None or person.mortality_mode.value != "fixed_age":
+            return None
+        return person.get_year_at_age(person.death_age), person.death_month
+
     def events(self) -> list:
         from ..debt.bridge import DatedBridgeLine
 
@@ -1476,6 +1485,9 @@ class _Extractor:
                     source = source.model_copy(update={"bridge": None})
             events.append(source)
         events += [record["event"] for record in self.build_time]
+        for person in self.people():
+            if (when := self.dated_death(person)) is not None:
+                events.append(s.DieEvent(action="die", person=self.pid(person), at=s.At(year=when[0], month=when[1])))
         return _sorted(events)
 
 

@@ -165,9 +165,10 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `tax_exempt_interest` | `float` | Tax-exempt (municipal) interest; not in total income. |
 | `ordinary_dividends` | `float` | Ordinary dividends (the model's dividends are all qualified). |
 | `qualified_dividends` | `float` | Qualified dividends (taxed on the preferential schedule). |
-| `ira_distributions_gross` | `float` | IRA / 401k / inherited-account distributions, gross: after-tax and Roth money and qualified charitable distributions included. |
-| `ira_distributions_taxable` | `float` | Taxable part of those distributions. |
-| `pensions_and_annuities` | `float` | Taxable pension income and the taxable part of annuity payments. |
+| `ira_distributions_gross` | `float` | Distributions from IRAs and inherited accounts, gross (line 4a): after-tax and Roth money and qualified charitable distributions included. |
+| `ira_distributions_taxable` | `float` | Taxable part of those distributions (line 4b). |
+| `pensions_and_annuities_gross` | `float` | Pension and annuity payments and 401(k) distributions, gross (line 5a): after-tax and Roth money and a pension's lump sum rolled over included. |
+| `pensions_and_annuities` | `float` | Taxable part of those payments (line 5b). |
 | `social_security_gross` | `float` | Social Security benefits received. |
 | `social_security_taxable` | `float` | Taxable part of the benefits (IRC §86). |
 | `short_term_gains_realized` | `float` | Short-term gains realized before loss netting. |

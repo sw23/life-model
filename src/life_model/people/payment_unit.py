@@ -43,7 +43,7 @@ from ..account.classes import (
 )
 from ..ledger import FlowKind, debt_label
 from ..model import Event, EventKind, round_money, snap_money
-from ..tax.income import IncomeEntry, IncomeType
+from ..tax.income import IncomeEntry, IncomeType, preserved_income
 from ..tax_coordinator import TaxCoordinator, registered_tax_systems
 from ..tax_returns import legacy_return_system
 from ..tax_system import TREATMENT_CLASSES
@@ -75,6 +75,24 @@ _SIZING_TOLERANCE = 0.001
 
 #: A fixed-point iteration whose last step still moved more than this did not converge (it cycles).
 _SIZING_CYCLE = 0.01
+
+
+def _covering_draw(need) -> "tuple[float, float]":
+    """The draw ``g`` that covers what it needs (``need(g) == g``) with its surplus: the fixed point, or, where the
+    iteration cycles because more income lowers the tax, :func:`_smallest_covering_draw`."""
+    gross = 0.0
+    iterates: list[tuple[float, float]] = []
+    for _ in range(100):
+        needed = need(gross)
+        if abs(needed - gross) < _SIZING_TOLERANCE:
+            return needed, 0.0
+        iterates.append((gross, needed))
+        gross = needed
+    if abs(iterates[-1][1] - iterates[-1][0]) > _SIZING_CYCLE:
+        found = _smallest_covering_draw(need, iterates)
+        if found is not None:
+            return found
+    return gross, 0.0
 
 
 def _smallest_covering_draw(need, iterates: "list[tuple[float, float]]") -> "tuple[float, float] | None":
@@ -660,10 +678,10 @@ class PaymentUnit:
         spare = math.fsum(self._source_balance(member, source) for member in members) - floor
         return 0.0 if spare < 0.005 else spare
 
-    def _raise_cash(self, source: str, amount: float) -> float:
+    def _raise_cash(self, source: str, amount: float, *, surplus: float = 0.0) -> float:
         """Move up to ``amount`` from ``source`` (a non-bank waterfall step) into members' banks,
-        posting whatever the draw makes taxable. Unsized: the caller accounts for any tax. Returns
-        the amount raised."""
+        posting whatever the draw makes taxable. Unsized: the caller accounts for any tax (and says what
+        ``surplus`` a sized draw leaves). Returns the amount raised."""
         available = self._available_for(source)
         if available is not None:
             amount = min(amount, available)
@@ -705,7 +723,7 @@ class PaymentUnit:
             else:  # pragma: no cover - validated in __init__
                 raise ValueError(f"Unknown withdrawal source {source!r}")
             raised += got if landing is None else self._to_unit(got, landing)
-        self._log_draws(source, before)
+        self._log_draws(source, before, surplus=surplus)
         return raised
 
     @staticmethod
@@ -795,10 +813,11 @@ class PaymentUnit:
 
         Taxable steps are sized against the tax they trigger (brokerage: the gains; pre-tax: the
         ordinary income and early-withdrawal penalty); tax-free Roth steps move exactly the
-        remaining gap. Realized gains and losses are netted once, right after the brokerage step
-        (so the pre-tax solve that follows in the default order reads netted gains).
+        remaining gap. The year's gains and losses are netted once, after the last step, because any step can
+        realize some (a bond fund held as a reserve is sold last); until then every step is sized on
+        the tax with that netting previewed (:meth:`TaxCoordinator.tax_with
+        <life_model.tax_coordinator.TaxCoordinator.tax_with>`).
         """
-        netted = False
         coordinator = self.coordinator
         for source in self.draw_order:
             if source == "cash":
@@ -807,10 +826,6 @@ class PaymentUnit:
                 before = self._source_balances("taxable")
                 surplus = self._draw_from_brokerage(bills)
                 self._log_draws("taxable", before, surplus=surplus)
-                # Net capital gains and losses once — after the brokerage sale — so brokerage gains
-                # net with RSU vests and any loss carryforward before later steps read the tax bases.
-                coordinator.realize_gains()
-                netted = True
             elif source == "tax_deferred":
                 # Size and perform any tax-deferred withdrawal against the tax and penalty it triggers.
                 available = self._available_for("tax_deferred")
@@ -821,16 +836,18 @@ class PaymentUnit:
                         self.withdraw_from_class("tax_deferred", gross)
                         self._log_draws("tax_deferred", before, target=gross, surplus=surplus)
             else:
-                # Unsized steps move the remaining gap; a draw that is itself taxable (a fund sale, an I
-                # bond's deferred interest, non-qualified Roth 401(k) earnings) raises the tax, so repeat
-                # until the gap closes or the source is exhausted.
+                if source in ("fixed_income", "reserve"):
+                    amount, surplus = self._size_redemption(source, bills)
+                    if amount >= 0.005:
+                        self._raise_cash(source, amount, surplus=surplus)
+                # What is still missing: a tax-free draw moves the gap; one that is itself taxable (non-qualified
+                # Roth 401(k) earnings) raises the tax, so repeat until the gap closes or the source is exhausted.
                 for _ in range(20):
                     gap = bills + coordinator.tax_with() - self.bank_account_balance
                     # Sub-cent gaps are fixed-point residue from the sized steps, not a real shortfall.
                     if gap < 0.005 or self._raise_cash(source, gap) < 0.005:
                         break
-        if not netted:
-            coordinator.realize_gains()
+        coordinator.realize_gains()
 
     @property
     def brokerage_balance(self) -> float:
@@ -924,21 +941,7 @@ class PaymentUnit:
         def need(gross: float) -> float:
             return min(available, max(0.0, bills + self._taxes_with_sale(gross) - bank))
 
-        gross = 0.0
-        surplus = 0.0
-        iterates: list[tuple[float, float]] = []
-        for _ in range(100):
-            needed = need(gross)
-            if abs(needed - gross) < _SIZING_TOLERANCE:
-                gross = needed
-                break
-            iterates.append((gross, needed))
-            gross = needed
-        else:
-            if abs(iterates[-1][1] - iterates[-1][0]) > _SIZING_CYCLE:
-                found = _smallest_covering_draw(need, iterates)
-                if found is not None:
-                    gross, surplus = found
+        gross, surplus = _covering_draw(need)
         if gross > 0:
             # Round the draw up to the cent (capped at the balance) so floating-point residue in
             # the tax fixed point can't leak a sub-cent shortfall into the 401k when the brokerage
@@ -946,6 +949,64 @@ class PaymentUnit:
             gross = min(available, math.ceil(gross * 100) / 100)
             self.withdraw_from_brokerage_accounts(gross)
         return surplus
+
+    def _size_redemption(self, source: str, bills: float) -> "tuple[float, float]":
+        """The cash to ask of the fixed-income holdings of ``source`` (after a reserve's bank accounts) so that the
+        banks cover ``bills`` and the year's tax, with its surplus (:func:`_covering_draw`). What a redemption books
+        moves the tax either way: a fund's gain and deferred interest raise it, a fund's loss and the interest a CD
+        forfeits lower it. No money moves."""
+        reserve = source == "reserve"
+        spare = self._available_for(source)
+        available = sum(
+            self._to_unit(h.redeemable, h.currency)
+            for m in self.members
+            for h in m.fixed_income_holdings
+            if h.reserve == reserve
+        )
+        if available <= 0:
+            return 0.0, 0.0
+        if reserve:
+            available += sum(
+                self._to_unit(a.balance, a.currency)
+                for m in self.members
+                for a in m.bank_accounts
+                if getattr(a, "reserve", False)
+            )
+        if spare is not None:
+            available = min(available, spare)
+        bank = self.bank_account_balance
+
+        def need(gross: float) -> float:
+            with preserved_income(self.members):
+                raised = self._preview_redemption(source, gross) if gross > 0 else 0.0
+                taxes = self.coordinator.tax_with()
+            return min(available, max(0.0, bills + taxes - bank + (gross - raised)))
+
+        return _covering_draw(need)
+
+    def _preview_redemption(self, source: str, amount: float) -> float:
+        """The cash :meth:`_raise_cash` of ``amount`` would raise from ``source``, booking the income on the members'
+        ledgers (:meth:`Person.preview_redemption <life_model.people.person.Person.preview_redemption>`)."""
+        reserve = source == "reserve"
+        raised = 0.0
+        for member in self._members_for(source):
+            if raised >= amount:
+                break
+            landing = _currency_of(member.cash_destination, self.currency)
+            want = self.members[0].model.fx.convert(amount - raised, self.currency, landing)
+            got = 0.0
+            if reserve:
+                primary = member.primary_bank_account
+                held = sum(
+                    self.members[0].model.ledger.received_for(a.balance, a, member.cash_destination)
+                    for a in member.bank_accounts
+                    if getattr(a, "reserve", False) and a is not primary
+                )
+                got = min(want, held)
+            if want > got:
+                got += member.preview_redemption(want - got, reserve=reserve)
+            raised += self._to_unit(got, landing)
+        return raised
 
     # ------------------------------------------------------------------
     # Monthly bills

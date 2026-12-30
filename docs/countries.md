@@ -903,7 +903,7 @@ self-employment), whichever path the pay took.
 program finds the person eligible, booked as `IncomeType.SS_BENEFIT` ("public pension benefit") in the program's
 currency and sourced in its country. Claims register in `person.public_pension_claims`, and
 `person.claim_public_pension(program, age=None)` claims now. In the spec, `claim_public_pension` with `program:` the
-program claims it from the event's age: Social Security sets the claim age of the person's `social_security` entry, and any
+program claims it from the event's month: Social Security sets the claim age of the person's `social_security` entry, and any
 other registered program gives the person a `PublicPensionClaim` (the program reads its inputs, the person's
 `public_pensions` entry, from their profile's `pension_inputs`). At a death, each program both spouses have a claim on
 grants the survivor's benefit (`grant_survivor`).

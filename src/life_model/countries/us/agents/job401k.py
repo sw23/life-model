@@ -18,7 +18,7 @@ from ....parts import PartAttribute
 from ....tax.income import IncomeType
 from ....work.employer_match import EmployerMatch
 from ..accounts import US_401K
-from ..income_rules import UNTAXED_DISTRIBUTIONS
+from ..income_rules import UNTAXED_PLAN_DISTRIBUTIONS
 from ..person_rules import (
     elective_deferrals_ytd,
     withdraw_from_after_tax_401ks,
@@ -473,7 +473,7 @@ class Job401kAccount(RetirementAccount):
         qualified = self.is_useable
         taken, earnings = self.roth.take(amount)
         taxable = 0.0 if qualified else earnings
-        self.person.income.add_memo(UNTAXED_DISTRIBUTIONS, taken - taxable)
+        self.person.income.add_memo(UNTAXED_PLAN_DISTRIBUTIONS, taken - taxable)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings", origin=self)
             self.person.income.add_penalty(
@@ -490,7 +490,7 @@ class Job401kAccount(RetirementAccount):
         the earnings share (pro rata) is ordinary income, plus the 10% additional tax before 59.5. Returns
         the amount withdrawn (the caller moves and posts the cash)."""
         taken, taxable = self.after_tax.take(amount)
-        self.person.income.add_memo(UNTAXED_DISTRIBUTIONS, taken - taxable)
+        self.person.income.add_memo(UNTAXED_PLAN_DISTRIBUTIONS, taken - taxable)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k", origin=self)
             self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))

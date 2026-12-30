@@ -32,9 +32,11 @@ engine decides them inside ``pre_step`` by comparing the person's age with a thr
 ``claimed_program``: ``claim_public_pension``, or a country's own spelling such as the U.S.
 ``claim_social_security``) gives its program's claiming age to the builder, which passes it to the person builder
 of the country that owns the program (the U.S. ``SocialSecurity.withdrawal_start_age``) or gives the person a
-``PublicPensionClaim`` on it from that age; and ``die`` sets fixed-age mortality (``Person.death_age``). ``at: {age: A}`` is that threshold directly; a ``year`` or
-``relative`` time becomes the person's age in that year (the inverse of ``get_year_at_age``). Either
-way the effect lands in the same year as an ordinary event with the same ``at``.
+``PublicPensionClaim`` on it from that age; and ``die`` sets fixed-age mortality (``Person.death_age`` and
+``Person.death_month``). ``at: {age: A}`` is that threshold directly; a ``year`` or ``relative`` time becomes the
+person's age in that year (the inverse of ``get_year_at_age``), and a month makes a claim's age exact (67.5). Either
+way the effect lands in the same month as an ordinary event with the same ``at``, except that without a month it is the
+person's birth month, not the first of the year.
 
 **Country events.** An event a country fragment declares is compiled by the builder the fragment registers for its
 action (``SpecFragment.event_builders``), which gets a :class:`FragmentEventContext` and returns the event's
@@ -126,8 +128,15 @@ class EventTiming:
         return self.year_of(anchor, stack) + relative.years
 
     def month_of(self, event, stack: tuple = ()) -> int | None:
-        """The month a spec event fires in (None: the first simulated month of its year)."""
-        return self.resolve_month(event.at, event.person, stack)
+        """The month a spec event fires in (None: the first simulated month of its year). A claim and ``die`` without
+        one happen in the person's birth month, and an event timed relative to them follows."""
+        month = self.resolve_month(event.at, event.person, stack)
+        if month is None and is_build_time(event):
+            person = self.builder.person(event.person)
+            model = self.builder.model
+            if (self.year_of(event), person.birth_month) > (model.start_year, model.start_month):
+                return person.birth_month
+        return month
 
     def day_of(self, event) -> int | None:
         """An explicit day or the day of a relative anchor in the same year and month."""
@@ -154,13 +163,25 @@ class EventTiming:
         return None
 
     def age_of(self, at: s.At, person_id: str) -> int:
-        """The person's age at ``at``: ``at.age`` itself, or the inverse of ``get_year_at_age``."""
+        """The age the person reaches in the year of ``at``: ``at.age`` itself, or the inverse of
+        ``get_year_at_age``."""
         if at.age is not None and (at.person is None or at.person == person_id):
             return at.age
         year = self.resolve(at, person_id)
         person = self.builder.person(person_id)
         # get_year_at_age is linear with slope 1, so this inverts it.
         return person.age + (year - person.get_year_at_age(person.age))
+
+    def claim_age_of(self, event) -> float:
+        """The exact age of the person of a claim ``event`` in its month (a whole number without one)."""
+        age = self.age_of(event.at, event.person)
+        month = self.month_of(event)
+        return age if month is None else exact_age(age, month, self.builder.person(event.person).birth_month)
+
+
+def exact_age(age: int, month: int, birth_month: int) -> float:
+    """The exact age in ``month`` of the year a person born in ``birth_month`` reaches ``age``."""
+    return age + (month - birth_month) / 12 if month != birth_month else age
 
 
 def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tuple[str, str], float]:
@@ -180,18 +201,19 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tu
         if not is_build_time(event):
             continue
         person = builder.person(event.person)
-        age = timing.age_of(event.at, event.person)
         if event.action == "die":
             records.append(
                 {"event": event, "previous": {"mortality": person.mortality_mode, "death_age": person.death_age}}
             )
             person.mortality_mode = MortalityMode.FIXED_AGE
-            person.death_age = age
+            person.death_age = timing.age_of(event.at, event.person)
+            month = timing.month_of(event)
+            person.death_month = None if month == person.birth_month else month
         else:
             program = event.claimed_program
             entry = builder.spec.person(event.person).public_pension(program)
             records.append({"event": event, "previous": {"claim_age": getattr(entry, "claim_age", None)}})
-            claims[(event.person, program)] = age
+            claims[(event.person, program)] = timing.claim_age_of(event)
     builder.model.household_build_time_events = records
     return claims
 

@@ -301,6 +301,9 @@ class Person(LifeModelAgent):
         self.gender = gender
         self.mortality_mode = mortality_mode
         self.death_age = death_age
+        #: The month (1-12) a fixed-age death falls in, in the year the person reaches :attr:`death_age` (None: the
+        #: birth month). A dated ``die`` event sets it.
+        self.death_month: int | None = None
         self.is_deceased = False
         # The absolute month (``LifeModel.month_index``) of death; ages stop advancing then.
         self._death_month_index: int | None = None
@@ -1368,13 +1371,33 @@ class Person(LifeModelAgent):
         """Balances of this person's emergency-reserve bank accounts."""
         return sum(a.balance for a in self.bank_accounts if getattr(a, "reserve", False))
 
-    def redeem_fixed_income(self, amount: float, *, reserve: bool, max_reduction: float | None = None) -> float:
-        """Redeem up to ``amount`` of cash from this person's reserve (or non-reserve) holdings into the
-        bank (shortest maturity first). Returns the cash raised."""
-        holdings = sorted(
+    def _redemption_order(self, reserve: bool) -> list:
+        return sorted(
             (h for h in self.fixed_income_holdings if h.reserve == reserve and h.redeemable > 0),
             key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id),
         )
+
+    def preview_redemption(self, amount: float, *, reserve: bool) -> float:
+        """The cash :meth:`redeem_fixed_income` of ``amount`` would raise. No money moves, but the income it would
+        realize is booked on this person's ledger: call it under :func:`~life_model.tax.income.preserved_income`."""
+        ledger, destination = self.model.ledger, self.cash_destination
+        holdings = self._redemption_order(reserve)
+        if self.model.multi_currency:  # the bank's currency first, as the draw does
+            home = ledger.currency_of(destination)
+            holdings.sort(key=lambda h: (ledger.currency_of(h) or home) != home)
+        remaining = amount
+        for holding in holdings:
+            if remaining <= 0:
+                break
+            redemption = holding.quote(ledger.source_amount_for(remaining, holding, destination))
+            holding.book_income(redemption)
+            remaining -= ledger.received_for(redemption.taken - redemption.lost, holding, destination)
+        return amount - remaining
+
+    def redeem_fixed_income(self, amount: float, *, reserve: bool, max_reduction: float | None = None) -> float:
+        """Redeem up to ``amount`` of cash from this person's reserve (or non-reserve) holdings into the
+        bank (shortest maturity first). Returns the cash raised."""
+        holdings = self._redemption_order(reserve)
         return self._draw_to_bank(
             [(h, h.redeem) for h in holdings],
             amount,
@@ -1638,14 +1661,20 @@ class Person(LifeModelAgent):
     def _check_mortality(self):
         """Determine whether the person dies this month and, if so, orchestrate the death.
 
-        ``FIXED_AGE`` dies in the birth month of ``death_age``. ``STOCHASTIC`` converts the annual
-        probability ``q`` at the person's age into a monthly hazard ``1 - (1 - q)^(1/12)`` and draws
-        every month.
+        ``FIXED_AGE`` dies in the birth month of ``death_age``, or in :attr:`death_month` of the year of it.
+        ``STOCHASTIC`` converts the annual probability ``q`` at the person's age into a monthly hazard
+        ``1 - (1 - q)^(1/12)`` and draws every month.
         """
         if self.mortality_mode == MortalityMode.IMMORTAL:
             return
         if self.mortality_mode == MortalityMode.FIXED_AGE:
-            if self.death_age is not None and self.age >= self.death_age:
+            if self.death_age is None:
+                return
+            if self.death_month is None:
+                due = self.age >= self.death_age
+            else:
+                due = (self.model.year, self.model.month) >= (self.get_year_at_age(self.death_age), self.death_month)
+            if due:
                 self.die()
         elif self.mortality_mode == MortalityMode.STOCHASTIC and self.model.random.random() <= monthly_hazard(
             self.annual_mortality_chance()

@@ -15,7 +15,7 @@ produces those results. They run once a year, at the year end (after December's 
 * ``continuity``: between two years, and between two months of a year, nothing moved money without a
   ledger entry (anything a driver does between ``step()`` calls must post what it moves);
 * ``no_negative_balances``: at no month end is an asset below zero or a liability negative;
-* ``no_draw_above_cash_floor``: no taxable sale or pre-tax withdrawal by the payment waterfall in a
+* ``no_draw_above_cash_floor``: no sale, redemption or withdrawal by the payment waterfall in a
   month the tax unit ended with cash above its floor (cash is spent before anything is sold): the
   waterfall runs monthly, so a draw in a lean month is legitimate even when later months' pay refills
   the bank, and money that reached the bank after the month's last draw (a year-end insurance payout,
@@ -74,7 +74,7 @@ CASH_FLOOR_TOLERANCE = 1.0
 #: keeps none (a ``SavingsPolicy``'s ``cash_floor`` only bounds its year-end sweep), so it is zero.
 DEFAULT_CASH_FLOOR = 0.0
 
-_WATERFALL_DRAW_KINDS = ("forced_sale", "pretax_withdrawal")
+_WATERFALL_DRAW_KINDS = ("forced_sale", "pretax_withdrawal", "withdrawal")
 _EARNED_KINDS = frozenset(
     {FlowKind.WAGE.value, FlowKind.BONUS.value, FlowKind.VEST.value, FlowKind.BUSINESS_INCOME.value}
 )
@@ -467,7 +467,7 @@ def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[st
 
 
 def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
-    """A tax unit whose payment waterfall sold taxable holdings or withdrew pre-tax money in a month must
+    """A tax unit whose payment waterfall sold or redeemed holdings or withdrew retirement money in a month must
     end that month with no more than its cash floor in its banks: money sitting in a member's bank
     should have been spent before anything taxable was sold. The waterfall pays each
     month's bills (December's also funds the year's taxes), so the rule looks at the draw's month: a
@@ -516,7 +516,7 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                     Violation(
                         ctx.year,
                         "no_draw_above_cash_floor",
-                        f"{names}: the waterfall sold or withdrew {drawn:,.2f} of taxable money while the unit ended "
+                        f"{names}: the waterfall sold or withdrew {drawn:,.2f} while the unit ended "
                         f"the {when} with {cash:,.2f} in its banks (floor {floor:,.2f})",
                         amount=cash - floor,
                         person_id=unit.unit_id,

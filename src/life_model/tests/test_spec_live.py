@@ -317,8 +317,7 @@ class LiveEventsEqualDatedEvents(unittest.TestCase):
                     self.assertEqual(_outputs(live), _outputs(model))
 
     def test_claim_social_security(self):
-        # Kim (born September 1964) and John (born November 1964 here) claim at 63, the age they reach in 2027: the
-        # claim starts in their birth month either way.
+        # Kim (born September 1964) and John (born November 1964 here) claim in the month at hand, at their exact age.
         for make, event in (
             (_single_homeowner, {"person": "kim", "action": "claim_social_security"}),
             (_older_homeowners, {"person": "john", "action": "claim_public_pension", "program": "social_security"}),
@@ -367,9 +366,10 @@ class LiveEventsAreChecked(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply_event(model, {"person": "sam", "action": "retire", "at": {"year": 2027, "month": 9}})
         with self.assertRaises(ValueError):
-            # Kim turned 63 in September 2027: a claim dated October 2027 (at 63) would have started then.
-            apply_event(
-                _stepped_to(_single_homeowner(), 2027, 10), {"person": "kim", "action": "claim_social_security"}
+            # Kim turned 63 in September 2027: a claim dated 2027 would have started then.
+            schedule_event(
+                _stepped_to(_single_homeowner(), 2027, 10),
+                {"person": "kim", "action": "claim_social_security", "at": {"year": 2027}},
             )
         with self.assertRaises(ValueError):
             # John, 67 in June 2027 and claiming at 67, already receives benefits: a dated claim at 68 would have

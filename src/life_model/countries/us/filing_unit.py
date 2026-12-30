@@ -985,17 +985,19 @@ class USFilingUnit:
             self.abroad.finish(taxes)
         return taxes
 
-    def taxes_with_sale(self, entries) -> float:
+    def taxes_with_sale(self, entries, *, additional_income: float = 0.0) -> float:
         """Total taxes due if the previewed sale ``entries`` (``(member, IncomeEntry)`` long- and short-term
-        gains, in the waterfall's member order) were realized now, after the year's capital-gain netting.
+        gains, in the waterfall's member order; empty for the gains realized so far) were realized now, after the
+        year's capital-gain netting, with ``additional_income`` from a prospective pre-tax withdrawal.
 
-        Settlement nets gains and losses (and applies prior-year carryforwards) only after the
-        brokerage sale. When that netting would change anything (a carryforward, or a net loss of either term), or one
+        Settlement nets gains and losses (and applies prior-year carryforwards) only after the waterfall's
+        last step. When that netting would change anything (a carryforward, or a net loss of either term), or one
         spouse has a net loss and the other a net gain (which a state may tax apart), the
         sale's previewed gains are booked on a scratch copy of the members' ledgers, netted exactly
-        as settlement will net them, taxed, and rolled back. Sizing against the plain preview would
+        as settlement will net them, taxed, and rolled back. Sizing a step against gains that are not netted would
         tax gains a carryforward is about to cancel, over-selling and leaving the excess in the bank
-        (which the invariant checker's ``no_draw_above_cash_floor`` reports).
+        (which the invariant checker's ``no_draw_above_cash_floor`` reports), or deduct a loss beyond the year's
+        limit, leaving a part of the tax without cash.
         """
         previews: dict[int, tuple[float | None, float | None]] = {}
         long_term = 0
@@ -1019,14 +1021,16 @@ class USFilingUnit:
             sum(capital_gains_by_month(m.income).values()) + sum(g or 0.0 for g in previews.get(m.unique_id, ()))
             for m in self.members
         ]
-        if (
+        if self._capital_losses_settled() or (
             carryforward == 0
             and not min(own) < 0 < max(own)
             and realized[IncomeType.LONG_TERM_CAPITAL_GAIN] + long_term >= 0
             and realized[IncomeType.SHORT_TERM_CAPITAL_GAIN] + short_term >= 0
         ):
             # Netting will leave the ledger untouched: the plain preview is exact.
-            return self.get_income_taxes_due(additional_preferential=long_term, additional_short_term=short_term).total
+            return self.get_income_taxes_due(
+                additional_income, additional_preferential=long_term, additional_short_term=short_term
+            ).total
         saved = [(m, len(m.income.entries), us_profile(m).capital_loss_carryforward) for m in self.members]
         try:
             for member in self.members:
@@ -1043,12 +1047,16 @@ class USFilingUnit:
                         currency=US_TAX_CURRENCY,
                     )
             self._apply_capital_loss_netting()
-            return self.get_income_taxes_due().total
+            return self.get_income_taxes_due(additional_income).total
         finally:
             for member, length, carried in saved:
                 del member.income.entries[length:]
                 member.income.touch()
                 us_profile(member).capital_loss_carryforward = carried
+
+    def _capital_losses_settled(self) -> bool:
+        """Whether the year's netting has been posted and left a loss: the carryforward is then next year's."""
+        return any(e.source == CAPITAL_LOSS_DEDUCTION_SOURCE for m in self.members for e in m.income.entries)
 
     @contextmanager
     def capital_losses_netted(self) -> "Iterator[None]":

@@ -350,7 +350,7 @@ class TaxCoordinator:
                 system.prepare_year_end(unit, year)
 
     def realize_gains(self) -> None:
-        """Each system's netting of the year's realized gains and losses (after the waterfall's sale step)."""
+        """Each system's netting of the year's realized gains and losses (after the waterfall's last step)."""
         year = self.year
         for system, units in self._systems_and_units():
             for unit in units:
