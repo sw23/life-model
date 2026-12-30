@@ -221,7 +221,8 @@ class Trust(LifeModelAgent):
         Args:
             residual_inheritor: Recipient of the corpus when no trust beneficiary survives — the
                 money escheats to the grantor's residual estate rather than vanishing. Only when
-                there is no residual inheritor either are the assets dissolved.
+                there is no residual inheritor either does it stay with the estate, which pays the
+                grantor's tax before it is dissolved.
         """
         survivors = [b for b in self.beneficiaries if not b.is_deceased]
         if survivors and self.balance > 0:
@@ -247,32 +248,22 @@ class Trust(LifeModelAgent):
                 )
             self.balance = 0.0
         elif self.balance > 0:
+            receiver, whose = self.grantor, f"{self.grantor.name}'s estate"
             if residual_inheritor is not None and not residual_inheritor.is_deceased:
-                residual_inheritor.receive_cash(
-                    self.balance,
-                    source=f"escheat of {self.name}",
-                    kind=FlowKind.INHERITANCE,
-                    from_account=self,
-                    cause=f"{self.name} escheated to the residual estate",
+                receiver, whose = residual_inheritor, residual_inheritor.name
+            receiver.receive_cash(
+                self.balance,
+                source=f"escheat of {self.name}",
+                kind=FlowKind.INHERITANCE,
+                from_account=self,
+                cause=f"{self.name} escheated to the residual estate",
+            )
+            self.model.event_log.add(
+                Event(
+                    f"{self.name} had no surviving beneficiaries; {self.model.format_money(self.balance)} escheated to {whose}"
                 )
-                self.model.event_log.add(
-                    Event(
-                        f"{self.name} had no surviving beneficiaries; "
-                        f"{self.model.format_money(self.balance)} escheated to {residual_inheritor.name}"
-                    )
-                )
-                self.balance = 0.0
-            else:
-                self.model.ledger.post(
-                    self.balance,
-                    FlowKind.FORFEIT,
-                    from_account=self,
-                    sink="dissolved (no heir)",
-                    cause=f"{self.name} dissolved",
-                    agent=self.grantor,
-                )
-                self.balance = 0.0
-                self.model.event_log.add(Event(f"{self.name} had no surviving beneficiaries; assets dissolved"))
+            )
+            self.balance = 0.0
         self.model.registries.trusts.unregister(self.grantor, self)
         self.remove()
 

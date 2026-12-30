@@ -114,6 +114,18 @@ class TestAnHeir(unittest.TestCase):
         self.assertAlmostEqual(model.household.items["house"].cost_basis, 500000, places=6)
 
 
+class TestNoOneToInherit(unittest.TestCase):
+    def test_no_last_return_is_made(self):
+        """One without the RRSP and the deemed sales would be far too low."""
+        spec = household(*ESTATE, married=False)
+        del spec["people"][1]
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.run()
+        pat = model.household.people["pat"]
+        self.assertTrue(pat.is_deceased)
+        self.assertNotIn(2026, pat.profile("CA").returns)
+
+
 class TestASpouse(unittest.TestCase):
     def test_nothing_is_taxed_and_the_cost_passes(self):
         model, pat, robin = ran(household(*ESTATE, married=True))

@@ -1037,8 +1037,8 @@ class TaxSystem(Protocol):
         ...
 
     def on_death(self, person: Any, month: YearMonth) -> None:
-        """``person``'s death rules in ``month`` (a deemed disposition, the final return), run first at a death with an
-        inheritor (:mod:`life_model.death`)."""
+        """``person``'s death rules in ``month`` (a deemed disposition, the final return), run first at a death
+        (:mod:`life_model.death`)."""
         ...
 
     def record_basis(self, change: BasisChange) -> None:
@@ -1078,6 +1078,12 @@ class TaxSystem(Protocol):
         ``beneficiary``, who is not the surviving spouse: it takes out of them the money its rule passes another way
         (the U.S.: a 401(k)'s and an IRA's, into inherited accounts, and an HSA's, to the heir) before the accounts pass. Called by the death code,
         at a death and for a designated beneficiary."""
+        ...
+
+    def end_deferred(self, decedent: Any, accounts: list) -> None:
+        """The system's rule for ``accounts``, the decedent's accounts of this country's kinds left to their estate
+        because no one inherits: it books what is income of the decedent's last return (the U.S.: an HSA). The accounts
+        stay with the estate, which is then dissolved."""
         ...
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
@@ -1210,6 +1216,13 @@ class TaxSystemDefaults:
     #: then counts a citizenship of the country as involving its currency.
     taxes_citizens_abroad: bool = False
 
+    @property
+    def last_return_at_death(self) -> bool:
+        """Whether the system can figure the last return of someone with no one to inherit at their death
+        (:meth:`on_death`, :meth:`end_deferred`, then the year's settlement). While a system taxing them cannot, no
+        return is made for them."""
+        return True
+
     def withholds_from(self, job: Any) -> bool:
         return True
 
@@ -1303,6 +1316,9 @@ class TaxSystemDefaults:
         return None
 
     def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
+        return None
+
+    def end_deferred(self, decedent: Any, accounts: list) -> None:
         return None
 
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:

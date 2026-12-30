@@ -154,7 +154,9 @@ class ModelRegistries:
     )
     annuities: PersonRegistry[Annuity] = field(default_factory=PersonRegistry)
     plan_529s: PersonRegistry[Any] = field(default_factory=PersonRegistry)
-    donations: PersonRegistry[Donation] = field(default_factory=PersonRegistry)
+    #: Recurring gifts. They end with the giver or go on with a surviving spouse (``Donation.settle_donor_death``); what
+    #: was given in the year of the death stays the decedent's, for the return of the year.
+    donations: PersonRegistry[Donation] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
     donor_advised_funds: PersonRegistry[DonorAdvisedFund] = field(default_factory=PersonRegistry)
     car_loans: PersonRegistry[CarLoan] = field(default_factory=PersonRegistry)
     credit_cards: PersonRegistry[RevolvingDebt] = field(default_factory=PersonRegistry)

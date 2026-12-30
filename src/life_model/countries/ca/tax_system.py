@@ -714,6 +714,11 @@ class CATaxSystem(TaxSystemDefaults):
         exempt = exempt_gain(home, person, year)
         return HousingItems(sale_exclusion=exempt * self._cad_rate(home.model, home.currency))
 
+    #: No last return when no one inherits. It would leave out the deemed sales and the end of the registered accounts:
+    #: :meth:`basis_at_death` and :meth:`inherit_deferred` are asked only when someone inherits, and there is no
+    #: ``end_deferred`` yet.
+    last_return_at_death = False
+
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax). The
         deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s."""

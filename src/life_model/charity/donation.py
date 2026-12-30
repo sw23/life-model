@@ -2,6 +2,7 @@
 #
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
+import copy
 import html
 from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, cast
@@ -30,7 +31,8 @@ class DonationType(Enum):
 
 class Donation(LifeModelAgent):
     """A recurring gift: the year's donation is made once a year, in the first month of the year,
-    from the donor's bank (deductible on that year's return)."""
+    from the donor's bank (deductible on that year's return). It ends with the donor, unless a spouse survives
+    them (:meth:`settle_donor_death`)."""
 
     STATS_OWNED = frozenset({"stat_charitable_donations"})
 
@@ -88,6 +90,24 @@ class Donation(LifeModelAgent):
 
         # Register with the model registry
         model.registries.donations.register(person, self)
+
+    def settle_donor_death(self, spouse: "Person | None") -> None:
+        """Pass the giving to a surviving ``spouse``, who goes on with it as the couple's, or end it: another heir takes
+        over none of it.
+
+        What was given this year stays registered to the donor, for the return of the year: the joint one, or their own.
+        """
+        if spouse is None:
+            self.remove()
+            return
+        donor, donations = self.person, self.model.registries.donations
+        donations.unregister(donor, self)
+        donations.register(donor, copy.copy(self))
+        self.person = spouse
+        self.cash_given_this_year = 0.0
+        self.property_given_this_year = 0.0
+        self.property_by_currency = {}
+        donations.register(spouse, self)
 
     def should_donate_this_year(self) -> bool:
         """Check if a donation should be made this year"""
@@ -225,7 +245,6 @@ class Donation(LifeModelAgent):
         if self.given_from_accounts[0] != year:
             self.stat_charitable_donations = 0
         if self.person.is_deceased:
-            # A pledge ends with its donor (an heir who inherits it re-owns it; see Person.die).
             return
         self.make_donation()
 
