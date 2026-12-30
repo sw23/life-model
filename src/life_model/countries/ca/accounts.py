@@ -21,7 +21,7 @@ Canadian account classes: a spec account is ``{kind: tfsa, country: CA}`` and th
   the contributor's income (Form T2205, :mod:`~life_model.countries.ca.spousal`).
 * **RRIF**: takes no contributions, and pays each year at least a percent of its value on January 1, by the owner's age
   then, from the year after it is set up. The owner can elect to use a younger spouse's age
-  (the ``rrif_spouse_age`` election).
+  (the ``rrif_spouse_age`` election). One that a spouse takes over stays on the first owner's age (:func:`taken_over`).
 * **TFSA** (:class:`TFSARoom`): the year's limit from the eligibility age, carried forward, with a withdrawal restored on
   the next January 1. ``opening_room`` is the CRA's figure; without it the first year has that year's limit only.
 * **FHSA**: its room, deduction and end are :mod:`~life_model.countries.ca.fhsa`'s. The **Home Buyers' Plan**
@@ -78,6 +78,7 @@ __all__ = [
     "room_in",
     "rrsp_deduction",
     "rrsp_eligible",
+    "taken_over",
     "taxable_withdrawal",
 ]
 
@@ -373,6 +374,31 @@ def _rrif_divisor(person: Any, year: int, age: int) -> float:
     return 100 / law.minimum_pct_by_age[min(at_start, max(law.minimum_pct_by_age))]
 
 
+@dataclass(frozen=True)
+class _FirstAnnuitantsDivisor:
+    """The divisor of a RRIF that a spouse took over: at the age the first annuitant would have reached, or, when they had
+    elected it, at the younger of that and the spouse's (``annuitants``)."""
+
+    annuitants: tuple[Any, ...]
+
+    def __call__(self, person: Any, year: int, age: int) -> float:
+        return _rrif_divisor(person, year, min(one.age_in(year) for one in self.annuitants))
+
+
+def taken_over(kind: AccountKind, person: Any, spouse: Any) -> AccountKind:
+    """``kind``, a RRIF's, for one that ``spouse`` takes over from ``person``, who died: the fund goes on, so its minimum stays
+    on the first annuitant's age, or on that of the spouse they elected (Income Tax Act, s.146.3(1) "minimum amount", B;
+    Income Tax Regulations, s.7308(4)). One that was taken over before keeps its first annuitant."""
+    minimum = kind.rules.required_withdrawals
+    assert minimum is not None
+    if isinstance(minimum.divisor, _FirstAnnuitantsDivisor):
+        return kind
+    elected = person.profile("CA").election("rrif_spouse_age", person.model.year, False)
+    divisor = _FirstAnnuitantsDivisor((person, spouse) if elected else (person,))
+    minimum = RequiredWithdrawals(minimum.start_age, divisor)
+    return replace(kind, rules=replace(kind.rules, required_withdrawals=minimum))
+
+
 def _rrif_spouse_divisor(person: Any, spouse: Any, year: int, age: int) -> float:
     """The divisor at a younger spouse's age, for an owner who elected it; else the owner's own."""
     if person.profile("CA").election("rrif_spouse_age", year, False):
@@ -453,6 +479,7 @@ def excess_tax(person: Any, year: int, income: Any = None) -> dict[str, float]:
     TFSA and an FHSA (its excess was there at some time in it) but not for an RRSP (nobody has one at its end).
     ``income`` is the year's, for the withdrawals from RRSPs (:func:`plan_income`)."""
     out: dict[str, float] = {}
+    first = MONTHS + 1 - person.model.months_in_year(year)
     last = person.model.month if year == person.model.year else MONTHS
     month_ends = last
     if person.death_period is not None and person.death_period[0] <= year:
@@ -466,9 +493,9 @@ def excess_tax(person: Any, year: int, income: Any = None) -> dict[str, float]:
             if state.contributed <= 0 and state.available >= 0 and not closing_excess(person, year):
                 continue  # nothing was put in that could be above the room
             room, withdrawn = RRSPRoom(), plan_income(person, year, income)
-            base = sum(room.month_end_excess(state, person, year, m, withdrawn) for m in range(1, month_ends + 1))
+            base = sum(room.month_end_excess(state, person, year, m, withdrawn) for m in range(first, month_ends + 1))
         else:
-            base = sum(state.highest_excess(m) for m in range(1, last + 1))
+            base = sum(state.highest_excess(m) for m in range(first, last + 1))
         if base > 0:
             law = getattr(_accounts_law(person, year), key)
             out[form] = base * law.over_contribution_tax_pct_per_month / 100

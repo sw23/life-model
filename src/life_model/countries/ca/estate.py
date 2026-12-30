@@ -52,9 +52,9 @@ from ...account.rules import kind_for, room_state
 from ...ledger import FlowKind
 from ...tax.brackets import apply_brackets
 from ...tax.income import IncomeType
-from .accounts import TFSARoom, convert, room_in, rrsp_eligible
+from .accounts import TFSARoom, convert, room_in, rrsp_eligible, taken_over
 from .config import CADeathYear, CATaxYear
-from .facts import year_law
+from .facts import CONTRIBUTORS_SHARE, year_law
 from .features import missing
 from .fhsa import FHSARoom, PassedExcess, fhsa_accounts, fhsa_state, opening_refusal
 from .on428 import surtax
@@ -164,13 +164,19 @@ def leave_holdings(person: Any) -> None:
 
 
 def pass_funds(person: Any) -> None:
-    """Note the RRIFs of ``person``, who died, that go on as their spouse's: what they pay is eligible pension income at any
-    age."""
+    """Pass on the RRIFs of ``person``, who died, that go on as their spouse's. What they pay from now on is eligible pension
+    income at any age, not what the spouse already has to report of them as the contributor to a spousal plan; the minimum
+    stays on ``person``'s age (:func:`~life_model.countries.ca.accounts.taken_over`)."""
     spouse = person.spouse
     if spouse is None or spouse.is_deceased:
         return
     held = person.model.registries.registered_accounts.get_items(person)
     funds = [one for one in held if one.kind.code == _FUND and heir_of(person, one) is spouse]
+    for fund in funds:
+        fund.kind = taken_over(fund.kind, person, spouse)
+        for entry in spouse.income.entries:
+            if entry.origin is fund:
+                entry.attributes = {**(entry.attributes or {}), CONTRIBUTORS_SHARE: True}
     ca_profile(spouse).funds_taken_over.extend(funds)
 
 

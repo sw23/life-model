@@ -21,7 +21,8 @@ unless the ``fhsa_deduction`` election gives the year a maximum.
 **The end** (:func:`last_year`). The accounts close by the end of the fifteenth year after the first was opened, of the
 year the holder turns 71, or of the year after the first qualifying withdrawal, whichever is first. What is left is
 taken to go to the holder's RRSP, or to a RRIF once they are too old for one, which uses no RRSP room and is no income
-(:func:`close_ended`). An excess cannot go that way: it is income and a new RRSP contribution (:func:`closing_excess`).
+(:func:`close_ended`). An excess cannot go that way: it is income and a new RRSP contribution (:func:`closing_excess`), and
+so no excess any more. One that the accounts do not hold stays, and the later years' limits take from it.
 
 What the household had before the run is on the account's ``canada`` block (``opened``, ``contributed`` and so on),
 read the first time the room is asked for after the account is built.
@@ -187,14 +188,13 @@ class FHSARoom(_Room):
         state.used += regular
 
         state.year += 1
+        # The room goes on after the accounts closed, for an excess that is still there (s.207.01(1), "excess FHSA amount", D
+        # has no end); nothing can be put in.
         law = _law(person, state.year)
-        if state.year <= last_year(state, person, law):
-            state.carry_forward = min(law.carry_forward_max, unused)
-            left = max(0.0, law.lifetime_limit - state.used)
-            state.accrued = law.annual_limit
-            state.regular = min(law.annual_limit + state.carry_forward, left)
-        else:
-            state.carry_forward = state.accrued = state.regular = state.restored = 0.0
+        state.carry_forward = min(law.carry_forward_max, unused)
+        left = max(0.0, law.lifetime_limit - state.used)
+        state.accrued = law.annual_limit
+        state.regular = min(law.annual_limit + state.carry_forward, left)
         state.available = state.regular + state.restored - state.over
         state.contributed = state.withdrawn = 0.0
         state.excess_by_month, state.excess_after = {}, {}
@@ -352,6 +352,8 @@ def close_ended(person: Any) -> None:
     if excess:
         kind = kind_for("CA", "rrsp")
         kind.rules.room.record_contribution(room_state(person, kind, year), excess)  # type: ignore[union-attr]
+        # As income it is no longer an excess (s.207.01(1), "excess FHSA amount", E and F).
+        FHSARoom().record_withdrawal(state, excess)
     for account in accounts:
         for plan in [one for one in person.contribution_plans if one.account is account]:
             person.remove_contribution_plan(plan)

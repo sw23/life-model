@@ -23,6 +23,7 @@ from .property import is_flipped
 from .t1 import T1Facts, T1Return
 
 __all__ = [
+    "CONTRIBUTORS_SHARE",
     "NO_CARRYFORWARDS",
     "Carryforwards",
     "age_on_return",
@@ -41,6 +42,8 @@ _GAINS = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAP
 #: account's, paid through its life income fund), and those reported as RRSP income.
 _FUND_KINDS = frozenset({"rrif", "lira"})
 _RRSP_KINDS = frozenset({"rrsp", "spousal_rrsp"})
+#: The attribute of a fund's payment that somebody reports as the contributor, on a fund they took over later.
+CONTRIBUTORS_SHARE = "contributors_share"
 #: The fact each public pension's benefits are (another country's needs the ``cross_border`` feature).
 _PENSION_FACTS = {"ca_cpp": "cpp_benefits", "ca_oas": "oas_pension"}
 #: The fact each FHSA payment is: the holder's own withdrawal, or what a beneficiary receives at the holder's death.
@@ -165,7 +168,9 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
 
 
 def _taken_over(member: Any, entry: Any) -> bool:
-    """Whether a fund's payment is from one that ``member`` took over from a spouse who died."""
+    """Whether a fund's payment is from one that ``member`` had taken over from a spouse who died."""
+    if CONTRIBUTORS_SHARE in (entry.attributes or {}):
+        return False
     fund = getattr(entry.origin, "account", entry.origin)  # a withdrawal being sized names its account
     return any(one is fund for one in member.profile("CA").funds_taken_over)
 

@@ -154,7 +154,8 @@ FEATURES: tuple[Feature, ...] = (
         "rrif",
         "Registered Retirement Income Fund",
         "The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an "
-        "event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals.",
+        "event), the minimum withdrawal by age (with the younger-spouse election, and by the first owner's age after a "
+        "spouse takes the fund over), and withholding on other withdrawals.",
         "An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election.",
         ("tax_years.<year>.accounts.rrif",),
         (

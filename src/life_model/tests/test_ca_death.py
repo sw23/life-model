@@ -130,6 +130,38 @@ class TestARRIF(unittest.TestCase):
             spec["people"][1]["accounts"].append({**account("rrif", balance=600000), "id": "own"})
         return ran(spec)
 
+    def test_the_minimum_stays_on_the_first_annuitants_age(self):
+        """Pat, born in June 1960, dies in June 2026 with a RRIF of 100,000. Regulation 7308(4) goes by the age Pat would have
+        been on January 1: 65, 66 and 67."""
+        for elections, minimums in (
+            # 1/25 of 100,000, 1/24 of the 96,000 left, 1/23 of 92,000. (At Robin's age, 64, 2027 would be 1/26.)
+            ((), (4000, 4000, 4000)),
+            # Pat had chosen Robin's age, 63, 64 and 65: 1/27, 1/26 and 1/25, which take the same amount each year.
+            (({"election": "rrif_spouse_age", "person": "pat"},), (100000 / 27,) * 3),
+        ):
+            for end, minimum in zip((2026, 2027, 2028), minimums, strict=True):
+                with self.subTest(end=end, elected=bool(elections)):
+                    spec = household(account("rrif", balance=100000), married=True, end=end)
+                    model, _, robin = ran({**spec, "tax_elections": list(elections)})
+                    taken_over = model.household.items["rrif"]
+                    self.assertIs(taken_over.person, robin)
+                    self.assertAlmostEqual(taken_over.minimum.amount, minimum, places=6)
+
+    def test_a_second_spouse_goes_on_at_the_first_annuitants_age(self):
+        # Robin marries Kim in 2027 and dies in March 2027: in 2028 the 92,000 left is over 90 - 67.
+        spec = household(account("rrif", balance=100000), married=True, end=2028)
+        kim = {**spec["people"][1], "id": "kim", "name": "Kim", "birth": "1970-03", "age": 55}
+        kim["accounts"] = [{**kim["accounts"][0], "id": "kims", "company": "Third Bank"}]
+        spec["people"].append(kim)
+        spec["events"] += [
+            {"action": "marry", "person": "robin", "spouse": "kim", "at": {"year": 2027, "month": 1}},
+            {"action": "die", "person": "robin", "at": {"year": 2027}},
+        ]
+        model, _, _ = ran(spec)
+        taken_over = model.household.items["rrif"]
+        self.assertIs(taken_over.person, model.household.people["kim"])
+        self.assertAlmostEqual(taken_over.minimum.amount, 4000, places=6)
+
     def test_a_surviving_spouses_payments_are_pension_income_before_65(self):
         # Robin is 61 in 2026 and 62 in 2027. The amount is the most of it, 2,000, in both years.
         _, _, robin = self.survivor("rrif")

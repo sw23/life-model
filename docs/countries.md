@@ -1510,11 +1510,13 @@ of both spouses:
   The monthly tax on an over-contribution goes on until it is withdrawn or new room covers it, and nothing is waived. For
   an RRSP it is on what is over at the month's end, so not in the month of a death, and a withdrawal lowers it whether it
   came before the contribution or after; for a TFSA or an FHSA the month of the death counts, and from the next month the
-  excess is the contribution of a spouse who takes the account over.
+  excess is the contribution of a spouse who takes the account over. In a run that starts part-way through a year the tax is
+  for the months from its start, like a RRIF's minimum.
   A contribution that was never deducted is income when it is withdrawn, and can still be deducted later: the deduction for
   withdrawing it instead (Form T746) is not claimed.
   Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions
-  are known, with the marriage and the residence as they were in the month of the withdrawal.
+  are known, with the marriage and the residence as they were in the month of the withdrawal. A December withdrawal from two
+  spousal plans of the same owner is sized as if the contributor could report the whole of their contributions for each.
 - *Canada Pension Plan.* Disability and children's benefits, credit splitting after a divorce, pension sharing between spouses and
   the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
@@ -1544,7 +1546,9 @@ of both spouses:
   costs; the mortgage insurance premium is not counted.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
-  from a RRIF they took over is, at any age. Every estate pays the Estate Administration Tax on what passes by the will,
+  from a RRIF they took over is, at any age, but not what they report as the contributor to a spousal plan for the months
+  before the death. The minimum of a RRIF taken over stays on the age the owner who died would have been, or on the younger
+  spouse's if they had elected it. Every estate pays the Estate Administration Tax on what passes by the will,
   which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
   owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
   the last return, at the death.
@@ -1572,7 +1576,8 @@ both can pay for the same one.
   contributions are repayments up to the year's share unless `hbp_repayment` says otherwise, and what is missing is
   income. After the year the person turns 71 every share is income.
 - *The FHSA's end* is December 31 of the fifteenth year, of the year the holder turns 71, or of the year after the first
-  qualifying withdrawal. What is left then moves to an RRSP or a RRIF, except an excess, which is income. Contributions are
+  qualifying withdrawal. What is left then moves to an RRSP or a RRIF, except an excess, which is income and no longer an
+  excess. One that the accounts do not hold is taxed until the next years' limits cover it. Contributions are
   deducted at once unless `fhsa_deduction` says otherwise.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
@@ -1591,7 +1596,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit, the child care tax credit (CARE) and Ontario's part of the minimum tax. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | done | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's withholding on a pension and a lump sum, and instalments (the prior-year option). | A Canadian resident with a job, self-employment or a pension paid in Canada. |
 | `rrsp` (Registered Retirement Savings Plan) | done | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, and the attribution of a spousal plan's withdrawals. | An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment. |
-| `rrif` (Registered Retirement Income Fund) | done | The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals. | An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election. |
+| `rrif` (Registered Retirement Income Fund) | done | The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an event), the minimum withdrawal by age (with the younger-spouse election, and by the first owner's age after a spouse takes the fund over), and withholding on other withdrawals. | An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election. |
 | `group_plans` (Group and locked-in pension plans) | missing | A group RRSP or a defined-contribution registered pension plan on a job (its contributions within the room or the money purchase limit, the employer's share, the pension adjustment it reports), and the locked-in LIRA with its conversion to a LIF and the LIF's maximum withdrawal. | An rpp_dc or lira account. |
 | `tfsa` (Tax-Free Savings Account) | done | TFSA room from the eligibility age or arrival, carried forward, a withdrawal restored on the next January 1, and the over-contribution tax. | A tfsa account. |
 | `fhsa` (First Home Savings Account) | done | The annual and lifetime limits with carry-forward, deductible contributions (at once or later), the monthly tax on an excess, the tax-free qualifying withdrawal for a first home, transfers to and from an RRSP, closure at the plan's time limit, and what the holder's spouse, heir or estate receives at a death. | An fhsa account; an fhsa_withdrawal or fhsa_transfer event; an fhsa_deduction election. |

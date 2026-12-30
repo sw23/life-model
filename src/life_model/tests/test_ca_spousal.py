@@ -157,6 +157,21 @@ class TestADeath(unittest.TestCase):
         couple = Couple(dies="robin").lived(*self.MOVES)
         self.assertEqual(couple.reported(), (10000, 0))
 
+    def test_the_contributors_share_is_not_a_survivors_payment(self):
+        """Pat is 62. Robin's RRIF of 60,000 on January 1, 2027 has a minimum of 60,000 / (90 - 61) = 2,068.97, and Pat reports
+        what the withdrawals before Robin's death in June are above it: line 13000 before 65. The 1,000 of September is
+        what Pat is paid as the surviving spouse: line 11500, and all the pension income there is for line 31400."""
+        minimum = 60000 / 29
+        for month, paid in ((2, 1), (6, 5)):  # and how many twelfths of the minimum were paid before it
+            with self.subTest(month=month):
+                couple = Couple(end=2027, dies="robin", at=(2027, 6))
+                turn = (2026, 3, lambda c=couple: convert(c.plan, "rrif"))
+                couple.lived((2026, 2, 10000), turn, (2027, month, -9000), (2027, 9, -1000))
+                lines = couple.pat.profile("CA").returns[2027].detail.lines
+                self.assertAlmostEqual(lines["T1:13000"], paid * minimum / 12 + 9000 - minimum, places=2)
+                self.assertAlmostEqual(lines["T1:11500"], 1000, places=2)
+                self.assertAlmostEqual(lines["T1:31400"], 1000, places=2)
+
     def test_a_contribution_after_the_withdrawal_counts_when_the_owner_dies(self):
         couple = Couple(dies="robin").lived((2026, 2, -10000), (2026, 6, 7000))
         self.assertEqual(couple.reported(), (7000, 3000))

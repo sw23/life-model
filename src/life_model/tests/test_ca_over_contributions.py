@@ -52,6 +52,17 @@ class TestAQuietYear(unittest.TestCase):
         _, pat = lived(saver(account("tfsa", balance=20000, opening_room=-20000), end=2028))
         self.assertEqual(each_year(pat, "RC243", 2026, 2027, 2028), [2400, 1500, 600])
 
+    def test_a_run_that_starts_in_july_has_six_months_of_it(self):
+        # 3,000 above the RRSP's allowance, 2,000 over in the TFSA and 1,000 in the FHSA: six months, then twelve. 2027's
+        # room covers the TFSA's and the FHSA's.
+        old = account("fhsa", balance=20000, opening_room=-1000, canada={"opened": 2024, "contributed": 16000})
+        spec = saver(rrsp(-5000, 5000), account("tfsa", balance=20000, opening_room=-2000), old, end=2027)
+        spec["meta"]["start"] = "2026-07"
+        _, pat = lived(spec)
+        for line, expected in (("T1-OVP", [180, 360]), ("RC243", [120, 0]), ("RC728", [60, 0])):
+            with self.subTest(line):
+                self.assertEqual(each_year(pat, line, 2026, 2027), expected)
+
     def test_a_contribution_is_deducted_once_there_is_room(self):
         # 60,000 of pay makes 10,800 of room for 2027, for the 8,000 of 2026.
         _, pat = lived(working(60000, 2028), {(2026, 2): give(8000, "rrsp")})
@@ -241,11 +252,32 @@ class TestTheFirstHomePlans(unittest.TestCase):
 
     def test_an_fhsas_closing_excess_is_a_december_rrsp_contribution(self):
         # The 3,000 over is a contribution without RRSP room at the end of December: 1,000 above the allowance, 10, and
-        # 12 x 10 in the next year.
-        full = account("fhsa", balance=20000, opening_room=-3000, canada={"opened": 2011, "contributed": 16000})
-        _, pat = lived(saver(full, rrsp(), end=2027))
-        self.assertEqual(each_year(pat, "RC728", 2026), [360])
-        self.assertEqual(each_year(pat, "T1-OVP", 2026, 2027), [10, 120])
+        # 12 x 10 in each next year. It is income, so it is no excess of the FHSA from January, with room left or without.
+        for contributed in (16000, 40000):
+            with self.subTest(contributed=contributed):
+                history = {"opened": 2011, "contributed": contributed}
+                full = account("fhsa", balance=20000, opening_room=-3000, canada=history)
+                _, pat = lived(saver(full, rrsp(), end=2028))
+                self.assertEqual(each_year(pat, "RC728", 2026, 2027, 2028), [360, 0, 0])
+                self.assertEqual(each_year(pat, "T1-OVP", 2026, 2027, 2028), [10, 120, 120])
+
+    def test_an_excess_that_the_closing_fhsa_does_not_hold(self):
+        # 15,000 over, 12 x 150, and only 2,000 in the account: that is income. The other 13,000 is still over, and each year's
+        # limit goes on taking from it: 8,000 in 2027, which leaves 5,000, 12 x 50, and the rest in 2028.
+        full = account("fhsa", balance=2000, opening_room=-15000, canada={"opened": 2011, "contributed": 16000})
+        _, pat = lived(saver(full, rrsp(), end=2028))
+        self.assertEqual(each_year(pat, "RC728", 2026, 2027, 2028), [1800, 600, 0])
+        self.assertEqual(each_year(pat, "T1:12905", 2026, 2027, 2028), [2000, 0, 0])
+
+    def test_an_excess_left_in_the_month_the_survivors_fhsas_close(self):
+        # Pat dies in December 2026 with 12,000 over: 12 x 120. Robin, who turns 71 in 2026, takes the FHSA over and it closes
+        # that month. The 12,000 is Robin's contribution of January 2027, within 8,000 for 2027 and 8,000 carried from 2026.
+        full = account("fhsa", balance=20000, opening_room=-12000, canada={"opened": 2024, "contributed": 16000})
+        spec = household(full, married=True, end=2028, birth="1960-12")
+        spec["people"][1] |= {"birth": "1955-03", "age": 70}
+        model, pat = lived(spec)
+        self.assertEqual(each_year(pat, "RC728", 2026), [1440])
+        self.assertEqual(each_year(model.household.people["robin"], "RC728", 2026, 2027, 2028), [0, 0, 0])
 
     def test_a_home_buyers_share_in_income_lowers_an_rrsp_excess(self):
         # A share of 13,200 / 12 = 1,100 is income of 2026, and 1,100 of 2027. 5,000 over: 5,000 - 2,000 - 1,100 = 1,900, 12
