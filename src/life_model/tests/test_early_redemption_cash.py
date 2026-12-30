@@ -158,6 +158,31 @@ class TestHoldingsThatRunOut(unittest.TestCase):
                 self.assertAlmostEqual(alex.debt, BILL - 1_500 * (1 - SHARE), places=2)
 
 
+class TestAnIBondCashedInParts(unittest.TestCase):
+    def test_each_part_forfeits_its_own_three_months(self):
+        # In the sixth month the value is 100,000 x 1.02 and the last three months earned 1.02 - 1.02^(1/2) of 100,000.
+        for first in (0.5, 0.9, 0.995):
+            with self.subTest(first=first):
+                alex = _alex(bill=0)
+                bond = _i_bond(alex)
+                for _ in range(6):
+                    alex.model.step()
+                value = bond.balance
+                cash = bond.redeem(value * first) + bond.redeem(value)
+                self.assertEqual(bond.balance, 0)
+                self.assertAlmostEqual(value, 102_000, places=6)
+                self.assertAlmostEqual(value - cash, 100_000 * (1.02 - 1.02**0.5), places=6)
+
+    def test_what_is_left_after_a_large_bill_still_pays(self):
+        alex = _alex(bill=0)
+        bond = _i_bond(alex)
+        for _ in range(6):
+            alex.model.step()
+        alex.redeem_fixed_income(100_500, reserve=False)
+        self.assertGreater(bond.balance, 200)
+        self.assertAlmostEqual(alex.redeem_fixed_income(200, reserve=False), 200, places=6)
+
+
 class TestAHoldingInAnotherCurrency(unittest.TestCase):
     def test_the_bill_is_grossed_up_for_the_spread_and_the_penalty(self):
         register_stub_countries(self, zz=ZZTaxSystem())

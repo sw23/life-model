@@ -209,6 +209,8 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   cashed for the bill alone, so the forfeited interest was left unpaid: a household living on a $100,000 CD at 6% with a
   penalty of 12 months owed $120 after the first bill of $2,000, and every year counted as a shortfall, also in the
   success rate of a Monte Carlo run. Now $2,127.66 comes off the CD and nothing is owed.
+- **An I bond cashed in parts** forfeits three months of interest on each part. What was left still counted the interest of
+  the part already cashed: cashing 90% of a bond worth $102,000 at 4% and then the rest cost $1,909 instead of $1,005.
 - **The strict check that nothing is sold while there is cash** covers sales of CDs, bonds and bond funds too.
 - **A `die` event with a `month`** happens in that month, and **a claim** (`claim_social_security`,
   `claim_public_pension`) starts in it. Both were moved to the person's birth month without a word: someone born in March

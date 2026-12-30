@@ -393,6 +393,9 @@ class FixedIncomeHolding(FinancialAccount):
         take, lost = redemption.taken, redemption.lost
         if take <= 0:
             return 0.0
+        # The part cashed takes its share of the interest that can still be forfeited with it.
+        kept = 1.0 - take / self.balance
+        self._recent_interest = [interest * kept for interest in self._recent_interest]
         self.balance -= take
         self.accrued_interest -= redemption.interest
         self.cost_basis -= redemption.basis
