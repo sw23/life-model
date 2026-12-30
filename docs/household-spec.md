@@ -980,7 +980,7 @@ Builds: `Home`.
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
-| `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). |
+| `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). For a home in a buy_home event of a buyer taxed by Canada, the default adds the land transfer tax and the closing costs. |
 | `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
 | `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. |
 | `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
@@ -1589,7 +1589,7 @@ Buy a home: the down payment and closing costs are paid from the household's acc
 | `action` | `"buy_home"` |  | **required** |  |  |
 | `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
 | `down_payment` | number | money | `0.0` | `HomePurchase.down_payment` | Down payment. |
-| `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). |
+| `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada they join the home's cost: leave out prepaid property tax and the costs of the mortgage. |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
 | `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |
 
@@ -1599,7 +1599,7 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `closing_costs` | number | money | **required** |  | Total cash cost of closing. |
+| `closing_costs` | number | money | **required** |  | Total cash cost of closing. For a buyer taxed by Canada it joins the home's cost: leave out prepaid property tax and the costs of the mortgage. |
 | `cash_floor` | number | money | **required** |  | Bank cash to retain at closing. |
 | `minimum_down_payment` | number | money | **required** |  | Minimum cash down payment. |
 | `mortgage_limit` | number | money | **required** |  | Maximum financing available at closing. |

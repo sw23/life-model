@@ -718,6 +718,9 @@ class CATaxSystem(TaxSystemDefaults):
     # Homes, deaths and moves
     # ----------------------------------------------------------------------------------------------
 
+    #: The land transfer tax and the closing costs are part of a home's cost (Guide T4037, "Adjusted cost base").
+    home_costs_in_basis = True
+
     def housing_items(self, home: Any, person: Any, year: int):
         """No mortgage-interest deduction, and the principal residence exemption on ``person``'s part of a sale, before any
         selling costs (:func:`~life_model.countries.ca.property.exempt_gain`)."""

@@ -15,7 +15,8 @@
   the run with no purchase year counts from the run's first year.
 * :func:`designate_at_death`: the same exemption for the homes deemed sold together at a death, whose years go where they
   exempt the most.
-* The owners of a joint home each report their share of the gain, less the exemption on it (S1-F3-C2, 2.27).
+* The owners of a joint home each report their share of the gain, less the exemption on it (S1-F3-C2, 2.27). What was paid to buy a
+  home, land transfer tax and closing costs, is in its cost (``CATaxSystem.home_costs_in_basis``).
 * :func:`is_flipped`: a home sold within twelve months of its purchase has no exemption, and its profit is income in
   full. The exceptions for a life event (a move for work, a separation, a birth) are not modeled, nor are CPP
   contributions on that profit.

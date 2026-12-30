@@ -357,7 +357,9 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `load_return` | The system whose pack sets `legacy_return_keys`, when a saved result is loaded. | Raises `NotImplementedError`. |
 
 Flags a system may set: `payroll_on_return` (False: the contributions withheld for it are added to the neutral
-`Payroll Contributions` column), `keeps_basis` (False), `credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
+`Payroll Contributions` column), `keeps_basis` (False), `home_costs_in_basis` (False: a home's cost is its price; True
+adds the closing costs and the transfer tax of a purchase, when the system is the first one taxing the buyer),
+`credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
 `last_return_at_death` (True: it can figure a last return at the death; see [Death and estate](#health-mortality-death-and-property))
 and `taxes_nonresident_estates` (read with a False default). The other protocols have defaults too:
 `HealthSystemDefaults` (no coverage, premium, curve, care program or subsidy, `reimburse_medical` 0, no waiting
@@ -1459,6 +1461,9 @@ another country) cannot be told apart.
   exemption. Homes that pass together at a death to someone other than the spouse, or to nobody, have the years where they
   exempt the most gain. A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
+  That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
+  `cost_basis`. Prepaid property tax and the costs of the mortgage are no cost of the home, so leave them out of the closing
+  costs; the mortgage insurance premium is not counted.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
   registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is owed on its

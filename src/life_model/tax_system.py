@@ -1216,6 +1216,9 @@ class TaxSystemDefaults:
     #: Whether the system keeps its own basis record for taxable accounts (:meth:`record_basis` is then told of every
     #: purchase, sale, gift and step-up). The default reads the engine's lots alone.
     keeps_basis: bool = False
+    #: Whether what a buyer pays besides the price, the closing costs and a transfer tax, is part of a home's cost. A home
+    #: has one cost basis: the first system taxing the buyer (registry order) decides.
+    home_costs_in_basis: bool = False
     #: Whether the system credits foreign tax it is passed beyond the earlier systems' non-resident tax: a later
     #: system's non-resident tax in a year both tax the person, and a residence system's tax for a citizen abroad.
     credits_foreign_tax: bool = True

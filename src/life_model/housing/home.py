@@ -119,7 +119,8 @@ class Home(LifeModelAgent):
             current_value (float, optional): Market value today, for a home bought before the run
                 (keyword-only). Defaults to ``purchase_price``.
             cost_basis (float, optional): The §121 cost basis (price plus improvements so far).
-                Defaults to ``purchase_price``.
+                Defaults to ``purchase_price``, plus the costs of buying it now where the buyer's tax system counts them
+                (:attr:`~life_model.tax_system.TaxSystemDefaults.home_costs_in_basis`; the U.S. does not).
             purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
                 (None) for a home owned before the run passes the test; a home bought in the run uses
                 its purchase month.
@@ -191,7 +192,9 @@ class Home(LifeModelAgent):
         self.model.registries.homes.register(person, self)
 
         if purchase is not None:
-            self.buy(purchase)
+            costs = self.buy(purchase)
+            if cost_basis is None and self._costs_join_basis():
+                self.cost_basis += costs
         else:
             # A home that simply appears mid-run (not bought) brings its value and its mortgage.
             self.model.ledger.post_opening(self, self.home_value)
@@ -331,8 +334,9 @@ class Home(LifeModelAgent):
                 seller.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gross - first, source="home_sale", origin=self)
         return taxable
 
-    def buy(self, purchase: HomePurchase) -> None:
-        """Withdraw the down payment and closing costs from the owner's household.
+    def buy(self, purchase: HomePurchase) -> float:
+        """Withdraw the down payment and closing costs from the owner's household. Returns the closing costs and the transfer
+        tax, in the home's currency.
 
         Used when a home is bought during the simulation (``purchase=``). The cash comes
         through the household waterfall (:meth:`PaymentUnit.pay_bills`): both spouses' banks, then
@@ -364,6 +368,7 @@ class Home(LifeModelAgent):
         # The down payment buys equity (a transfer into the home); the mortgage lends the rest of
         # the price (borrowed into the home); closing costs are spent. Anything left unpaid is
         # carried as debt.
+        transfer_tax = 0.0
         with ledger.caused_by(cause):
             unpaid = pay(purchase.down_payment, kind=FlowKind.HOUSING, to_account=self, cause=cause)
             self.person.add_debt(unpaid, to_account=self, cause=cause)
@@ -371,6 +376,7 @@ class Home(LifeModelAgent):
             self.person.add_debt(unpaid, kind=FlowKind.HOUSING, sink="closing costs", cause=cause)
             if transfer is not None and transfer.amount > 0:
                 tax = self._transfer_tax_amount(transfer)
+                transfer_tax = self.model.fx.convert(tax, unit.currency, self.currency)
                 unpaid = pay(tax, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
                 self.person.add_debt(unpaid, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
         principal = self.mortgage.principal if self.mortgage is not None else 0.0
@@ -400,6 +406,14 @@ class Home(LifeModelAgent):
                 f"{self.model.format_money(cash_needed)})",
             )
         )
+        return closing_costs + transfer_tax
+
+    def _costs_join_basis(self) -> bool:
+        """Whether the costs of buying are in the cost basis: the first system taxing the owner decides."""
+        from ..account.classes import taxing_systems
+
+        systems = taxing_systems(self.person, self.model.year)
+        return bool(systems) and getattr(systems[0], "home_costs_in_basis", False)
 
     def _finance_premium(self, mortgage: "Mortgage", cause: str) -> None:
         """Add the home's country's mortgage default insurance premium at closing to the ``mortgage``'s principal

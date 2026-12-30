@@ -17,7 +17,7 @@ import unittest
 from ..account.bank import BankAccount
 from ..countries.us.income_rules import ledger_preferential_income
 from ..countries.us.person_rules import itemized_deduction_components, salt_paid
-from ..housing.home import Home, HomeExpenses
+from ..housing.home import Home, HomeExpenses, HomePurchase
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -154,6 +154,15 @@ class TestASystemThatSplitsTheGain(unittest.TestCase):
             self.assertAlmostEqual(_taxed_by(one, "ZY", "ZYD"), 4_000_000 - ZY_HOME_EXEMPTION / 2, places=6)
         (entry,) = _gain_entries(bea)
         self.assertEqual(entry.taxable_for("US"), 0.0)
+
+
+class TestTheCostsOfBuying(unittest.TestCase):
+    def test_a_us_home_costs_its_price(self):
+        model = LifeModel(start_year=2026, end_year=2027)
+        lee = _owner(model, None, None, "USD")
+        purchase = HomePurchase(down_payment=50_000, closing_cost_pct=3)
+        home = Home(lee, "House", 50_000, expenses=_expenses(model), purchase=purchase)
+        self.assertEqual(home.cost_basis, 50_000)
 
 
 class TestOneSystem(unittest.TestCase):

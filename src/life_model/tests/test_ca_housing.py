@@ -121,6 +121,32 @@ class TestAPurchase(unittest.TestCase):
                 paid = sum(e.amount for e in model.ledger.entries if e.sink == "CA: Ontario Ministry of Finance")
                 self.assertAlmostEqual(paid, tax, places=6)
 
+    def cost(self, event) -> float:
+        model = build(yaml.safe_dump(household(events=[event], bank=900000)), seed=1, checks="strict")
+        model.run()
+        return model.household.items["condo"].cost_basis
+
+    def test_what_was_paid_to_buy_joins_the_cost(self):
+        # 600,000, the land transfer tax of 8,475 (275 + 1,950 + 2,250 + 4,000), as much again in Toronto, and closing costs of 1%.
+        # A first-time buyer gets 4,000 and 4,475 of the taxes back.
+        for canada, taxes in (
+            ({}, 8475),
+            ({"municipality": "Toronto"}, 16950),
+            ({"municipality": "Toronto", "first_time_buyer": True}, 8475),
+        ):
+            with self.subTest(canada=canada):
+                event = purchase(600000, 600000, **canada) | {"closing_cost_pct": 1}
+                self.assertAlmostEqual(self.cost(event), 606000 + taxes, places=6)
+
+    def test_the_mortgage_insurance_premium_is_no_cost_of_the_home(self):
+        # 13,950 is added to the mortgage (test_the_tax_is_paid_and_the_premium_borrowed). The tax is 6,475.
+        self.assertAlmostEqual(self.cost(purchase(500000, 50000)), 506475, places=6)
+
+    def test_a_cost_basis_that_is_given_stays(self):
+        event = purchase(600000, 600000, municipality="Toronto") | {"closing_cost_pct": 1}
+        event["home"]["cost_basis"] = 610000
+        self.assertAlmostEqual(self.cost(event), 610000, places=6)
+
     def test_the_findings(self):
         spec = household(events=[purchase(500000, 10000)])
         self.assertIn("down_payment_below_minimum", codes(spec))
@@ -172,8 +198,18 @@ class TestASale(unittest.TestCase):
         bought = purchase(300000, 300000, month=2)
         bought["home"]["current_value"] = 340000
         _, lines = self.sold([], [bought, self.sale("condo", 8)])
-        self.assertAlmostEqual(lines["T1:13000"], 40000, places=6)
+        # 40,000 less the land transfer tax of 275 + 1,950 + 750.
+        self.assertAlmostEqual(lines["T1:13000"], 37025, places=6)
         self.assertNotIn("T1:12700", lines)
+
+    def test_a_flipped_home_less_every_cost(self):
+        # 700,000 - 35,000 - (600,000 + 6,000 + 16,950).
+        bought = purchase(600000, 600000, month=2, municipality="Toronto") | {"closing_cost_pct": 1}
+        bought["home"]["current_value"] = 700000
+        sale = self.sale("condo", 8) | {"selling_cost_pct": 5}
+        model = build(yaml.safe_dump(household([], [bought, sale], bank=900000)), seed=1, checks="strict")
+        lines = returned(model.run(), model, "pat", 2026).detail.lines
+        self.assertAlmostEqual(lines["T1:13000"], 42050, places=6)
 
     def test_a_partial_exemption_is_of_the_gain_after_the_selling_costs(self):
         # The cottage gained 310,000 - 15,500 - 200,000 = 94,500 over 11 years. A house owned as long leaves it one year:
@@ -258,6 +294,13 @@ class TestACouplesHome(unittest.TestCase):
 
     def test_the_only_home(self):
         self.assertEqual(self.gains(self.couple([self.HOUSE], [self.sale("house")])), [0, 0])
+
+    def test_a_flipped_home(self):
+        # 340,000 less 300,000 and the land transfer tax of 2,975: 37,025.
+        bought = purchase(300000, 300000, month=2)
+        bought["home"]["current_value"] = 340000
+        for one in self.gains(self.couple([], [bought, self.sale("condo", 8)]), "T1:13000"):
+            self.assertAlmostEqual(one, 18512.50, places=6)
 
     def test_a_joint_home_with_a_spouse_abroad_is_refused(self):
         spec = self.couple([self.HOUSE], [self.sale("house")])
