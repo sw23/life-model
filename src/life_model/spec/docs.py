@@ -66,6 +66,22 @@ between two months, and `schedule_event(model, event)` schedules one for a later
 by the schema and the validator against the spec with the events applied so far, and gives the same run as
 the event dated that month in the spec. `die` and `divorce` cannot be applied live; a public pension claim is
 refused once the claim has started or when it would start before that month.
+
+**Saving a household during a run.** `spec_from_model(model)` writes the household as it is then: its balances, loans,
+jobs, policies and the events still to come. The spec has no field for the following, so a household that is saved and
+loaded goes on without them, and nothing warns about it:
+
+- what earlier returns carry forward: capital losses, net operating losses, the losses of a qualified business, charitable
+  gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
+  and minimum tax);
+- the balance due or the refund of last year's return, until it is settled in April;
+- what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
+  of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
+  credit and the estate tax exemption used by gifts;
+- beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
+  and 529 plans are written.
+
+In Python they can be set again on the people of the loaded model (`person.capital_loss_carryforward`, for example).
 """
 
 

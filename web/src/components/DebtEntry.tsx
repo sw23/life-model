@@ -20,7 +20,7 @@ export function DebtEntry({ debt, onChange, onRemove, onEditText }: Props) {
   return (
     <Entry title={title} detail={owed === undefined ? "" : `${money(owed)} owed`} onRemove={onRemove}>
       <TextField
-        label={debt.kind === "student" ? "School" : "Name"}
+        label={debt.kind === "student" ? "School" : "Debt name"}
         value={debt[nameField] ?? ""}
         onChange={(name) => onChange({ [nameField]: name })}
       />

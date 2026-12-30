@@ -62,7 +62,8 @@ class USProfile(CountryProfile):
         self.full_year_agi: dict[int, float] = {}
         #: Who was on each year's return, and how many dependents it claimed.
         self.return_households: dict[int, ReturnHousehold] = {}
-        #: A full year's Form 2210 tax for the same years: the next year's estimated tax safe harbor.
+        #: A full year's Form 2210 tax for the same years, with a full year of the costs its deductions and credits count:
+        #: the next year's estimated tax safe harbor.
         self.full_year_tax: dict[int, float] = {}
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
@@ -72,6 +73,8 @@ class USProfile(CountryProfile):
         #: The choice of a couple filing separately, ``(tax year, whether both itemize, what it saves)``: made once a
         #: year, when the first of them settles (``USFilingUnit.prepare_year_end``).
         self.separate_deduction_choice: tuple[int, bool, float] | None = None
+        #: The same choice on a full year's figures, for :attr:`full_year_tax`.
+        self.full_year_deduction_choice: tuple[int, bool, float] | None = None
         #: Cash charitable gifts above the AGI limit, carried forward as ``(year given, amount)``.
         self.charitable_carryforwards: list[tuple[int, float]] = []
         #: Appreciated-property gifts above the 30% limit, carried forward as ``(year given, amount)``.
@@ -113,6 +116,14 @@ class USProfile(CountryProfile):
         self.hsa_medical_reimbursed: float = 0.0
         #: This year's qualified charitable distributions, over all of the person's IRAs.
         self.charitable_distributions_ytd: float = 0.0
+
+    def last_year_for_estimates(self, year: int) -> tuple[float, float] | None:
+        """The Form 2210 tax and the AGI of the return for the year before ``year``, a full year's when it covers fewer
+        months: what the safe harbor of ``year``'s estimated tax goes by. None without such a return."""
+        last = self.tax_returns.get(year - 1)
+        if last is None:
+            return None
+        return self.full_year_tax.get(last.year, last.tax_for_estimates), self.full_year_agi.get(last.year, last.agi)
 
     def on_year_end(self) -> None:
         """Start the next year's limits empty."""
