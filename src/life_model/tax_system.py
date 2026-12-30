@@ -51,7 +51,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from .death import Charge, Estate
-    from .property_rules import HousingItems
+    from .property_rules import HomeSaleShare, HousingItems
     from .tax.income import IncomeEntry
 
 __all__ = [
@@ -1126,6 +1126,13 @@ class TaxSystem(Protocol):
         return)."""
         ...
 
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> "list[HomeSaleShare]":
+        """Whose returns the ``gain`` on a sale of ``home`` now is on, and what each excludes
+        (:class:`~life_model.property_rules.HomeSaleShare`). ``gain`` is after the selling costs, in the home's currency
+        (negative for a loss). The default is all of it on the return of the owner the home is listed under
+        (``home.person``), less the exclusion of :meth:`housing_items`."""
+        ...
+
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         """The gross income (``Dependent.gross_income``) at or above which ``dependent`` is not a qualifying relative of
         a person this system taxes in ``year`` (the U.S.: the §152(d)(1)(B) exemption amount), in this system's
@@ -1347,6 +1354,11 @@ class TaxSystemDefaults:
         from .property_rules import HousingItems
 
         return HousingItems()
+
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> "list[HomeSaleShare]":
+        from .property_rules import HomeSaleShare
+
+        return [HomeSaleShare(home.person, gain, home.sale_exclusion(self))]
 
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         return None

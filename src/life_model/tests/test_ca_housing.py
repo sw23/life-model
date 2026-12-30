@@ -175,6 +175,25 @@ class TestASale(unittest.TestCase):
         self.assertAlmostEqual(lines["T1:13000"], 40000, places=6)
         self.assertNotIn("T1:12700", lines)
 
+    def test_a_partial_exemption_is_of_the_gain_after_the_selling_costs(self):
+        # The cottage gained 310,000 - 15,500 - 200,000 = 94,500 over 11 years. A house owned as long leaves it one year:
+        # 9/11 is a gain. A house of 2024 takes two of its three years and leaves it nine: 1/11 is a gain.
+        cottage = home("cottage", 200000, current_value=310000, purchase_year=2016)
+        for year, taxed in ((2016, 94500 * 9 / 11), (2024, 94500 / 11)):
+            with self.subTest(year=year):
+                house = home("house", 300000, current_value=500000, purchase_year=year)
+                sales = [self.sale("house"), self.sale("cottage", 7)]
+                _, lines = self.sold([house, cottage], [sale | {"selling_cost_pct": 5} for sale in sales])
+                self.assertAlmostEqual(lines["T1:12700"], taxed / 2, places=6)
+
+    def test_a_home_sold_without_a_gain_uses_no_years(self):
+        # 310,000 - 15,500 is less than the house cost, so the cottage has all of its years.
+        house = home("house", 300000, current_value=310000, purchase_year=2016)
+        cottage = home("cottage", 200000, current_value=310000, purchase_year=2016)
+        sales = [self.sale("house") | {"selling_cost_pct": 5}, self.sale("cottage", 7)]
+        _, lines = self.sold([house, cottage], sales)
+        self.assertEqual(lines["T1:15000"], 0)
+
     def test_no_year_left_to_designate(self):
         # The first home takes 2005 to 2025 and the second 2026: 2/22 of 220,000 is exempt. The third has no year, so all of
         # its 170,000 is a gain: half of 200,000 + 170,000.
@@ -193,3 +212,63 @@ class TestASale(unittest.TestCase):
         self.assertEqual(lines["T1:15000"], 0)
         _, lines = self.sold(homes, [self.sale("first"), self.sale("second", 7)])
         self.assertAlmostEqual(lines["T1:12700"], 50000, places=6)
+
+
+class TestACouplesHome(unittest.TestCase):
+    """Each owner of a joint home reports their half of the gain, less the exemption on that half."""
+
+    HOUSE = home("house", 300000, current_value=500000, purchase_year=2016)
+    COTTAGE = home("cottage", 200000, current_value=310000, purchase_year=2016)
+
+    def couple(self, housing, events, *, lists: str = "pat") -> dict:
+        spec = household([], events, bank=900000)
+        (pat,) = spec["people"]
+        sam = {**pat, "id": "sam", "name": "Sam", "accounts": [{**pat["accounts"][0], "id": "savings"}]}
+        spec["people"].append(sam)
+        next(who for who in spec["people"] if who["id"] == lists)["housing"] = list(housing)
+        spec["relationships"] = {"marriages": [{"spouses": ["pat", "sam"]}]}
+        return spec
+
+    def gains(self, spec, line: str = "T1:12700") -> list:
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        result = model.run()
+        self.model = model
+        return [returned(result, model, who, 2026).detail.lines.get(line, 0.0) for who in ("pat", "sam")]
+
+    def sale(self, key: str, month: int = 6, person: str = "pat") -> dict:
+        sale = {"action": "sell_home", "person": person, "at": {"year": 2026, "month": month}, "home": key}
+        return sale | {"selling_cost_pct": 0}
+
+    def test_the_gain_is_split(self):
+        # 2/11 of 110,000 is exempt (test_two_homes_share_the_years): 90,000 is a gain, 45,000 each.
+        for lists in ("pat", "sam"):
+            with self.subTest(lists=lists):
+                sales = [self.sale("house", person=lists), self.sale("cottage", 7, lists)]
+                found = self.gains(self.couple([self.HOUSE, self.COTTAGE], sales, lists=lists))
+                for one in found:
+                    self.assertAlmostEqual(one, 22500, places=6)
+                sold = self.model.event_log.of_kind("home_sold")
+                self.assertAlmostEqual(sold[1].details["taxable_gain"], 90000, places=6)
+
+    def test_a_home_of_one_spouse(self):
+        homes = [one | {"joint": False} for one in (self.HOUSE, self.COTTAGE)]
+        found = self.gains(self.couple(homes, [self.sale("house"), self.sale("cottage", 7)]))
+        self.assertAlmostEqual(found[0], 45000, places=6)
+        self.assertEqual(found[1], 0)
+
+    def test_the_only_home(self):
+        self.assertEqual(self.gains(self.couple([self.HOUSE], [self.sale("house")])), [0, 0])
+
+    def test_a_joint_home_with_a_spouse_abroad_is_refused(self):
+        spec = self.couple([self.HOUSE], [self.sale("house")])
+        spec["people"][1]["residency"] = [{"country": "US", "state": "TX"}]
+        spec["people"][1]["accounts"][0]["currency"] = "USD"
+        spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
+        found = [f for f in validate_spec(spec) if f.code == "country_data_incomplete"]
+        self.assertTrue(any("cross_border" in f.message for f in found), found)
+        spec["people"][0]["housing"][0] = self.HOUSE | {"joint": False}
+        self.assertFalse([f for f in validate_spec(spec) if f.code == "country_data_incomplete"])
+
+
+if __name__ == "__main__":
+    unittest.main()

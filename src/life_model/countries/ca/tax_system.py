@@ -37,7 +37,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ...ledger import FlowKind
-from ...property_rules import HousingItems
+from ...property_rules import HomeSaleShare, HousingItems
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import (
     NONRESIDENT,
@@ -719,12 +719,29 @@ class CATaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def housing_items(self, home: Any, person: Any, year: int):
-        """No mortgage-interest deduction, and the principal residence exemption on a sale
-        (:func:`~life_model.countries.ca.property.exempt_gain`)."""
+        """No mortgage-interest deduction, and the principal residence exemption on ``person``'s part of a sale, before any
+        selling costs (:func:`~life_model.countries.ca.property.exempt_gain`)."""
         if home is None:  # asked for the year's interest on every home
             return HousingItems()
-        exempt = exempt_gain(home, person, year)
+        gain = (home.home_value - home.cost_basis - home.total_improvements) * home.share_of(person)
+        exempt = exempt_gain(home, person, gain, year)
         return HousingItems(sale_exclusion=exempt * self._cad_rate(home.model, home.currency))
+
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> list[HomeSaleShare]:
+        """The ``gain`` on the returns of the home's owners, half each for a couple's joint home, each less the principal
+        residence exemption on their part.
+
+        Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for an owner Canada is not connected to
+        (feature ``cross_border``)."""
+        shares = []
+        for owner in (home.person, home.person.spouse):
+            part = 0.0 if owner is None else home.share_of(owner)
+            if part <= 0:
+                continue
+            if self.country not in owner.profiles:
+                raise missing("cross_border")
+            shares.append(HomeSaleShare(owner, gain * part, exempt_gain(home, owner, gain * part, year)))
+        return shares
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), and settle

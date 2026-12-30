@@ -15,6 +15,7 @@
   the run with no purchase year counts from the run's first year.
 * :func:`designate_at_death`: the same exemption for the homes deemed sold together at a death, whose years go where they
   exempt the most.
+* The owners of a joint home each report their share of the gain, less the exemption on it (S1-F3-C2, 2.27).
 * :func:`is_flipped`: a home sold within twelve months of its purchase has no exemption, and its profit is income in
   full. The exceptions for a life event (a move for work, a separation, a birth) are not modeled, nor are CPP
   contributions on that profit.
@@ -188,10 +189,9 @@ def pass_on_designations(person: Any, spouse: Any) -> None:
             kept.setdefault(key, (home, years, True))
 
 
-def exempt_gain(home: Any, person: Any, year: int) -> float:
-    """The gain a sale of ``home`` now excludes, in the home's currency. (A partial exemption is figured on the gain before
-    the selling costs.)"""
-    if is_flipped(home, year, home.model.month):
+def exempt_gain(home: Any, person: Any, gain: float, year: int) -> float:
+    """What the exemption covers of ``person``'s ``gain`` on a sale of ``home`` now, their part of it after the selling costs
+    (Form T2091(IND), lines 14 to 24). A sale without a gain uses no years."""
+    if gain <= 0 or is_flipped(home, year, home.model.month):
         return 0.0
-    gain = max(0.0, home.home_value - home.cost_basis - home.total_improvements)
     return gain * exempt_share(home, person, year)

@@ -32,6 +32,7 @@ from .prepayment import MortgagePrepaymentPrivilege
 
 if TYPE_CHECKING:
     from ..debt.bridge import DatedBridgeLine
+    from ..tax_system import TaxSystem
 
 
 def _bridge_draw_amount(gap: float) -> float:
@@ -278,13 +279,15 @@ class Home(LifeModelAgent):
         surviving spouse has a couple's maximum for two years after the death (§121(b)(4))."""
         from ..account.classes import taxing_systems
 
-        exclusions = {}
-        for system in taxing_systems(self.person, self.model.year):
-            exclusion = system.housing_items(self, self.person, self.model.year).sale_exclusion
-            if exclusion and system.currency != self.currency:
-                exclusion = self.model.fx.convert(exclusion, system.currency, self.currency)
-            exclusions[system.country] = exclusion
-        return exclusions
+        systems = taxing_systems(self.person, self.model.year)
+        return {system.country: self.sale_exclusion(system) for system in systems}
+
+    def sale_exclusion(self, system: "TaxSystem") -> float:
+        """``system``'s part of :meth:`sale_exclusions`."""
+        exclusion = system.housing_items(self, self.person, self.model.year).sale_exclusion
+        if exclusion and system.currency != self.currency:
+            exclusion = self.model.fx.convert(exclusion, system.currency, self.currency)
+        return exclusion
 
     def section_121_exclusion(self) -> float:
         """The gain a sale now excludes under the first system taxing the owner (registry order; the U.S. for a U.S.
@@ -292,26 +295,41 @@ class Home(LifeModelAgent):
         return next(iter(self.sale_exclusions().values()), 0.0)
 
     def _book_gain(self, gain: float) -> float:
-        """Book a sale's ``gain`` (in the home's currency) as a long-term capital gain, less each taxing system's own
-        exclusion (:meth:`sale_exclusions`, each part at most the gain). When every system excludes the same part, the
+        """Book a sale's ``gain`` (after the selling costs, in the home's currency) as a long-term capital gain of whoever
+        each taxing system puts it on (:meth:`~life_model.tax_system.TaxSystem.home_sale_shares`), less that system's own
+        exclusion (at most the seller's gain). When every system excludes the same part of a seller's gain, the
         entry is the gain less that part (none when nothing is left); otherwise it is booked at the gross gain with
         each system's part (:meth:`~life_model.tax.income.IncomeLedger.add_excluding`), so each system taxes the gain
-        less its own part. A residence held long enough to qualify for an exclusion is held over a year, so the gain
-        is long-term. Returns the gain taxable under the first taxing system (registry order)."""
-        exclusions = self.sale_exclusions()
+        less its own part: what a system puts on the other owner's return is excluded here under it. A residence held
+        long enough to qualify for an exclusion is held over a year, so the gain is long-term. Returns the gain taxable
+        under the first taxing system (registry order)."""
+        from ..account.classes import taxing_systems
+
+        year = self.model.year
+        shares = {
+            system.country: {share.person: share for share in system.home_sale_shares(self, gain, year)}
+            for system in taxing_systems(self.person, year)
+        }
         if gain <= 0:
             return 0.0
-        parts = {country: min(exclusion, gain) for country, exclusion in exclusions.items()}
-        first = next(iter(parts.values()), 0.0)
-        if all(part == first for part in parts.values()):
-            if gain - first > 0:
-                self.person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gain - first, source="home_sale", origin=self)
-            return max(0.0, gain - first)
-        excluded = {country: part for country, part in parts.items() if part > 0}
-        self.person.income.add_excluding(
-            IncomeType.LONG_TERM_CAPITAL_GAIN, gain, excluded, source="home_sale", origin=self
-        )
-        return gain - first
+        taxable = 0.0
+        for seller in dict.fromkeys([self.person, *(person for found in shares.values() for person in found)]):
+            theirs = {country: found.get(seller) for country, found in shares.items()}
+            gross = max((share.gain for share in theirs.values() if share is not None), default=gain)
+            parts = {
+                country: gross if share is None else min(share.exclusion, share.gain) + (gross - share.gain)
+                for country, share in theirs.items()
+            }
+            first = next(iter(parts.values()), 0.0)
+            taxable += gross - first
+            if any(part != first for part in parts.values()):
+                excluded = {country: part for country, part in parts.items() if part > 0}
+                seller.income.add_excluding(
+                    IncomeType.LONG_TERM_CAPITAL_GAIN, gross, excluded, source="home_sale", origin=self
+                )
+            elif gross - first > 0:
+                seller.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gross - first, source="home_sale", origin=self)
+        return taxable
 
     def buy(self, purchase: HomePurchase) -> None:
         """Withdraw the down payment and closing costs from the owner's household.
@@ -414,8 +432,8 @@ class Home(LifeModelAgent):
     def sell(self, selling_cost_percent: float | None = None, *, when: date | None = None) -> float:
         """Sell the home: pay off the mortgage, realize equity to cash, and tax the gain.
 
-        The gain is added to the owner's income less each taxing system's exclusion (:meth:`_book_gain`; the U.S.
-        §121 primary-residence exclusion, 2-of-5-year residency assumed). Net proceeds (sale price − selling costs − mortgage payoff)
+        The gain is added to the owner's income (the owners', where a tax system splits it) less each taxing system's
+        exclusion (:meth:`_book_gain`; the U.S. §121 primary-residence exclusion, 2-of-5-year residency assumed). Net proceeds (sale price − selling costs − mortgage payoff)
         are credited to the owner's bank account. Returns the net proceeds. The sale date defaults
         to the first of the simulated month and is used for dated credit secured by the home.
         """

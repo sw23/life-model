@@ -24,7 +24,8 @@ situs). They cover:
 
 A country that defines none has none: no insurance, no transfer tax and no probate (the validator warns
 ``no_property_rules`` once per such country). How a home is *taxed* (a mortgage-interest deduction, a sale
-exclusion) is each tax system's: :meth:`~life_model.tax_system.TaxSystem.housing_items`, a :class:`HousingItems`.
+exclusion) is each tax system's: :meth:`~life_model.tax_system.TaxSystem.housing_items`, a :class:`HousingItems`, and
+:meth:`~life_model.tax_system.TaxSystem.home_sale_shares`, a :class:`HomeSaleShare` for each owner.
 """
 
 from dataclasses import dataclass
@@ -33,7 +34,14 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from .death import Charge, EstateInCountry
 
-__all__ = ["HousingItems", "PropertyRules", "PropertyRulesDefaults", "is_community_property", "property_rules_for"]
+__all__ = [
+    "HomeSaleShare",
+    "HousingItems",
+    "PropertyRules",
+    "PropertyRulesDefaults",
+    "is_community_property",
+    "property_rules_for",
+]
 
 
 @dataclass(frozen=True)
@@ -47,6 +55,16 @@ class HousingItems:
 
     deductible_interest: float = 0.0
     sale_exclusion: float = 0.0
+
+
+@dataclass(frozen=True)
+class HomeSaleShare:
+    """What one tax system puts on ``person``'s return of the gain on a home that is sold: ``gain``, after the selling
+    costs, less ``exclusion``, both in the home's currency."""
+
+    person: Any
+    gain: float
+    exclusion: float
 
 
 @runtime_checkable

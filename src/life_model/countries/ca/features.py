@@ -285,6 +285,7 @@ FEATURES: tuple[Feature, ...] = (
             "CAPropertyRules.financed_premium",
             "CAPropertyRules.transfer_tax (reads a buy_home event's canada)",
             "CATaxSystem.housing_items",
+            "CATaxSystem.home_sale_shares",
         ),
         PARTIAL,
         "Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged.",

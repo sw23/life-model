@@ -237,6 +237,11 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             if made.person not in residents:
                 need("cross_border", path, f"a non-resident's {made.election} election")
 
+    # Who lists each home that a couple would own together.
+    joint_homes = {
+        home.id: person.id for person in spec.people for home in person.housing if getattr(home, "joint", False)
+    }
+    joint_homes |= {e.home.id: e.person for e in spec.events if isinstance(e, s.BuyHomeEvent) and e.home.joint}
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
         program = _claimed_program(event)
@@ -259,6 +264,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             need("death", path, "a die event")
         elif action == "buy_home":
             need("housing", path, "a home purchase")
+        elif action == "sell_home":
+            owner = joint_homes.get(event.home)
+            if owner in spouses and not {owner, spouses[owner]} <= residents:
+                need("cross_border", path, "the sale of a home owned with a spouse who lives outside Canada")
         elif program in _PENSION_FEATURES:
             need(_PENSION_FEATURES[program], path, f"a claim on {program}")
         account = getattr(event, "account", None)
