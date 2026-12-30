@@ -862,6 +862,11 @@ class RunResult:
         owed = pd.concat([paid_by_estate, written_off])
         owed_now = accrued_rows[accrued_rows["from_account"].isin(owed["to_account"])]["amount"].sum()
         owed_before = round(owed["amount"].sum() - owed_now, 2)
+        # So is what it was owed beyond this year's refunds (accrued as negative tax): last year's, not yet received.
+        refund_used = paid_by_estate[paid_by_estate["from_account"].str.startswith("TaxRefund:")]
+        refunds = pd.concat([left_to_estate, refund_used])
+        refunds_now = accrued_rows[accrued_rows["from_account"].isin(refunds["from_account"])]["amount"].sum()
+        refund_before = round(refunds["amount"].sum() + refunds_now, 2)
         accrued = accrued_rows["amount"].sum()
         settled = settled_rows["amount"].sum()
         by_estate = paid_by_estate["amount"].sum()
@@ -892,6 +897,8 @@ class RunResult:
                 lines.append(f"- {what}: {money(closing['amount'].sum())}")
         if owed_before > 0:
             lines.append(f"- last year's balance due, in what the estate owed: {money(owed_before)}")
+        if refund_before > 0:
+            lines.append(f"- last year's refund, in what the estate was owed: {money(refund_before)}")
         by_system = {
             "accrued": _sum_by_system(accrued_rows, "from_account"),
             "settled": _sum_by_system(settled_rows, "to_account"),

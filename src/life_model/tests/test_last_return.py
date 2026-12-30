@@ -206,6 +206,34 @@ class TestWhen(_Case):
             self.result.explain(YEAR + 1),
         )
 
+    def test_last_years_refund_is_named(self):
+        # Both years' refunds are left to the estate. Cash paid January's spending and what was withheld from its pay.
+        sam = self.person(
+            "Sam", 200_000, spending=12_000, payroll=PayrollDeductions(withholding=FlatWithholding(pct=40))
+        )
+        self.dies(sam, 1, YEAR + 1)
+        self.run_model()
+        first, second = (next(iter(self.returns(year).values())) for year in (YEAR, YEAR + 1))
+        last, this = first.overpayment, second.overpayment
+        self.assertGreater(min(last, this), 5_000)
+        story = self.result.explain(YEAR + 1)
+        self.assertIn(f"- tax refund, left to the estate: ${last + this:,.0f}\n", story)
+        self.assertIn(f"- last year's refund, in what the estate was owed: ${last:,.0f}\n", story)
+        bills = 1_000 + second.total_tax
+        self.assertIn(f"- from cash on hand (income and bank balances): ${bills + this:,.0f}\n", story)
+
+    def test_last_years_refund_pays_this_years_tax(self):
+        sam = self.person("Sam", 200_000, payroll=PayrollDeductions(withholding=FlatWithholding(pct=40)))
+        TraditionalIRA(sam, balance=300_000, growth_pct=0)
+        self.events.append(LifeEvent(YEAR + 1, "draw", lambda: withdraw_from_pretax_accounts(sam, 200_000), month=1))
+        self.dies(sam, 1, YEAR + 1)
+        self.run_model()
+        last = next(iter(self.returns(YEAR).values())).overpayment
+        story = self.result.explain(YEAR + 1)
+        self.assertIn(f"- directly from Sam's tax refund due: ${last:,.0f}\n", story)
+        self.assertIn(f"- last year's refund, in what the estate was owed: ${last:,.0f}\n", story)
+        self.assertNotIn("tax refund, left to the estate", story)
+
 
 class TestWithheld(_Case):
     def left(self, withholding):
@@ -232,6 +260,7 @@ class TestWithheld(_Case):
         story = self.result.explain(YEAR)
         self.assertIn("settled by the estate at the death", story)
         self.assertRegex(story, r"- tax refund, left to the estate: \$2,81[67]\n")
+        self.assertNotIn("last year's refund", story)
         self.assertNotIn("due next April", story)
 
 
