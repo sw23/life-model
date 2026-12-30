@@ -294,6 +294,15 @@ class TestTheRetirementPension(unittest.TestCase):
                     claim = model.household.people["pat"].public_pension("ca_cpp")
                     self.assertAlmostEqual(CA_CPP.adjustment(claim), factor, places=9)
 
+    def test_a_record_first_paid_in_the_runs_first_month(self):
+        """65 in December 2025, with maximum earnings since 1979: ESDC's 2026 maximum, 1,507.65, from January."""
+        history = {year: 200000 for year in range(1979, 2026)}
+        spec = household({"birth": "1960-12", "cpp": {"earnings_history": history, "claim_age": 65}}, end=2026)
+        self.assertNotIn("pension_in_payment_mismatch", codes(spec))
+        self.assertAlmostEqual(paid(spec)[2]["Pat"][2026, 1], 1507.65, delta=0.01)
+        spec["people"][0]["birth"] = "1960-11"  # first paid in December 2025
+        self.assertIn("pension_in_payment_mismatch", codes(spec))
+
     def test_who_never_contributed_has_none(self):
         claim = {"action": "claim_public_pension", "program": "ca_cpp", "person": "pat", "at": {"age": 65}}
         spec = household({"birth": "1961-06"}, end=2027, events=[claim])
@@ -515,6 +524,33 @@ class TestTheSpec(unittest.TestCase):
                 self.assertIn(code, codes(household({"birth": birth, "cpp": entry})))
         clean = household({"birth": "1961-06", "cpp": {"statement_at_65_monthly": 900, "claim_age": 65}})
         self.assertEqual([c for c in codes(clean) if "cpp" in c or "pension" in c], [])
+
+    def test_the_statements_maximum_is_the_start_years(self):
+        """1,560 is over 2026's maximum at 65 (1,507.65) and under 2027's (1,578.42)."""
+        for start, stated, found in ((2026, 1560, True), (2027, 1560, False), (2027, 1580, True)):
+            spec = household(
+                {"birth": "1963-06", "cpp": {"statement_at_65_monthly": stated, "claim_age": 65}}, end=2028
+            )
+            spec["meta"]["start_year"] = start
+            spec["people"][0]["age"] = start - 1 - 1963
+            with self.subTest(start=start, stated=stated):
+                self.assertEqual("cpp_statement_above_maximum" in codes(spec), found)
+
+    def test_the_years_of_a_record(self):
+        """From the plan's first year, 1966, to the run's first; that one only for the months before the run."""
+        for year, start, code in (
+            (1965, "2026-01", "cpp_record_year_out_of_range"),
+            (2027, "2026-01", "cpp_record_year_out_of_range"),
+            (2026, "2026-01", "cpp_record_counted_twice"),
+            (2026, "2026-07", None),
+            (1966, "2026-01", None),
+            (2025, "2026-01", None),
+        ):
+            spec = household({"birth": "1948-01", "cpp": {"earnings_history": {2000: 30000, year: 3000}}}, end=2027)
+            spec["meta"]["start"] = start
+            with self.subTest(year=year, start=start):
+                self.assertEqual([f for f in validate_spec(spec) if f.path.startswith("meta")], [])
+                self.assertEqual([c for c in codes(spec) if c.startswith("cpp_record")], [code] if code else [])
 
     def test_a_run_can_be_written_back(self):
         from ..spec import spec_from_model
