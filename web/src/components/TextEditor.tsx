@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Engine, Finding } from "../engine/types";
 import type { Household } from "../household/types";
+import { noAutofill } from "./fields";
 import { Findings } from "./Findings";
 
 interface Props {
@@ -33,7 +34,13 @@ export function TextEditor({ engine, text, onApply, onClose }: Props) {
         </a>
         .
       </p>
-      <textarea aria-label="Household YAML" spellCheck={false} value={draft} onChange={({ target }) => setDraft(target.value)} />
+      <textarea
+        aria-label="Household YAML"
+        {...noAutofill}
+        spellCheck={false}
+        value={draft}
+        onChange={({ target }) => setDraft(target.value)}
+      />
       <Findings findings={findings} />
       <div className="buttons">
         <button type="button" onClick={onClose}>
