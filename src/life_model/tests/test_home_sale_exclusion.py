@@ -228,6 +228,81 @@ class TestACouple(_Sales):
                 self.assertEqual(self.taxed(people, *events, married=False), {"Lees": taxed})
 
 
+class TestTheHoldingPeriod(_Sales):
+    """The gain on a home held for "not more than 1 year" is short-term (IRC §1222(1)), and on one from a decedent long-term
+    however soon it is sold (§1223(9)). Months are whole, as for tax lots: twelve are over a year."""
+
+    def terms(self, people, *events, year=2027, who="Kim", **options):
+        """The short-term and the long-term gain on ``who``'s return for ``year``."""
+        self.taxed(people, *events, **options)
+        (filed,) = (r for r in self.model.tax_returns.values() if r.year == year and who in r.member_names)
+        return round(filed.short_term_gains, 2), round(filed.long_term_gains, 2)
+
+    def test_the_tax(self):
+        self.taxed([_person("Kim")], _buy("New", 100_000, 2026, 2), _sell("New", 2026, 11), end=2026)
+        (filed,) = self.model.tax_returns.values()
+        # 100,000 less the standard deduction of 16,100: 10% of 12,400, 12% up to 50,400 and 22% of the other 33,500. As a
+        # long-term gain it was 15% of what is over 49,450, 5,167.50.
+        self.assertAlmostEqual(filed.federal_tax, 1_240 + 4_560 + 7_370, delta=1)
+
+    def test_a_year(self):
+        for month, gains in ((5, (100_000, 0)), (6, (0, 100_000))):
+            with self.subTest(month=month):
+                events = [_buy("New", 100_000, 2026, 6), _sell("New", 2027, month)]
+                self.assertEqual(self.terms([_person("Kim")], *events), gains)
+
+    def test_bought_before_the_run(self):
+        # Only the year is known, and counts from January. Without one it was held for longer.
+        for bought, gains in ((2026, (100_000, 0)), (2025, (0, 100_000)), (None, (0, 100_000))):
+            with self.subTest(bought=bought):
+                people = [_person("Kim", _home("House", 0), _home("Cabin", 100_000, bought))]
+                self.assertEqual(self.terms(people, _sell("Cabin", 2026, 12), year=2026), gains)
+
+    def test_netting(self):
+        # A short-term gain takes up the loss carried forward like any other: 100,000 less 30,000.
+        data = _household(_person("Kim"), events=[_buy("New", 100_000, 2026, 6), _sell("New", 2026, 12)])
+        data["meta"]["end_year"] = 2026
+        model = build_model(HouseholdSpec.model_validate(data))
+        model.household.people["Kim"].capital_loss_carryforward = 30_000
+        (filed,) = model.run().tax_returns.values()
+        self.assertEqual((filed.short_term_gains, filed.long_term_gains), (70_000, 0))
+        self.assertEqual(filed.short_term_gains_realized, 100_000)
+
+    def test_a_loss_is_not_deducted(self):
+        events = [_buy("New", -50_000, 2026, 6), _sell("New", 2026, 12)]
+        self.assertEqual(self.terms([_person("Kim")], *events, year=2026), (0, 0))
+        self.assertFalse([e for e in self.model.household.people["Kim"].income.entries if e.source == "home_sale"])
+
+    def test_separate_returns(self):
+        events = [_buy("New", 100_000, 2026, 6), _sell("New", 2026, 12)]
+        separate = [{"election": "married_filing_separately", "person": "Kim"}]
+        for who in ("Kim", "Lee"):
+            with self.subTest(who=who):
+                found = self.terms([_person("Kim"), _person("Lee")], *events, year=2026, who=who, elections=separate)
+                self.assertEqual(found, (50_000, 0))
+
+    def test_from_a_decedent(self):
+        # The home changes in value after the death, at the end of the year.
+        def home(**options):
+            return [_event("buy_home", 2026, 3, person="Kim", down_payment=100_000, closing_cost_pct=0, home=options)]
+
+        def bought(**options):
+            return home(**_home("New", 0, None) | {"value_growth_pct": 50} | options)
+
+        events = [_die("Kim", 2026, 6), _sell("New", 2027, 1, "Lee")]
+        couple = [_person("Kim"), _person("Lee")]
+        # All of the basis moved at the death: the home was Kim's alone, or community property.
+        for options in ({"joint": False}, {"community_property": True}):
+            with self.subTest(**options):
+                self.assertEqual(self.terms(couple, *bought(**options), *events, who="Lee"), (0, 50_000))
+        # Half of it did, and Lee bought the other half ten months before.
+        found = self.terms(couple, *bought(community_property=False), *events, who="Lee")
+        self.assertEqual(found, (50_000, 0))
+        # An heir who is not the spouse.
+        found = self.terms(couple, *bought(), *events, who="Lee", married=False)
+        self.assertEqual(found, (0, 50_000))
+
+
 class TestSeparateReturns(_Sales):
     """26 CFR 1.121-2(a)(2): "each taxpayer may exclude from gross income up to $250,000 of gain that is attributable to
     each taxpayer's interest in the property"."""

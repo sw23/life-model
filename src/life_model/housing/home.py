@@ -177,6 +177,8 @@ class Home(LifeModelAgent):
             self.purchase_period = (self.model.year, self.model.month)
         #: Whether its owner, or their late spouse, inherited it: :attr:`purchase_period` is then the month of that death.
         self.inherited = False
+        #: Whether all of its basis was set at an owner's death, so that it counts as held for over a year (IRC §1223(9)).
+        self.held_since_a_death = False
         self.expenses._init_assessment()
 
         #: The last housing payment by line (see :meth:`make_monthly_payment` and
@@ -215,6 +217,15 @@ class Home(LifeModelAgent):
         if self.purchase_period is None or self.inherited:
             return False
         return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) <= months
+
+    @property
+    def held_over_a_year(self) -> bool:
+        """Whether a gain on a sale now is long-term (IRC §1222): bought twelve months ago or more, as for a tax lot, or from
+        a decedent (§1223(9)). A purchase known only by its year counts from January, and one with no date is long ago. A
+        surviving spouse who had half of a joint home of their own before the death keeps the date it was bought."""
+        if self.purchase_period is None or self.inherited or self.held_since_a_death:
+            return True
+        return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) >= 12
 
     @property
     def value_yearly_increase(self) -> float:
@@ -314,14 +325,14 @@ class Home(LifeModelAgent):
         return next(iter(self.sale_exclusions().values()), 0.0)
 
     def _book_gain(self, gain: float) -> float:
-        """Book a sale's ``gain`` (after the selling costs, in the home's currency) as a long-term capital gain of whoever
-        each taxing system puts it on (:meth:`~life_model.tax_system.TaxSystem.home_sale_shares`), less that system's own
-        exclusion (at most the seller's gain). When every system excludes the same part of a seller's gain, the
-        entry is the gain less that part (none when nothing is left); otherwise it is booked at the gross gain with
-        each system's part (:meth:`~life_model.tax.income.IncomeLedger.add_excluding`), so each system taxes the gain
-        less its own part: what a system puts on the other owner's return is excluded here under it. A residence held
-        long enough to qualify for an exclusion is held over a year, so the gain is long-term. Returns the gain taxable
-        under the first taxing system (registry order)."""
+        """Book a sale's ``gain`` (after the selling costs, in the home's currency) as a capital gain, long-term or
+        short-term (:attr:`held_over_a_year`), of whoever each taxing system puts it on
+        (:meth:`~life_model.tax_system.TaxSystem.home_sale_shares`), less that system's own exclusion (at most the seller's
+        gain). When every system excludes the same part of a seller's gain, the entry is the gain less that part (none when
+        nothing is left); otherwise it is booked at the gross gain with each system's part
+        (:meth:`~life_model.tax.income.IncomeLedger.add_excluding`), so each system taxes the gain less its own part: what
+        a system puts on the other owner's return is excluded here under it. A loss is not booked: it is not deductible on
+        a home somebody lives in. Returns the gain taxable under the first taxing system (registry order)."""
         from ..account.classes import taxing_systems
 
         year = self.model.year
@@ -331,6 +342,7 @@ class Home(LifeModelAgent):
         }
         if gain <= 0:
             return 0.0
+        term = IncomeType.LONG_TERM_CAPITAL_GAIN if self.held_over_a_year else IncomeType.SHORT_TERM_CAPITAL_GAIN
         taxable = 0.0
         for seller in dict.fromkeys([self.person, *(person for found in shares.values() for person in found)]):
             theirs = {country: found.get(seller) for country, found in shares.items()}
@@ -343,11 +355,9 @@ class Home(LifeModelAgent):
             taxable += gross - first
             if any(part != first for part in parts.values()):
                 excluded = {country: part for country, part in parts.items() if part > 0}
-                seller.income.add_excluding(
-                    IncomeType.LONG_TERM_CAPITAL_GAIN, gross, excluded, source="home_sale", origin=self
-                )
+                seller.income.add_excluding(term, gross, excluded, source="home_sale", origin=self)
             elif gross - first > 0:
-                seller.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, gross - first, source="home_sale", origin=self)
+                seller.income.add(term, gross - first, source="home_sale", origin=self)
         return taxable
 
     def buy(self, purchase: HomePurchase) -> float:
@@ -559,6 +569,7 @@ class Home(LifeModelAgent):
         before = self.cost_basis + self.total_improvements
         self.cost_basis = before + (self.home_value - before) * fraction
         self.total_improvements = 0.0
+        self.held_since_a_death = self.held_since_a_death or fraction >= 1.0
         if self.cost_basis != before:
             whose = "an owner" if decedent is None else decedent.name
             self.model.event_log.add(

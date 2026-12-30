@@ -2636,7 +2636,7 @@ class Home(SpecModel):
         description="While this person is married, the home belongs to both spouses, whichever of them lists it: half of "
         "its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at "
         "their death, none at the spouse's. An unmarried owner's home moves whole either way. On separate U.S. returns each "
-        "spouse has half of the gain on a sale of a joint home.",
+        "spouse has half of the gain on a sale of a joint home; its costs are paid, and deducted, by the spouse who lists it.",
         core="Home.joint",
     )
     community_property: bool | None = spec_field(

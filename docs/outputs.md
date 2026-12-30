@@ -171,8 +171,8 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `pensions_and_annuities` | `float` | Taxable part of those payments (line 5b). |
 | `social_security_gross` | `float` | Social Security benefits received. |
 | `social_security_taxable` | `float` | Taxable part of the benefits (IRC §86). |
-| `short_term_gains_realized` | `float` | Short-term gains realized before loss netting. |
-| `long_term_gains_realized` | `float` | Long-term gains realized before loss netting (incl. home sales). |
+| `short_term_gains_realized` | `float` | Short-term gains realized before loss netting (incl. a home sold within a year). |
+| `long_term_gains_realized` | `float` | Long-term gains realized before loss netting (incl. other home sales). |
 | `capital_loss_carryforward_used` | `float` | Prior-year capital-loss carryforward absorbed this year. |
 | `short_term_gains` | `float` | Net short-term gain taxed (after netting). |
 | `long_term_gains` | `float` | Net long-term gain taxed (after netting). |

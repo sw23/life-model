@@ -150,6 +150,14 @@ In the year of a purchase or a sale, the U.S. return deducts the mortgage intere
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.
 
+Spouses who file separately each pay their bills from their own money. The costs of a home, also of one that both own, are
+bills of the spouse it is listed under. So all of the mortgage interest, the insurance premiums and the property tax are on
+that spouse's return, within the limits of one separate return ($375,000 of debt). That is the law when one spouse pays them
+([IRS Publication 504](https://www.irs.gov/publications/p504), Table 1). By law each deducts half when the money comes from
+a joint bank account, or is community property. The model does not divide the costs then (nor community income), so the tax
+on the two returns can be too high: with a mortgage of $750,000 at 6%, $12,000 of property tax and two salaries of $200,000,
+by about $5,300 in 2026.
+
 The U.S. return deducts mortgage interest on two homes at most, the main home and one other. **With more than two homes,
 list the main one first** in `housing`, even when it has no mortgage: the first home is taken as the main one, and the other
 is the one of the rest with the most interest.
@@ -172,6 +180,9 @@ home only**, the same first home. The gain on any other home is taxed.
 
 - The home must have been owned, and been the main home, for two of the last five years. The first home at the start of the
   run counts as the main one since its purchase; without a `purchase_year` it passes.
+- A gain on a home sold less than twelve months after its purchase is short-term, taxed like other income (§1222). A
+  `purchase_year` counts from January. An inherited home's gain is long-term from the start (§1223(9)). A loss on a home is
+  not deducted.
 - Once a gain was excluded, no other sale in the next two years has an exclusion.
 - After the first home is sold, the next one needs two years as the main home. The gain is then divided by time: the part for
   the months it was a second home stays taxed. A second home without a `purchase_year` counts as bought when the run starts,
