@@ -146,6 +146,10 @@ A home in `housing` is already owned. To buy one, even in the first month, use a
 `mortgage`, the `down_payment` and the `closing_cost_pct`. The mortgage's first payment is in the month after the
 purchase.
 
+In the year of a purchase or a sale, the U.S. return deducts the mortgage interest and the property tax of the months the
+home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
+closing costs are not deducted.
+
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
 loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.
@@ -255,6 +259,11 @@ too much.
 - **Student loan interest** is deducted only for the person who took out the loan. Whoever inherits a private loan goes on
   paying it, but does not deduct the interest, a surviving spouse included. (A co-signer could; the model does not know of
   one. In a household saved part way through a run, an inherited loan counts as the heir's own.)
+
+### Losses carried forward at a death
+
+- **Capital losses and business losses** of earlier years stay with the spouse who had them. The deceased's can be used on the
+  return of the year of the death, and end with it (Rev. Rul. 74-175). A surviving spouse goes on with their own.
 
 ### Rent and dependents at a death
 

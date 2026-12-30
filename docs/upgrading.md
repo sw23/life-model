@@ -142,6 +142,19 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **Mortgage interest and property tax in the year of a death** are deducted by whoever paid them. An heir deducted all of the
   year's, and so did a surviving spouse who filed separately. With $120,000 of income, a mortgage of $600,000 at 6% and
   $12,000 of property tax, the last federal tax of somebody who dies in July 2026 is $15,165 in place of $16,393.
+- **Mortgage interest and property tax in the year a home is sold or bought** are deducted for the months it was owned. The
+  seller deducted nothing, and the buyer the whole year's property tax. With the same income, mortgage and property tax, the
+  federal tax of somebody who sells in July 2026 is $15,165 in place of $16,393. A buyer in July deducts $6,000 of
+  $12,000 of property tax.
+- **The $750,000 limit on mortgage debt** is one for a joint return. Each spouse had their own. A couple with $300,000 of
+  income and a mortgage of $700,000 at 6% each deducts $45,000 of interest in place of $82,472, and pays $40,636 of federal
+  tax for 2026 in place of $32,000. Loans on two homes that a move puts one after the other no longer count together.
+- **Capital losses carried forward** stay with the spouse whose they are for as long as they last. After a second joint return
+  the first spouse on it had all of them. Of a loss of $50,000 in 2026 by somebody who dies in 2027, the surviving spouse
+  could still deduct $44,000 from 2028 on. That is now nothing, and a survivor keeps all of their own.
+- **Shares in another currency given to charity**: what is above the yearly limit is carried forward in dollars. The gift
+  was counted in its own currency, so of shares worth $100,000 in a currency at four to the dollar, $370,000 was carried in
+  place of $70,000 (with an income of $100,000).
 - **Student loan interest** is deducted only for the person who took out the loan. An heir or a surviving spouse who went on
   paying a private loan deducted up to $2,500 a year, and an heir also what the deceased had paid.
 - **An `end_rental` event** ends a rental that passed to somebody else at a death, also when it names the person who died. The
