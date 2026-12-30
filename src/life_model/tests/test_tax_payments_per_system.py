@@ -18,6 +18,7 @@ import warnings
 
 from ..account.bank import BankAccount
 from ..countries import Country, register_country, unregister_country
+from ..countries.us.payroll_deductions import PayrollDeductions
 from ..countries.us.tax_system import US_TAX_SYSTEM
 from ..currency import Currency
 from ..invariants import check_model
@@ -42,7 +43,6 @@ from ..tax_system import (
     YearEndSettlement,
 )
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 from .stub_currency_household import stub_config
 
 #: Paystub's pension contribution: 5% of each employer's wages up to 40,000 ZZD a year.

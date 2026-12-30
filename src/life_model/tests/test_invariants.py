@@ -16,15 +16,15 @@ from unittest import mock
 from .. import invariants
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..countries import register_country, unregister_country
 from ..countries.us import invariants as us_invariants
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.tax_unit import TaxUnit
 from ..invariants import InvariantError, InvariantWarning, check_model
 from ..ledger import FlowKind
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
 from ..spec import ERROR, EXAMPLES, build_model, load_example, validate_spec
 from ..work.job import Job, Salary
 from . import scenarios

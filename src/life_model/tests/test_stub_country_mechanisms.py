@@ -87,6 +87,7 @@ from ..account.brokerage import BrokerageAccount, Lot
 from ..account.pension import Pension
 from ..account.registered import RegisteredAccount
 from ..checks import assert_conservation
+from ..countries.us.payroll_deductions import PayrollDeductions
 from ..dependents.child import Child
 from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
 from ..insurance.public_pension import PublicPensionClaim
@@ -97,7 +98,6 @@ from ..people.person import Person, Spending
 from ..policies import ContributionPlan
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 from .stub_countries import register_stub_countries, stub_fx_config
 from .stub_countries.accounts import ZY_RRSP, ZZ_RIF, ZZ_RSP, ZZ_TFSA
 from .stub_countries.zy import ZY_PENSION, full_zy_system

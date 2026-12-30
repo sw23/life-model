@@ -6,7 +6,7 @@
 import unittest
 from unittest.mock import patch
 
-from ..people.mortality import get_chance_of_mortality, get_random_mortality, mortality_rates
+from ..countries.us.mortality import get_chance_of_mortality, get_random_mortality, mortality_rates
 from ..people.person import GenderAtBirth
 
 

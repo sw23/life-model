@@ -17,16 +17,17 @@ from pathlib import Path
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.person_rules import qualified_residence_interest
+from ..countries.us.tax.federal import FilingStatus
 from ..debt.car_loan import CarLoan
 from ..debt.credit_card import CreditCard, PaymentStrategy
 from ..debt.heloc import HomeEquityLine
 from ..debt.student_loan import StudentLoan, StudentLoanType
 from ..debt.terms import LoanTermsError, amortizing_payment, resolve_loan_terms, scheduled_balance
-from ..housing.home import Home, HomeExpenses, Mortgage, qualified_residence_interest
+from ..housing.home import Home, HomeExpenses, Mortgage
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..tax.federal import FilingStatus
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
 

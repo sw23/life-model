@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 import warnings
+from collections.abc import Iterable
 from pathlib import Path
 from unittest import mock
 
@@ -253,29 +254,41 @@ class TestLazyReExports(unittest.TestCase):
             models.__path__  # noqa: B018
 
 
-class TestTheLibraryUsesTheNewPaths(unittest.TestCase):
-    """The package never imports a moved module or name by its old path, so only a user's own code gets the warnings."""
+#: Test files that still import old paths. Take a file off once it uses the new ones.
+OLD_PATH_TESTS = {"tests/test_ca_pack.py", "tests/test_household_goldens.py"}
+
+
+def old_path_imports(files: Iterable[Path]) -> list[str]:
+    """Each import of a moved module or name by its old path in ``files``: ``"<file>:<line> <old path>"``."""
+    old_paths = set(MOVED) | {f"{old}.{name}" for old, (_, names) in MOVED_NAMES.items() for name in names}
+    found = []
+    for path in sorted(files):
+        rel = path.relative_to(PACKAGE)
+        package = ["life_model", *rel.parts[:-1]]
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported = {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                base = package[: len(package) - node.level + 1] if node.level else []
+                module = ".".join([*base, *([node.module] if node.module else [])])
+                imported = {module, *(f"{module}.{alias.name}" for alias in node.names)}
+            else:
+                continue
+            found += [f"{rel.as_posix()}:{node.lineno} {name}" for name in sorted(imported & old_paths)]
+    return found
+
+
+class TestTheProjectUsesTheNewPaths(unittest.TestCase):
+    """Neither the package nor its tests import a moved module or name by its old path: only a user's own code gets the
+    warnings, and the old paths can be removed without touching the tests."""
 
     def test_no_module_imports_an_old_path(self):
-        old_paths = set(MOVED) | {f"{old}.{name}" for old, (_, names) in MOVED_NAMES.items() for name in names}
-        aliases = set(alias_files().values())
-        found = []
-        for path in sorted(PACKAGE.rglob("*.py")):
-            rel = path.relative_to(PACKAGE)
-            if rel.parts[0] == "tests" or path in aliases:
-                continue
-            package = ["life_model", *rel.parts[:-1]]
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Import):
-                    imported = {alias.name for alias in node.names}
-                elif isinstance(node, ast.ImportFrom):
-                    base = package[: len(package) - node.level + 1] if node.level else []
-                    module = ".".join([*base, *([node.module] if node.module else [])])
-                    imported = {module, *(f"{module}.{alias.name}" for alias in node.names)}
-                else:
-                    continue
-                found += [f"{rel}:{node.lineno} {name}" for name in sorted(imported & old_paths)]
-        self.assertEqual(found, [])
+        files = set(PACKAGE.rglob("*.py")) - set((PACKAGE / "tests").rglob("*.py")) - set(alias_files().values())
+        self.assertEqual(old_path_imports(files), [])
+
+    def test_no_test_imports_an_old_path(self):
+        files = set((PACKAGE / "tests").rglob("*.py")) - {PACKAGE / name for name in OLD_PATH_TESTS}
+        self.assertEqual(old_path_imports(files), [])
 
 
 _FRESH = r"""

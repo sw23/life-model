@@ -14,12 +14,12 @@ import json
 import unittest
 
 from ..account.bank import BankAccount
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.return_record import TaxReturn
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..tax.federal import FilingStatus
 from ..tax.income import IncomeType
-from ..tax.return_record import TaxReturn
 from .scenarios import married_homeowners, mortality_and_estate, renter_buys_home, stochastic_retiree
 from .test_irs_golden import GAINS_CASES, ORDINARY_CASES, PAYROLL_CASES
 
@@ -301,7 +301,7 @@ class TestFieldDocs(unittest.TestCase):
     def test_every_field_is_documented(self):
         from dataclasses import fields
 
-        from ..tax.return_record import FIELD_DOCS
+        from ..countries.us.tax.return_record import FIELD_DOCS
 
         self.assertEqual({f.name for f in fields(TaxReturn)}, set(FIELD_DOCS))
 

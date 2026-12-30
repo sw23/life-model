@@ -7,7 +7,7 @@ import unittest
 from decimal import ROUND_HALF_UP, Decimal
 
 from ..checks import account_residuals, assert_conservation
-from ..housing.home import qualified_residence_interest
+from ..countries.us.person_rules import qualified_residence_interest
 from ..model import EventKind
 from ..spec import build_household, spec_from_model, validate_spec
 from ..spec.io import dumps, loads

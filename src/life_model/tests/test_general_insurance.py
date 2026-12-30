@@ -477,7 +477,7 @@ class TestPremiumSettlementRouting(unittest.TestCase):
 
     def test_premium_triggers_401k_withdrawal_when_bank_short(self):
         """A cash-poor person sizes a pre-tax 401k withdrawal to cover the premium."""
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..work.job import Job, Salary
 
         model = LifeModel(start_year=2023, end_year=2023)

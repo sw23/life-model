@@ -16,14 +16,14 @@ from pathlib import Path
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
-from ..config.models import StateTaxConfig, StateTaxPack
+from ..countries.us.config import StateTaxConfig, StateTaxPack
+from ..countries.us.tax.federal import FilingStatus, federal_income_tax, get_federal_tax_brackets
+from ..countries.us.tax.state import get_state_tax_rate, state_income_tax, state_income_tax_for_unit
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..tax.brackets import apply_brackets
-from ..tax.federal import FilingStatus, federal_income_tax, get_federal_tax_brackets
 from ..tax.income import IncomeLedger, IncomeType
-from ..tax.state import get_state_tax_rate, state_income_tax, state_income_tax_for_unit
 from ..work.job import Job, Salary
 
 FIXTURE = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
@@ -363,7 +363,7 @@ class TestMixedStateUnit(unittest.TestCase):
         return family, a
 
     def test_mixed_states_warn_once_and_use_head_state(self):
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.tax_unit import TaxUnit
 
         family, _head = self._couple("CA", "TX")
         with warnings.catch_warnings(record=True) as caught:
@@ -376,7 +376,7 @@ class TestMixedStateUnit(unittest.TestCase):
         self.assertEqual(rebuilt.state, "CA")
 
     def test_same_or_undeclared_states_do_not_warn(self):
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.tax_unit import TaxUnit
 
         for states in (("CA", "CA"), ("CA", None), (None, None)):
             family, _ = self._couple(*states)

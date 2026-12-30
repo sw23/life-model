@@ -25,13 +25,13 @@ from ..countries.treaties import Treaty, register_treaty, unregister_treaty
 from ..countries.us import filing_unit as filing_unit_module
 from ..countries.us.filing_unit import USFilingUnit, us_filing_units
 from ..countries.us.tax_system import US_TAX_SYSTEM
+from ..countries.us.tax_unit import TaxUnit
 from ..currency import Currency
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
 from ..spec import build_model, load
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_coordinator import TaxCoordinator

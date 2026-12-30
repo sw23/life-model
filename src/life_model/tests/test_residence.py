@@ -13,8 +13,8 @@ import warnings
 from unittest import mock
 
 from .. import countries
-from ..config.models import UnknownStateError
 from ..countries import RegionFieldError, UnknownCountryError, UnknownRegionError, UnsupportedCountryError
+from ..countries.us.config import UnknownStateError
 from ..currency import Currency
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..model import LifeModel
@@ -200,7 +200,7 @@ class TestMixedStateWarning(unittest.TestCase):
         register_stubland(self)
 
     def test_only_us_regions_are_compared(self):
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.tax_unit import TaxUnit
 
         model = LifeModel(start_year=2026, end_year=2027)
         family = Family(model)

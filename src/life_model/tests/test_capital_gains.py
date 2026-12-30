@@ -15,13 +15,13 @@ from pathlib import Path
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, TaxLot
 from ..config.financial_config import FinancialConfig
+from ..countries.us.tax.federal import FilingStatus, capital_gains_tax, net_investment_income_tax
+from ..countries.us.tax.tax import compute_taxes
+from ..countries.us.tax_unit import TaxUnit
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..tax.federal import FilingStatus, capital_gains_tax, net_investment_income_tax
 from ..tax.income import IncomeType
-from ..tax.tax import compute_taxes
 from .helpers import run_months
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
@@ -643,7 +643,7 @@ class TestWithdrawalSolverWithGains(unittest.TestCase):
     """The fixed-point withdrawal solve still terminates once gains enter the tax base."""
 
     def test_brokerage_funded_retiree_solve_terminates_without_over_withdrawing(self):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..work.job import Job, Salary
 
         model = LifeModel(start_year=2020, end_year=2020, config=_fixture_config())
@@ -678,7 +678,7 @@ class TestBrokerageFundsSpending(unittest.TestCase):
     realizing capital-gains tax on the way (settlement approach B: preview-sized draw)."""
 
     def _retiree_with_brokerage(self, *, bank, spending, broker_value, broker_basis, pretax=0.0):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..work.job import Job, Salary
 
         model = LifeModel(start_year=2020, end_year=2020, config=_fixture_config())
@@ -747,7 +747,7 @@ class TestRothVersusBrokerageOverThirtyYears(unittest.TestCase):
     tax code says it should over a 30-year horizon."""
 
     def _run(self, use_roth: bool):
-        from ..account.roth_IRA import RothIRA
+        from ..countries.us.agents.roth_ira import RothIRA
         from ..work.job import Job, Salary
 
         model = LifeModel(start_year=2020, end_year=2050, config=_fixture_config())

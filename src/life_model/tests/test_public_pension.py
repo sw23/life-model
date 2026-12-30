@@ -28,10 +28,11 @@ import warnings
 from ..account.bank import BankAccount
 from ..countries import get_country
 from ..countries.treaties import Treaty, register_treaty, unregister_treaty
+from ..countries.us.agents.social_security import Income, SocialSecurity, taxable_social_security
+from ..countries.us.payroll_deductions import PayrollDeductions
 from ..countries.us.profile import us_profile
 from ..countries.us.social_security import US_SOCIAL_SECURITY, USSocialSecurity
 from ..insurance.public_pension import PublicPensionClaim
-from ..insurance.social_security import Income, SocialSecurity, taxable_social_security
 from ..ledger import FlowKind
 from ..model import LifeModel
 from ..people.family import Family
@@ -53,7 +54,6 @@ from ..spec.validate import validate_spec
 from ..tax.income import IncomeType
 from ..tax_system import CoveredEarnings, PayrollItem, TaxSystemDefaults
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 from .stub_countries import ZY_PENSION, ZZ_PENSION, register_stub_countries, stub_fx_config
 
 

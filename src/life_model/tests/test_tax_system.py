@@ -12,8 +12,8 @@ import unittest
 from ..countries import Country, get_country
 from ..countries.treaties import Treaty, known_treaties, register_treaty, treaty_for, unregister_treaty
 from ..countries.us.calendar import US_TAX_CALENDAR
+from ..countries.us.tax import payments
 from ..currency import Currency
-from ..tax import payments
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_system import (
     CITIZEN_ABROAD,

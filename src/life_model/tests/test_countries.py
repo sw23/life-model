@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest import mock
 
 from .. import countries
-from ..config.models import DEFAULT_STATE_KEY, US_STATE_CODES
 from ..countries import (
     DEFAULT_COUNTRY,
     Country,
@@ -29,6 +28,7 @@ from ..countries import (
     set_default_country,
     unregister_country,
 )
+from ..countries.us.config import DEFAULT_STATE_KEY, US_STATE_CODES
 from ..currency import (
     Currency,
     UnknownCurrencyError,

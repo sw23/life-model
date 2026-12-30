@@ -240,7 +240,7 @@ class TestWithdrawalSizingWithMedicalDeduction(unittest.TestCase):
         return cfg
 
     def _make_retiree(self, model, pretax_balance):
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
         from ..work.job import Job, Salary
 
         family = Family(model)
