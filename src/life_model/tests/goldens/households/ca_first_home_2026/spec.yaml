@@ -1,0 +1,42 @@
+# An Ontario employee buys a first home with an FHSA and the Home Buyers' Plan.
+meta: {name: ca-first-home-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, country_feature_not_modeled, country_data_partial]}
+people:
+  - id: pat
+    name: Pat
+    age: 40
+    birth: '1986-01'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 20000, interest_pct: 0}
+      - {kind: rrsp, country: CA, id: rrsp, balance: 57500, growth_pct: 0, opening_room: 15000}
+      - kind: fhsa
+        country: CA
+        id: fhsa
+        balance: 25000
+        growth_pct: 0
+        opening_room: 8000
+        canada: {opened: 2024, contributed: 16000, undeducted: 3000}
+    contribution_plans:
+      - {account: rrsp, amount_annual: 12000}
+      - {account: fhsa, amount_annual: 8000}
+    jobs:
+      - {id: job, company: Example Analytics, salary_annual: 80000}
+events:
+  - {action: fhsa_withdrawal, person: pat, at: {year: 2026, month: 5}, account: fhsa, home: condo}
+  - {action: hbp_withdrawal, person: pat, at: {year: 2026, month: 5}, account: rrsp, amount: 60000, home: condo}
+  - action: buy_home
+    person: pat
+    at: {year: 2026, month: 5, day: 20}
+    down_payment: 90000
+    closing_cost_pct: 0
+    canada: {first_time_buyer: true}
+    home:
+      kind: home
+      id: condo
+      name: Condo
+      purchase_price: 400000
+      value_growth_pct: 0
+      expenses: {property_tax_pct: 0, insurance_pct: 0}
+      mortgage: {original_amount: 310000, rate_pct: 4, term_years: 25}

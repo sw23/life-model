@@ -10,18 +10,20 @@ Canada contributes:
 * the region field ``province`` of a residence, of ``people[]`` and of the ``move`` event;
 * the public pension entry ``ca_cpp`` (the CPP statement), an item of ``people[].public_pensions`` (Old Age Security
   has none: it counts the person's residence, ``people[].prior_residence`` included);
-* the tax elections ``pension_split`` and ``rrif_spouse_age``, items of ``tax_elections``;
+* the tax elections ``pension_split``, ``rrif_spouse_age``, ``hbp_repayment`` and ``fhsa_deduction``, items of ``tax_elections``;
 * the household's block (``canada``, ``CanadaHousehold``: the people's returns from before the run, which the benefits of the
   first months are figured on), recorded in each person's profile (:func:`build_earlier_returns`) and written back from it
   (:func:`earlier_returns`);
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
-  event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer) and on a job (``jobs[].canada``, ``CanadaJob``: the
-  pension adjustment), delivered to the built home, its purchase or the job;
+  event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
+  pension adjustment) and on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
+  first-home plans before the run), delivered to the built home, its purchase, the job or the account;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
-* the events ``convert_rrsp_to_rrif`` and ``hbp_withdrawal``, with their builders
+* the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
   (:data:`~life_model.countries.ca.events.EVENT_BUILDERS`);
-* its validator checks (:func:`~life_model.countries.ca.validate.check_spec`).
+* its validator checks (:func:`~life_model.countries.ca.validate.check_spec` and
+  :func:`~life_model.countries.ca.validate_first_home.check_first_home`).
 
 The schema calls :func:`fragment` while it is first imported, so the spec models are built then
 (:func:`~life_model.countries.ca.spec_models.models`).
@@ -83,6 +85,7 @@ def fragment() -> Any:
     from .events import EVENT_BUILDERS
     from .spec_models import models
     from .validate import check_spec
+    from .validate_first_home import check_first_home
 
     m = models()
     return SpecFragment(
@@ -94,13 +97,15 @@ def fragment() -> Any:
             "Home": m.CanadaHome,
             "BuyHomeEvent": m.CanadaHomePurchase,
             "Job": m.CanadaJob,
+            "RegisteredAccount": m.CanadaAccount,
         },
         person_builders={"policies": build_earlier_returns},
         extractors={"household": earlier_returns},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
-        events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent),
+        events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,
-        elections=(m.PensionSplitElection, m.RrifSpouseAgeElection),
+        elections=(m.PensionSplitElection, m.RrifSpouseAgeElection, m.HbpRepaymentElection, m.FhsaDeductionElection),
         public_pensions=(m.CanadaCPP,),
         checks=(check_spec,),
+        check_points={"run:countries": check_first_home},
     )

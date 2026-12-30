@@ -17,6 +17,7 @@ from ...tax.income import IncomeType
 from .children import child_care_expenses, child_care_limit, dependants, eligible_dependant_income
 from .config import CATaxYear
 from .features import missing
+from .fhsa import closing_excess, fhsa_deduction, fhsa_state
 from .payroll import CPP, CPP2, EI, MONTHS, ReturnContributions, pensionable_months, settle_contributions
 from .property import is_flipped
 from .t1 import T1Facts, T1Return
@@ -39,6 +40,8 @@ _GAINS = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAP
 #: account's, paid through its life income fund), and those reported as RRSP income.
 _FUND_KINDS = frozenset({"rrif", "lira"})
 _RRSP_KINDS = frozenset({"rrsp", "spousal_rrsp"})
+#: The fact each FHSA payment is: the holder's own withdrawal, or what a beneficiary receives at the holder's death.
+_FHSA_LINES = {"fhsa": "fhsa_income", "fhsa_death": "fhsa_death_income"}
 
 
 @dataclass(frozen=True)
@@ -124,8 +127,16 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
             add("fund_payments", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _RRSP_KINDS:
             add("rrsp_income", item.amount)
+        elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FHSA_LINES:
+            add(_FHSA_LINES[source], item.amount)
         else:
             add("other_income", item.amount)
+    for name, amount in (
+        ("rrsp_income", member.profile("CA").hbp.income(year)),
+        ("fhsa_income", closing_excess(member, year)),
+    ):
+        if amount:
+            add(name, amount)
     pay = return_contributions(member, year, amounts.get("self_employment", 0.0), law)
     return T1Facts(
         age=age_on_return(member, year),
@@ -138,6 +149,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         capital_losses_carried=carried.capital_losses,
         minimum_tax_carried=sum(amount for _, amount in carried.minimum_tax),
         rrsp_deduction=_rrsp_deduction(member, year),
+        fhsa_deduction=_fhsa_deduction(member, year),
         final=_died_in(member, year),
         split_share=_months_married(member, year),
         widowed=getattr(member, "spouse_death_year", None) == year,
@@ -171,7 +183,16 @@ def _rrsp_deduction(member: Any, year: int) -> float:
     from .accounts import rrsp_deduction
 
     state = member.profile("CA").rooms.get("rrsp")
-    return rrsp_deduction(state) if state is not None and state.year == year else 0.0
+    if state is None or state.year != year:
+        return 0.0
+    # An excess in an FHSA that closes counts as a contribution.
+    return rrsp_deduction(state, member.profile("CA").hbp.outside_room(year) - closing_excess(member, year))
+
+
+def _fhsa_deduction(member: Any, year: int) -> float:
+    """``member``'s FHSA deduction for ``year``, for the contributions made so far."""
+    state = fhsa_state(member, year)
+    return fhsa_deduction(state, member, year) if state is not None else 0.0
 
 
 def spousal_income(member: Any, income: Any) -> float:

@@ -18,9 +18,9 @@ in `life_model/countries/__init__.py`.
 
 What each registered pack models, and which tools support a household in it (generated from the packs by
 `scripts/generate_country_status.py`). The United States is complete. Canada's law is filled in one feature at a time:
-income tax, payroll, the RRSP, the RRIF, the TFSA, investments, homes and deaths in Ontario work, and the validator
-refuses a household that needs a feature not yet filled in (`country_data_incomplete`), such as a child or a public
-pension. "Can be lived in" is `Country.simulated`; "Parts" are the protocol slots the pack fills.
+income tax, payroll, the RRSP, the RRIF, the TFSA, the first-home plans (the FHSA and the Home Buyers' Plan), children's
+benefits and credits, investments, homes and deaths in Ontario work, and the validator refuses a household that needs a feature not yet
+filled in (`country_data_incomplete`), such as a public pension. "Can be lived in" is `Country.simulated`; "Parts" are the protocol slots the pack fills.
 The simulator, `explain`, `compare`, Monte Carlo and the validator support every country; any other tool supports
 the countries whose pack lists it in `Country.supported_tools`, and refuses a household that involves any other
 country, even through one item (see **Tools** under [Outputs](#outputs)).
@@ -30,7 +30,7 @@ country, even through one item (see **Tools** under [Outputs](#outputs)).
 | Country | Currency | Region field | Can be lived in | Parts | Law and data |
 |---|---|---|---|---|---|
 | United States (`US`) | USD | `state` | yes | tax system, `social_security`, health, property, life table, account kinds, spec fragment | complete |
-| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 12 of 22 features done, 2 partial (see [Canada](#canada)) |
+| Canada (`CA`) | CAD | `province` | yes | tax system, `ca_cpp`, `ca_oas`, health, property, life table, account kinds, spec fragment | in progress: 14 of 22 features done, 2 partial (see [Canada](#canada)) |
 
 | Tool | `US` | `CA` |
 |---|---|---|
@@ -1425,10 +1425,11 @@ What is real today:
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
   entry `ca_cpp` (the CPP statement; Old Age Security has none, its years in Canada before the run are the person's
-  `prior_residence`), the tax election `pension_split`, the registered account kinds
+  `prior_residence`), the tax elections `pension_split`, `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
-  the events `convert_rrsp_to_rrif` and `hbp_withdrawal`, and the household's `canada` block with the people's returns
-  from before the run (`canada.earlier_returns`). See "Canada (CA)" under Countries in
+  the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
+  block with the people's returns from before the run (`canada.earlier_returns`). What an owner did with a first-home plan
+  before the run is in the account's `canada` block. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
   with one typed section per area, for 2026 and 2027, each naming its primary source. A section is empty until its
@@ -1493,6 +1494,7 @@ of both spouses:
   property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
   payment due in the month a person without a spouse dies is not paid to the estate.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
+- *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
 - *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
   exemption. Homes that pass together at a death to someone other than the spouse, or to nobody, have the years where they
@@ -1502,6 +1504,38 @@ of both spouses:
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
   registered account unless its `beneficiary` is set from Python. When no one inherits, the estate pays the Estate
   Administration Tax and then the tax of the last return, at the death.
+
+**Buying a first home.** An `hbp_withdrawal` and an `fhsa_withdrawal` with a `home` name the home of a `buy_home` event, and
+both can pay for the same one.
+
+- *Who is a first-time buyer* differs by law, so each test is its own (`countries/ca/first_home.py`). To open an FHSA: no home
+  of the person or their spouse lived in during this calendar year or the four before. For an FHSA's qualifying withdrawal: the
+  same years, the person's own homes only, and not the last 30 days. For the Home Buyers' Plan: the same years, a spouse's home
+  too, and not the last 30 days. For the land transfer tax refund: never to have owned a home anywhere, which the
+  spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
+  withdrawal, or when the spec contradicts it. A home sold before the run is the account's `last_lived_in_own_home`.
+- *When.* The home is bought from the month before the withdrawal to the end of September of the next year. Money that is to pay
+  for it must be withdrawn first: in an earlier month or on an earlier `at.day` (the order of the events in the
+  spec does not count). It is then in the bank at the closing, and a down payment by `cash_funding` uses it. The
+  validator warns of a withdrawal that comes after the purchase. The cash check of `cash_funding` leaves out the land
+  transfer tax refund (up to 4,000) and Toronto's tax, so a first-time buyer borrows a little more than they need, and one
+  in Toronto may be a little short.
+- *The 89-day rule.* An RRSP contribution made in the month of a Home Buyers' Plan withdrawal or the two months before it
+  is not deductible, as far as it is more than what is left in that RRSP after the withdrawal. A contribution of the
+  year before that the rule reaches stays deducted.
+- *Repayment* starts in the second year after the first withdrawal, or in the fifth for a first withdrawal from 2022 to
+  2028: 2031 for one in 2026, 2032 for one in 2027. Each year's share is the balance over the years left of fifteen. RRSP
+  contributions are repayments up to the year's share unless `hbp_repayment` says otherwise, and what is missing is
+  income. After the year the person turns 71 every share is income.
+- *The FHSA's end* is December 31 of the fifteenth year, of the year the holder turns 71, or of the year after the first
+  qualifying withdrawal. What is left then moves to an RRSP or a RRIF, except an excess, which is income. Contributions are
+  deducted at once unless `fhsa_deduction` says otherwise.
+- *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
+  neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
+  the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to
+  continue the repayments of the Home Buyers' Plan; with none, the balance is income on the final return.
+- *Not modeled:* canceling a Home Buyers' Plan withdrawal when the purchase falls through, and taking an FHSA's
+  excess out as a designated amount.
 
 The features and their status (generated from `features.py` by `scripts/generate_country_status.py`):
 
@@ -1516,8 +1550,8 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `rrif` (Registered Retirement Income Fund) | done | The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals. | An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election. |
 | `group_plans` (Group and locked-in pension plans) | missing | A group RRSP or a defined-contribution registered pension plan on a job (its contributions within the room or the money purchase limit, the employer's share, the pension adjustment it reports), and the locked-in LIRA with its conversion to a LIF and the LIF's maximum withdrawal. | An rpp_dc or lira account. |
 | `tfsa` (Tax-Free Savings Account) | done | TFSA room from the eligibility age or arrival, carried forward, a withdrawal restored on the next January 1, and the over-contribution tax. | A tfsa account. |
-| `fhsa` (First Home Savings Account) | missing | The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit. | An fhsa account. |
-| `hbp` (Home Buyers' Plan) | missing | RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall added to income. | An hbp_withdrawal event. |
+| `fhsa` (First Home Savings Account) | done | The annual and lifetime limits with carry-forward, deductible contributions (at once or later), the monthly tax on an excess, the tax-free qualifying withdrawal for a first home, transfers to and from an RRSP, closure at the plan's time limit, and what the holder's spouse, heir or estate receives at a death. | An fhsa account; an fhsa_withdrawal or fhsa_transfer event; an fhsa_deduction election. |
+| `hbp` (Home Buyers' Plan) | done | RRSP withdrawals for a first home up to the limit, the 89-day rule, repayment over the repayment period, a shortfall added to income, and a death. | An hbp_withdrawal event; an hbp_repayment election; accounts[].canada.hbp_first_withdrawal. |
 | `non_registered_acb` (Non-registered accounts (adjusted cost base)) | done | Gains on the average cost of identical properties across all of a taxpayer's accounts (the ACB pool), the superficial-loss rule, and foreign-currency holdings at each transaction's rate. | A brokerage account of a Canadian resident. |
 | `cpp` (Canada Pension Plan) | missing | The retirement pension from a statement estimate or the contributory record, the early and late adjustments, the post-retirement benefit, survivor rules, the death benefit and indexation. | A ca_cpp entry in people[].public_pensions; a claim on ca_cpp (by a non-resident too, with cross_border). |
 | `oas` (Old Age Security) | missing | The OAS pension by years of residence, deferral, the increase at the later age, the recovery tax on the return, and the residence rule for payment abroad. | A claim on ca_oas (by a non-resident too, with cross_border). |

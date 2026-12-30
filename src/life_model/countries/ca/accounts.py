@@ -24,8 +24,10 @@ Canadian account classes: a spec account is ``{kind: tfsa, country: CA}`` and th
   (the ``rrif_spouse_age`` election).
 * **TFSA** (:class:`TFSARoom`): the year's limit from the eligibility age, carried forward, with a withdrawal restored on
   the next January 1. ``opening_room`` is the CRA's figure; without it the first year has that year's limit only.
+* **FHSA**: its room, deduction and end are :mod:`~life_model.countries.ca.fhsa`'s. The **Home Buyers' Plan**
+  (:mod:`~life_model.countries.ca.hbp`) takes repayments out of the year's RRSP contributions: they use no room.
 * An over-contribution is taxed each month (:func:`excess_tax`): on what an RRSP's exceeds the allowance at the month's
-  end, and on a TFSA's highest excess in the month.
+  end, and on a TFSA's or an FHSA's highest excess in the month.
 
 The other kinds belong to a feature that is not filled in (:data:`KIND_FEATURES`), and their rules raise
 :class:`~life_model.countries.ca.features.CountryFeatureMissing`: the room (:class:`MissingRoom`), the eligibility
@@ -39,6 +41,7 @@ from functools import cache
 from types import MappingProxyType
 from typing import Any
 
+from ...account.classes import DEFAULT_DRAW_RANK
 from ...account.rules import (
     AccountKind,
     AccountRules,
@@ -53,6 +56,7 @@ from ...account.rules import (
 )
 from ...tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 from .features import missing
+from .fhsa import FHSARoom, fhsa_eligible, take_from_rrsp
 
 __all__ = [
     "CA_ACCOUNT_KINDS",
@@ -66,7 +70,9 @@ __all__ = [
     "excess_tax",
     "missing_rule",
     "rrsp_deduction",
+    "rrsp_eligible",
     "spousal_attribution",
+    "taxable_withdrawal",
 ]
 
 #: The feature each Canadian account kind belongs to.
@@ -132,28 +138,41 @@ class RRSPRoom(EarnedIncomeRoom):
         room = min(state.earned.get(year - 1, 0.0) * law.earned_income_pct / 100, law.dollar_limit)
         return max(0.0, room - person.profile("CA").pension_adjustments.get(year - 1, 0.0))
 
+    def remaining(self, state: RoomState, person: Any, year: int) -> float:
+        plan = person.profile("CA").hbp
+        return max(0.0, state.available - state.contributed + self._outside(person, year, plan.most_designated(year)))
+
     def excess(self, state: RoomState, person: Any, year: int) -> float:
         allowance = _accounts_law(person, year).rrsp.over_contribution_allowance
-        return max(0.0, state.contributed - state.available - allowance)
+        outside = self._outside(person, year, person.profile("CA").hbp.designated(year))
+        return max(0.0, state.contributed - outside - state.available - allowance)
+
+    @staticmethod
+    def _outside(person: Any, year: int, repayments: float) -> float:
+        """The contributions that use no room: ``repayments`` of the Home Buyers' Plan, and those it keeps from being
+        deducted."""
+        return repayments + person.profile("CA").hbp.not_deductible.get(year, 0.0)
 
     def close_year(self, state: RoomState, person: Any, year: int) -> None:
         if year not in state.earned:
             state.earned[year] = self.earned_income(person, year)
             person.profile("CA").pension_adjustments[year] = pension_adjustment(person, year)
+            state.contributed -= person.profile("CA").hbp.close_year(year)
 
 
-def rrsp_deduction(state: RoomState) -> float:
+def rrsp_deduction(state: RoomState, outside: float = 0.0) -> float:
     """The RRSP deduction (line 20800) of ``state``'s year: this year's contributions and those of earlier years not yet
-    deducted, up to the deduction limit.
+    deducted, up to the deduction limit. ``outside`` is the part of the year's that cannot be deducted (the Home Buyers'
+    Plan's repayments); it uses no room.
 
     ``available`` is the unused room less any contributions not deducted; those exist only when there was no room left
     to deduct them. So the deduction limit is the larger of ``available`` and the year's new room, and what is left of
     ``available`` after the year's contributions is what was not used."""
     limit = max(0.0, state.available, state.accrued)
-    return limit - max(0.0, state.available - state.contributed)
+    return limit - max(0.0, state.available - (state.contributed - outside))
 
 
-def _rrsp_eligible(person: Any, year: int) -> Eligibility:
+def rrsp_eligible(person: Any, year: int) -> Eligibility:
     """Contributions stop after the year the plan's owner reaches the conversion age."""
     age = _accounts_law(person, year).rrif.conversion_age
     if person.age_in(year) <= age:
@@ -200,6 +219,28 @@ def convert(account: Any, to_kind: str) -> None:
             to_kind=to_kind,
         )
     )
+
+
+def taxable_withdrawal(account: Any, amount: float) -> float:
+    """Withdraw ``amount`` (before tax) from ``account``: it is income, tax is withheld at the lump-sum rate for it, and the
+    rest goes to the owner's bank. Returns what was withdrawn."""
+    from ...ledger import FlowKind
+    from .tax_system import CA_TAX_SYSTEM
+
+    gross = account.distribute(min(amount, account.balance))
+    if gross <= 0:
+        return 0.0
+    items = [item for item in account.withholding_on(gross) if item.employee > 0]
+    for item in items:
+        account.model.ledger.post_transfer(
+            item.employee, account, None, FlowKind.TAX, sink=item.paid_to, cause=item.cause, agent=account.person
+        )
+    if items:
+        CA_TAX_SYSTEM.record_withholding(account, tuple(items))
+    left = gross - sum(item.employee for item in items)
+    cause = f"{account.kind.code} withdrawal"
+    account.person.receive_cash(left, kind=FlowKind.WITHDRAWAL, from_account=account, cause=cause)
+    return gross
 
 
 # --------------------------------------------------------------------------------------------------
@@ -338,18 +379,20 @@ class TFSARoom(CumulativeRoom):
 def excess_tax(person: Any, year: int) -> dict[str, float]:
     """The tax on ``person``'s over-contributions in ``year`` by the return it is reported on, in CAD: a percent a month of
     the excess at the end of each month for the RRSP (Form T1-OVP), and of the highest excess in the month for the
-    TFSA (Form RC243). The months are those simulated so far."""
+    TFSA (Form RC243) and the FHSA (Form RC728; through the month of a death). The months are those simulated so far."""
     rooms = person.profile("CA").rooms
     law = None
     out: dict[str, float] = {}
     months = range(1, (person.model.month if year == person.model.year else 12) + 1)
-    for key, form in (("rrsp", "T1-OVP"), ("tfsa", "RC243")):
+    for key, form in (("rrsp", "T1-OVP"), ("tfsa", "RC243"), ("fhsa", "RC728")):
         state = rooms.get(key)
         if state is None or state.year != year:
             continue
         if not (state.excess_carried or state.excess_by_month):
             continue
         law = law or _accounts_law(person, year)
+        if key == "fhsa" and person.death_period is not None:
+            months = range(1, person.death_period[1] + 1)
         base = sum(_month_end_excess(state, m) if key == "rrsp" else state.highest_excess(m) for m in months)
         if base > 0:
             out[form] = base * getattr(law, key).over_contribution_tax_pct_per_month / 100
@@ -418,26 +461,22 @@ def missing_rule(feature: str):
     return rule
 
 
-def _rules(feature: str, *, transfers: tuple = ()) -> AccountRules:
-    return AccountRules(room=MissingRoom(feature), eligibility=missing_rule(feature), transfers=transfers)
+def _rules(feature: str) -> AccountRules:
+    return AccountRules(room=MissingRoom(feature), eligibility=missing_rule(feature))
 
 
-#: The direct transfers between Canadian kinds: an FHSA to an RRSP or RRIF without RRSP room, an RRSP to an FHSA
-#: using FHSA room (the ``fhsa`` feature's: ``allowed`` raises until it is filled in), and an RRSP to another RRSP or
-#: a RRIF.
-_FHSA_TRANSFERS = (
-    Transfer("rrsp", allowed=missing_rule("fhsa")),
-    Transfer("rrif", allowed=missing_rule("fhsa")),
-)
+#: The direct transfers between Canadian kinds: an FHSA to another, to an RRSP or to a RRIF without room, an RRSP to an
+#: FHSA using FHSA room (and giving back no RRSP room), and an RRSP to another RRSP or a RRIF.
+_FHSA_TRANSFERS = (Transfer("fhsa"), Transfer("rrsp"), Transfer("rrif"))
 _RRSP_TRANSFERS = (
-    Transfer("fhsa", uses_room=True, allowed=missing_rule("fhsa")),
+    Transfer("fhsa", uses_room=True, allowed=take_from_rrsp),
     Transfer("rrsp"),
     Transfer("rrif"),
 )
 
 _RRSP = AccountRules(
     room=RRSPRoom(),
-    eligibility=_rrsp_eligible,
+    eligibility=rrsp_eligible,
     conversions=(RRIFConversion(),),  # type: ignore[arg-type]
     transfers=_RRSP_TRANSFERS,
 )
@@ -466,7 +505,14 @@ CA_ACCOUNT_KINDS = (
     AccountKind(
         "tfsa", "CA", AccountRules(room=TFSARoom(), eligibility=_tfsa_eligible), name="Tax-Free Savings Account"
     ),
-    AccountKind("fhsa", "CA", _rules("fhsa", transfers=_FHSA_TRANSFERS), name="First Home Savings Account"),
+    AccountKind(
+        "fhsa",
+        "CA",
+        AccountRules(room=FHSARoom(), eligibility=fhsa_eligible, transfers=_FHSA_TRANSFERS),
+        name="First Home Savings Account",
+        # Kept for the home: a household short of cash draws its RRSPs and RRIFs first.
+        draw_rank=DEFAULT_DRAW_RANK + 1,
+    ),
     AccountKind("lira", "CA", _rules("group_plans"), name="Locked-in Retirement Account"),
     AccountKind("rpp_dc", "CA", _rules("group_plans"), name="Defined-contribution registered pension plan"),
 )
@@ -484,12 +530,13 @@ def _treatment(code: str, waterfall: str, tax: str, *, deductible: bool = False)
 
 
 #: How Canada taxes each kind that is filled in: a withdrawal from an RRSP or a RRIF is income in full, one from a TFSA is
-#: not income.
+#: not income. A withdrawal from an FHSA is income too, unless an ``fhsa_withdrawal`` event makes it a qualifying one.
 CA_TREATMENTS: Mapping[str, AccountTreatment] = MappingProxyType(
     {
         "rrsp": _treatment("rrsp", "tax_deferred", ORDINARY, deductible=True),
         "spousal_rrsp": _treatment("spousal_rrsp", "tax_deferred", ORDINARY, deductible=True),
         "rrif": _treatment("rrif", "tax_deferred", ORDINARY),
         "tfsa": _treatment("tfsa", "tax_free_earnings", EXEMPT),
+        "fhsa": _treatment("fhsa", "tax_deferred", ORDINARY, deductible=True),
     }
 )
