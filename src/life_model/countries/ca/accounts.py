@@ -18,16 +18,17 @@ Canadian account classes: a spec account is ``{kind: tfsa, country: CA}`` and th
   rest waits for later years' room. An RRSP becomes a RRIF at the end of the year its owner reaches the
   conversion age.
 * **Spousal RRSP**: the contributor's own room is charged, and a withdrawal within two years of the contributions is
-  the contributor's income (Form T2205, :func:`spousal_attribution`).
+  the contributor's income (Form T2205, :mod:`~life_model.countries.ca.spousal`).
 * **RRIF**: takes no contributions, and pays each year at least a percent of its value on January 1, by the owner's age
   then, from the year after it is set up. The owner can elect to use a younger spouse's age
-  (the ``rrif_spouse_age`` election).
+  (the ``rrif_spouse_age`` election). One that a spouse takes over stays on the first owner's age (:func:`taken_over`).
 * **TFSA** (:class:`TFSARoom`): the year's limit from the eligibility age, carried forward, with a withdrawal restored on
   the next January 1. ``opening_room`` is the CRA's figure; without it the first year has that year's limit only.
 * **FHSA**: its room, deduction and end are :mod:`~life_model.countries.ca.fhsa`'s. The **Home Buyers' Plan**
   (:mod:`~life_model.countries.ca.hbp`) takes repayments out of the year's RRSP contributions: they use no room.
-* An over-contribution is taxed each month (:func:`excess_tax`): on what an RRSP's exceeds the allowance at the month's
-  end, and on a TFSA's or an FHSA's highest excess in the month.
+* An over-contribution is taxed each month until it is withdrawn or new room covers it (:func:`excess_tax`): on what an
+  RRSP's exceeds the allowance at the month's end, and on a TFSA's or an FHSA's highest excess in the month. The
+  allowance is for somebody who was old enough before the year.
 
 The other kinds belong to a feature that is not filled in (:data:`KIND_FEATURES`), and their rules raise
 :class:`~life_model.countries.ca.features.CountryFeatureMissing`: the room (:class:`MissingRoom`), the eligibility
@@ -35,8 +36,8 @@ rule. So opening an account of an unfilled
 kind fails at once rather than running with no limits.
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from functools import cache
 from types import MappingProxyType
 from typing import Any
@@ -51,12 +52,15 @@ from ...account.rules import (
     RequiredWithdrawals,
     RoomState,
     Transfer,
+    kind_for,
     resident_in_year,
     resident_of,
 )
 from ...tax_system import EXEMPT, ORDINARY, AccountTreatment, WithdrawalTax
 from .features import missing
-from .fhsa import FHSARoom, fhsa_eligible, take_from_rrsp
+from .fhsa import FHSARoom, PassedExcess, closing_excess, count_passed, fhsa_eligible, take_from_rrsp
+from .payroll import MONTHS
+from .spousal import spousal_attribution, spousal_transfer
 
 __all__ = [
     "CA_ACCOUNT_KINDS",
@@ -64,14 +68,17 @@ __all__ = [
     "KIND_FEATURES",
     "MissingRoom",
     "RRSPRoom",
+    "RRSPState",
     "TFSARoom",
-    "attributable",
+    "TFSAState",
     "convert",
     "excess_tax",
     "missing_rule",
+    "plan_income",
+    "room_in",
     "rrsp_deduction",
     "rrsp_eligible",
-    "spousal_attribution",
+    "taken_over",
     "taxable_withdrawal",
 ]
 
@@ -120,6 +127,19 @@ def pension_adjustment(person: Any, year: int) -> float:
     return total
 
 
+@dataclass
+class RRSPState(RoomState):
+    """A person's RRSP room, and what the monthly tax reads besides (:meth:`RRSPRoom.month_end_excess`): when the year's
+    contributions were made, and the withdrawals. ``withdrawn`` is set as the year closes: the plans' income of the year."""
+
+    person: Any = field(default=None, repr=False)
+    #: What was contributed by the end of each month of ``year`` with a contribution: in all, and to the person's own plans.
+    given: dict[int, tuple[float, float]] = field(default_factory=dict)
+    #: The part of the contributions not deducted yet (``available`` below zero) that earlier years' withdrawals took back
+    #: for the monthly tax. They can still be deducted.
+    taken_back: float = 0.0
+
+
 @dataclass(frozen=True)
 class RRSPRoom(EarnedIncomeRoom):
     """The RRSP deduction room, shared by a person's own plans and those they contribute to for a spouse (see the module
@@ -138,26 +158,107 @@ class RRSPRoom(EarnedIncomeRoom):
         room = min(state.earned.get(year - 1, 0.0) * law.earned_income_pct / 100, law.dollar_limit)
         return max(0.0, room - person.profile("CA").pension_adjustments.get(year - 1, 0.0))
 
+    def open(self, person: Any, year: int, opening: float | None = None) -> RRSPState:
+        state = RRSPState(year, person=person)
+        state.accrued = self.new_room(state, person, year)
+        state.available = state.accrued if opening is None else float(opening)
+        state.excess_now = state.excess_carried = self.excess(state, person, year)
+        return state
+
+    def roll(self, state: RoomState, person: Any, year: int) -> None:
+        assert isinstance(state, RRSPState)
+        while state.year < year:
+            waiting = max(0.0, state.contributed - state.available)
+            state.taken_back = min(waiting, state.taken_back + state.withdrawn)
+            state.given = {}
+            super().roll(state, person, state.year + 1)
+
+    def record_contribution(self, state: RoomState, amount: float) -> None:
+        assert isinstance(state, RRSPState)
+        super().record_contribution(state, amount)
+        own = state.contributed - state.person.profile("CA").hbp.given_to_others(state.year)
+        state.given[state.person.model.month] = (state.contributed, own)
+
+    def record_withdrawal(self, state: RoomState, amount: float) -> None:
+        """Nothing: what a withdrawal lowers is the monthly tax's base, by the income it is and of whoever reports it
+        (:func:`plan_income`)."""
+
     def remaining(self, state: RoomState, person: Any, year: int) -> float:
         plan = person.profile("CA").hbp
-        return max(0.0, state.available - state.contributed + self._outside(person, year, plan.most_designated(year)))
+        # The contributions that use no room: the Home Buyers' Plan's repayments, and those it keeps from being deducted.
+        outside = plan.most_designated(year) + plan.not_deductible.get(year, 0.0)
+        return max(0.0, state.available - state.contributed + outside)
 
     def excess(self, state: RoomState, person: Any, year: int) -> float:
-        allowance = _accounts_law(person, year).rrsp.over_contribution_allowance
-        outside = self._outside(person, year, person.profile("CA").hbp.designated(year))
-        return max(0.0, state.contributed - outside - state.available - allowance)
+        """The excess now, above the allowance."""
+        month = person.model.month if year == person.model.year else MONTHS
+        return self.month_end_excess(state, person, year, month, plan_income(person, year))
 
-    @staticmethod
-    def _outside(person: Any, year: int, repayments: float) -> float:
-        """The contributions that use no room: ``repayments`` of the Home Buyers' Plan, and those it keeps from being
-        deducted."""
-        return repayments + person.profile("CA").hbp.not_deductible.get(year, 0.0)
+    def month_end_excess(
+        self, state: RoomState, person: Any, year: int, month: int, income: Mapping[int, float]
+    ) -> float:
+        """The excess at the end of ``month`` (Form T1-OVP): the contributions not deducted in earlier years and those of
+        ``year`` so far, less what was withdrawn so far and is the person's income (``income``, by month; before a
+        contribution or after it), the room and the allowance. The Home Buyers' Plan's repayments, and the contributions
+        it keeps from being deducted, do not count; its shares in the year's income count as withdrawn."""
+        assert isinstance(state, RRSPState)
+        plan = person.profile("CA").hbp
+        contributed, own = _latest(state.given, month)
+        lost = plan.not_deductible.get(year, 0.0)
+        if lost:
+            # They are those of the 89 days before the withdrawal.
+            lost = min(lost, contributed - _latest(state.given, plan.lost_from[year] - 1)[0])
+        repaid = min(plan.designated(year), max(0.0, own - lost))
+        if month == MONTHS:
+            contributed += closing_excess(person, year)
+        withdrawn = sum(amount for when, amount in income.items() if when <= month) + plan.income(year)
+        law = _accounts_law(person, year).rrsp
+        allowed = person.age_in(year - 1) >= law.over_contribution_allowance_age
+        allowance = law.over_contribution_allowance if allowed else 0.0
+        counted = contributed - lost - repaid - state.taken_back - withdrawn
+        return max(0.0, counted - state.available - allowance)
 
     def close_year(self, state: RoomState, person: Any, year: int) -> None:
         if year not in state.earned:
+            state.withdrawn = sum(plan_income(person, year).values()) + person.profile("CA").hbp.income(year)
             state.earned[year] = self.earned_income(person, year)
             person.profile("CA").pension_adjustments[year] = pension_adjustment(person, year)
             state.contributed -= person.profile("CA").hbp.close_year(year)
+
+
+def _latest(given: Mapping[int, tuple[float, float]], month: int) -> tuple[float, float]:
+    """What was contributed by the end of ``month`` (:attr:`RRSPState.given`)."""
+    months = [when for when in given if when <= month]
+    return given[max(months)] if months else (0.0, 0.0)
+
+
+def plan_income(person: Any, year: int, income: Any = None) -> dict[int, float]:
+    """What ``person`` has as income of RRSPs and RRIFs in ``year`` by month, in CAD: their own withdrawals and those from a
+    spouse's plans that they report. ``income`` is the year's :class:`~life_model.countries.ca.returns.CAIncome` when
+    there is one to read; else it is what their ledger has so far."""
+    from .facts import of_plan
+
+    months: dict[int, float] = {}
+    items: Iterable[tuple[int, float]] = ()
+    if income is not None:
+        items = ((item.month, item.amount) for item in income.items if of_plan(item.entry))
+    elif year == person.model.year:
+        fx = person.model.fx
+        items = ((one.month, one.amount_in("CAD", fx)) for one in person.income.entries if of_plan(one))
+    for month, amount in items:
+        months[month] = months.get(month, 0.0) + amount
+    return months
+
+
+def room_in(person: Any, key: str, year: int) -> RoomState | None:
+    """``person``'s room under the kind ``key`` in ``year``, moved on to it when nothing was put in or taken out in it yet;
+    None for somebody without one."""
+    state = person.profile("CA").rooms.get(key)
+    if state is None:
+        return None
+    if year <= person.model.year:
+        kind_for("CA", key).rules.room.roll(state, person, year)  # type: ignore[union-attr]
+    return state if state.year == year else None
 
 
 def rrsp_deduction(state: RoomState, outside: float = 0.0) -> float:
@@ -202,7 +303,6 @@ def _conversion_age() -> int:
 def convert(account: Any, to_kind: str) -> None:
     """Make ``account`` an account of ``to_kind`` now, as the engine does at the conversion age: the balance and the
     contributions stay, and the change is logged."""
-    from ...account.rules import kind_for
     from ...model import Event, EventKind
 
     old = account.kind
@@ -254,53 +354,6 @@ def _spouse_contributes(account: Any, contributor: Any, year: int) -> Eligibilit
     return Eligibility(False, "only the owner's spouse may contribute to a spousal RRSP")
 
 
-def attributable(contributed: Mapping[int, float], attributed: Mapping[int, float], year: int) -> float:
-    """What the contributor still has to report of withdrawals in ``year`` (Form T2205, line 6 less line 7): the
-    contributions ``contributed`` (by year) of ``year`` and the two years before, less the part of those that
-    withdrawals of earlier years (``attributed``, by year) were already applied to, oldest contribution first."""
-    left = dict(contributed)
-    for when in sorted(y for y in attributed if y < year):
-        used = attributed[when]
-        for vintage in range(when - 2, when + 1):
-            taken = min(used, left.get(vintage, 0.0))
-            if taken > 0:
-                left[vintage] -= taken
-                used -= taken
-    return sum(left.get(vintage, 0.0) for vintage in range(year - 2, year + 1))
-
-
-def _attributed_income(contributor: Any, owner: Any) -> float:
-    """What ``contributor`` has already been given this year of ``owner``'s withdrawals, in CAD."""
-    return sum(
-        entry.amount
-        for entry in contributor.income.entries
-        if getattr(entry.origin, "kind", None) is not None and entry.origin.person is owner
-    )
-
-
-def spousal_attribution(account: Any, amount: float, year: int) -> dict:
-    """The part of a withdrawal of ``amount`` that is the contributor's income (Form T2205): up to their contributions to
-    every spousal plan of the owner in the year and the two before that no earlier withdrawal was applied to. From a
-    RRIF only what is above the year's minimum counts. A contributor who has died, is no longer the spouse or
-    lives outside Canada reports nothing."""
-    owner = account.person
-    contributor = owner.spouse
-    if contributor is None or contributor.is_deceased or "CA" not in contributor.profiles:
-        return {}
-    contributed: dict[int, float] = {}
-    for plan in owner.model.registries.registered_accounts.get_items(owner):
-        for when, given in plan.contributions_by.get(contributor, {}).items():
-            contributed[when] = contributed.get(when, 0.0) + given
-    if not contributed or owner.residence.country != "CA" or contributor.residence.country != "CA":
-        return {}
-    this_year = _attributed_income(contributor, owner)
-    available = attributable(contributed, contributor.profile("CA").attributed, year) - this_year
-    if account.kind.code == "rrif":
-        available = min(available, account.withdrawals_ytd - account.minimum.amount - this_year)
-    part = min(amount, available)
-    return {contributor: part} if part > 0 else {}
-
-
 # --------------------------------------------------------------------------------------------------
 # The RRIF
 # --------------------------------------------------------------------------------------------------
@@ -319,6 +372,31 @@ def _rrif_divisor(person: Any, year: int, age: int) -> float:
     if at_start < first:
         return law.minimum_divisor_age - at_start
     return 100 / law.minimum_pct_by_age[min(at_start, max(law.minimum_pct_by_age))]
+
+
+@dataclass(frozen=True)
+class _FirstAnnuitantsDivisor:
+    """The divisor of a RRIF that a spouse took over: at the age the first annuitant would have reached, or, when they had
+    elected it, at the younger of that and the spouse's (``annuitants``)."""
+
+    annuitants: tuple[Any, ...]
+
+    def __call__(self, person: Any, year: int, age: int) -> float:
+        return _rrif_divisor(person, year, min(one.age_in(year) for one in self.annuitants))
+
+
+def taken_over(kind: AccountKind, person: Any, spouse: Any) -> AccountKind:
+    """``kind``, a RRIF's, for one that ``spouse`` takes over from ``person``, who died: the fund goes on, so its minimum stays
+    on the first annuitant's age, or on that of the spouse they elected (Income Tax Act, s.146.3(1) "minimum amount", B;
+    Income Tax Regulations, s.7308(4)). One that was taken over before keeps its first annuitant."""
+    minimum = kind.rules.required_withdrawals
+    assert minimum is not None
+    if isinstance(minimum.divisor, _FirstAnnuitantsDivisor):
+        return kind
+    elected = person.profile("CA").election("rrif_spouse_age", person.model.year, False)
+    divisor = _FirstAnnuitantsDivisor((person, spouse) if elected else (person,))
+    minimum = RequiredWithdrawals(minimum.start_age, divisor)
+    return replace(kind, rules=replace(kind.rules, required_withdrawals=minimum))
 
 
 def _rrif_spouse_divisor(person: Any, spouse: Any, year: int, age: int) -> float:
@@ -356,6 +434,14 @@ def _tfsa_eligible(person: Any, year: int) -> Eligibility:
     return resident
 
 
+@dataclass
+class TFSAState(RoomState):
+    """A person's TFSA room, and the excess of a spouse who died that is to count in it
+    (:class:`~life_model.countries.ca.fhsa.PassedExcess`)."""
+
+    passed: PassedExcess | None = None
+
+
 @dataclass(frozen=True)
 class TFSARoom(CumulativeRoom):
     """The TFSA contribution room (see the module docstring). A withdrawal takes back an excess at once, and only what is
@@ -364,6 +450,16 @@ class TFSARoom(CumulativeRoom):
     annual: Any = _tfsa_limit
     accrues: Any = _tfsa_accrues
     accrues_without_account: bool = True
+
+    def open(self, person: Any, year: int, opening: float | None = None) -> TFSAState:
+        return TFSAState(**vars(super().open(person, year, opening)))
+
+    def roll(self, state: RoomState, person: Any, year: int) -> None:
+        assert isinstance(state, TFSAState)
+        while state.year < year:
+            super().roll(state, person, state.year + 1)
+            count_passed(self, state, person)
+        count_passed(self, state, person)
 
     def record_withdrawal(self, state: RoomState, amount: float) -> None:
         cured = min(amount, max(0.0, state.contributed - state.available))
@@ -376,33 +472,34 @@ class TFSARoom(CumulativeRoom):
 # --------------------------------------------------------------------------------------------------
 
 
-def excess_tax(person: Any, year: int) -> dict[str, float]:
+def excess_tax(person: Any, year: int, income: Any = None) -> dict[str, float]:
     """The tax on ``person``'s over-contributions in ``year`` by the return it is reported on, in CAD: a percent a month of
     the excess at the end of each month for the RRSP (Form T1-OVP), and of the highest excess in the month for the
-    TFSA (Form RC243) and the FHSA (Form RC728; through the month of a death). The months are those simulated so far."""
-    rooms = person.profile("CA").rooms
-    law = None
+    TFSA (Form RC243) and the FHSA (Form RC728). The months are those simulated so far. The month of a death counts for a
+    TFSA and an FHSA (its excess was there at some time in it) but not for an RRSP (nobody has one at its end).
+    ``income`` is the year's, for the withdrawals from RRSPs (:func:`plan_income`)."""
     out: dict[str, float] = {}
-    months = range(1, (person.model.month if year == person.model.year else 12) + 1)
+    first = MONTHS + 1 - person.model.months_in_year(year)
+    last = person.model.month if year == person.model.year else MONTHS
+    month_ends = last
+    if person.death_period is not None and person.death_period[0] <= year:
+        last = person.death_period[1] if person.death_period[0] == year else 0
+        month_ends = last - 1
     for key, form in (("rrsp", "T1-OVP"), ("tfsa", "RC243"), ("fhsa", "RC728")):
-        state = rooms.get(key)
-        if state is None or state.year != year:
+        state = room_in(person, key, year)
+        if state is None:
             continue
-        if not (state.excess_carried or state.excess_by_month):
-            continue
-        law = law or _accounts_law(person, year)
-        if key == "fhsa" and person.death_period is not None:
-            months = range(1, person.death_period[1] + 1)
-        base = sum(_month_end_excess(state, m) if key == "rrsp" else state.highest_excess(m) for m in months)
+        if key == "rrsp":
+            if state.contributed <= 0 and state.available >= 0 and not closing_excess(person, year):
+                continue  # nothing was put in that could be above the room
+            room, withdrawn = RRSPRoom(), plan_income(person, year, income)
+            base = sum(room.month_end_excess(state, person, year, m, withdrawn) for m in range(first, month_ends + 1))
+        else:
+            base = sum(state.highest_excess(m) for m in range(first, last + 1))
         if base > 0:
-            out[form] = base * getattr(law, key).over_contribution_tax_pct_per_month / 100
+            law = getattr(_accounts_law(person, year), key)
+            out[form] = base * law.over_contribution_tax_pct_per_month / 100
     return out
-
-
-def _month_end_excess(state: RoomState, month: int) -> float:
-    """The excess at the end of ``month``: what the latest change up to it left, else what was carried into the year."""
-    changed = [m for m in state.excess_after if m <= month]
-    return state.excess_after[max(changed)] if changed else state.excess_carried
 
 
 # --------------------------------------------------------------------------------------------------
@@ -488,7 +585,7 @@ _RRIF = AccountRules(
         spouse_divisor=_rrif_spouse_divisor,
     ),
     attribution=spousal_attribution,
-    transfers=(Transfer("rrif"),),
+    transfers=(Transfer("rrif", allowed=spousal_transfer),),
 )
 
 #: Every Canadian account kind, in the order the spec lists them.

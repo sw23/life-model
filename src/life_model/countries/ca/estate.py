@@ -9,7 +9,8 @@ Canada has no estate tax. The person is taken to have sold what they owned at it
 their final return, which the spouse or heir settles with the year's, taxes the gain:
 
 * **To a spouse resident in Canada** nothing is taxed yet: holdings and homes pass at their cost
-  (:func:`pass_holding`), and an RRSP, a RRIF or a TFSA simply becomes the spouse's.
+  (:func:`pass_holding`), and an RRSP, a RRIF or a TFSA simply becomes the spouse's. An excess in the TFSA is the
+  spouse's contribution from the next month (:func:`pass_tfsa_excess`); one in an RRSP ends.
 * **To anyone else** the gain on each holding is the decedent's (:func:`pass_holding`, :func:`pass_home`, after the
   principal residence exemption), the heir's cost is the value, and the value of an RRSP or a RRIF is the decedent's
   income (:func:`pay_out_plans`); the heir receives it whole, and pays the tax with the final return. A TFSA is paid
@@ -27,7 +28,7 @@ Homes that are taxed together share the years of the principal residence exempti
   theirs, untaxed, and outside their own room (:func:`pass_fhsas`). It closes when their own participation ends, which
   starts now unless they had an account. Another spouse is taken to move it to an RRSP (or a RRIF past the age for
   one), untaxed and without room. An excess the decedent left does not go free: it counts as the successor's own
-  contribution, and is income and an RRSP contribution of the other spouse.
+  contribution from the next month, and is income and an RRSP contribution of the other spouse.
 * Anyone else has the whole amount as income of the year (line 12906), with the lump-sum tax withheld from it
   (:func:`pay_out_plans`).
 * Nobody: it is the estate's income (:func:`leave_plans`), taxed as a graduated rate estate is, at a person's federal
@@ -47,15 +48,15 @@ spouse. Every estate is taken to go through probate. The heir pays the tax, or t
 import math
 from typing import Any
 
-from ...account.rules import kind_for, room_state, track_excess
+from ...account.rules import kind_for, room_state
 from ...ledger import FlowKind
 from ...tax.brackets import apply_brackets
 from ...tax.income import IncomeType
-from .accounts import convert, rrsp_eligible
+from .accounts import TFSARoom, convert, room_in, rrsp_eligible, taken_over
 from .config import CADeathYear, CATaxYear
-from .facts import year_law
+from .facts import CONTRIBUTORS_SHARE, year_law
 from .features import missing
-from .fhsa import FHSARoom, fhsa_accounts, fhsa_state, opening_refusal
+from .fhsa import FHSARoom, PassedExcess, fhsa_accounts, fhsa_state, opening_refusal
 from .on428 import surtax
 from .payroll import lump_sum_tax
 from .profile import ca_profile
@@ -71,8 +72,10 @@ __all__ = [
     "leave_plans",
     "pass_fhsas",
     "pass_first_home_plans",
+    "pass_funds",
     "pass_holding",
     "pass_home",
+    "pass_tfsa_excess",
     "pay_out_plans",
     "probate_value",
 ]
@@ -80,6 +83,9 @@ __all__ = [
 CA = "CA"
 #: Who the tax withheld from a payment is paid to.
 CRA = "CA: Canada Revenue Agency"
+_FUND = "rrif"
+#: The source of a RRIF's value at the holder's death: other income, where a payment is pension income.
+_FUND_AT_DEATH = "rrif_death"
 
 
 def heir_of(person: Any, account: Any = None) -> Any:
@@ -157,6 +163,37 @@ def leave_holdings(person: Any) -> None:
         pass_home(person, home, home.share_of(person))
 
 
+def pass_funds(person: Any) -> None:
+    """Pass on the RRIFs of ``person``, who died, that go on as their spouse's. What they pay from now on is eligible pension
+    income at any age, not what the spouse already has to report of them as the contributor to a spousal plan; the minimum
+    stays on ``person``'s age (:func:`~life_model.countries.ca.accounts.taken_over`)."""
+    spouse = person.spouse
+    if spouse is None or spouse.is_deceased:
+        return
+    held = person.model.registries.registered_accounts.get_items(person)
+    funds = [one for one in held if one.kind.code == _FUND and heir_of(person, one) is spouse]
+    for fund in funds:
+        fund.kind = taken_over(fund.kind, person, spouse)
+        for entry in spouse.income.entries:
+            if entry.origin is fund:
+                entry.attributes = {**(entry.attributes or {}), CONTRIBUTORS_SHARE: True}
+    ca_profile(spouse).funds_taken_over.extend(funds)
+
+
+def pass_tfsa_excess(person: Any) -> None:
+    """Leave the excess in the TFSAs of ``person``, who died, to the spouse who becomes their holder: the part that is more
+    than the TFSAs that end are worth."""
+    spouse = person.spouse
+    state = room_in(person, "tfsa", person.model.year)
+    if state is None or spouse is None or spouse.is_deceased:
+        return
+    held = [one for one in person.model.registries.registered_accounts.get_items(person) if one.kind.code == "tfsa"]
+    ends = [one for one in held if heir_of(person, one) is not spouse]
+    if len(ends) < len(held):
+        excess = TFSARoom().excess(state, person, person.model.year)
+        _pass_excess(spouse, held[0].kind, excess - sum(one.balance for one in ends))
+
+
 def pass_first_home_plans(person: Any) -> None:
     """Pass what ``person``, who died, has under the first-home plans to a spouse resident in Canada: the balance of a Home
     Buyers' Plan, and the FHSAs (:func:`pass_fhsas`)."""
@@ -174,25 +211,27 @@ def pass_fhsas(person: Any, spouse: Any, accounts: list) -> None:
     if not accounts:
         return
     state = fhsa_state(person, year)
-    held = sum(account.balance for account in accounts)
-    excess = 0.0 if state is None else min(held, FHSARoom().excess(state, person, year))
+    excess = 0.0 if state is None else FHSARoom().excess(state, person, year)
     if opening_refusal(spouse, year, month) is None:
-        _deem_contributed(spouse, accounts[0].kind, excess)
+        ends = sum(one.balance for one in fhsa_accounts(person) if one not in accounts)
+        _pass_excess(spouse, accounts[0].kind, excess - ends)
         return
+    excess = min(excess, sum(account.balance for account in accounts))
     for account in accounts:
         convert(account, "rrsp" if rrsp_eligible(spouse, year) else "rrif")
     if excess:
         _book_fhsa(spouse, accounts[0], excess)
-        _deem_contributed(spouse, kind_for(CA, "rrsp"), excess)
+        rrsp = kind_for(CA, "rrsp")
+        rrsp.rules.room.record_contribution(room_state(spouse, rrsp, year), excess)  # type: ignore[union-attr]
 
 
-def _deem_contributed(person: Any, kind: Any, amount: float) -> None:
-    """Count ``amount`` against ``person``'s room under ``kind``, which is opened when they have none. (In an FHSA it is not
-    deductible.)"""
-    state = room_state(person, kind, person.model.year)
+def _pass_excess(spouse: Any, kind: Any, amount: float) -> None:
+    """Make ``amount`` above a decedent's room under ``kind`` their ``spouse``'s contribution from the start of the next month
+    (in an FHSA it is not deductible). The spouse's room is opened when they have none."""
+    model = spouse.model
+    state = room_state(spouse, kind, model.year)
     if amount > 0:
-        state.contributed += amount
-        track_excess(kind.rules.room, state, person, person.model.year, person.model.month)
+        state.passed = PassedExcess((model.year, model.month), amount)  # type: ignore[attr-defined]
 
 
 def _book_fhsa(receiver: Any, account: Any, amount: float) -> None:
@@ -207,13 +246,14 @@ def _book_fhsa(receiver: Any, account: Any, amount: float) -> None:
 
 
 def _end_plan(person: Any, account: Any, amount: float) -> None:
-    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income, unless it is a TFSA's or an
-    FHSA's."""
-    if amount > 0 and account.kind.code not in ("tfsa", "fhsa"):
+    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income (an RRSP's on line 12900, a RRIF's on
+    line 13000, which is not pension income), unless it is a TFSA's or an FHSA's."""
+    code = account.kind.code
+    if amount > 0 and code not in ("tfsa", "fhsa"):
         person.income.add(
             IncomeType.PRETAX_DISTRIBUTION,
             amount,
-            source=account.kind.code,
+            source=_FUND_AT_DEATH if code == _FUND else code,
             origin=account,
             attributes={"payment": "lump_sum"},
         )

@@ -212,6 +212,9 @@ class CARRSPYear(StrictModel):
     earned_income_pct: float | None = _field("The percent of the previous year's earned income that becomes room.")
     dollar_limit: float | None = _field("The year's RRSP dollar limit.")
     over_contribution_allowance: float | None = _field("The over-contribution tolerated before the monthly tax.")
+    over_contribution_allowance_age: int | None = _field(
+        "The age the person must have reached in an earlier year for the allowance."
+    )
     over_contribution_tax_pct_per_month: float | None = _field("The tax on the excess, percent a month.")
 
 

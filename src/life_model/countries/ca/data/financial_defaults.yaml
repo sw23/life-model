@@ -298,6 +298,8 @@ tax_years:
         earned_income_pct: 18.0
         dollar_limit: 33810
         over_contribution_allowance: 2000
+        # Income Tax Act, s.204.2(1.1), C: "attained 18 years of age in a preceding taxation year" (Form T1-OVP (25), line 10).
+        over_contribution_allowance_age: 18
         over_contribution_tax_pct_per_month: 1.0
       # CRA, "Chart - Prescribed factors" (page of 2025-10-01, all other RRIFs); Guide T4040 (2025) for the age an RRSP matures by.
       rrif:
@@ -622,6 +624,8 @@ tax_years:
         earned_income_pct: 18.0
         dollar_limit: 35390
         over_contribution_allowance: 2000
+        # Income Tax Act, s.204.2(1.1), C: "attained 18 years of age in a preceding taxation year" (Form T1-OVP (25), line 10).
+        over_contribution_allowance_age: 18
         over_contribution_tax_pct_per_month: 1.0
       # CRA, "Chart - Prescribed factors" (page of 2025-10-01, all other RRIFs); Guide T4040 (2025) for the age an RRSP matures by.
       rrif:

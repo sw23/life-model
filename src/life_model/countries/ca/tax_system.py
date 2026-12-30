@@ -23,7 +23,7 @@ It implements every :class:`~life_model.tax_system.TaxSystem` method. What does 
   is a neutral ``TaxResult`` in CAD whose ``detail`` is a :class:`~life_model.countries.ca.returns.CAReturn`.
 * **Settlement** (:meth:`settle`): a year paid as it went (withholding or instalments) accrues its balance to
   ``TaxDue:<id>:CA`` / ``TaxRefund:<id>:CA``, settled on April 30; otherwise the year's tax is paid as a December
-  lump, the same rule the engine applies to every system.
+  lump, the same rule the engine applies to every system, less what is withheld from the withdrawal that pays it.
 
 Each method that needs Canadian law raises :class:`~life_model.countries.ca.features.CountryFeatureMissing`, naming
 its feature, until that feature is filled in; its docstring says which. The validator refuses a household that
@@ -72,8 +72,10 @@ from .estate import (
     leave_holdings,
     leave_plans,
     pass_first_home_plans,
+    pass_funds,
     pass_holding,
     pass_home,
+    pass_tfsa_excess,
     pay_out_plans,
     probate_value,
 )
@@ -97,6 +99,7 @@ from .profile import Withheld, ca_profile
 from .property import exempt_gain
 from .provinces import PROVINCES, require_pack
 from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
+from .spousal import settle_at_death, settle_attribution
 from .supplements import warn_missed
 from .t1 import SINGLE, federal_return
 
@@ -242,7 +245,7 @@ class CATaxSystem(TaxSystemDefaults):
         federal = self.federal_tax(member, year, income, inputs)
         provincial = self.provincial_tax(province, member, year, income, federal, inputs)
         payroll = self.payroll_settlement(member, year, income) if income.total(*PAY_TYPES) else NO_PART
-        registered = self.registered_plan_taxes(member, year)
+        registered = self.registered_plan_taxes(member, year, income)
         payments = ca_profile(member).payments.get(year)
         withheld = payments.withheld if payments is not None else 0.0
         instalments = payments.instalments if payments is not None else 0.0
@@ -277,6 +280,11 @@ class CATaxSystem(TaxSystemDefaults):
                 registered,
             ),
         )
+
+    def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
+        """What is left to pay of the year's tax: a withdrawal that pays it in December has tax withheld, which the later
+        steps of the waterfall need not raise again."""
+        return self.compute(unit, year, inputs).balance_due
 
     def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
         """The federal part of ``member``'s T1 for ``year`` (:func:`~life_model.countries.ca.t1.federal_return`, on the
@@ -344,20 +352,29 @@ class CATaxSystem(TaxSystemDefaults):
             detail=settled,
         )
 
-    def registered_plan_taxes(self, member: Any, year: int) -> TaxPart:
+    def registered_plan_taxes(self, member: Any, year: int, income: CAIncome) -> TaxPart:
         """The monthly taxes on ``member``'s over-contributions, which have returns of their own (T1-OVP, RC243 and RC728) but
         are settled with the year's tax (:func:`~life_model.countries.ca.accounts.excess_tax`), and the tax on what an
         estate that nobody inherits has of the member's FHSAs (its T3 return)."""
-        taxes = excess_tax(member, year)
+        taxes = excess_tax(member, year, income)
         left = ca_profile(member).estate_income if member.is_deceased else 0.0
         if left:
             taxes["T3"] = estate_income_tax(left, year_law(member, year))
         return TaxPart(other_taxes=sum(taxes.values()), lines=taxes) if taxes else NO_PART
 
+    def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
+        """Settle who reports the year's withdrawals from spousal plans, the member's and their spouse's
+        (:func:`~life_model.countries.ca.spousal.settle_attribution`). At a death that was done then."""
+        for member in unit.members:
+            owners = () if member.is_deceased else (member, member.spouse)
+            for owner in owners:
+                if owner is not None and self.country in owner.profiles:
+                    settle_attribution(owner, year)
+
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         """Figure ``unit``'s return for ``year``, record it in the member's profile and return the line its payment
-        unit pays: the balance after withholding and instalments when the year was paid as it went, else the year's
-        tax."""
+        unit pays: the balance after withholding and instalments. In a year that was not paid as it went, that is the
+        year's tax less what was withheld from the withdrawal that pays it (a refund when more was)."""
         from ...people.payment_unit import BillLine
 
         (member,) = unit.members
@@ -372,9 +389,8 @@ class CATaxSystem(TaxSystemDefaults):
             attributed = spousal_income(member, result.detail.income)
             if attributed:
                 profile.attributed[year] = attributed
-        owed = result.balance_due if paid_as_you_go else result.total
-        line = BillLine(owed, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
-        return YearEndSettlement(self.currency, result.total, [line], result=result)
+        line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
+        return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
 
     def household_pass(
         self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"
@@ -789,16 +805,21 @@ class CATaxSystem(TaxSystemDefaults):
         return shares
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), and settle
-        the years of the principal residence exemption for all the homes at once. The deemed sales are
-        :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
+        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), settle the
+        years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
+        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over.
+        The deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
         nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
-        plans pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`), the CPP survivor's pension
-        starts and the death benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the
-        family's benefits are figured again for who is left."""
+        plans and a TFSA's excess pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`,
+        :func:`~life_model.countries.ca.estate.pass_tfsa_excess`), the CPP survivor's pension starts and the death
+        benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the family's benefits are
+        figured again for who is left."""
         ca_profile(person).probate_value = probate_value(person)
         designate_homes(person)
+        settle_at_death(person, month[0])
+        pass_funds(person)
         pass_first_home_plans(person)
+        pass_tfsa_excess(person)
         settle_cpp_at_death(person)
         heir = heir_of(person)
         leave_children(person)

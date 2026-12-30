@@ -506,7 +506,7 @@ the optional methods.
 | `connections(person, year)` | The months the system taxes the person, as `Segment`s tagged `RESIDENT`, `NONRESIDENT` or `CITIZEN_ABROAD`; only through a tie to its country (see **Which systems are asked, and in what currency** under [Adding a country](#adding-a-country)). |
 | `filing_units(people, year, household)` | The returns the people file. |
 | `compute(unit, year, inputs)` | The return, as a `TaxResult` in the system's currency. |
-| `preview(unit, year, inputs)` | `compute(...).total`, cheaply: the waterfall's sizing question. |
+| `preview(unit, year, inputs)` | `compute(...).total`, cheaply: the waterfall's sizing question. A system that withholds from the withdrawals a December lump is paid with (Canada) gives what is left to pay after it. |
 | `prepare_year_end`, `realize_gains` | The year-end ledger steps (the U.S.: half of SE tax, capital-loss netting). |
 | `settle(unit, year, inputs, *, paid_as_you_go)` | Records the year's return and returns a `YearEndSettlement`: the bill lines the payment unit pays. |
 | `expected_unpaid(unit, year)` | Tax owed so far beyond what was withheld or paid. |
@@ -881,7 +881,7 @@ benefit_years)`.
   payment unit's banks at that month's exchange rate. The U.S. keeps its bare labels, `TaxDue:<id>` and
   `TaxRefund:<id>`, settled in April and kept in dollars (also for a person whose own currency is another; they pass
   to an heir in dollars too). A unit that pays nothing during the year settles every system as a
-  December lump.
+  December lump. When the withdrawal that pays it has tax withheld, the system's line is the rest (Canada).
 - **Instalments** are due in the calendar's instalment months; the payment unit pays them with the month's
   bills.
 
@@ -1256,7 +1256,9 @@ records hold (`SpecFragment.documents`; the household's default country when the
   only a moved budget follows its currency's CPI.
 - **Sizing a tax-deferred draw** walks each member's sources up to the member's balance added in the accounts' own
   currencies; a registered account's part is converted into its currency at this month's rate. A member whose
-  accounts are in several currencies can be drained in the walk before or after the real draw drains them. The U.S.
+  accounts are in several currencies can be drained in the walk before or after the real draw drains them. An account
+  with tax withheld that the draw empties is counted at its whole balance, so the next account pays out more than was
+  sized for, and the tax on that is unpaid until the next month. The U.S.
   return figures a prospective penalty on a registered account at its own country's rate as a U.S. penalty
   (`Person.prospective_penalty`), so a household on a joint U.S. return sizes a foreign plan's penalty there too.
   Withdrawal withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills)
@@ -1426,7 +1428,8 @@ What is real today:
   modeled.
 - **The tax system** (`CATaxSystem`). Canada taxes a person connected to it (a residence, an account or a job there)
   as a resident in the months they live in Canada and a non-resident otherwise; everyone files their own return; the
-  year settles on April 30 of the next year, or as a December lump when nothing was withheld or paid in instalments;
+  year settles on April 30 of the next year, or as a December lump when nothing was withheld or paid in instalments (the tax
+  withheld from an RRSP or a RRIF withdrawal that pays it is part of the payment, and what is over comes back at once);
   benefits run over the July-to-June benefit year that a return determines. A return is its income in CAD, the
   federal part, the province's part and the payroll contributions settled on it (`TaxPart`s), recorded as a
   `TaxResult` whose detail is a `CAReturn` with the form lines the parts report.
@@ -1499,10 +1502,24 @@ of both spouses:
 - *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it.
   Instalments follow the prior-year option.
+- *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
+  monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
+  withholds the rate of the whole, 30%, from each, and so does a RRIF with a standing order above its minimum. The
+  return is the same either way: only the month the tax is paid differs.
 - *Benefits.* The child disability benefit, shared custody, the Northern Ontario energy credit and the seniors' homeowners'
   property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
   payment due in the month a person without a spouse dies is not paid to the estate.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
+  The monthly tax on an over-contribution goes on until it is withdrawn or new room covers it, and nothing is waived. For
+  an RRSP it is on what is over at the month's end, so not in the month of a death, and a withdrawal lowers it whether it
+  came before the contribution or after; for a TFSA or an FHSA the month of the death counts, and from the next month the
+  excess is the contribution of a spouse who takes the account over. In a run that starts part-way through a year the tax is
+  for the months from its start, like a RRIF's minimum.
+  A contribution that was never deducted is income when it is withdrawn, and can still be deducted later: the deduction for
+  withdrawing it instead (Form T746) is not claimed.
+  Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions
+  are known, with the marriage and the residence as they were in the month of the withdrawal. A December withdrawal from two
+  spousal plans of the same owner is sized as if the contributor could report the whole of their contributions for each.
 - *Canada Pension Plan.* Disability and children's benefits, credit splitting after a divorce, pension sharing between spouses and
   the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined
@@ -1540,10 +1557,13 @@ of both spouses:
   home was bought in when that was in the twelve months before it, are in the household's `canada` block
   (`designated_years`, `home_purchases`). A household saved during a run has them, a home without an `id` left out.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
-  the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
-  registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is owed on its
-  lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of the last
-  return, at the death.
+  the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
+  from a RRIF they took over is, at any age, but not what they report as the contributor to a spousal plan for the months
+  before the death. The minimum of a RRIF taken over stays on the age the owner who died would have been, or on the younger
+  spouse's if they had elected it. Every estate pays the Estate Administration Tax on what passes by the will,
+  which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
+  owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
+  the last return, at the death.
 
 **Buying a first home.** An `hbp_withdrawal` and an `fhsa_withdrawal` with a `home` name the home of a `buy_home` event, and
 both can pay for the same one.
@@ -1568,7 +1588,8 @@ both can pay for the same one.
   contributions are repayments up to the year's share unless `hbp_repayment` says otherwise, and what is missing is
   income. After the year the person turns 71 every share is income.
 - *The FHSA's end* is December 31 of the fifteenth year, of the year the holder turns 71, or of the year after the first
-  qualifying withdrawal. What is left then moves to an RRSP or a RRIF, except an excess, which is income. Contributions are
+  qualifying withdrawal. What is left then moves to an RRSP or a RRIF, except an excess, which is income and no longer an
+  excess. One that the accounts do not hold is taxed until the next years' limits cover it. Contributions are
   deducted at once unless `fhsa_deduction` says otherwise.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
@@ -1587,7 +1608,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit, the child care tax credit (CARE) and Ontario's part of the minimum tax. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | done | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's withholding on a pension and a lump sum, and instalments (the prior-year option). | A Canadian resident with a job, self-employment or a pension paid in Canada. |
 | `rrsp` (Registered Retirement Savings Plan) | done | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, and the attribution of a spousal plan's withdrawals. | An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment. |
-| `rrif` (Registered Retirement Income Fund) | done | The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals. | An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election. |
+| `rrif` (Registered Retirement Income Fund) | done | The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an event), the minimum withdrawal by age (with the younger-spouse election, and by the first owner's age after a spouse takes the fund over), and withholding on other withdrawals. | An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election. |
 | `group_plans` (Group and locked-in pension plans) | missing | A group RRSP or a defined-contribution registered pension plan on a job (its contributions within the room or the money purchase limit, the employer's share, the pension adjustment it reports), and the locked-in LIRA with its conversion to a LIF and the LIF's maximum withdrawal. | An rpp_dc or lira account. |
 | `tfsa` (Tax-Free Savings Account) | done | TFSA room from the eligibility age or arrival, carried forward, a withdrawal restored on the next January 1, and the over-contribution tax. | A tfsa account. |
 | `fhsa` (First Home Savings Account) | done | The annual and lifetime limits with carry-forward, deductible contributions (at once or later), the monthly tax on an excess, the tax-free qualifying withdrawal for a first home, transfers to and from an RRSP, closure at the plan's time limit, and what the holder's spouse, heir or estate receives at a death. | An fhsa account; an fhsa_withdrawal or fhsa_transfer event; an fhsa_deduction election. |

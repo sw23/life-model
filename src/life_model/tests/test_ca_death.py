@@ -18,6 +18,7 @@ import yaml
 from ..account.bank import BankAccount
 from ..api import build
 from ..countries import Jurisdiction
+from ..countries.ca.accounts import convert
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.estate import estate_administration_tax
 from ..countries.ca.facts import age_on_return
@@ -116,6 +117,112 @@ class TestAnHeir(unittest.TestCase):
         model, pat, _ = ran(household(married=False, housing=[house("house", 500000, 300000)]))
         self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
         self.assertAlmostEqual(model.household.items["house"].cost_basis, 500000, places=6)
+
+
+class TestARRIF(unittest.TestCase):
+    """A RRIF at a death: its value is other income, and what a surviving spouse is paid from it is pension income."""
+
+    def survivor(self, kind: str, *, own: bool = False):
+        """Pat, who dies in June 2026 and leaves a plan of 1,000,000, and Robin, who is 61 that year."""
+        spec = household(account(kind, balance=1000000), married=True, end=2027, birth="1953-06")
+        spec["people"][1] |= {"birth": "1965-03", "age": 60}
+        if own:
+            spec["people"][1]["accounts"].append({**account("rrif", balance=600000), "id": "own"})
+        return ran(spec)
+
+    def test_the_minimum_stays_on_the_first_annuitants_age(self):
+        """Pat, born in June 1960, dies in June 2026 with a RRIF of 100,000. Regulation 7308(4) goes by the age Pat would have
+        been on January 1: 65, 66 and 67."""
+        for elections, minimums in (
+            # 1/25 of 100,000, 1/24 of the 96,000 left, 1/23 of 92,000. (At Robin's age, 64, 2027 would be 1/26.)
+            ((), (4000, 4000, 4000)),
+            # Pat had chosen Robin's age, 63, 64 and 65: 1/27, 1/26 and 1/25, which take the same amount each year.
+            (({"election": "rrif_spouse_age", "person": "pat"},), (100000 / 27,) * 3),
+        ):
+            for end, minimum in zip((2026, 2027, 2028), minimums, strict=True):
+                with self.subTest(end=end, elected=bool(elections)):
+                    spec = household(account("rrif", balance=100000), married=True, end=end)
+                    model, _, robin = ran({**spec, "tax_elections": list(elections)})
+                    taken_over = model.household.items["rrif"]
+                    self.assertIs(taken_over.person, robin)
+                    self.assertAlmostEqual(taken_over.minimum.amount, minimum, places=6)
+
+    def test_a_second_spouse_goes_on_at_the_first_annuitants_age(self):
+        # Robin marries Kim in 2027 and dies in March 2027: in 2028 the 92,000 left is over 90 - 67.
+        spec = household(account("rrif", balance=100000), married=True, end=2028)
+        kim = {**spec["people"][1], "id": "kim", "name": "Kim", "birth": "1970-03", "age": 55}
+        kim["accounts"] = [{**kim["accounts"][0], "id": "kims", "company": "Third Bank"}]
+        spec["people"].append(kim)
+        spec["events"] += [
+            {"action": "marry", "person": "robin", "spouse": "kim", "at": {"year": 2027, "month": 1}},
+            {"action": "die", "person": "robin", "at": {"year": 2027}},
+        ]
+        model, _, _ = ran(spec)
+        taken_over = model.household.items["rrif"]
+        self.assertIs(taken_over.person, model.household.people["kim"])
+        self.assertAlmostEqual(taken_over.minimum.amount, 4000, places=6)
+
+    def test_a_surviving_spouses_payments_are_pension_income_before_65(self):
+        # Robin is 61 in 2026 and 62 in 2027. The amount is the most of it, 2,000, in both years.
+        _, _, robin = self.survivor("rrif")
+        for year in (2026, 2027):
+            with self.subTest(year=year):
+                lines = final_return(robin, year).detail.lines
+                self.assertAlmostEqual(lines["T1:31400"], 2000, places=6)
+                self.assertNotIn("T1:13000", {line for line, amount in lines.items() if amount})
+                self.assertGreater(lines["T1:11500"], 2000)
+
+    def test_only_from_the_rrif_taken_over(self):
+        # The payments of Robin's own RRIF are other income until 65: 600,000 / (90 - 60), the age on January 1, 2026.
+        _, _, robin = self.survivor("rrif", own=True)
+        lines = final_return(robin).detail.lines
+        self.assertAlmostEqual(lines["T1:13000"], 20000, places=6)
+        self.assertAlmostEqual(lines["T1:31400"], 2000, places=6)
+
+    def test_not_from_an_rrsp_the_survivor_converts(self):
+        spec = household(account("rrsp", balance=300000), married=True, end=2027, birth="1965-06")
+        spec["people"][1] |= {"birth": "1965-03", "age": 60}
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        while model.month != 9:
+            model.step()
+        convert(model.household.items["rrsp"], "rrif")
+        model.run()
+        robin = model.household.people["robin"]
+        lines = final_return(robin, 2027).detail.lines
+        self.assertGreater(lines["T1:13000"], 0)
+        self.assertEqual(lines.get("T1:31400", 0), 0)
+
+    def test_the_value_at_death_is_other_income(self):
+        # 72 on January 1: 5.40% of 60,000 is 3,240, a twelfth a month: 810 for January to March. The other 59,190 is income
+        # at the death, not pension income.
+        model, pat = alone(account("rrif", balance=60000), birth="1953-03")
+        model.run()
+        lines = final_return(pat).detail.lines
+        self.assertAlmostEqual(lines["T1:11500"], 810, places=6)
+        self.assertAlmostEqual(lines["T1:13000"], 59190, places=6)
+        self.assertAlmostEqual(lines["T1:31400"], 810, places=6)
+        self.assertAlmostEqual(lines["T1:15000"], 60000, places=6)
+
+    def test_an_rrsps_value_at_death_is_rrsp_income(self):
+        model, pat = alone(account("rrsp", balance=60000), birth="1960-03")
+        model.run()
+        self.assertAlmostEqual(final_return(pat).detail.lines["T1:12900"], 60000, places=6)
+
+    def test_the_value_at_death_is_not_split_with_the_spouse(self):
+        # The RRIF goes to Kim by name. Only the payments of January to June, 6/12 of 5.40% of 400,000 = 10,800, can be split:
+        # at most half.
+        spec = household(account("rrif", balance=400000), married=True, birth="1953-06")
+        kim = {**spec["people"][1], "id": "kim", "name": "Kim", "birth": "1990-03", "age": 35}
+        kim["accounts"] = [{**BANK, "id": "kims", "company": "Third Bank"}]
+        spec["people"].append(kim)
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.household.items["rrif"].beneficiary = model.household.people["kim"]
+        model.run()
+        lines = final_return(model.household.people["pat"]).detail.lines
+        self.assertAlmostEqual(lines["T1:11500"], 10800, places=6)
+        self.assertAlmostEqual(lines["T1:13000"], 389200, places=6)
+        self.assertLessEqual(lines.get("T1:21000", 0), 5400 + 1e-6)
+        self.assertGreater(lines["T1:21000"], 0)
 
 
 def alone(*accounts, **options):

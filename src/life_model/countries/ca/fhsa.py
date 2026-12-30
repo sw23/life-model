@@ -8,9 +8,9 @@
 **The room** (:class:`FHSARoom`, one :class:`FHSAState` a person). A year's room is the annual limit and up to the
 carry-forward maximum of last year's unused room, inside the lifetime limit. It starts when the person opens their
 first FHSA: nothing accrues before. A contribution and a transfer from an RRSP use it, and a transfer above it is as
-much an excess as a contribution. A taxable withdrawal takes back an excess at once, and what is left of it is added
-to the next year's room (it can go in again without using the lifetime limit); a qualifying withdrawal and a transfer
-to an RRSP or a RRIF add nothing. An excess uses the next January's room first.
+much an excess as a contribution. A taxable withdrawal takes back an excess of its year, whichever came first, and what
+is left of it is added to the next year's room (it can go in again without using the lifetime limit); a qualifying
+withdrawal and a transfer to an RRSP or a RRIF add nothing. An excess uses the next January's room first.
 
 **The deduction** (:func:`fhsa_deduction`, line 20805). Contributions are deductible within the year's limit (the annual
 limit and carry-forward, less transfers from an RRSP), and in any later year when not claimed. Those above the
@@ -21,7 +21,8 @@ unless the ``fhsa_deduction`` election gives the year a maximum.
 **The end** (:func:`last_year`). The accounts close by the end of the fifteenth year after the first was opened, of the
 year the holder turns 71, or of the year after the first qualifying withdrawal, whichever is first. What is left is
 taken to go to the holder's RRSP, or to a RRIF once they are too old for one, which uses no RRSP room and is no income
-(:func:`close_ended`). An excess cannot go that way: it is income and a new RRSP contribution (:func:`closing_excess`).
+(:func:`close_ended`). An excess cannot go that way: it is income and a new RRSP contribution (:func:`closing_excess`), and
+so no excess any more. One that the accounts do not hold stays, and the later years' limits take from it.
 
 What the household had before the run is on the account's ``canada`` block (``opened``, ``contributed`` and so on),
 read the first time the room is asked for after the account is built.
@@ -31,14 +32,17 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from ...account.rules import Eligibility, RoomState, _Room
+from ...account.rules import Eligibility, RoomState, _Room, kind_for, room_state, track_excess
 from .first_home import cannot_open, has_started, month_number, owned_homes, owned_recently
+from .payroll import MONTHS
 
 __all__ = [
     "FHSARoom",
     "FHSAState",
+    "PassedExcess",
     "close_ended",
     "closing_excess",
+    "count_passed",
     "fhsa_deduction",
     "fhsa_eligible",
     "fhsa_state",
@@ -52,6 +56,28 @@ def _law(person: Any, year: int) -> Any:
     from .facts import year_law
 
     return year_law(person, year).accounts.fhsa
+
+
+@dataclass(frozen=True)
+class PassedExcess:
+    """The excess in the TFSAs or FHSAs a person took over from a spouse who died in ``month`` (``(year, month)``): their own
+    contribution at the start of the next month."""
+
+    month: tuple[int, int]
+    amount: float
+
+
+def count_passed(room: Any, state: Any, person: Any) -> None:
+    """Count the excess ``state`` has from a spouse who died, once the month of the death is over."""
+    model, passed = person.model, state.passed
+    if passed is None or state.year < passed.month[0] or (model.year, model.month) <= passed.month:
+        return
+    first = passed.month[1] + 1 if state.year == passed.month[0] else 1
+    if first > MONTHS:
+        return  # it counts from January, once the state is in that year
+    state.passed = None
+    state.contributed += passed.amount
+    track_excess(room, state, person, state.year, first)
 
 
 @dataclass
@@ -87,6 +113,8 @@ class FHSAState(RoomState):
     undeducted: float = 0.0
     deducted: float = 0.0
     transferred_before: float = 0.0
+    #: The excess of a spouse who died that is to count in the room.
+    passed: PassedExcess | None = None
     #: Why the account could not be opened (None: it could), once asked.
     refusal: str | None = field(default="", repr=False)
 
@@ -96,6 +124,7 @@ class FHSARoom(_Room):
     """The FHSA participation room (see the module docstring)."""
 
     limit_group: str | None = "fhsa"
+    withdrawals_reduce_excess: bool = True
 
     def new_room(self, state: RoomState, person: Any, year: int) -> float:
         return _law(person, year).annual_limit
@@ -141,6 +170,8 @@ class FHSARoom(_Room):
             state.history_read = state.history_read or has_started(person.model)
         while state.year < year:
             self._next_year(state, person)
+            count_passed(self, state, person)
+        count_passed(self, state, person)
 
     def _next_year(self, state: FHSAState, person: Any) -> None:
         law = _law(person, state.year)
@@ -150,19 +181,20 @@ class FHSARoom(_Room):
         regular = min(taken, state.regular)
         unused = state.regular - regular
         again = min(taken - regular, state.restored)
-        state.over = taken - regular - again
-        state.restored += state.withdrawn - again
+        # A withdrawal takes back an excess of its own year, one made after it too, and is not restored for that part.
+        taken_back = min(taken - regular - again, state.withdrawn)
+        state.over = taken - regular - again - taken_back
+        state.restored += state.withdrawn - taken_back - again
         state.used += regular
 
         state.year += 1
+        # The room goes on after the accounts closed, for an excess that is still there (s.207.01(1), "excess FHSA amount", D
+        # has no end); nothing can be put in.
         law = _law(person, state.year)
-        if state.year <= last_year(state, person, law):
-            state.carry_forward = min(law.carry_forward_max, unused)
-            left = max(0.0, law.lifetime_limit - state.used)
-            state.accrued = law.annual_limit
-            state.regular = min(law.annual_limit + state.carry_forward, left)
-        else:
-            state.carry_forward = state.accrued = state.regular = state.restored = 0.0
+        state.carry_forward = min(law.carry_forward_max, unused)
+        left = max(0.0, law.lifetime_limit - state.used)
+        state.accrued = law.annual_limit
+        state.regular = min(law.annual_limit + state.carry_forward, left)
         state.available = state.regular + state.restored - state.over
         state.contributed = state.withdrawn = 0.0
         state.excess_by_month, state.excess_after = {}, {}
@@ -197,7 +229,7 @@ class FHSARoom(_Room):
         assert isinstance(state, FHSAState)
         if state.qualifying:
             return
-        cured = min(amount, max(0.0, state.contributed - state.available))
+        cured = min(amount, max(0.0, state.contributed - state.withdrawn - state.available))
         state.contributed -= cured
         state.withdrawn += amount - cured
 
@@ -295,10 +327,10 @@ def take_from_rrsp(source: Any, target: Any, year: int) -> bool:
 def closing_excess(person: Any, year: int) -> float:
     """The excess left in the FHSAs that close at the end of ``year``: it is income (line 12905) and an RRSP contribution of
     the year, because only the rest may go to an RRSP or a RRIF untaxed."""
-    state = person.profile("CA").rooms.get("fhsa")
-    if state is None or state.year != year or person.is_deceased:
+    if person.is_deceased or person.model.month != MONTHS or year != person.model.year:
         return 0.0
-    if person.model.month != 12 or year != last_year(state, person, _law(person, year)):
+    state = fhsa_state(person, year)
+    if state is None or year != last_year(state, person, _law(person, year)):
         return 0.0
     held = sum(account.balance for account in fhsa_accounts(person))
     return min(held, FHSARoom().excess(state, person, year))
@@ -318,7 +350,10 @@ def close_ended(person: Any) -> None:
         return
     excess = closing_excess(person, year)
     if excess:
-        person.profile("CA").rooms["rrsp"].contributed += excess
+        kind = kind_for("CA", "rrsp")
+        kind.rules.room.record_contribution(room_state(person, kind, year), excess)  # type: ignore[union-attr]
+        # As income it is no longer an excess (s.207.01(1), "excess FHSA amount", E and F).
+        FHSARoom().record_withdrawal(state, excess)
     for account in accounts:
         for plan in [one for one in person.contribution_plans if one.account is account]:
             person.remove_contribution_plan(plan)

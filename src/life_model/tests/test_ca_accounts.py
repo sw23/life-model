@@ -16,7 +16,8 @@ import yaml
 from ..account.registered import RegisteredAccount
 from ..account.rules import RoomState
 from ..api import build
-from ..countries.ca.accounts import TFSARoom, attributable, rrsp_deduction
+from ..countries.ca.accounts import TFSARoom, rrsp_deduction
+from ..countries.ca.spousal import attributable
 from ..ledger import FlowKind
 from ..model import EventKind
 from ..spec.validate import validate_spec
@@ -129,6 +130,28 @@ class TestTheRRSP(unittest.TestCase):
         result = model.run()
         lines = returned(result, model, "pat", 2026).detail.lines
         self.assertAlmostEqual(lines["T1:12900"], 4990 + 16000 / 0.7, places=6)
+
+    def test_a_payment_at_the_edge_of_a_withholding_band(self):
+        # 5,000 at 10% leaves 4,500 and 15,000 at 20% leaves 12,000: the last payments of their bands. A cent more is in
+        # the next one: 4,500.01 is 5,625.0125 at 20%, 12,000.01 is 17,142.8714 at 30%.
+        for net, gross in ((4500, 5000), (12000, 15000), (4500.01, 5625.0125), (12000.01, 17142.8714)):
+            with self.subTest(net=net):
+                model = build(yaml.safe_dump(retiree(1980, account("rrsp", balance=50000))), seed=1, checks="strict")
+                rrsp = built(model, "rrsp")
+                self.assertAlmostEqual(draw(rrsp, net), net, places=6)
+                self.assertAlmostEqual(50000 - rrsp.balance, gross, places=4)
+
+    def test_spending_at_the_edge_of_a_withholding_band_leaves_no_debt(self):
+        # 54,000 a year of spending is 4,500 a month: 5,000 out of the RRSP, 500 withheld.
+        spec = retiree(1965, account("rrsp", balance=300000))
+        spec["people"][0]["accounts"][0] = {**BANK, "balance": 0}
+        spec["people"][0]["spending"] = {"amount_annual": 54000, "growth_pct": 0}
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        pat = model.household.people["pat"]
+        for month in range(1, 12):
+            model.step()
+            self.assertAlmostEqual(pat.debt, 0, places=6)
+            self.assertAlmostEqual(built(model, "rrsp").balance, 300000 - 5000 * month, places=4)
 
 
 class TestTheRRIF(unittest.TestCase):

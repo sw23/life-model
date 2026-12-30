@@ -142,7 +142,8 @@ FEATURES: tuple[Feature, ...] = (
         "An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment.",
         ("tax_years.<year>.accounts.rrsp",),
         (
-            "accounts: rrsp, spousal_rrsp rules (RRSPRoom, spousal_attribution, excess_tax)",
+            "accounts: rrsp, spousal_rrsp rules (RRSPRoom, excess_tax)",
+            "spousal: spousal_attribution, settle_attribution, settle_at_death",
             "CATaxSystem.treatment",
             "CATaxSystem.withdrawal_withholding",
             "CATaxSystem.registered_plan_taxes",
@@ -153,7 +154,8 @@ FEATURES: tuple[Feature, ...] = (
         "rrif",
         "Registered Retirement Income Fund",
         "The conversion of an RRSP by the end of the year the owner reaches the conversion age (or earlier, by an "
-        "event), the minimum withdrawal by age (with the younger-spouse election), and withholding on other withdrawals.",
+        "event), the minimum withdrawal by age (with the younger-spouse election, and by the first owner's age after a "
+        "spouse takes the fund over), and withholding on other withdrawals.",
         "An rrif account; an RRSP (which must convert); a convert_rrsp_to_rrif event; a rrif_spouse_age election.",
         ("tax_years.<year>.accounts.rrif",),
         (

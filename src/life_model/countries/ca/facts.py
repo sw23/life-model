@@ -23,10 +23,12 @@ from .property import is_flipped
 from .t1 import T1Facts, T1Return
 
 __all__ = [
+    "CONTRIBUTORS_SHARE",
     "NO_CARRYFORWARDS",
     "Carryforwards",
     "age_on_return",
     "carry_forward",
+    "of_plan",
     "return_contributions",
     "spousal_income",
     "t1_facts",
@@ -40,6 +42,8 @@ _GAINS = frozenset({IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAP
 #: account's, paid through its life income fund), and those reported as RRSP income.
 _FUND_KINDS = frozenset({"rrif", "lira"})
 _RRSP_KINDS = frozenset({"rrsp", "spousal_rrsp"})
+#: The attribute of a fund's payment that somebody reports as the contributor, on a fund they took over later.
+CONTRIBUTORS_SHARE = "contributors_share"
 #: The fact each public pension's benefits are (another country's needs the ``cross_border`` feature).
 _PENSION_FACTS = {"ca_cpp": "cpp_benefits", "ca_oas": "oas_pension"}
 #: The fact each FHSA payment is: the holder's own withdrawal, or what a beneficiary receives at the holder's death.
@@ -126,7 +130,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         elif kind in _GAINS:
             add("capital_gains", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FUND_KINDS:
-            add("fund_payments", item.amount)
+            add("survivor_fund_payments" if _taken_over(member, item.entry) else "fund_payments", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _RRSP_KINDS:
             add("rrsp_income", item.amount)
         elif kind is IncomeType.PRETAX_DISTRIBUTION and source in _FHSA_LINES:
@@ -163,6 +167,14 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
     )
 
 
+def _taken_over(member: Any, entry: Any) -> bool:
+    """Whether a fund's payment is from one that ``member`` had taken over from a spouse who died."""
+    if CONTRIBUTORS_SHARE in (entry.attributes or {}):
+        return False
+    fund = getattr(entry.origin, "account", entry.origin)  # a withdrawal being sized names its account
+    return any(one is fund for one in member.profile("CA").funds_taken_over)
+
+
 def _died_in(member: Any, year: int) -> bool:
     return member.death_period is not None and member.death_period[0] == year
 
@@ -182,10 +194,10 @@ def _months_married(member: Any, year: int) -> float:
 
 def _rrsp_deduction(member: Any, year: int) -> float:
     """``member``'s RRSP deduction for ``year``, for the contributions made so far."""
-    from .accounts import rrsp_deduction
+    from .accounts import room_in, rrsp_deduction
 
-    state = member.profile("CA").rooms.get("rrsp")
-    if state is None or state.year != year:
+    state = room_in(member, "rrsp", year)
+    if state is None:
         return 0.0
     # An excess in an FHSA that closes counts as a contribution.
     return rrsp_deduction(state, member.profile("CA").hbp.outside_room(year) - closing_excess(member, year))
@@ -199,13 +211,11 @@ def _fhsa_deduction(member: Any, year: int) -> float:
 
 def spousal_income(member: Any, income: Any) -> float:
     """What ``member``'s ``income`` has of withdrawals from a spouse's plans (attributed on Form T2205)."""
-    owners = (
-        (item.amount, getattr(item.entry.origin, "person", None)) for item in income.items if _of_plan(item.entry)
-    )
+    owners = ((item.amount, getattr(item.entry.origin, "person", None)) for item in income.items if of_plan(item.entry))
     return sum(amount for amount, owner in owners if owner is not member)
 
 
-def _of_plan(entry: Any) -> bool:
+def of_plan(entry: Any) -> bool:
     """Whether the entry is a withdrawal from an RRSP or a RRIF."""
     return entry.income_type is IncomeType.PRETAX_DISTRIBUTION and entry.source in _RRSP_KINDS | _FUND_KINDS
 

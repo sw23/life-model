@@ -16,7 +16,15 @@ from dataclasses import dataclass, replace
 
 from .config import CATaxYear
 from .on428 import ontario_age_amount, ontario_return
-from .t1 import CoupleTerms, T1Facts, eligible_pension_income, federal_return, pct, transferable_amount
+from .t1 import (
+    CoupleTerms,
+    T1Facts,
+    eligible_at_any_age,
+    eligible_pension_income,
+    federal_return,
+    pct,
+    transferable_amount,
+)
 
 __all__ = ["CoupleReturns", "couple_terms", "settle_couple"]
 
@@ -38,8 +46,9 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     receiver = 1 - giver
     eligible = amount
     if facts[receiver].age < law.federal.senior_age:
-        # Only a pension plan's payments support the pension income amount of a younger receiver (T1032, note 1).
-        eligible = min(amount, pct(law.federal.pension_split_max_pct) * facts[giver].pension * facts[giver].split_share)
+        # Only what is eligible at any age supports the pension income amount of a younger receiver (T1032, note 1).
+        supports = eligible_at_any_age(facts[giver]) * facts[giver].split_share
+        eligible = min(amount, pct(law.federal.pension_split_max_pct) * supports)
     split = [CoupleTerms(), CoupleTerms()]
     if amount:
         split[giver] = CoupleTerms(split_out=amount)
