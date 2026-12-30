@@ -20,9 +20,9 @@ from pathlib import Path
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation, conservation_records
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..housing.apartment import Apartment
 from ..model import LifeModel
 from ..people.family import Family

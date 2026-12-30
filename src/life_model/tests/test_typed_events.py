@@ -9,8 +9,8 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
-from ..account.job401k import Job401kAccount
-from ..account.traditional_IRA import TraditionalIRA
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..lifeevents import LifeEvent, LifeEventRecord, LifeEvents
 from ..model import EVENT_COLUMNS, Event, EventKind, EventLog, LifeModel
 from ..people.family import Family

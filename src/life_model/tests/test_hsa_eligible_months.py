@@ -14,7 +14,7 @@ import unittest
 import warnings
 
 from ..account.bank import BankAccount
-from ..account.hsa import HealthSavingsAccount, HSAType
+from ..countries.us.agents.hsa import HealthSavingsAccount, HSAType
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family

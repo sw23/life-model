@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 
 from ..config.financial_config import FinancialConfig
-from ..tax.federal import FilingStatus
-from ..tax.fica import medicare_tax, social_security_tax
-from ..tax.state import get_state_tax_rate, state_income_tax
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.fica import medicare_tax, social_security_tax
+from ..countries.us.tax.state import get_state_tax_rate, state_income_tax
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
 

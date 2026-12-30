@@ -12,13 +12,13 @@ from unittest import mock
 
 from ..config.financial_config import FinancialConfig
 from ..countries.us import person_rules
+from ..countries.us.tax.credits import child_tax_credit_parts
+from ..countries.us.tax.deductions import salt_cap
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax_unit import TaxUnit
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..tax.credits import child_tax_credit_parts
-from ..tax.deductions import salt_cap
-from ..tax.federal import FilingStatus
 
 CONFIG = FinancialConfig()
 

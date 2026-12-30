@@ -14,13 +14,13 @@ from pathlib import Path
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.tax.federal import FilingStatus, get_federal_standard_deduction, get_federal_tax_brackets
+from ..countries.us.tax.fica import get_medicare_additional_rate_threshold
+from ..countries.us.tax_unit import TaxUnit
 from ..dependents.child import Child
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..people.tax_unit import TaxUnit
-from ..tax.federal import FilingStatus, get_federal_standard_deduction, get_federal_tax_brackets
-from ..tax.fica import get_medicare_additional_rate_threshold
 
 TEST_CONFIG = str(Path(__file__).parent / "fixtures" / "test_config.yaml")
 

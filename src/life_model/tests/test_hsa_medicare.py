@@ -12,7 +12,7 @@ from 55."""
 import unittest
 
 from ..account.bank import BankAccount
-from ..account.hsa import HealthSavingsAccount
+from ..countries.us.agents.hsa import HealthSavingsAccount
 from ..countries.us.agents.medicare import Medicare
 from ..invariants import check_model
 from ..model import LifeModel

@@ -439,7 +439,7 @@ class TestModelValidation(unittest.TestCase):
         self.assertEqual(len(zero), 3)  # two spending, one salary
 
     def test_model_errors(self):
-        from ..config.models import UnknownStateError
+        from ..countries.us.config import UnknownStateError
 
         model = LifeModel(start_year=2026)
         family = Family(model)
@@ -459,7 +459,7 @@ class TestModelValidation(unittest.TestCase):
     def test_deprecated_match_on_a_model(self):
         import warnings
 
-        from ..account.job401k import Job401kAccount
+        from ..countries.us.agents.job401k import Job401kAccount
 
         model = LifeModel(start_year=2026)
         person = Person(

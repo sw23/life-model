@@ -9,7 +9,7 @@ from decimal import Decimal
 from pydantic import ValidationError
 
 from ..checks import assert_conservation
-from ..housing.home import qualified_residence_interest
+from ..countries.us.person_rules import qualified_residence_interest
 from ..model import EventKind
 from ..spec import build_household, spec_from_model, validate_spec
 from .spec_helpers import fixture_config, minimal, spec_of

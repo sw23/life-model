@@ -13,13 +13,13 @@ import unittest
 import warnings
 
 from ..account.bank import BankAccount
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.policies import convert_to_roth
 from ..invariants import check_model
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..policies import convert_to_roth
 from ..spec import HouseholdSpec, build_model
 from ..tax.income import IncomeType
 

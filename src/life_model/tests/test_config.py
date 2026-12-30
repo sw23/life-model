@@ -6,7 +6,7 @@
 import unittest
 
 from ..config.financial_config import FinancialConfig, default_financial_config, resolve_financial_config
-from ..tax.federal import FilingStatus
+from ..countries.us.tax.federal import FilingStatus
 
 
 class TestFinancialConfigApi(unittest.TestCase):
@@ -119,7 +119,7 @@ class TestConfigurationIntegration(unittest.TestCase):
 
     def test_federal_tax_functions_use_config(self):
         """Test that federal tax functions use configuration values"""
-        from ..tax.federal import get_federal_standard_deduction, get_federal_tax_brackets
+        from ..countries.us.tax.federal import get_federal_standard_deduction, get_federal_tax_brackets
 
         # These should return the same values as direct config access
         deduction = get_federal_standard_deduction(FilingStatus.SINGLE)
@@ -131,7 +131,7 @@ class TestConfigurationIntegration(unittest.TestCase):
 
     def test_limits_functions_use_config(self):
         """Test that limits functions use configuration values"""
-        from ..limits import federal_retirement_age, job_401k_contrib_limit
+        from ..countries.us.accounts import federal_retirement_age, job_401k_contrib_limit
 
         # Test 401k limits
         self.assertEqual(job_401k_contrib_limit(40), 25500)
@@ -145,8 +145,8 @@ class TestPerModelConfig(unittest.TestCase):
     """Two models with different scenarios coexist in one process."""
 
     def test_scenarios_coexist_with_different_tax_results(self):
+        from ..countries.us.tax.tax import get_income_taxes_due
         from ..model import LifeModel
-        from ..tax.tax import get_income_taxes_due
 
         model_high = LifeModel(scenario="high_tax")
         model_default = LifeModel()
@@ -184,8 +184,8 @@ class TestScenarioValidation(unittest.TestCase):
             config.apply_scenario("bad", {"tax": {"state": {"tax_rate": 150.0}}})
 
     def test_all_packaged_scenarios_map_to_schema_fields(self):
-        from ..config.models import FinancialConfigModel
         from ..config.scenarios import get_scenario, list_scenarios
+        from ..countries.us.config import FinancialConfigModel
 
         for name in list_scenarios():
             overrides = get_scenario(name)
@@ -233,8 +233,8 @@ class TestYearConfig(unittest.TestCase):
     """Simulated years read tax parameters and limits from the year table."""
 
     def test_published_year_values_are_in_effect(self):
+        from ..countries.us.tax.federal import FilingStatus, get_federal_standard_deduction
         from ..model import LifeModel
-        from ..tax.federal import FilingStatus, get_federal_standard_deduction
 
         model = LifeModel(start_year=2024, end_year=2025)
         view = model.config_for_year(2024)
@@ -258,8 +258,8 @@ class TestYearConfig(unittest.TestCase):
 
     def test_scenario_static_override_applies_to_every_year(self):
         """high_tax's static brackets must reach simulated years, not just the fallback."""
+        from ..countries.us.tax.federal import FilingStatus, get_federal_tax_brackets
         from ..model import LifeModel
-        from ..tax.federal import FilingStatus, get_federal_tax_brackets
 
         model = LifeModel(start_year=2024, end_year=2025, scenario="high_tax")
         for year in (2022, 2024, 2026, 2035):
@@ -268,7 +268,7 @@ class TestYearConfig(unittest.TestCase):
 
     def test_fica_and_aime_share_the_wage_base(self):
         from ..account.bank import BankAccount
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.social_security import SocialSecurity
         from ..model import LifeModel
         from ..people.family import Family
         from ..people.person import Person, Spending

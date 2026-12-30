@@ -164,10 +164,10 @@ from math import inf
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
 from ..account.pension import Pension
-from ..account.roth_IRA import RothIRA
-from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation
 from ..countries.treaties import Article, Resourcing, Treaty, register_treaty, unregister_treaty
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.cross_border import US_NONRESIDENT, joint_filing_allowed, resourced_category, us_kinds
 from ..countries.us.filing_unit import us_filing_units
 from ..cross_border import ForeignTaxCredit, SeenEntry
@@ -738,9 +738,9 @@ class TestANonresidentAliensEstate(unittest.TestCase):
 
 class TestMedicareAbroad(unittest.TestCase):
     def test_the_part_b_penalty_on_return(self):
+        from ..countries.us.agents.medicare import Medicare, medicare_annual_premium
         from ..countries.us.health import US_HEALTH_SYSTEM
         from ..healthcare.inflation import medical_inflation_factor
-        from ..healthcare.medicare import Medicare, medicare_annual_premium
 
         register_stub_countries(self)
         model = _model(2026, 2028)
@@ -766,9 +766,9 @@ class TestMedicareAbroad(unittest.TestCase):
         self.assertEqual(sorted(set(medicare[medicare.year == 2026].month)), list(range(1, 7)))
 
     def test_aca_coverage_ends_on_leaving(self):
+        from ..countries.us.tax.ptc import MarketplaceCoverage
         from ..insurance.coverage import HealthCoverage
         from ..insurance.general_insurance import Insurance
-        from ..tax.ptc import MarketplaceCoverage
 
         register_stub_countries(self)
         model = _model()
@@ -785,7 +785,7 @@ class TestMedicareAbroad(unittest.TestCase):
 class TestSocialSecurityAbroad(unittest.TestCase):
     def _ty(self, totalization: bool):
         from ..countries.treaties import Treaty
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.social_security import SocialSecurity
         from .stub_countries.zz import ZZ_PENSION
 
         register_stub_countries(self)
@@ -802,7 +802,7 @@ class TestSocialSecurityAbroad(unittest.TestCase):
         return ss
 
     def test_totalization_insures_a_short_record_and_prorates_its_benefit(self):
-        from ..insurance.social_security import get_avg_wage_index, get_bend_points
+        from ..countries.us.agents.social_security import get_avg_wage_index, get_bend_points
 
         self.assertEqual(self._ty(totalization=False).primary_insurance_amount(), 0.0)
         self.doCleanups()
@@ -824,7 +824,7 @@ class TestSocialSecurityAbroad(unittest.TestCase):
         self.assertAlmostEqual(ss.primary_insurance_amount(2026), expected, places=6)
 
     def test_a_foreign_pension_does_not_reduce_social_security(self):
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.social_security import SocialSecurity
 
         paid = []
         for foreign in (False, True):
@@ -849,7 +849,7 @@ class TestASharedBenefitEntry(unittest.TestCase):
         """Sam (Texas) receives 2,000 a month of Social Security and a 60,000 pension. The U.S. return's taxable share
         of the benefit is the same with or without a ZZ bank (which makes the model multi-country), but in the
         multi-country model the shared entries keep only the gross, which every other system reads."""
-        from ..insurance.social_security import SocialSecurity
+        from ..countries.us.agents.social_security import SocialSecurity
 
         found = []
         for foreign in (False, True):
@@ -1422,7 +1422,7 @@ class TestTheExclusionInModifiedAGI(unittest.TestCase):
                 dividend_yield_pct=4.0, jurisdiction="US", currency="USD",
             )  # fmt: skip
         if ss:
-            from ..insurance.social_security import SocialSecurity
+            from ..countries.us.agents.social_security import SocialSecurity
 
             SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0)
         sam.connect_country("US").elect("foreign_earned_income_exclusion")
@@ -1458,8 +1458,8 @@ class TestTheExclusionInModifiedAGI(unittest.TestCase):
         self.assertAlmostEqual(out.amount.sum(), 7_000.0, places=6)
 
     def test_the_credits_modified_agi(self):
-        from ..tax.credits import ReturnFacts, child_tax_credit_line
-        from ..tax.federal import FilingStatus
+        from ..countries.us.tax.credits import ReturnFacts, child_tax_credit_line
+        from ..countries.us.tax.federal import FilingStatus
 
         def credit(excluded: float) -> float:
             facts = ReturnFacts(

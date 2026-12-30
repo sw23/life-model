@@ -116,8 +116,8 @@ class TestStubDefaultCountry(unittest.TestCase):
 
     def test_a_stub_default_country_needs_nothing_from_the_us(self):
         from ..config.financial_config import FinancialConfig
-        from ..config.models import USConfigModel
         from ..countries import default_country_as
+        from ..countries.us.config import USConfigModel
         from ..model import LifeModel
 
         data = household()

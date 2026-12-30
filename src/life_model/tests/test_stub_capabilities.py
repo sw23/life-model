@@ -25,6 +25,7 @@ from ..account.bank import BankAccount
 from ..account.pension import Pension
 from ..account.registered import RegisteredAccount
 from ..countries import get_country, register_country, unregister_country
+from ..countries.us.payroll_deductions import PayrollDeductions
 from ..debt.student_loan import StudentLoan, StudentLoanRepaymentPlan, StudentLoanType
 from ..insurance.annuity import Annuity, AnnuityType
 from ..invariants import check_model
@@ -37,7 +38,6 @@ from ..results import RunResult
 from ..spec import fragments
 from ..tax_system import FilingUnit, PayrollItem, RegionPack, TaxInputs
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 from .stub_countries import register_stub_countries, register_zz, stub_fx_config, zy_country, zz_country
 from .stub_countries.accounts import ZZ_RSP, stub_fragment
 from .stub_countries.zy import (

@@ -29,15 +29,15 @@ import unittest
 import warnings
 
 from ..account.bank import BankAccount
+from ..countries.us.payroll_deductions import PayrollDeductions
+from ..countries.us.tax.payments import FlatWithholding
 from ..ledger import household_balance_sheet
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
 from ..policies import available_cash_after_tax, unit_tax_holdback
-from ..tax.payments import FlatWithholding
 from ..work.job import Job, Salary
-from ..work.payroll import PayrollDeductions
 from .stub_countries import register_stub_countries, stub_fx_config
 
 DUE = 11_570.0

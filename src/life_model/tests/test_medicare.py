@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
 from ..countries.us.agents.medicare import (
+    Medicare,
     irmaa_thresholds,
     medicare_annual_premium,
     medicare_lookback_magi,
@@ -18,7 +19,6 @@ from ..countries.us.agents.medicare import (
 )
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.federal import FilingStatus
-from ..healthcare import Medicare
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending

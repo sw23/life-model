@@ -207,7 +207,7 @@ class TestCashFundedClosing(unittest.TestCase):
     def test_cash_only_purchase_posts_any_unpaid_amount_as_debt(self):
         from unittest import mock
 
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.tax_unit import TaxUnit
 
         data = minimal(jobs=[], spending={"amount_annual": 0}, accounts=[])
         built = build_household(spec_of(data), config=fixture_config(), check=False, collect="month")

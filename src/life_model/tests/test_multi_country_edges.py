@@ -42,9 +42,9 @@ import warnings
 from ..account.bank import BankAccount
 from ..account.pension import Pension
 from ..account.registered import RegisteredAccount
-from ..account.traditional_IRA import TraditionalIRA
 from ..checks import assert_conservation
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind
 from ..model import EventKind, LifeModel
