@@ -5,9 +5,12 @@
 
 """A death in Ontario: the final return, what a spouse takes over, and the Estate Administration Tax, by hand."""
 
+import itertools
+import random
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import yaml
 
@@ -17,7 +20,9 @@ from ..countries import Jurisdiction
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.estate import estate_administration_tax
 from ..countries.ca.facts import age_on_return
+from ..countries.ca.property import designate_years
 from ..countries.ca.t1 import SINGLE, T1Facts, federal_return
+from ..housing.home import Home
 from ..people.family import Family
 from ..people.person import Person, Spending
 from .test_ca_acb import BANK, fund, pools
@@ -120,8 +125,8 @@ def alone(*accounts, **options):
     return model, model.household.people["pat"]
 
 
-def house(key: str, value: float, cost: float) -> dict:
-    home = {"kind": "home", "id": key, "purchase_price": cost, "current_value": value, "purchase_year": 2016}
+def house(key: str, value: float, cost: float, year: int = 2016) -> dict:
+    home = {"kind": "home", "id": key, "purchase_price": cost, "current_value": value, "purchase_year": year}
     return {**home, "value_growth_pct": 0, "expenses": {"property_tax_pct": 0, "insurance_pct": 0}}
 
 
@@ -138,10 +143,10 @@ class TestNoOneToInherit(unittest.TestCase):
         self.assertAlmostEqual(lines["T1:12900"], 60000, places=6)
         self.assertAlmostEqual(lines["T1:12700"], 10000, places=6)
         self.assertAlmostEqual(lines["T1:43500"], 11440.42, delta=0.01)
-        # The bank's 90,000, the RRSP, the TFSA and the fund, less the tax. There is no Estate Administration Tax.
+        # The bank's 90,000, the RRSP, the TFSA and the fund, less the tax and 170 x 15 of Estate Administration Tax.
         entries = model.ledger.entries
         self.assertAlmostEqual(
-            sum(e.amount for e in entries if e.sink == "dissolved estate"), 220000 - 11440.42, delta=0.01
+            sum(e.amount for e in entries if e.sink == "dissolved estate"), 220000 - 11440.42 - 2550, delta=0.01
         )
         self.assertTrue(all(record.ok for record in result.conservation()))
 
@@ -165,13 +170,6 @@ class TestNoOneToInherit(unittest.TestCase):
         lines = final_return(model.household.people["pat"]).detail.lines
         self.assertAlmostEqual(lines["T1:12700"], 13700, places=6)
 
-    def test_the_exemption_covers_one_home(self):
-        # Both owned for the 11 years from 2016. The first (by id) takes ten of them, and one more is given: exempt in
-        # full. The second has the one left and the one given: 2/11 of 198,000 is exempt, and half of 162,000 is taxed.
-        model, pat = alone(housing=[house("a", 520000, 300000), house("b", 498000, 300000)])
-        model.run()
-        self.assertAlmostEqual(final_return(pat).detail.lines["T1:12700"], 81000, places=6)
-
     def test_a_spouse_who_died_the_same_year(self):
         """Pat's plan and fund passed to Robin untaxed in June, and are taxed on Robin's last return in September."""
         spec = household(*ESTATE, married=True)
@@ -191,6 +189,174 @@ class TestNoOneToInherit(unittest.TestCase):
         lines = final_return(pat).detail.lines
         self.assertAlmostEqual(lines["T1:12900"], 100000, places=6)
         self.assertAlmostEqual(lines["T1:12700"], 10000, places=6)
+
+
+def by_brute_force(homes, taken) -> float:
+    """The most gain any designation exempts: every free year to every home owned in it, or to none."""
+    years = sorted(set().union(*(owned for owned, _ in homes)) - taken)
+    choices = [[None, *(i for i, (owned, _) in enumerate(homes) if year in owned)] for year in years]
+    return max(
+        sum(gain * min(1, (1 + given.count(i)) / len(owned)) for i, (owned, gain) in enumerate(homes))
+        for given in itertools.product(*choices)
+    )
+
+
+class TestTwoHomes(unittest.TestCase):
+    """One home a year is the family's principal residence. At a death the years go where they exempt the most."""
+
+    def taxed(self, *housing, events=(), heir: bool = False) -> float:
+        """Pat's taxable capital gains on the last return, the same whichever home's id sorts first."""
+        found = []
+        for keys in ("ab", "ba"):
+            homes = [{**one, "id": key} for key, one in zip(keys, housing, strict=True)]
+            spec = household(married=False, housing=homes)
+            if not heir:
+                del spec["people"][1]
+            spec["events"] += events
+            model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+            model.run()
+            found.append(final_return(model.household.people["pat"]).detail.lines["T1:12700"])
+        self.assertAlmostEqual(found[0], found[1], places=6)
+        return found[0]
+
+    def test_the_exemption_covers_one_home(self):
+        # Both owned for the 11 years from 2016. The one that gained 220,000 takes ten of them, and one more is given:
+        # exempt in full. The other has the one left and the one given: 2/11 of 198,000 is exempt, and half of 162,000 is
+        # taxed.
+        homes = (house("", 520000, 300000), house("", 498000, 300000))
+        for heir in (False, True):
+            with self.subTest(heir=heir):
+                self.assertAlmostEqual(self.taxed(*homes, heir=heir), 81000, places=6)
+
+    def test_homes_owned_for_different_years(self):
+        # The one owned for 11 years gained 220,000, or 20,000 a year; the one owned for the 21 from 2006 gained more,
+        # 315,000, but 15,000 a year. The first takes 2016 to 2025 and is exempt in full. The second has 2006 to 2015 and
+        # 2026: 12/21 is exempt, and half of 135,000 is taxed. (The other way round, half of 180,000 would be.)
+        homes = (house("", 520000, 300000), house("", 615000, 300000, 2006))
+        self.assertAlmostEqual(self.taxed(*homes), 67500, places=6)
+
+    def test_years_an_earlier_sale_used(self):
+        # A flat sold in February takes 2016 to 2025. Only 2026 is left in June: 2/11 of 220,000 and 1/11 of 198,000 are
+        # exempt, and half of 180,000 + 180,000 is taxed.
+        sale = {"action": "sell_home", "person": "pat", "at": {"year": 2026, "month": 2}, "home": "flat"}
+        found = []
+        for keys in ("ab", "ba"):
+            homes = [house(keys[0], 520000, 300000), house(keys[1], 498000, 300000), house("flat", 250000, 200000)]
+            spec = household(married=False, housing=homes)
+            del spec["people"][1]
+            spec["events"].append({**sale, "selling_cost_pct": 0})
+            model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+            model.run()
+            found.append(final_return(model.household.people["pat"]).detail.lines["T1:12700"])
+        for one in found:
+            self.assertAlmostEqual(one, 180000, places=6)
+
+    def couple(self, *housing, sold=()) -> float:
+        """The taxable gains on the return of Robin, who inherits Pat's homes in 2026 and dies in June 2027."""
+        spec = household(married=True, housing=housing, end=2027)
+        spec["events"] += [
+            {
+                "action": "sell_home",
+                "person": "pat",
+                "at": {"year": 2026, "month": 2},
+                "home": key,
+                "selling_cost_pct": 0,
+            }
+            for key in sold
+        ]
+        spec["events"].append({"action": "die", "person": "robin", "at": {"year": 2027, "month": 6}})
+        _, pat, robin = ran(spec)
+        self.assertEqual(final_return(pat).detail.lines["T1:15000"], 0)
+        return final_return(robin, 2027).detail.lines["T1:12700"]
+
+    def test_what_passes_to_a_spouse_uses_no_years(self):
+        # Both owned for 12 years when Robin dies. 11 of them exempt the 240,000 gain, and 2/12 of the 120,000 is exempt.
+        homes = (house("a", 420000, 300000), house("b", 540000, 300000))
+        self.assertAlmostEqual(self.couple(*homes), 50000, places=6)
+
+    def test_years_the_spouse_who_died_first_had_used(self):
+        # Pat's sale took 2016 to 2025. 2026 and 2027 are left for the home Robin takes over: 3/12 of 120,000 is exempt.
+        homes = (house("a", 420000, 300000), house("flat", 250000, 200000))
+        self.assertAlmostEqual(self.couple(*homes, sold=["flat"]), 45000, places=6)
+
+    def test_half_of_a_joint_home(self):
+        # What counts is the decedent's share of the gain. (A joint home is taxed when the spouse lives abroad; here Pat is
+        # given half of one.) Half of 300,000 is less than 200,000, so 2/11 of 150,000 is exempt, and half of the other
+        # 122,727.27 is taxed.
+        for joint, own in ("ab", "ba"):
+            with self.subTest(joint=joint):
+                model, pat = alone(housing=[house(joint, 600000, 300000), house(own, 500000, 300000)])
+                shares = {id(model.household.items[joint]): 0.5}
+                with mock.patch.object(Home, "share_of", lambda home, person, shares=shares: shares.get(id(home), 1.0)):
+                    model.run()
+                self.assertAlmostEqual(final_return(pat).detail.lines["T1:12700"], 61363.64, places=2)
+
+    def test_no_other_designation_exempts_more(self):
+        """Against every designation there is, for two and three homes owned up to 7 years, some years used before."""
+        chance = random.Random(1)
+        for case in range(300):
+            homes = [
+                (range(2026 - chance.randrange(7), 2027), chance.choice((0, chance.randrange(1, 400) * 1000)))
+                for _ in range(chance.choice((2, 2, 3)))
+            ]
+            taken = {year for year in range(2020, 2027) if chance.random() < 0.2}
+            given = designate_years(homes, taken)
+            with self.subTest(case=case, homes=homes, taken=taken):
+                used = [year for years in given for year in years]
+                self.assertEqual(len(used), len(set(used)))
+                self.assertFalse(taken & set(used))
+                for (owned, _), years in zip(homes, given, strict=True):
+                    self.assertLessEqual(years, set(owned))
+                exempt = sum(
+                    gain * min(1, (1 + len(years)) / len(owned))
+                    for (owned, gain), years in zip(homes, given, strict=True)
+                )
+                self.assertAlmostEqual(exempt, by_brute_force(homes, taken), places=4)
+
+
+class TestProbateWhenNobodyInherits(unittest.TestCase):
+    """The Estate Administration Tax is the estate's, as beside an heir."""
+
+    def charges(self, model) -> list:
+        found = [e for e in model.ledger.entries if e.sink == "CA: Ontario Ministry of Finance"]
+        self.assertEqual({(e.kind, e.cause) for e in found}, {("tax", "Estate Administration Tax on Pat's estate")})
+        return found
+
+    def test_it_is_the_one_beside_an_heir(self):
+        # 90,000 in the bank after five months of spending, 100,000, 20,000 and 50,000: 210 x 15 = 3,150.
+        beside, pat, _ = ran(household(*ESTATE, married=False))
+        model, _ = alone(*ESTATE)
+        result = model.run()
+        for one in (beside, model):
+            self.assertAlmostEqual(sum(e.amount for e in self.charges(one)), 3150, places=2)
+        left = sum(e.amount for e in model.ledger.entries if e.sink == "dissolved estate")
+        self.assertAlmostEqual(left, 260000 - 3150 - final_return(pat).total, places=2)
+        self.assertTrue(all(record.ok for record in result.conservation()))
+
+    def test_two_homes(self):
+        """The golden ``ca_two_homes_2026``: 1,175 x 15, and the tax of the last return."""
+        spec = yaml.safe_load((GOLDENS / "ca_two_homes_2026" / "spec.yaml").read_text(encoding="utf-8"))
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.run()
+        self.assertAlmostEqual(sum(e.amount for e in self.charges(model)), 17625, places=2)
+        left = sum(e.amount for e in model.ledger.entries if e.sink == "dissolved estate")
+        self.assertAlmostEqual(left, 1225000 - 17625 - 10627.73, delta=0.01)
+
+    def test_a_home_less_its_mortgage(self):
+        # 90,000 + 500,000 - 200,000 - 50,000 = 340,000 (what is paid on a loan without interest leaves the total as it was).
+        home = house("house", 500000, 300000)
+        home["mortgage"] = {"balance": 200000, "original_amount": 200000, "rate_pct": 0, "remaining_months": 300}
+        model, _ = alone(housing=[home])
+        model.run()
+        self.assertAlmostEqual(sum(e.amount for e in self.charges(model)), 5100, places=2)
+
+    def test_a_small_estate_pays_none(self):
+        spec = household(married=False)
+        del spec["people"][1]
+        spec["people"][0]["accounts"][0] = {**BANK, "balance": 60000}
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        model.run()
+        self.assertFalse([e for e in model.ledger.entries if e.sink == "CA: Ontario Ministry of Finance"])
 
 
 class TestOneSecurityInTwoAccounts(unittest.TestCase):

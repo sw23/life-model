@@ -392,6 +392,31 @@ class TestDeath(unittest.TestCase):
         self.assertAlmostEqual(fees.amount.sum(), 80_000.0 * ZY_PROBATE_PCT / 100, places=6)
         self.assertAlmostEqual(fees.amount.sum(), 1_200.0, places=6)
 
+    def test_probate_with_no_one_to_inherit(self):
+        # 50,000 and 30,000 ZYD: 1,200 ZYD, asked for once the death rules and the last return are done.
+        log: list = []
+        from .stub_countries.zy import register_zy
+        from .stub_countries.zz import register_zz
+
+        register_zz(self)
+        register_zy(self, system=ZYTaxSystem(log=log), property_rules=ZYPropertyRules(log=log))
+        model = _model()
+        dad = Person(Family(model), "Dad", 70, 60, Spending(model, base_annual=0), country="ZY", death_age=70)
+        dad.mortality_mode = MortalityMode.FIXED_AGE
+        BankAccount(dad, company="Dad Bank", balance=50_000.0, interest_pct=0.0, currency="ZYD")
+        BrokerageAccount(
+            dad, company="Dad Stocks", lots=[Lot(30_000.0, 10_000.0)], growth_pct=0.0, dividend_yield_pct=0.0
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model.step()
+        steps = [entry[1] for entry in log if entry[0] == "ZY"]
+        self.assertEqual((steps[0], steps[-1]), ("on_death", "probate"))
+        self.assertNotIn("estate_tax", steps)
+        self.assertEqual(log[-1], ("ZY", "probate", 80_000.0))
+        frame = model.ledger.to_frame()
+        self.assertAlmostEqual(frame[frame.sink == "ZY: probate court"].amount.sum(), 1_200.0, places=6)
+
     def test_us_estate_tax_is_todays_formula(self):
         model = LifeModel(start_year=2026, end_year=2027)
         person = Person(Family(model), "Rich", 80, 60, Spending(model, base_annual=0))

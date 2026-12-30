@@ -285,7 +285,8 @@ death, and the estate pays it (or takes the refund) before it leaves the books. 
 
 - **Two spouses who die in one year** are on one joint return, unless they file separately.
 - **The estate pays with what it holds**: cash first, then accounts, and last what a home is worth over its loans. First
-  come the funeral and the final medical costs, then the tax, then other debts. Selling to pay is not taxed: what the
+  come the funeral and the final medical costs, then probate (the U.S. rules charge none; Ontario's Estate Administration
+  Tax is one), then the tax, then other debts. Selling to pay is not taxed: what the
   person owned has its value at the death as its basis.
 - **Life insurance** that names nobody who is still alive is paid to the estate too, so it can pay the funeral, the tax and
   the debts. It is not taxed as income.
@@ -298,7 +299,7 @@ death, and the estate pays it (or takes the refund) before it leaves the books. 
 - **Not modeled**: the income tax that an estate, or whoever takes from it, owes on 401(k)s, traditional IRAs and savings
   bond interest left to nobody, and federal estate tax when nobody inherits.
 - **Outside the U.S.** a country whose pack has no rules for a death yet makes no last return: the year's `Taxes` are 0. For
-  somebody taxed by two countries, that holds for both. [Canada](countries.md) is one.
+  somebody taxed by two countries, that holds for both. [Canada](countries.md) has them.
 
 ### Accounts left to someone other than a spouse
 

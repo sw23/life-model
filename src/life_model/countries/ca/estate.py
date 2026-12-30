@@ -17,12 +17,15 @@ their final return, which the spouse or heir settles with the year's, taxes the 
   (:func:`leave_holdings`), and the plans once the accounts named for somebody have passed (:func:`leave_plans`). The
   return is figured at once and the estate pays it.
 
+Homes that are taxed together share the years of the principal residence exemption the way that taxes least
+(:func:`designate_homes`).
+
 On the final return net capital losses reduce any income, gifts are limited to the whole net income, and there is no
 minimum tax (``T1Facts.final``). A loss is not carried back to an earlier year.
 
 :func:`estate_administration_tax` is Ontario's tax on the value of the estate that passes by the will
 (:func:`probate_value`): not an account with a designated beneficiary, a joint account, or a home owned with the
-spouse. Every estate is taken to go through probate.
+spouse. Every estate is taken to go through probate. The heir pays the tax, or the estate when nobody inherits.
 """
 
 import math
@@ -32,10 +35,11 @@ from ...ledger import FlowKind
 from ...tax.income import IncomeType
 from .config import CADeathYear
 from .profile import ca_profile
-from .property import exempt_share
+from .property import designate_at_death, pass_on_designations, share_at_death
 from .t1 import pct
 
 __all__ = [
+    "designate_homes",
     "estate_administration_tax",
     "heir_of",
     "leave_holdings",
@@ -91,13 +95,24 @@ def pass_holding(person: Any, account: Any) -> float | None:
     return None if rolls else 1.0
 
 
+def designate_homes(person: Any) -> None:
+    """Settle which years each home of ``person``, who died, was their principal residence, before :func:`pass_home` is asked
+    about any. A spouse who takes the homes over at their cost uses no years, and keeps those of the couple's earlier sales."""
+    heir, spouse = heir_of(person), person.spouse
+    if _rolls_over(person, heir):
+        pass_on_designations(person, heir)
+        return
+    homes = [*person.homes, *(spouse.homes if spouse is not None and not spouse.is_deceased else ())]
+    designate_at_death(person, [home for home in homes if home.share_of(person) > 0])
+
+
 def pass_home(person: Any, home: Any, share: float) -> float | None:
     """Pass ``person``'s ``share`` of ``home`` to the heir: at its cost to a spouse, else with the gain the principal
-    residence exemption leaves on the final return, and the heir's cost at the value."""
+    residence exemption leaves on the final return (:func:`designate_homes`), and the heir's cost at the value."""
     if _rolls_over(person, heir_of(person)):
         return None
     gain = (home.home_value - home.cost_basis - home.total_improvements) * share
-    taxable = max(0.0, gain) * (1 - exempt_share(home, person, home.model.year, final=True))
+    taxable = max(0.0, gain) * (1 - share_at_death(home, person))
     if taxable > 0:
         person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, taxable, source="deemed_sale", origin=home)
     return share
