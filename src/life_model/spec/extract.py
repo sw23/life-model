@@ -9,8 +9,10 @@ Every field is read from agent state (balances, rates, overrides) as it is *now*
 freshly built model reproduces its spec (``dumps(spec_from_model(build_model(x))) ==
 dumps(canonical(x))`` for the shipped examples), and extracting after some steps gives the current
 state as a fresh start: ``meta.start_year`` is the next year to simulate (ages and balances are the
-current ones) and pending events are re-timed to their remaining years. It also works on models constructed directly in Python, which is how existing code migrates
-to specs.
+current ones) and pending events are re-timed to their remaining years. Amounts are in the money of that year: one that
+the model keeps in the money of the run's first year and indexes when it is used is written with the growth since
+(:meth:`_Extractor.in_todays_money`). It also works on models constructed directly in Python, which is how existing code
+migrates to specs.
 
 What cannot be read from agents comes from small provenance records the builder leaves on the
 model: ``model.household.spec.meta`` (name, description, as-of date, seed, default state), the
@@ -25,8 +27,7 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; a public pension's entry is the one the spec gave; after a step,
-a claim on a public pension other than Social Security is dropped (no spec field holds a claim already made); what tax
+the state); retired jobs are omitted; what tax
 returns carry forward, a tax balance not yet settled and the beneficiaries of accounts have no field either (the spec
 reference lists them, "Saving a household during a run").
 """
@@ -39,6 +40,7 @@ from typing import Any, Literal, cast
 from ..account.bank import COMPOUNDING_PERIODS
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country
+from ..healthcare.inflation import medical_inflation_factor
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..property_rules import is_community_property, property_rules_for
 from . import fragments
@@ -155,6 +157,48 @@ class _Extractor:
         return out
 
     # --- ids ---
+
+    # --- amounts in the money of the saved household's first year ---
+
+    def in_todays_money(self, amount: Any, *, medical: bool = False) -> Any:
+        """``amount``, which the model keeps in the money of the run's first year and indexes when it is used, in the money
+        of the year the saved household starts in: with the inflation since (medical inflation when ``medical``), the
+        realized one of a stochastic run. An amount that the model itself grows at each year end already has it."""
+        if not amount or not self.stepped:
+            return amount
+        if medical:
+            factor = medical_inflation_factor(self.model, self.start)
+        else:
+            factor = self.model.economy.cumulative_inflation(self.start)
+        return amount if factor == 1.0 else round(amount * factor, 2)
+
+    def child(self, child, referenced_id: str | None) -> s.Child:
+        """``child``, with the yearly costs in today's money. A child past the childcare years who goes by the costs of the
+        country gets those written out too: the saved household's price level starts at 1 again."""
+        cost, college = child.cost_annual, child.college_cost_annual
+        priced = self.stepped and self.model.economy.cumulative_inflation(self.start) != 1.0
+        levels = self.model.cost_levels(child.person).children if priced else None
+        if levels is not None and child.age_now >= child.CHILDCARE_END_AGE and not self.moves_abroad(child.person):
+            cost = levels.school_age_annual_cost if cost is None else cost
+            college = levels.college_annual_cost if college is None else college
+        return s.Child(
+            id=self.item_id(child, referenced_id),
+            name=child.name,
+            birth_year=child.birth_year,
+            birth_month=getattr(child, "birth_month", None),
+            care_expenses_annual=self.in_todays_money(child.care_expenses_annual),
+            interest_annual=child.interest_annual,
+            dividends_annual=child.dividends_annual,
+            cost_override_annual=self.in_todays_money(cost),
+            college_cost_annual=self.in_todays_money(college),
+        )
+
+    def moves_abroad(self, person) -> bool:
+        """Whether ``person`` has a move to another country ahead."""
+        from ..model import month_index
+
+        now = month_index(*self._first_period())
+        return any(when > now and place.country != person.residence.country for when, place in person._residency)
 
     def _first_period(self) -> tuple[int, int]:
         return self.start, self.model.month
@@ -397,10 +441,11 @@ class _Extractor:
             fx["cost_pct"] = current.fx.cost_pct
         pairs = {}
         for key, pair in current.fx.pairs.items():
-            if baseline.fx.pairs.get(key) == pair:
+            walks = self.stepped and pair.mode == "stochastic"
+            if baseline.fx.pairs.get(key) == pair and not walks:
                 continue
             pairs[key] = s.FxPair(
-                rate=pair.rate,
+                rate=self.last_rate(key) if walks else pair.rate,
                 mode=None if pair.mode == "fixed" else pair.mode,
                 paths=dict(pair.paths) or None,
                 volatility_pct=pair.volatility or None,
@@ -411,6 +456,12 @@ class _Extractor:
         if fx:
             values["fx"] = s.Fx(**fx)
         return s.Economy(**values) if values else None
+
+    def last_rate(self, pair: str) -> float:
+        """Where the random walk of the exchange rate ``pair`` (``USD/CAD``) had come in the last month simulated."""
+        base, quote = pair.split("/")
+        year, month = (self.start, self.model.month - 1) if self.model.month > 1 else (self.start - 1, 12)
+        return self.model.fx.rate(base, quote, year, month)
 
     @staticmethod
     def _series(current, baseline) -> dict[str, Any]:
@@ -457,18 +508,7 @@ class _Extractor:
         jobs, job_ids = self.jobs(person)
         referenced = {id(plan.beneficiary) for plan in person.plan_529s if plan.beneficiary is not None}
         children = [
-            s.Child(
-                id=self.item_id(c, f"{pid}_child{i + 1}" if id(c) in referenced else None),
-                name=c.name,
-                birth_year=c.birth_year,
-                birth_month=getattr(c, "birth_month", None),
-                care_expenses_annual=c.care_expenses_annual,
-                interest_annual=c.interest_annual,
-                dividends_annual=c.dividends_annual,
-                cost_override_annual=c.cost_annual,
-                college_cost_annual=c.college_cost_annual,
-            )
-            for i, c in enumerate(person.children)
+            self.child(c, f"{pid}_child{i + 1}" if id(c) in referenced else None) for i, c in enumerate(person.children)
         ]
         housing = self.housing(person)  # before debts: a home equity line references its home's id
         return s.Person(
@@ -503,8 +543,8 @@ class _Extractor:
                         name=d.name,
                         relationship=d.relationship,
                         birth_year=d.birth_year,
-                        gross_income_annual=d.gross_income_annual,
-                        support_annual=d.support_annual,
+                        gross_income_annual=self.in_todays_money(d.gross_income_annual),
+                        support_annual=self.in_todays_money(d.support_annual),
                         lives_with=d.lives_with,
                     )
                     for d in person.qualifying_relatives
@@ -755,10 +795,15 @@ class _Extractor:
                     ),
                 )
             )
+        # The refreshers still to come, counted from the start of the saved household. This year's is given in January.
+        elapsed = self.model.year - plan.start_year
+        given = self.stepped and self.model.month > 1
+        first = max(plan.refresher_start_year, elapsed + given)
+        growth = (1 + plan.refresher_growth_percent / 100) ** (first - plan.refresher_start_year)
         return s.StockPlan(
             signon_value=signon,
-            refresher_value=plan.refresher_value,
-            refresher_start_year=plan.refresher_start_year,
+            refresher_value=plan.refresher_value * growth,
+            refresher_start_year=first - elapsed,
             refresher_growth_pct=plan.refresher_growth_percent,
             vesting_schedule_pct=schedule,
             signon_vesting_schedule_pct=None if signon_schedule == _pcts(plan.schedule) else signon_schedule,
@@ -1307,7 +1352,10 @@ class _Extractor:
                     id=self.item_id(policy),
                     policy="whole" if whole else "term",
                     death_benefit=policy.death_benefit,
-                    premium_monthly=policy.base_monthly_premium,
+                    # One that grows by a rate goes on from today's; one by age is figured from the base each year.
+                    premium_monthly=policy.monthly_premium
+                    if schedule == "yearly_increase"
+                    else policy.base_monthly_premium,
                     term_years=policy.term_years,
                     premium_schedule=cast(Any, schedule),
                     premium_increase_pct=increase,
@@ -1330,13 +1378,20 @@ class _Extractor:
         for policy in self.model.registries.general_insurance_policies.get_items(person):
             kind = "ltc" if policy.insurance_type.name == "LONG_TERM_CARE" else policy.insurance_type.name.lower()
             model: Any = _POLICY_MODELS.get(kind, s.GeneralInsurance)
+            coverage = policy.coverage
+            terms = {name: getattr(coverage, name) for name in COVERAGE_TERMS if name in model.model_fields}
+            amount = policy.coverage_amount
+            if self.stepped and kind == "ltc":  # the inflation rider's growth so far, and what is left of the pool
+                amount *= coverage.benefit_growth_factor
+                if coverage.lifetime_benefit_max is not None:
+                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
             out.append(
                 model(
                     kind=cast(Any, kind),
                     id=self.item_id(policy),
                     company=policy.company,
-                    premium_annual=policy.base_annual_premium,
-                    coverage_amount=policy.coverage_amount,
+                    premium_annual=policy.annual_premium,
+                    coverage_amount=amount,
                     deductible=policy.deductible,
                     coverage_start_age=_none_if(policy.coverage_start_age, person.age),
                     coverage_end_age=policy.coverage_end_age,
@@ -1344,7 +1399,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
-                    **{name: getattr(policy.coverage, name) for name in COVERAGE_TERMS if name in model.model_fields},
+                    **terms,
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
                 )
@@ -1358,7 +1413,7 @@ class _Extractor:
         extra = self.fragment_fields("healthcare", person)
         flags = s.Healthcare(
             medical_costs=bool(person.medical_costs) and override is None,
-            medical_costs_annual=override,
+            medical_costs_annual=self.in_todays_money(override, medical=True),
             long_term_care=bool(person.long_term_care),
             medicaid=any(care.medicaid for care in person.long_term_care),
             facility_spending_offset_pct=next(
@@ -1375,6 +1430,9 @@ class _Extractor:
         return flags if active else None
 
     def giving(self, person) -> list:
+        def keeps_years(d) -> bool:
+            return d.start_year > self.start or d.frequency_years > 1
+
         return [
             s.Donation(
                 kind="donation",
@@ -1384,7 +1442,8 @@ class _Extractor:
                 donation_type=d.donation_type.name.lower(),
                 qualified_charity=d.qualified_charity,
                 frequency_years=d.frequency_years,
-                start_year=d.start_year if d.start_year > self.start else None,
+                # A gift made every few years keeps its years.
+                start_year=_none_if(d.start_year, self.start) if keeps_years(d) else None,
                 end_year=_none_if(d.end_year, self.model.end_year),
             )
             for d in person.donations

@@ -564,6 +564,15 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   installments were $12,572, $12,141, $11,390 and $7,883; now each is about $10,997. The return does not change. A credit
   larger than expected could make the payments for the year too high: with $12,000 of marketplace premiums and a profit of
   $50,000 they came to $3,244, not $2,074. Contribution plans hold back a little less cash for the year's tax too.
+- **Amounts of a household saved during a run** (`spec_from_model`) are in the money of the year it is saved in. Several were
+  written as given for the first year, without the growth since: the costs of children and dependents,
+  `medical_costs_annual`, insurance premiums (with a marketplace plan's benchmark premium, the benefit of a long-term care
+  policy with an inflation rider and what is left of its lifetime maximum), refresher grants, a statement's Social
+  Security benefit and a stochastic exchange rate. After five years at 3% inflation, a child's costs of $8,000 a year are
+  written as $9,274, and a benefit of $2,000 a month from the statement pays $24,396 a year after loading, not $20,796. A
+  gift made every few years keeps its years. For Canada, the CPP entry has what the pension pays by then, or the statement's
+  estimate or the record of earnings up to then, a survivor's pension that began in the run is kept, and so are CPP and OAS
+  claims made by an event. The run itself does not change.
 - **Estimated tax after a mid-year start.** The `safe_harbor` policy pays a full year's tax in the second year, where it
   paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
   months simulated, both policies spread the year over the installments due from the start on, and the underpayment
