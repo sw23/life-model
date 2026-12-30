@@ -122,8 +122,8 @@ class Home(LifeModelAgent):
                 Defaults to ``purchase_price``, plus the costs of buying it now where the buyer's tax system counts them
                 (:attr:`~life_model.tax_system.TaxSystemDefaults.home_costs_in_basis`; the U.S. does not).
             purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
-                (None) for a home owned before the run passes the test; a home bought in the run uses
-                its purchase month.
+                (None) for a home owned before the run passes the test, and counts from the start of the run where
+                the time as a second home matters (§121(b)(5)); a home bought in the run uses its purchase month.
             joint (bool, optional): While the owner is married, the home belongs to both spouses, so half of its
                 basis moves to its value when either dies (IRC §1014(b)(9), §2040(b)). False: it is the owner's
                 alone, and all of it moves at the owner's death, none at the spouse's.
@@ -282,10 +282,9 @@ class Home(LifeModelAgent):
         """The gain a sale now excludes under each system taxing the owner this year
         (:func:`~life_model.account.classes.taxing_systems`, registry order), by country code: the ``sale_exclusion``
         of each system's :meth:`~life_model.tax_system.TaxSystem.housing_items`, in the system's currency, returned in
-        the home's at this month's rate. For the U.S. it is the §121 exclusion: the filing status's maximum, or 0 when
-        the home was bought less than two years ago (the ownership test, IRC §121(a); the use test is assumed met, and
-        the reduced exclusion of §121(c) is not modeled); a home owned before the run with no purchase year passes. A
-        surviving spouse has a couple's maximum for two years after the death (§121(b)(4))."""
+        the home's at this month's rate. For the U.S. it is the §121 exclusion: at most the filing status's maximum, for a
+        home owned and used as the main one for two of the last five years, once in two years
+        (:func:`~life_model.countries.us.property.home_sale_exclusion`)."""
         from ..account.classes import taxing_systems
 
         systems = taxing_systems(self.person, self.model.year)
@@ -452,7 +451,7 @@ class Home(LifeModelAgent):
         """Sell the home: pay off the mortgage, realize equity to cash, and tax the gain.
 
         The gain is added to the owner's income (the owners', where a tax system splits it) less each taxing system's
-        exclusion (:meth:`_book_gain`; the U.S. §121 primary-residence exclusion, 2-of-5-year residency assumed). Net proceeds (sale price − selling costs − mortgage payoff)
+        exclusion (:meth:`_book_gain`; the U.S. §121 exclusion, for the main home). Net proceeds (sale price − selling costs − mortgage payoff)
         are credited to the owner's bank account. Returns the net proceeds. The sale date defaults
         to the first of the simulated month and is used for dated credit secured by the home.
         """

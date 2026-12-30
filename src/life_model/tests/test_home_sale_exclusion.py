@@ -1,0 +1,283 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The gain on a home sale is excluded for the main home only, and once in two years (IRC §121; 26 CFR 1.121-1 to -4).
+
+The main home is the first one, for a couple the first spouse's first. Every home cost $100,000 and does not change in value,
+and the sales have no costs, so the taxable gain of a sale is the gain less what is excluded. Time counts in whole months: a
+sale in June 2028 has had the 24 months from June 2026 on."""
+
+import unittest
+import warnings
+
+from ..spec import build_model, spec_from_model
+from ..spec.schema import HouseholdSpec
+from .test_main_home import COSTS, _household, _person
+
+
+def _home(name, gain, bought=2015, **options):
+    price = {"purchase_price": 100_000, "current_value": 100_000 + gain, "value_growth_pct": 0}
+    year = {} if bought is None else {"purchase_year": bought}
+    return {"kind": "home", "id": name, "name": name, "expenses": COSTS} | price | year | options
+
+
+def _event(action, year, month=1, **options):
+    return {"action": action, "at": {"year": year, "month": month}} | options
+
+
+def _sell(name, year, month=1, person="Kim"):
+    return _event("sell_home", year, month, person=person, home=name, selling_cost_pct=0)
+
+
+def _buy(name, gain, year, month=1, person="Kim"):
+    home = _home(name, gain, None)
+    return _event("buy_home", year, month, person=person, home=home, down_payment=100_000, closing_cost_pct=0)
+
+
+def _marry(year, month=1):
+    return _event("marry", year, month, person="Kim", spouse="Lee")
+
+
+def _die(person, year, month=1):
+    return _event("die", year, month, person=person)
+
+
+class _Sales(unittest.TestCase):
+    def setUp(self):
+        warnings.simplefilter("ignore")
+        self.addCleanup(warnings.resetwarnings)
+
+    def taxed(self, people, *events, married=True, end=2034, elections=()):
+        """The taxable gain of each home sold, by its name."""
+        data = _household(*people, events=events, married=married)
+        data["meta"]["end_year"] = end
+        data["tax_elections"] = list(elections)
+        self.model = build_model(HouseholdSpec.model_validate(data))
+        self.model.run()
+        sales = self.model.event_log.of_kind("home_sold")
+        return {sale.cause.removeprefix("sale of "): round(sale.details["taxable_gain"], 2) for sale in sales}
+
+
+class TestTheMainHome(_Sales):
+    def kim(self, *homes):
+        return [_person("Kim", *homes)]
+
+    def test_only_the_first_home(self):
+        house, cabin = _home("House", 240_000), _home("Cabin", 240_000, 2020)
+        self.assertEqual(self.taxed(self.kim(house, cabin), _sell("House", 2027)), {"House": 0})
+        self.assertEqual(self.taxed(self.kim(house, cabin), _sell("Cabin", 2027)), {"Cabin": 240_000})
+        self.assertEqual(self.taxed(self.kim(house), _sell("House", 2027)), {"House": 0})
+
+    def test_the_tax(self):
+        homes = self.kim(_home("House", 240_000), _home("Cabin", 240_000, 2020))
+        taxes = []
+        for name in ("House", "Cabin"):
+            self.taxed(homes, _sell(name, 2026))
+            (filed,) = (r for r in self.model.tax_returns.values() if r.year == 2026)
+            taxes.append((filed.agi, filed.federal_tax))
+        # $240,000 of gain and nothing else: the standard deduction of 2026 is $16,100, the 0% bracket ends at $49,450, and
+        # 3.8% is due on the $40,000 above $200,000: 15% of 174,450 is 26,167.50, and 1,520.
+        self.assertEqual(taxes[0], (0, 0))
+        self.assertEqual(taxes[1][0], 240_000)
+        self.assertAlmostEqual(taxes[1][1], 27_687.50, delta=1)
+
+    def test_both_sold(self):
+        homes = self.kim(_home("House", 240_000), _home("Cabin", 240_000, 2020))
+        for month in (1, 6):  # the same month, and later in the year
+            with self.subTest(month=month):
+                sold = self.taxed(homes, _sell("House", 2027), _sell("Cabin", 2027, month))
+                self.assertEqual(sold, {"House": 0, "Cabin": 240_000})
+        self.assertEqual(
+            self.taxed(homes, _sell("Cabin", 2027), _sell("House", 2027, 6)), {"Cabin": 240_000, "House": 0}
+        )
+
+    def test_a_second_home_that_became_the_main_one(self):
+        homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))
+        sold = self.taxed(homes, _sell("House", 2030, 6), _sell("Cabin", 2032, 5))
+        self.assertEqual(sold, {"House": 0, "Cabin": 240_000})
+        # Owned for 149 months, the first 125 as a second home (§121(b)(5)).
+        sold = self.taxed(homes, _sell("House", 2030, 6), _sell("Cabin", 2032, 6))
+        self.assertEqual(sold, {"House": 0, "Cabin": round(240_000 * 125 / 149, 2)})
+
+    def test_the_limit_is_on_what_is_left_of_the_gain(self):
+        # Two thirds of the 288 months are a second home's: 300,000 of 900,000 are left, and 250,000 is excluded. From 2002
+        # to 2008 is not nonqualified use.
+        homes = self.kim(_home("House", 0), _home("Cabin", 900_000, 2020))
+        sold = self.taxed(homes, _sell("House", 2028), _sell("Cabin", 2032))
+        self.assertEqual(sold["Cabin"], 650_000)
+        homes = self.kim(_home("House", 0), _home("Cabin", 300_000, 2002))
+        sold = self.taxed(homes, _sell("House", 2028), _sell("Cabin", 2032))
+        self.assertEqual(sold["Cabin"], round(300_000 * 19 / 30, 2))
+
+    def test_an_unknown_date(self):
+        # The main home passes. A second home counts from the start of the run: 24 of 72 months.
+        homes = self.kim(_home("House", 0, None), _home("Cabin", 240_000, None))
+        self.assertEqual(self.taxed(self.kim(_home("House", 240_000, None)), _sell("House", 2026)), {"House": 0})
+        sold = self.taxed(homes, _sell("House", 2028), _sell("Cabin", 2032))
+        self.assertEqual(sold, {"House": 0, "Cabin": 80_000})
+
+    def test_two_years_between_two_sales(self):
+        # 26 CFR 1.121-2(b): the second home is the main one from its purchase on.
+        for month, taxed in ((5, 240_000), (6, 0)):
+            events = [_sell("House", 2027, 6), _buy("New", 240_000, 2027, 6), _sell("New", 2029, month)]
+            with self.subTest(month=month):
+                self.assertEqual(self.taxed(self.kim(_home("House", 200_000)), *events), {"House": 0, "New": taxed})
+
+    def test_a_sale_without_a_gain_does_not_count(self):
+        # Kim moves from Old to New, and sells New two years after its purchase, 18 months after Old.
+        for gain, taxed in ((0, 0), (1, 240_000)):
+            events = [_buy("New", 240_000, 2027, 1), _sell("Old", 2027, 7), _sell("New", 2029, 1)]
+            with self.subTest(gain=gain):
+                self.assertEqual(self.taxed(self.kim(_home("Old", gain)), *events), {"Old": 0, "New": taxed})
+
+    def test_a_move(self):
+        # The next home is bought before the last is sold: up to a year later that is a move, and it counts as the main
+        # one from its purchase. Longer than that, it is a second home until the sale: 13 of 48 months.
+        for month, taxed in ((1, 0), (2, round(240_000 * 13 / 48, 2))):
+            events = [_buy("New", 240_000, 2027), _sell("House", 2028, month), _sell("New", 2031)]
+            with self.subTest(month=month):
+                self.assertEqual(self.taxed(self.kim(_home("House", 200_000)), *events), {"House": 0, "New": taxed})
+        # A year in an apartment between the two.
+        events = [_sell("House", 2027), _buy("New", 240_000, 2028), _sell("New", 2030)]
+        self.assertEqual(self.taxed(self.kim(_home("House", 200_000)), *events), {"House": 0, "New": 0})
+
+    def test_the_sizes_agree(self):
+        """What is asked before a sale is what the sale excludes."""
+        homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))
+        self.taxed(homes, _sell("House", 2030, 6), end=2031)
+        cabin = self.model.household.items["Cabin"]
+        self.model.end_year = 2040
+        for _ in range(6):
+            self.model.step()
+        expected = 240_000 * 25 / 150  # July 2032
+        self.assertAlmostEqual(cabin.section_121_exclusion(), expected)
+        self.assertAlmostEqual(cabin.sale_exclusions()["US"], expected)
+        cabin.sell(0)
+        (_, sale) = self.model.event_log.of_kind("home_sold")
+        self.assertAlmostEqual(sale.details["taxable_gain"], 240_000 - expected)
+
+    def test_a_household_saved_during_the_run(self):
+        # The save does not say when the cabin became the main home, or that the exclusion was used: the first home of a
+        # household counts as the main one since its purchase.
+        homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))
+        self.taxed(homes, _sell("House", 2027), end=2027)
+        again = build_model(HouseholdSpec.model_validate(spec_from_model(self.model).model_dump(mode="json")))
+        self.assertEqual(again.household.items["Cabin"].section_121_exclusion(), 250_000)
+
+
+class TestACouple(_Sales):
+    def couple(self, kim=400_000, lee=300_000, **options):
+        return [_person("Kim", _home("Kims", kim, **options)), _person("Lee", _home("Lees", lee, 2018, **options))]
+
+    def test_one_main_home(self):
+        # Married before the run: the first spouse's home is the main one of both.
+        self.assertEqual(self.taxed(self.couple(), _sell("Kims", 2027)), {"Kims": 0})
+        self.assertEqual(self.taxed(self.couple(), _sell("Lees", 2027, person="Lee")), {"Lees": 300_000})
+
+    def test_each_had_a_main_home_before_the_marriage(self):
+        def taxed(*events):
+            return self.taxed(self.couple(), _marry(2029), *events, married=False)
+
+        # 26 CFR 1.121-2(a)(3)(ii): each one's own limit, on their own home (Example 3).
+        lees = _sell("Lees", 2030, 6, "Lee")
+        self.assertEqual(taxed(lees), {"Lees": 50_000})
+        self.assertEqual(taxed(lees, _sell("Kims", 2030, 9)), {"Lees": 50_000, "Kims": 150_000})
+        # Lee has used Kim's home for 24 months from January 2031 on, but has had an exclusion since.
+        self.assertEqual(taxed(_sell("Kims", 2030, 12)), {"Kims": 150_000})
+        self.assertEqual(taxed(_sell("Kims", 2031)), {"Kims": 0})
+        self.assertEqual(taxed(lees, _sell("Kims", 2032, 5)), {"Lees": 50_000, "Kims": 150_000})
+        self.assertEqual(taxed(lees, _sell("Kims", 2032, 6)), {"Lees": 50_000, "Kims": 0})
+        # Lee's home was the main one for 24 of the last 60 months until January 2032.
+        self.assertEqual(taxed(_sell("Lees", 2032, 1, "Lee")), {"Lees": 50_000})
+        self.assertEqual(taxed(_sell("Lees", 2032, 2, "Lee")), {"Lees": 300_000})
+
+    def test_the_first_spouse_moves_in(self):
+        # Kim has no home, and lives in Lee's from the marriage on.
+        people = [_person("Kim"), _person("Lee", _home("Lees", 400_000))]
+        for sold, taxed in (((2030, 12), 150_000), ((2031, 1), 0)):
+            events = [_marry(2029), _sell("Lees", *sold, "Lee")]
+            with self.subTest(sold=sold):
+                self.assertEqual(self.taxed(people, *events, married=False), {"Lees": taxed})
+
+    def test_separate_returns(self):
+        # Half of a couple's maximum for each spouse: on their half of a joint home, or on all of a home of their own.
+        events = [_sell("Kims", 2027), _sell("Lees", 2027, person="Lee")]
+        separate = [{"election": "married_filing_separately", "person": "Kim"}]
+        self.assertEqual(self.taxed(self.couple(), *events, elections=separate), {"Kims": 0, "Lees": 300_000})
+        own = self.couple(joint=False)
+        self.assertEqual(self.taxed(own, *events, elections=separate), {"Kims": 150_000, "Lees": 300_000})
+
+    def test_each_half_of_a_joint_home_has_its_own_tests(self):
+        separate = [{"election": "married_filing_separately", "person": "Kim"}]
+
+        def taxed(*events):
+            return self.taxed(self.couple(kim=600_000), _marry(2029), *events, married=False, elections=separate)
+
+        # Halves of 300,000. Lee has used Kim's home for 24 months from January 2031 on.
+        self.assertEqual(taxed(_sell("Kims", 2030, 12)), {"Kims": 50_000 + 300_000})
+        self.assertEqual(taxed(_sell("Kims", 2031)), {"Kims": 50_000 + 50_000})
+        # Lee's home, halves of 150,000: it was never Kim's main one. Lee's exclusion then counts against Lee's half only.
+        lees = _sell("Lees", 2030, 6, "Lee")
+        self.assertEqual(taxed(lees, _sell("Kims", 2031)), {"Lees": 0 + 150_000, "Kims": 50_000 + 300_000})
+
+
+class TestAfterADeath(_Sales):
+    """A home in one spouse's name keeps its basis when the other dies; the owner's death moves it to the value, so there
+    only the exclusion is asked."""
+
+    def left_with(self, people, *events, year, month=1, married=False):
+        """The exclusion on Kim's home after ``month``."""
+        self.taxed(people, *events, married=married, end=year - 1)
+        self.model.end_year = year
+        for _ in range(month):
+            self.model.step()
+        home = self.model.household.items["Kims"]
+        return home.section_121_exclusion()
+
+    def test_the_couples_maximum_for_two_years(self):
+        people = [_person("Kim", _home("Kims", 600_000, joint=False)), _person("Lee")]
+        self.assertEqual(self.taxed(people, _die("Lee", 2028, 3), _sell("Kims", 2030, 3)), {"Kims": 100_000})
+        self.assertEqual(self.taxed(people, _die("Lee", 2028, 3), _sell("Kims", 2030, 4)), {"Kims": 350_000})
+        # Lee had not used the home for two years "immediately before such date of death" (§121(b)(4)).
+        events = [_marry(2027), _die("Lee", 2028, 6)]
+        self.assertEqual(self.taxed(people, *events, _sell("Kims", 2029), married=False), {"Kims": 350_000})
+        # In the year of the death there is a joint return, and Kim alone meets the use test.
+        self.assertEqual(self.taxed(people, *events, _sell("Kims", 2028, 9), married=False), {"Kims": 350_000})
+
+    def test_a_sale_before_the_death(self):
+        # Lee's exclusion of 2027 keeps the couple from its maximum in May 2029, and so Kim after a death then.
+        people = [_person("Kim", _home("Kims", 600_000, joint=False)), _person("Lee", _home("Lees", 1_000))]
+        events = [_marry(2027), _sell("Lees", 2027, 6, "Lee"), _sell("Kims", 2030)]
+        self.assertEqual(self.taxed(people, _die("Lee", 2029, 5), *events, married=False)["Kims"], 350_000)
+        self.assertEqual(self.taxed(people, _die("Lee", 2029, 6), *events, married=False)["Kims"], 100_000)
+
+    def test_the_time_of_the_deceased_counts(self):
+        # 26 CFR 1.121-4(a)(2): Lee, twelve months in the home, has the years of Kim, who died.
+        people = [_person("Kim", _home("Kims", 0)), _person("Lee")]
+        events = [_marry(2028), _die("Kim", 2029, 2)]
+        # On the joint return of 2029 both have met the use test; later Lee alone counts.
+        self.assertEqual(self.left_with(people, *events, year=2029, month=2), 500_000)
+        self.assertEqual(self.left_with(people, *events, year=2030), 250_000)
+
+    def test_not_after_a_new_marriage(self):
+        # §121(d)(2) is for "an unmarried individual".
+        people = [_person("Kim", _home("Kims", 0)), _person("Lee"), _person("Pat")]
+        events = [_event("marry", 2028, person="Kim", spouse="Lee"), _die("Kim", 2028, 6)]
+        self.assertEqual(self.left_with(people, *events, year=2029), 250_000)
+        lee, pat = (self.model.household.people[name] for name in ("Lee", "Pat"))
+        lee.get_married(pat)
+        self.assertEqual(self.model.household.items["Kims"].section_121_exclusion(), 0)
+
+    def test_an_heir(self):
+        # The home is Lee's from the death on: the main one if Lee has no other.
+        people = [_person("Kim", _home("Kims", 0)), _person("Lee")]
+        self.assertEqual(self.left_with(people, _die("Kim", 2027), year=2028, month=11), 0)
+        self.assertEqual(self.left_with(people, _die("Kim", 2027), year=2028, month=12), 250_000)
+        people[1]["housing"] = [_home("Lees", 0)]
+        self.assertEqual(self.left_with(people, _die("Kim", 2027), year=2030), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

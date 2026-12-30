@@ -57,10 +57,16 @@ def _owner(model: LifeModel, country: str | None, citizenships: list[str] | None
     return person
 
 
-def _sell(person: Person, price: float, value: float) -> Home:
-    """A home bought before the run for ``price``, sold now at ``value`` with no selling costs."""
+def _home(person: Person, price: float, value: float) -> Home:
+    """A home bought before the run for ``price``, worth ``value`` now."""
     home = Home(person, "House", price, value_growth_pct=0.0, mortgage=None, expenses=_expenses(person.model))
     home.home_value = value
+    return home
+
+
+def _sell(person: Person, price: float, value: float) -> Home:
+    """A home bought before the run for ``price``, sold now at ``value`` with no selling costs."""
+    home = _home(person, price, value)
     home.sell(selling_cost_percent=0.0)
     return home
 
@@ -80,8 +86,11 @@ class TestAUSCitizenAbroadSellsAHome(unittest.TestCase):
         model = _model()
         abe = _owner(model, "ZZ", ["US", "ZZ"], "ZZD")
         # 2,000,000 ZZD of gain is $500,000; the U.S. exclusion is 1,000,000 ZZD of it.
-        home = _sell(abe, 1_000_000, 3_000_000)
+        home = _home(abe, 1_000_000, 3_000_000)
         self.assertEqual(home.sale_exclusions(), {"US": SECTION_121_SINGLE * 4, "ZZ": 0.0})
+        # The first taxing system's (the U.S.).
+        self.assertEqual(home.section_121_exclusion(), SECTION_121_SINGLE * 4)
+        home.sell(selling_cost_percent=0.0)
         (entry,) = _gain_entries(abe)
         self.assertEqual(
             (entry.income_type, entry.currency, entry.gross), (IncomeType.LONG_TERM_CAPITAL_GAIN, "ZZD", 2e6)
@@ -91,16 +100,17 @@ class TestAUSCitizenAbroadSellsAHome(unittest.TestCase):
         self.assertAlmostEqual(ledger_preferential_income(abe.income), 500_000 - SECTION_121_SINGLE, places=6)
         # ZZ has no exclusion: it taxes the whole gain.
         self.assertAlmostEqual(_taxed_by(abe, "ZZ", "ZZD"), 2_000_000, places=6)
-        # The event shows the first taxing system's view (the U.S.).
-        self.assertEqual(home.section_121_exclusion(), SECTION_121_SINGLE * 4)
+        # The exclusion is used: another sale has none for two years.
+        self.assertEqual(home.section_121_exclusion(), 0.0)
 
     def test_in_zy_each_system_applies_its_own_exclusion(self):
         register_stub_countries(self, zy=ZYTaxSystem(home_exemption=True))
         model = _model()
         abe = _owner(model, "ZY", ["US", "ZY"], "ZYD")
         # 4,000,000 ZYD of gain is $500,000; the U.S. exclusion is 2,000,000 ZYD of it, ZY's 250,000 ZYD.
-        home = _sell(abe, 1_000_000, 5_000_000)
+        home = _home(abe, 1_000_000, 5_000_000)
         self.assertEqual(home.sale_exclusions(), {"US": SECTION_121_SINGLE * 8, "ZY": ZY_HOME_EXEMPTION})
+        home.sell(selling_cost_percent=0.0)
         (entry,) = _gain_entries(abe)
         self.assertEqual(entry.attributes["excluded"], {"US": SECTION_121_SINGLE * 8, "ZY": ZY_HOME_EXEMPTION})
         self.assertAlmostEqual(ledger_preferential_income(abe.income), 500_000 - SECTION_121_SINGLE, places=6)
@@ -124,7 +134,7 @@ class TestASystemThatSplitsTheGain(unittest.TestCase):
     the owner's the home is listed under."""
 
     def couple(self, citizenships: list[str]) -> tuple[Person, Person]:
-        register_stub_countries(self, zy=ZYTaxSystem(split_home_gain=True))
+        register_stub_countries(self, zy=ZYTaxSystem(home_exemption=True, split_home_gains=True))
         model = _model()
         abe, bea = _owner(model, "ZY", citizenships, "ZYD"), _owner(model, "ZY", ["ZY"], "ZYD")
         abe.get_married(bea)
@@ -179,8 +189,9 @@ class TestOneSystem(unittest.TestCase):
     def test_a_us_sale_books_the_gain_less_section_121(self):
         model = LifeModel(start_year=2026, end_year=2027)
         lee = _owner(model, None, None, "USD")
-        home = _sell(lee, 200_000, 600_000)
+        home = _home(lee, 200_000, 600_000)
         self.assertEqual(home.sale_exclusions(), {"US": SECTION_121_SINGLE})
+        home.sell(selling_cost_percent=0.0)
         (entry,) = _gain_entries(lee)
         # One system: the plain entry (no gross, no parts).
         self.assertEqual((entry.amount, entry.gross, entry.attributes), (400_000 - SECTION_121_SINGLE, 0.0, None))

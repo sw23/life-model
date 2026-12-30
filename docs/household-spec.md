@@ -54,6 +54,8 @@ loaded goes on without them, and nothing warns about it:
 - what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
   of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
   credit and the estate tax exemption used by gifts;
+- for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
+  home of the loaded household counts as the main one since its purchase;
 - beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
   and 529 plans are written.
 
@@ -243,7 +245,7 @@ Builds: `Person`.
 | `jobs` | list[[Job](#job) \\| [SelfEmployment](#selfemployment)] |  | [] |  | The person's work: W-2 jobs, and a business of their own (kind: self_employed). |
 | `accounts` | list[one of: [BankAccount](#bankaccount), [CashReserveAccount](#cashreserveaccount), [FixedIncomeAccount](#fixedincomeaccount), [BrokerageAccount](#brokerageaccount), [Job401k](#job401k), [TraditionalIRA](#traditionalira), [RothIRA](#rothira), [HealthSavingsAccount](#healthsavingsaccount), [Plan529](#plan529), [InheritedPretaxAccount](#inheritedpretaxaccount), [InheritedRothAccount](#inheritedrothaccount), [Pension](#pension), [Annuity](#annuity), [DonorAdvisedFund](#donoradvisedfund), [Trust](#trust), [RegisteredAccount](#registeredaccount)] |  | [] |  | Accounts, discriminated by 'kind'. |
 | `debts` | list[one of: [CarLoan](#carloan), [StudentLoan](#studentloan), [CreditCard](#creditcard), [HomeEquityLine](#homeequityline), [BridgeLine](#bridgeline), [UnpaidBills](#unpaidbills)] |  | [] |  | Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt). |
-| `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. The first home is the main one, which matters with more than two: the U.S. return deducts mortgage interest on the main home and one other. |
+| `housing` | list[one of: [Home](#home), [Rental](#rental)] |  | [] |  | Homes and rentals. The first home is the main one: the U.S. return excludes the gain on a sale of the main home only, and with more than two homes deducts mortgage interest on the main one and one other. |
 | `insurance` | list[one of: [LifeInsurance](#lifeinsurance), [HealthInsurance](#healthinsurance), [DisabilityInsurance](#disabilityinsurance), [LongTermCareInsurance](#longtermcareinsurance), [GeneralInsurance](#generalinsurance)] |  | [] |  | Insurance policies. |
 | `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] |  | [] |  | The person's standing in each public pension program they have contributed to or lived under, discriminated by 'program'; one entry a program, kept wherever they live. |
 | `healthcare` | [Healthcare](#healthcare) (optional) |  | — |  | Opt-in healthcare cost agents. |
@@ -1021,7 +1023,7 @@ Builds: `Home`.
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
 | `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). For a home in a buy_home event of a buyer taxed by Canada, the default adds the land transfer tax and the closing costs (not for a buyer the U.S. taxes too, a U.S. citizen in Canada: a home has one cost, and the U.S. rule makes it the price). |
-| `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). |
+| `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). For a home that becomes the main one later, the gain is divided by the time since then (unset: since the start). |
 | `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. |
 | `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
@@ -1471,7 +1473,7 @@ A marriage that ended with a spouse's death before the run (the spouse is not on
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | The surviving spouse. |
 | `year` | integer | year | **required** | `Person.spouse_death_year` | The year the spouse died. |
-| `month` | integer (optional) | month | — | `Person.spouse_death_month` | The month the spouse died (1-12). In the U.S. a home sold up to two years after the death still gets a couple's $500,000 exclusion; without the month the two years count from January. |
+| `month` | integer (optional) | month | — | `Person.spouse_death_month` | The month the spouse died (1-12). In the U.S. the main home sold up to two years after the death still gets a couple's $500,000 exclusion; without the month the two years count from January. |
 
 ## ForeignEarnedIncomeExclusion
 
@@ -1706,7 +1708,7 @@ Canadian fields of a home purchase (a buy_home event's canada).
 
 ## SellHomeEvent
 
-Sell a home: pay off the mortgage, realize the equity, tax the gain above the exclusion.
+Sell a home: pay off the mortgage, realize the equity, tax the gain above the exclusion (in the U.S. for the main home only).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|

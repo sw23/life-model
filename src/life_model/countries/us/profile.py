@@ -107,6 +107,8 @@ class USProfile(CountryProfile):
         self.estate_exemption_used: float = 0.0
         #: Whether the person's estate owed federal estate tax (set at the death).
         self.estate_tax_due: bool = False
+        #: The month of the last home sale whose gain, or part of it, was excluded (IRC §121(b)(3)).
+        self.last_excluded_home_sale: tuple[int, int] | None = None
         #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
         #: is the person's.
         self.elective_deferrals_ytd: float = 0.0
