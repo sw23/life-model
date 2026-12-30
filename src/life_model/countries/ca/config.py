@@ -234,21 +234,51 @@ class CATFSAYear(StrictModel):
 
 
 class CAFHSAYear(StrictModel):
-    """FHSA limits (feature ``fhsa``). Source: the CRA (FHSA guide)."""
+    """First Home Savings Account rules (feature ``fhsa``). Source: the CRA's First Home Savings Account pages."""
 
     annual_limit: float | None = _field("The annual participation room.")
     lifetime_limit: float | None = _field("The lifetime limit.")
     carry_forward_max: float | None = _field("The most unused room carried to the next year.")
+    opening_age: int | None = _field("The age from which an account can be opened.")
     maximum_participation_years: int | None = _field("Years after opening by which the account must close.")
     closing_age: int | None = _field("The age by the end of whose year the account must close.")
+    closing_years_after_withdrawal: int | None = _field(
+        "Years after the first qualifying withdrawal by the end of which the account must close."
+    )
+    over_contribution_tax_pct_per_month: float | None = _field("The tax on an excess, percent a month.")
+    first_home_years: int | None = _field(
+        "The calendar years before the current one in which a first-time buyer did not live in a home they owned."
+    )
+    first_home_grace_days: int | None = _field(
+        "The days before a qualifying withdrawal in which the buyer may already own the home."
+    )
+    purchase_deadline_month: int | None = _field(
+        "The home must be bought before this month of the year after a qualifying withdrawal."
+    )
 
 
 class CAHBPYear(StrictModel):
-    """The Home Buyers' Plan (feature ``hbp``). Source: the CRA (Guide RC4135)."""
+    """The Home Buyers' Plan (feature ``hbp``). Source: the CRA's Home Buyers' Plan pages."""
 
-    withdrawal_limit: float | None = _field("The most that can be withdrawn.")
+    withdrawal_limit: float | None = _field("The most a person can withdraw.")
     repayment_years: int | None = _field("The repayment period, in years.")
-    repayment_start_delay_years: int | None = _field("Years after the withdrawal before repayment starts.")
+    repayment_start_delay_years: int | None = _field("Years after the first withdrawal in which repayment starts.")
+    relief_first_year: int | None = _field("The first year of withdrawals with the temporary repayment relief.")
+    relief_last_year: int | None = _field("The last year of withdrawals with the temporary repayment relief.")
+    relief_start_delay_years: int | None = _field(
+        "Years after a first withdrawal with the relief in which repayment starts."
+    )
+    recent_contribution_days: int | None = _field(
+        "The days before a withdrawal whose contributions may not be deductible."
+    )
+    first_home_years: int | None = _field(
+        "The calendar years before the current one in which a first-time buyer did not live in a home that they or "
+        "their spouse owned."
+    )
+    first_home_grace_days: int | None = _field("The days before a withdrawal in which the buyer may own the home.")
+    purchase_deadline_month: int | None = _field(
+        "The home must be bought before this month of the year after the withdrawal."
+    )
 
 
 class CAAccountsYear(StrictModel):

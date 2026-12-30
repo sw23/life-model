@@ -19,6 +19,7 @@ It holds what Canada keeps about a person across years, and stays with them afte
   attribution read of earlier years;
 * :attr:`CAProfile.earlier_returns` and :attr:`CAProfile.housing`: the returns from before the run and the rent and property
   tax of each year, which the benefits are figured on (:mod:`~life_model.countries.ca.benefits`);
+* :attr:`CAProfile.hbp`: the Home Buyers' Plan's record (:class:`~life_model.countries.ca.hbp.HomeBuyersPlan`);
 * :attr:`CAProfile.residences`: the years each home was designated a principal residence for;
 * :attr:`CAProfile.acb_pools`: the adjusted cost base of the person's holdings outside registered plans, in CAD
   (:class:`ACBPools`): one pool per security across all of their accounts (the accounts naming the same
@@ -43,6 +44,7 @@ from ...people.country_profile import CountryProfile
 from ...tax_system import ACQUIRED, DISPOSED
 from .benefits import EarlierReturn, HousingPaid, family_of, refigure
 from .facts import NO_CARRYFORWARDS, Carryforwards
+from .hbp import HomeBuyersPlan
 from .payroll import MONTHS
 
 if TYPE_CHECKING:
@@ -229,6 +231,12 @@ class CAProfile(CountryProfile):
         self.attributed: dict[int, float] = {}
         #: The years the exemption covered of each home sold or asked about, ``id(home) -> (home, years, settled)``.
         self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
+        #: The homes the person sold, by ledger label (whether a home of an earlier year was theirs, and since when).
+        self.homes: dict[str, Any] = {}
+        #: The person's participation in the Home Buyers' Plan.
+        self._hbp = HomeBuyersPlan(person)
+        #: FHSA balances left to an estate that nobody inherits: the estate's income, in CAD.
+        self.estate_income = 0.0
         #: The value of the estate that passes by the will, set at the person's death.
         self.probate_value: float | None = None
         #: The children the person left to an heir, for their last return (``children.leave_children``).
@@ -241,6 +249,18 @@ class CAProfile(CountryProfile):
         self.paid_in_july: dict[tuple[str, int], float] = {}
         #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
+
+    @property
+    def hbp(self) -> HomeBuyersPlan:
+        """The person's participation in the Home Buyers' Plan, with what the spec says of it before the run."""
+        self._hbp.read_history()
+        return self._hbp
+
+    def on_year_end(self) -> None:
+        """The FHSAs that have to close by now become RRSPs or RRIFs."""
+        from .fhsa import close_ended
+
+        close_ended(self.person)
 
     def carried_into(self, year: int) -> Carryforwards:
         """The gifts, capital losses and minimum tax that returns before ``year`` left it."""

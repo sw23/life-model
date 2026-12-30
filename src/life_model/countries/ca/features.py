@@ -197,26 +197,28 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "fhsa",
         "First Home Savings Account",
-        "The annual and lifetime limits with carry-forward, deductible contributions, the tax-free qualifying "
-        "withdrawal for a first home, the transfer to an RRSP, and closure at the plan's time limit.",
-        "An fhsa account.",
+        "The annual and lifetime limits with carry-forward, deductible contributions (at once or later), the monthly "
+        "tax on an excess, the tax-free qualifying withdrawal for a first home, transfers to and from an RRSP, closure at "
+        "the plan's time limit, and what the holder's spouse, heir or estate receives at a death.",
+        "An fhsa account; an fhsa_withdrawal or fhsa_transfer event; an fhsa_deduction election.",
         ("tax_years.<year>.accounts.fhsa",),
         (
-            "accounts: fhsa rules",
-            "the transfers to an RRSP or RRIF and from an RRSP (their allowed conditions)",
-            "the monthly excess tax on RoomState.highest_excess",
-            "CATaxSystem.treatment",
-            "CATaxSystem.withdrawal_withholding",
+            "fhsa: the room, the deduction and the closing",
+            "events.fhsa_withdraw and fhsa_transfer (fhsa_withdrawal, fhsa_transfer)",
+            "accounts.excess_tax",
+            "estate.pass_fhsas, pay_out_plans and leave_plans (a death)",
         ),
+        DONE,
     ),
     Feature(
         "hbp",
         "Home Buyers' Plan",
-        "RRSP withdrawals for a first home up to the limit, repayment over the repayment period, and a shortfall "
-        "added to income.",
-        "An hbp_withdrawal event.",
+        "RRSP withdrawals for a first home up to the limit, the 89-day rule, repayment over the repayment period, a "
+        "shortfall added to income, and a death.",
+        "An hbp_withdrawal event; an hbp_repayment election; accounts[].canada.hbp_first_withdrawal.",
         ("tax_years.<year>.accounts.hbp",),
-        ("events.hbp_withdraw (hbp_withdrawal)",),
+        ("events.hbp_withdraw (hbp_withdrawal)", "hbp.HomeBuyersPlan"),
+        DONE,
     ),
     Feature(
         "non_registered_acb",

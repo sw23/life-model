@@ -46,6 +46,28 @@ one that is already owned. `life-model migrate` moves the fields, and turns a ho
 `buy_home` event in the first month. In Python, `Home(purchase=HomePurchase(down_payment=...))` buys the home, and only
 its owner, name and price can be given by position.
 
+### Households in Ontario, Canada
+
+A household that lives in Ontario can be simulated: `residency: [{country: CA, province: 'ON'}]`, with amounts in Canadian
+dollars. In 0.6.0 every Canadian household was refused.
+
+- **What works:** federal and Ontario income tax, payroll, RRSPs, RRIFs, TFSAs, the First Home Savings Account, the Home
+  Buyers' Plan, investments, homes, benefits for families, and what a death costs.
+- **What is refused:** the other provinces, CPP and OAS pensions, group and locked-in plans, healthcare costs, random
+  ages at death, and moves between Canada and another country. The validator names what a household needs that is
+  missing. [Canada](countries.md#canada) lists each feature, and what the finished ones leave out.
+- **Give each child's costs.** Canada publishes none that fit the model's ages, so a child without them is refused.
+
+How far the results have been checked differs by part, so compare them with your own return before you rely on them:
+
+- **Income tax** has been compared with other tax calculators, which stop at 2025 or earlier. The rules were compared on the
+  amounts of those years, and the amounts of 2026 and 2027 were checked against the published ones.
+- **Tax withheld from pay** has been compared with the Canada Revenue Agency's payroll calculator.
+- **Registered accounts, investments, homes and deaths** have been compared with other programs in part. The rest was
+  checked against the official rules only.
+- **Family benefits and the first-home plans** have not been compared with another calculator. Their tests are worked by
+  hand from the official rules.
+
 ### Social Security amounts for 2027
 
 The amounts SSA published in October 2026 replace projections: the 2025 average wage index ($72,800.33), the 3.6%

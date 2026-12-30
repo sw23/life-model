@@ -73,8 +73,12 @@ class T1Facts:
     pension: float = 0.0
     #: RRIF and life income fund payments: eligible pension income from the senior age (line 11500, before it 13000).
     fund_payments: float = 0.0
-    #: Withdrawals from an RRSP (line 12900).
+    #: Withdrawals from an RRSP, and Home Buyers' Plan repayments not made (line 12900).
     rrsp_income: float = 0.0
+    #: The holder's taxable withdrawals from an FHSA (line 12905), and what a beneficiary receives at a holder's death
+    #: (line 12906).
+    fhsa_income: float = 0.0
+    fhsa_death_income: float = 0.0
     #: Eligible and other than eligible dividends as paid, before the gross-up (lines 12000 and 12010).
     eligible_dividends: float = 0.0
     other_dividends: float = 0.0
@@ -88,6 +92,8 @@ class T1Facts:
     self_employment: float = 0.0
     #: Deductible RRSP contributions (line 20800).
     rrsp_deduction: float = 0.0
+    #: Deductible FHSA contributions (line 20805).
+    fhsa_deduction: float = 0.0
     #: Deductions for CPP: the employer's half on business income (line 22200) and the enhanced contributions (22215).
     self_employed_cpp_deduction: float = 0.0
     enhanced_cpp_deduction: float = 0.0
@@ -225,6 +231,8 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         "12100": facts.interest,
         "12700": gains,
         "12900": facts.rrsp_income,
+        "12905": facts.fhsa_income,
+        "12906": facts.fhsa_death_income,
         "13000": other,
         "13500": facts.self_employment,
     }
@@ -237,6 +245,7 @@ def federal_return(facts: T1Facts, terms: CoupleTerms, law: CAFederalYear) -> T1
         child_care = child_care_deduction(facts.child_care_expenses, facts.child_care_limit, earned, law)
     deductions = {
         "20800": facts.rrsp_deduction,
+        "20805": facts.fhsa_deduction,
         "21000": terms.split_out,
         "21400": child_care,
         "22200": facts.self_employed_cpp_deduction,

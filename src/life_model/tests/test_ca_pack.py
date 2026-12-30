@@ -173,6 +173,7 @@ class TestTheSpecFragment(unittest.TestCase):
                             "at": {"year": 2027},
                             "account": "rrsp",
                             "amount": 1,
+                            "home": "condo",
                         },
                     ],
                 }
@@ -402,7 +403,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
     def test_parts_raise(self):
         person = self._person()
         for call, feature in (
-            (lambda: RegisteredAccount(person, "fhsa", country="CA"), "fhsa"),
             (lambda: RegisteredAccount(person, "lira", country="CA"), "group_plans"),
             (lambda: RegisteredAccount(person, "rpp_dc", country="CA"), "group_plans"),
             (lambda: CA_CPP.claim_range(person), "cpp"),
@@ -413,7 +413,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
             (lambda: CA_HEALTH_SYSTEM.long_term_care_program(person).after_month(None), "health"),
             (lambda: CA_MORTALITY_TABLE.annual_probability(40, GenderAtBirth.FEMALE), "life_table"),
             (lambda: CA_TAX_SYSTEM.on_emigrate(person, (2026, 1)), "cross_border"),
-            (lambda: get_country("CA").account_kinds()[4].rules.transfers[0].allowed(None, None, 2026), "fhsa"),
             (lambda: CA_TAX_SYSTEM.payment_withholding(CA_OAS, person, 100.0, "public_pension"), "oas"),
         ):
             with self.subTest(feature=feature):
@@ -658,24 +657,40 @@ class TestEngineGaps(unittest.TestCase):
         self.assertEqual(chosen, ["auto", "none", "auto"])
 
     def test_a_canadian_event_compiles(self):
-        """The CA fragment's builder compiles hbp_withdrawal into an engine event in the event's month; the withdrawal
-        raises when it fires until the hbp feature is filled in."""
-        fill(self, *MINIMAL_FEATURES, "hbp")
+        """The CA fragment's builder compiles hbp_withdrawal into an engine event in the event's month."""
+        fill(self, *MINIMAL_FEATURES, "housing")
         rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 10000, "growth_pct": 0}
         accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrsp]
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026, "month": 3}}
-        event |= {"account": "rrsp", "amount": 1000}
-        model = build(_minimal(person={"accounts": accounts}, events=[event]), seed=1, checks="strict")
-        (life_event,) = model.household.life_events.life_events
+        event |= {"account": "rrsp", "amount": 1000, "home": "condo"}
+        condo = {"kind": "home", "id": "condo", "name": "Condo", "purchase_price": 20000, "value_growth_pct": 0}
+        condo["expenses"] = {"property_tax_pct": 0, "insurance_pct": 0}
+        purchase = {"action": "buy_home", "person": "rae", "at": {"year": 2026, "month": 4}, "down_payment": 20000}
+        purchase |= {"home": condo, "canada": {"first_time_buyer": False}}
+        model = build(_minimal(person={"accounts": accounts}, events=[event, purchase]), seed=1, checks="strict")
+        life_event = model.household.life_events.life_events[0]
         self.assertEqual(life_event.spec_source.action, "hbp_withdrawal")
         self.assertEqual(
             (life_event.year, life_event.month, life_event.name),
             (2026, 3, "Rae withdraws from an RRSP under the Home Buyers' Plan"),
         )
-        with self.assertRaises(CountryFeatureMissing) as raised:
-            model.run()
-        self.assertEqual(raised.exception.feature, "hbp")
-        self.assertEqual((model.year, model.month), (2026, 3))
+        model.run()
+        self.assertEqual(model.household.items["rrsp"].balance, 9000)
+
+    @unittest.expectedFailure
+    def test_a_registered_accounts_block_is_written_back(self):
+        """``spec_from_model`` writes a country's block on a registered account back, as it does a job's or a home's. The
+        extractor does not ask for one on an account, so what an owner had under the first-home plans before the run
+        is lost (the validator then refuses an FHSA with a balance: ``fhsa_history_not_given``)."""
+        from ..spec import spec_from_model
+
+        fill(self, *MINIMAL_FEATURES)
+        rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 10000, "growth_pct": 0}
+        rrsp["canada"] = {"hbp_first_withdrawal": 2023, "hbp_balance": 15000}
+        accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrsp]
+        spec = spec_from_model(build(_minimal(person={"accounts": accounts}), seed=1, checks="strict"))
+        (written,) = [account for account in spec.people[0].accounts if account.kind == "rrsp"]
+        self.assertEqual(written.canada.hbp_balance, 15000)
 
     @unittest.expectedFailure
     def test_nothing_is_withheld_from_a_withdrawal_within_a_rrifs_minimum(self):
@@ -726,6 +741,7 @@ class TestEngineGaps(unittest.TestCase):
 
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}
+        event["home"] = "condo"
         (finding,) = [f for f in validate_spec(loads(_minimal(events=[event]))) if f.code == "unknown_reference"]
         self.assertEqual(finding.path, "events[0].account")
         self.assertIn("'bank' is not an rrsp or spousal_rrsp account of rae", finding.message)

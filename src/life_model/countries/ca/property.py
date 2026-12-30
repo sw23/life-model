@@ -179,6 +179,9 @@ def pass_on_designations(person: Any, spouse: Any) -> None:
 def exempt_gain(home: Any, person: Any, year: int) -> float:
     """The gain a sale of ``home`` now excludes, in the home's currency. (A partial exemption is figured on the gain before
     the selling costs.)"""
+    from .profile import ca_profile
+
+    ca_profile(person).homes[f"{type(home).__name__}:{home.unique_id}"] = home
     if is_flipped(home, year, home.model.month):
         return 0.0
     gain = max(0.0, home.home_value - home.cost_basis - home.total_improvements)

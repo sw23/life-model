@@ -64,10 +64,13 @@ from .children import leave_children, require_costs
 from .config import CATaxYear
 from .couple import settle_couple
 from .estate import (
+    CRA,
     designate_homes,
+    estate_income_tax,
     heir_of,
     leave_holdings,
     leave_plans,
+    pass_first_home_plans,
     pass_holding,
     pass_home,
     pay_out_plans,
@@ -100,7 +103,7 @@ __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem"]
 #: The income types that are pay from work (a person with Canadian pay has a payroll part on the return).
 PAY_TYPES = (IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT)
 #: Where Canadian tax and contributions are paid (a ledger sink).
-_CRA = "CA: Canada Revenue Agency"
+_CRA = CRA
 #: The program EI premiums pay into (no benefit is modeled).
 _EI_PROGRAM = "ca_ei"
 #: The income types of a sale's gain.
@@ -330,9 +333,13 @@ class CATaxSystem(TaxSystemDefaults):
         )
 
     def registered_plan_taxes(self, member: Any, year: int) -> TaxPart:
-        """The monthly taxes on ``member``'s over-contributions, which have returns of their own (T1-OVP and RC243) but are
-        settled with the year's tax (:func:`~life_model.countries.ca.accounts.excess_tax`)."""
+        """The monthly taxes on ``member``'s over-contributions, which have returns of their own (T1-OVP, RC243 and RC728) but
+        are settled with the year's tax (:func:`~life_model.countries.ca.accounts.excess_tax`), and the tax on what an
+        estate that nobody inherits has of the member's FHSAs (its T3 return)."""
         taxes = excess_tax(member, year)
+        left = ca_profile(member).estate_income if member.is_deceased else 0.0
+        if left:
+            taxes["T3"] = estate_income_tax(left, year_law(member, year))
         return TaxPart(other_taxes=sum(taxes.values()), lines=taxes) if taxes else NO_PART
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
@@ -562,7 +569,7 @@ class CATaxSystem(TaxSystemDefaults):
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> list[PayrollItem]:
         """What is withheld from a withdrawal from a Canadian registered account: the lump-sum rate for the amount from an
-        RRSP and from a RRIF, except from the RRIF's minimum (``required``); nothing from a TFSA.
+        RRSP, an FHSA and a RRIF, except from the RRIF's minimum (``required``); nothing from a TFSA.
 
         A RRIF withdrawal made before the year's minimum is paid counts toward it, but has tax withheld here: the engine
         asks about a withdrawal both before and after making it, so what is left of the minimum has no one answer.
@@ -741,10 +748,12 @@ class CATaxSystem(TaxSystemDefaults):
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), and settle
         the years of the principal residence exemption for all the homes at once. The deemed sales are
         :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
-        nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The family's
-        benefits are figured again for who is left."""
+        nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
+        plans pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`), and the family's benefits
+        are figured again for who is left."""
         ca_profile(person).probate_value = probate_value(person)
         designate_homes(person)
+        pass_first_home_plans(person)
         heir = heir_of(person)
         leave_children(person)
         after_death(person, heir)
@@ -768,7 +777,8 @@ class CATaxSystem(TaxSystemDefaults):
         pay_out_plans(decedent, beneficiary, accounts)
 
     def end_deferred(self, decedent: Any, accounts: list) -> None:
-        """The registered accounts nobody inherits end: an RRSP's or a RRIF's value is income of the last return
+        """The registered accounts nobody inherits end: an RRSP's or a RRIF's value is income of the last return, an FHSA's
+        of the estate
         (:func:`~life_model.countries.ca.estate.leave_plans`)."""
         leave_plans(decedent, accounts)
 

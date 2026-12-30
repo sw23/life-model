@@ -11,14 +11,30 @@ their final return, which the spouse or heir settles with the year's, taxes the 
 * **To a spouse resident in Canada** nothing is taxed yet: holdings and homes pass at their cost
   (:func:`pass_holding`), and an RRSP, a RRIF or a TFSA simply becomes the spouse's.
 * **To anyone else** the gain on each holding is the decedent's (:func:`pass_holding`, :func:`pass_home`, after the
-  principal residence exemption), the heir's cost is the value, and the value of an RRSP or a RRIF is the decedent's income (:func:`pay_out_plans`); the
-  heir receives it whole, and pays the tax with the final return. A TFSA is paid out untaxed.
+  principal residence exemption), the heir's cost is the value, and the value of an RRSP or a RRIF is the decedent's
+  income (:func:`pay_out_plans`); the heir receives it whole, and pays the tax with the final return. A TFSA is paid
+  out untaxed.
 * **To nobody** (no one in the model inherits) the same is taxed: the holdings and homes at the death
   (:func:`leave_holdings`), and the plans once the accounts named for somebody have passed (:func:`leave_plans`). The
   return is figured at once and the estate pays it.
 
 Homes that are taxed together share the years of the principal residence exemption the way that taxes least
 (:func:`designate_homes`).
+
+**A First Home Savings Account is never the decedent's income.** Whoever receives it is taxed, which no other plan does:
+
+* A spouse resident in Canada who could open an FHSA of their own is taken to be the successor holder: the account is
+  theirs, untaxed, and outside their own room (:func:`pass_fhsas`). It closes when their own participation ends, which
+  starts now unless they had an account. Another spouse is taken to move it to an RRSP (or a RRIF past the age for
+  one), untaxed and without room. An excess the decedent left does not go free: it counts as the successor's own
+  contribution, and is income and an RRSP contribution of the other spouse.
+* Anyone else has the whole amount as income of the year (line 12906), with the lump-sum tax withheld from it
+  (:func:`pay_out_plans`).
+* Nobody: it is the estate's income (:func:`leave_plans`), taxed as a graduated rate estate is, at a person's federal
+  and Ontario rates with no personal credits (:func:`estate_income_tax`).
+
+A **Home Buyers' Plan** balance goes on with a spouse resident in Canada, or is the decedent's income
+(:mod:`~life_model.countries.ca.hbp`).
 
 On the final return net capital losses reduce any income, gifts are limited to the whole net income, and there is no
 minimum tax (``T1Facts.final``). A loss is not carried back to an earlier year.
@@ -31,19 +47,30 @@ spouse. Every estate is taken to go through probate. The heir pays the tax, or t
 import math
 from typing import Any
 
+from ...account.rules import kind_for, room_state, track_excess
 from ...ledger import FlowKind
+from ...tax.brackets import apply_brackets
 from ...tax.income import IncomeType
-from .config import CADeathYear
+from .accounts import convert, rrsp_eligible
+from .config import CADeathYear, CATaxYear
+from .facts import year_law
+from .features import missing
+from .fhsa import FHSARoom, fhsa_accounts, fhsa_state, opening_refusal
+from .on428 import surtax
+from .payroll import lump_sum_tax
 from .profile import ca_profile
 from .property import designate_at_death, pass_on_designations, share_at_death
-from .t1 import pct
+from .t1 import pct, rows
 
 __all__ = [
     "designate_homes",
     "estate_administration_tax",
+    "estate_income_tax",
     "heir_of",
     "leave_holdings",
     "leave_plans",
+    "pass_fhsas",
+    "pass_first_home_plans",
     "pass_holding",
     "pass_home",
     "pay_out_plans",
@@ -51,6 +78,8 @@ __all__ = [
 ]
 
 CA = "CA"
+#: Who the tax withheld from a payment is paid to.
+CRA = "CA: Canada Revenue Agency"
 
 
 def heir_of(person: Any, account: Any = None) -> Any:
@@ -128,9 +157,59 @@ def leave_holdings(person: Any) -> None:
         pass_home(person, home, home.share_of(person))
 
 
+def pass_first_home_plans(person: Any) -> None:
+    """Pass what ``person``, who died, has under the first-home plans to a spouse resident in Canada: the balance of a Home
+    Buyers' Plan, and the FHSAs (:func:`pass_fhsas`)."""
+    spouse = person.spouse
+    if spouse is None or spouse.is_deceased or not _resident(spouse):
+        return
+    ca_profile(person).hbp.pass_to(ca_profile(spouse).hbp)
+    pass_fhsas(person, spouse, [one for one in fhsa_accounts(person) if heir_of(person, one) is spouse])
+
+
+def pass_fhsas(person: Any, spouse: Any, accounts: list) -> None:
+    """Make ``accounts``, ``person``'s FHSAs that ``spouse`` inherits, the spouse's as a successor holder, or RRSPs when the
+    spouse could not open an FHSA (see the module docstring). The engine moves them afterwards."""
+    year, month = person.model.year, person.model.month
+    if not accounts:
+        return
+    state = fhsa_state(person, year)
+    held = sum(account.balance for account in accounts)
+    excess = 0.0 if state is None else min(held, FHSARoom().excess(state, person, year))
+    if opening_refusal(spouse, year, month) is None:
+        _deem_contributed(spouse, accounts[0].kind, excess)
+        return
+    for account in accounts:
+        convert(account, "rrsp" if rrsp_eligible(spouse, year) else "rrif")
+    if excess:
+        _book_fhsa(spouse, accounts[0], excess)
+        _deem_contributed(spouse, kind_for(CA, "rrsp"), excess)
+
+
+def _deem_contributed(person: Any, kind: Any, amount: float) -> None:
+    """Count ``amount`` against ``person``'s room under ``kind``, which is opened when they have none. (In an FHSA it is not
+    deductible.)"""
+    state = room_state(person, kind, person.model.year)
+    if amount > 0:
+        state.contributed += amount
+        track_excess(kind.rules.room, state, person, person.model.year, person.model.month)
+
+
+def _book_fhsa(receiver: Any, account: Any, amount: float) -> None:
+    """Book ``amount`` of a decedent's FHSA as income of who receives it (line 12906)."""
+    receiver.income.add(
+        IncomeType.PRETAX_DISTRIBUTION,
+        amount,
+        source="fhsa_death",
+        origin=account,
+        attributes={"payment": "lump_sum"},
+    )
+
+
 def _end_plan(person: Any, account: Any, amount: float) -> None:
-    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income, unless it is a TFSA's."""
-    if amount > 0 and account.kind.code != "tfsa":
+    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income, unless it is a TFSA's or an
+    FHSA's."""
+    if amount > 0 and account.kind.code not in ("tfsa", "fhsa"):
         person.income.add(
             IncomeType.PRETAX_DISTRIBUTION,
             amount,
@@ -141,23 +220,51 @@ def _end_plan(person: Any, account: Any, amount: float) -> None:
 
 
 def leave_plans(person: Any, accounts: list) -> None:
-    """End ``person``'s registered ``accounts`` that nobody inherits, for tax. The money stays with the estate."""
+    """End ``person``'s registered ``accounts`` that nobody inherits, for tax: an FHSA is the estate's income, any other plan
+    the decedent's. The money stays with the estate."""
     for account in accounts:
+        if account.kind.code == "fhsa":
+            ca_profile(person).estate_income += account.balance
         _end_plan(person, account, account.balance)
+
+
+def estate_income_tax(income: float, law: CATaxYear) -> float:
+    """The tax on the ``income`` of a graduated rate estate (T3 return and Form T3ON): the federal and Ontario brackets,
+    and Ontario's surtax. An estate has no personal credits."""
+    assert law.federal is not None and law.ontario is not None
+    ontario = apply_brackets(income, rows(law.ontario.brackets))
+    return apply_brackets(income, rows(law.federal.brackets)) + ontario + surtax(ontario, law.ontario)
 
 
 def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
     """End ``person``'s registered ``accounts`` that pass to an ``heir`` who is not the spouse: the value is the heir's cash,
-    and that of an RRSP or a RRIF is income on the final return. Nothing is withheld."""
+    and that of an RRSP or a RRIF is income on the final return, with nothing withheld. An FHSA's is the heir's income, less the
+    tax withheld from a lump sum."""
     for account in accounts:
         amount = account.withdraw(account.balance)
         _end_plan(person, account, amount)
         if amount > 0:
             cause = f"estate of {person.name}"
+            if account.kind.code == "fhsa":
+                amount -= _tax_heir(heir, account, amount)
             heir.receive_cash(amount, kind=FlowKind.INHERITANCE, from_account=account, cause=cause)
         account.model.registries.accounts_by_kind.unregister(account)
         account.model.registries.registered_accounts.unregister(person, account)
         account.remove()
+
+
+def _tax_heir(heir: Any, account: Any, amount: float) -> float:
+    """Book ``amount`` from a decedent's FHSA as ``heir``'s income and pay the tax withheld from it, which is returned."""
+    if not _resident(heir):
+        raise missing("cross_border")
+    _book_fhsa(heir, account, amount)
+    year = account.model.year
+    tax = lump_sum_tax(amount, year_law(heir, year).payroll)
+    account.model.ledger.post_transfer(
+        tax, account, None, FlowKind.TAX, sink=CRA, cause="lump-sum withholding tax", agent=heir
+    )
+    ca_profile(heir).payments_for(year).withheld += tax
+    return tax
 
 
 def probate_value(person: Any) -> float:
