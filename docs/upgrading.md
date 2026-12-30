@@ -139,6 +139,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   paying a private loan deducted up to $2,500 a year, and an heir also what the deceased had paid.
 - **An `end_rental` event** ends a rental that passed to somebody else at a death, also when it names the person who died. The
   rent went on to the end of the run.
+- **The rent of a renter who dies** ends at the death, unless a spouse survives them. Every heir went on paying it to the end
+  of the run: with a rent of $1,000, $31,000 in the two and a half years after a death in June. To have an heir go on paying,
+  as before, set `kept_by_heir: true` on the rental (`Apartment(kept_by_heir=True)`). A `start_rental` event dated after the
+  renter's death is skipped, and so is an `end_rental` event for a rental that has ended.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country

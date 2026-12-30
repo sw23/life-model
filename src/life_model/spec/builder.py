@@ -1216,6 +1216,7 @@ class _Builder:
             name=rental.name,
             rent_monthly=rental.rent_monthly,
             rent_growth_pct=_growth(rental.rent_growth_pct),
+            kept_by_heir=rental.kept_by_heir,
             **_situs(rental),
         )
 

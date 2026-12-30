@@ -8,7 +8,9 @@
 import unittest
 
 from ..account.bank import BankAccount
+from ..dependents.child import Child
 from ..housing.apartment import Apartment
+from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -40,6 +42,90 @@ class TestApartment(unittest.TestCase):
         model.run()
         # Rent escalates 10% per year after each year's rent is paid.
         self.assertAlmostEqual(apartment.monthly_rent, 1000 * 1.10 * 1.10, places=2)
+
+
+class TestTheRentersDeath(unittest.TestCase):
+    """Sam rents for 1,000 a month and dies in June 2026, before that month's bills are paid."""
+
+    def setUp(self):
+        self.model = LifeModel(start_year=2026, end_year=2028, seed=1, checks="strict")
+        self.family = Family(self.model)
+        self.events = []
+        self.sam = self.person("Sam")
+
+    def person(self, name):
+        person = Person(self.family, name, 45, 100, Spending(self.model, 0), state="TX")
+        BankAccount(person, company="Bank", balance=100_000, interest_pct=0)
+        return person
+
+    def rents(self, person, name="Flat", rent=1_000, **more):
+        return Apartment(person, name, rent, 0, **more)
+
+    def dies(self, person, year, month):
+        self.events.append(LifeEvent(year, "death", person.die, month=month))
+
+    def paid(self):
+        """The rent paid, by rental and payer."""
+        LifeEvents(self.model, self.events)
+        result = self.model.run()
+        self.assertTrue(all(record.ok for record in result.conservation()))
+        names = {person.unique_id: person.name for person in (*self.family.members, *self.model.deceased_people)}
+        paid = {}
+        for entry in self.model.ledger.entries:
+            if str(entry.sink).startswith("rent: "):
+                key = (entry.sink[6:], names[entry.agent_id])
+                paid[key] = paid.get(key, 0) + entry.amount
+        return paid
+
+    def test_ends_for_an_heir(self):
+        self.rents(self.sam)
+        self.rents(self.person("Kim"), "Studio", 800)
+        self.dies(self.sam, 2026, 6)
+        self.assertEqual(self.paid(), {("Flat", "Sam"): 5_000, ("Studio", "Kim"): 28_800})
+        self.assertIn("the rent for Flat ended at Sam's death", [event.message for event in self.model.event_log.list])
+
+    def test_goes_on_for_a_spouse(self):
+        self.rents(self.sam)
+        kim = self.person("Kim")
+        self.sam.get_married(kim)
+        self.dies(self.sam, 2026, 6)
+        self.assertEqual(self.paid(), {("Flat", "Sam"): 5_000, ("Flat", "Kim"): 31_000})
+
+    def test_kept_by_an_heir(self):
+        self.rents(self.sam, kept_by_heir=True)
+        self.person("Kim")
+        self.dies(self.sam, 2026, 6)
+        self.assertEqual(self.paid(), {("Flat", "Sam"): 5_000, ("Flat", "Kim"): 31_000})
+
+    def test_the_death_of_the_spouse_who_took_it_over(self):
+        for kept, rest in ((False, {}), (True, {("Flat", "Lee"): 21_000})):
+            with self.subTest(kept=kept):
+                self.setUp()
+                self.rents(self.sam, kept_by_heir=kept)
+                kim = self.person("Kim")
+                self.sam.get_married(kim)
+                self.person("Lee")
+                self.dies(self.sam, 2026, 6)
+                self.dies(kim, 2027, 4)
+                self.assertEqual(self.paid(), {("Flat", "Sam"): 5_000, ("Flat", "Kim"): 10_000, **rest})
+
+    def test_ends_with_nobody_to_inherit(self):
+        for kept in (False, True):
+            with self.subTest(kept=kept):
+                self.setUp()
+                self.rents(self.sam, kept_by_heir=kept)
+                self.dies(self.sam, 2026, 6)
+                self.assertEqual(self.paid(), {("Flat", "Sam"): 5_000})
+                self.assertFalse([agent for agent in self.model.agents if isinstance(agent, Apartment)])
+
+    def test_ends_beside_a_child(self):
+        # The heir takes over the child, but not the home the child lived in.
+        self.rents(self.sam)
+        kim = self.person("Kim")
+        child = Child(self.sam, "Ann", birth_year=2016)
+        self.dies(self.sam, 2026, 6)
+        self.assertEqual(self.paid(), {("Flat", "Sam"): 5_000})
+        self.assertEqual(kim.children, [child])
 
 
 if __name__ == "__main__":

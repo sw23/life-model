@@ -1775,6 +1775,8 @@ class Person(LifeModelAgent):
             to inherit, the return is figured at once and the estate pays it (:meth:`_settle_last_returns`).
           * Insurance on the deceased's own health, care or pay ends; a policy on property or liability goes on for the
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
+          * A rental ends with the renter, or goes on for a surviving spouse, or for another heir who keeps it
+            (:meth:`~life_model.housing.apartment.Apartment.settle_owner_death`).
           * Recurring gifts end with the giver, or go on with a surviving spouse, never with another heir
             (:meth:`~life_model.charity.donation.Donation.settle_donor_death`).
           * A donor-advised fund goes on with the inheritor as its adviser, outside the estate
@@ -1824,6 +1826,10 @@ class Person(LifeModelAgent):
         #     one on what passes to the inheritor (a car, a home) goes on.
         for policy in list(self.model.registries.general_insurance_policies.get_items(self)):
             policy.settle_owner_death(inheritor, is_spouse=spouse is not None)
+
+        # A rental ends, or goes on for a surviving spouse or an heir who keeps it.
+        for apartment in list(self.apartments):
+            apartment.settle_owner_death(self, inheritor, is_spouse=spouse is not None)
 
         # Recurring gifts end, or go on with a surviving spouse; the year's stay on the decedent's return.
         for donation in list(self.donations):

@@ -1087,6 +1087,7 @@ Builds: `Apartment`.
 | `name` | string |  | `"Apartment"` | `Apartment.name` | Name of the rental. |
 | `rent_monthly` | number | money/month | **required** | `Apartment.monthly_rent` | Monthly rent. |
 | `rent_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `5.0` | `Apartment.yearly_increase` | Yearly rent increase; 'economy' follows inflation. The core default is 5 (the validator warns when it is left unset). |
+| `kept_by_heir` | boolean |  | `False` | `Apartment.kept_by_heir` | Whether an heir other than a surviving spouse goes on renting it after this person's death: set it when somebody who inherits lives there. False: the rent ends at the death. A surviving spouse always goes on with it. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this rental; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the rental's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 

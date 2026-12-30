@@ -517,6 +517,11 @@ def _move(builder: "_Builder", person, event: s.MoveEvent, place) -> None:
 
 
 def _start_rental(builder: "_Builder", person, item: s.Rental) -> None:
+    """Rent the event's rental. One dated after the renter's death is skipped, whoever survives them."""
+    if person.is_deceased:
+        what = item.id or item.name
+        builder.model.event_log.add(Event(f"rental skipped: {person.name} died before renting {what}"))
+        return
     rental = builder.build_rental(person, item)
     if item.id is not None:
         builder.built.items[item.id] = rental
@@ -524,10 +529,13 @@ def _start_rental(builder: "_Builder", person, item: s.Rental) -> None:
 
 
 def _end_rental(builder: "_Builder", person, rental_id: str) -> None:
-    rental = builder.built.items[rental_id]
-    # After a death the rental is the inheritor's, whoever the event names.
-    for renter in (person, *builder.built.people.values()):
-        builder.model.registries.apartments.unregister(renter, rental)
+    """End a rental, whoever pays it: after a death it can be the heir's. One that has ended (with the renter's death),
+    or never started, is skipped."""
+    rental = builder.built.items.get(rental_id)
+    apartments = builder.model.registries.apartments
+    if rental is None or not any(apartments.unregister(p, rental) for p in builder.built.people.values()):
+        builder.model.event_log.add(Event(f"rental end skipped: nobody rents {rental_id}"))
+        return
     rental.remove()
 
 

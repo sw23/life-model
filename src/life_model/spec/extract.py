@@ -1272,6 +1272,7 @@ class _Extractor:
                     name=apartment.name,
                     rent_monthly=apartment.monthly_rent,
                     rent_growth_pct=_growth(apartment._yearly_increase_override),
+                    kept_by_heir=apartment.kept_by_heir,
                     **self.situs(apartment),
                 )
             )
@@ -1480,13 +1481,26 @@ class _Extractor:
 
         lines = {self.item_id(line): line for line in self.model.agents if isinstance(line, DatedBridgeLine)}
         skipped = getattr(getattr(self.model, "household", None), "skipped_homes", set())
+        pending = self.pending_sources()
+        living = set(self.person_ids.values())
+        # Who has each rental to end: the renter or their heir now, or whoever starts it later.
+        renters = {e.rental.id: e.person for e in pending if isinstance(e, s.StartRentalEvent) and e.person in living}
+        for person in self.people():
+            renters.update((self.item_id(rental), self.pid(person)) for rental in person.apartments)
         events: list[s.Event] = []
-        for source in self.pending_sources():
+        for source in pending:
             if isinstance(source, s.Marriage):
                 continue
             # A home whose purchase was skipped (the buyer had died) never exists: drop later events on it.
             if _home_target(source) in skipped:
                 continue
+            # Nor does a rental whose renter had died before it started; one that has ended has no end to come.
+            if isinstance(source, s.StartRentalEvent) and source.person not in living:
+                continue
+            if isinstance(source, s.EndRentalEvent):
+                if source.rental not in renters:
+                    continue
+                source = source.model_copy(update={"person": renters[source.rental]})
             if isinstance(source, s.BridgeEvent) and (line := lines.get(source.bridge)) is not None:
                 if line.home.sold or line.person.is_deceased:
                     continue

@@ -2671,6 +2671,13 @@ class Rental(SpecModel):
         core="Apartment.yearly_increase",
         typical_above_one=True,
     )
+    kept_by_heir: bool = spec_field(
+        False,
+        description="Whether an heir other than a surviving spouse goes on renting it after this person's death: set it "
+        "when somebody who inherits lives there. False: the rent ends at the death. A surviving spouse always goes on "
+        "with it.",
+        core="Apartment.kept_by_heir",
+    )
 
 
 Housing = Annotated[Home | Rental, Field(discriminator="kind")]

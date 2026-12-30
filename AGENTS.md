@@ -390,7 +390,7 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `Salary` growth default to 0%; a widowed spouse keeps only their own spending (the deceased's budget ends
   unless `Spending(survivor_pct=)`, spec `spending.survivor_pct`, passes a share); a married person's home is
   taken as both spouses' (`Home(joint=False)` for one's own), which decides how its basis moves at a death; rent
-  rises 5%; investments grow at 7%; cash without a stated rate earns 3% (a checking account that pays nothing needs `interest_pct: 0`) and surplus cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
+  rises 5%, and ends at the renter's death unless a spouse survives them or `Apartment(kept_by_heir=True)`; investments grow at 7%; cash without a stated rate earns 3% (a checking account that pays nothing needs `interest_pct: 0`) and surplus cash is never invested without a `SavingsPolicy`; every child costs its parent's residence country's bands
   (`model.cost_level(person, "children")`; a country without cost levels is an error, never another country's) on
   top of spending; health costs stop with the job (no coverage before Medicare, no Medicare premiums without
   `healthcare`); funeral and final-year medical costs are charged only for a person with a `healthcare`
