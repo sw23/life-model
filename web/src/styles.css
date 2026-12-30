@@ -1,5 +1,5 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --page: light-dark(#f9f9f9, #0b0b0b);
   --surface: light-dark(#ffffff, #191919);
   --ink: light-dark(#191919, #efefef);
@@ -18,6 +18,8 @@
   color: var(--ink);
   background: var(--page);
 }
+/* The visitor's choice, which picks the second of each pair of colors above. */
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -53,6 +55,7 @@ select.link option { color: var(--ink); background: var(--surface); }
 }
 .top h1 { margin-right: 12px; }
 .top a { margin-left: auto; }
+.top .theme { min-width: 62px; }
 
 main {
   display: grid; grid-template-columns: 380px minmax(0, 1fr); align-items: start; gap: 20px;

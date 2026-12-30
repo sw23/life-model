@@ -5,6 +5,7 @@ import { Findings } from "./components/Findings";
 import { HouseholdEditor } from "./components/HouseholdEditor";
 import { Results } from "./components/Results";
 import { TextEditor } from "./components/TextEditor";
+import { ThemeButton } from "./components/ThemeButton";
 import { UndoButtons } from "./components/UndoButtons";
 import { YearDetail } from "./components/YearDetail";
 import { type EngineStatus, startBrowserEngine } from "./engine/browser";
@@ -248,6 +249,7 @@ export function App() {
           }}
         />
         <a href="https://life-model.readthedocs.io/">Documentation</a>
+        <ThemeButton />
       </header>
 
       <main>

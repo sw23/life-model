@@ -14,6 +14,8 @@ with yours, or choose an example under **Start from…** to look around first.
 
 The form is on the left, and the results are on the right. Every edit runs the simulation again.
 
+The page starts in light colors. **Dark**, at the top, switches to dark ones, and the browser remembers your choice.
+
 ## 2. Fill in the form
 
 **Household** has the years to simulate, and **Yearly growth**: how fast investments, prices, pay and home values rise.
