@@ -291,7 +291,7 @@ class RegisteredAccount(KindedAccount, Investment):
         state = self._payer_room(payer, year)
         if state is None:
             return math.inf
-        return self.rules.room.remaining(state, payer, year)  # type: ignore[union-attr]
+        return self.rules.room.remaining_for_another(state, payer, year)  # type: ignore[union-attr]
 
     @property
     def earnings(self) -> float:

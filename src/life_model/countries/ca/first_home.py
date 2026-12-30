@@ -23,8 +23,13 @@ the ``buy_home`` event's ``canada.first_time_buyer`` states it, and the validato
 contradict the homes in the spec.
 
 A home that is owned is taken to be lived in, as in :mod:`~life_model.countries.ca.property`, and one the spouse owned counts
-from the marriage. A home sold before the run is known only from ``accounts[].canada.last_lived_in_own_home``. The
-"grace" is the 30 days before a withdrawal in which the buyer may already own the home: a month in a model of months.
+from the marriage. A home sold before the run is known only from ``accounts[].canada.last_lived_in_own_home``, the person's or
+their spouse's. The "grace" is the 30 days before a withdrawal in which the buyer may already own the home: a month in a
+model of months.
+
+The home that is bought must be in Canada, and the person who withdraws must get a share of it: they buy it, or their spouse
+buys a joint one (s.146.01(1), "qualifying home" and "regular eligible amount" (c), and (2)(a); s.146.6(1), "qualifying home"
+and "qualifying withdrawal" (c)). :func:`cannot_be_for` says why one does not qualify.
 """
 
 from collections.abc import Iterable
@@ -34,7 +39,9 @@ from typing import Any
 __all__ = [
     "DAYS_IN_MONTH",
     "Owned",
+    "cannot_be_for",
     "cannot_open",
+    "from_the_marriage",
     "has_started",
     "month_number",
     "owned_homes",
@@ -45,6 +52,8 @@ __all__ = [
 _MONTHS = 12
 #: How many days of a rule make a month of the model.
 DAYS_IN_MONTH = 30
+#: A difference between two amounts of less than this is the rounding of the arithmetic.
+HALF_CENT = 0.005
 
 
 def month_number(year: int, month: int) -> int:
@@ -83,6 +92,23 @@ def purchase_in_time(withdrawn: tuple[int, int], bought: tuple[int, int], law: A
     return first <= month_number(*bought) < month_number(withdrawn[0] + 1, law.purchase_deadline_month)
 
 
+def cannot_be_for(country: str, share: bool) -> str | None:
+    """Why a home in ``country``, which the person who withdraws gets a ``share`` of or not, does not qualify (None: it
+    does)."""
+    if country != "CA":
+        return "the home is not in Canada"
+    return None if share else "the person who withdraws gets no share of the home"
+
+
+def from_the_marriage(homes: Iterable[Owned], married: int | None) -> Iterable[Owned]:
+    """A spouse's ``homes`` as they count for the other: a joint one whole, and one of their own from the month they
+    ``married`` (None: before anything known)."""
+    for home in homes:
+        since = max((one for one in (home.since, married) if one is not None), default=None)
+        if home.until is None or since is None or home.until >= since:
+            yield home if home.own else Owned(since, home.until, False)
+
+
 def cannot_open(age: int, turning: int, resident: bool, owned: bool, law: Any) -> str | None:
     """Why somebody of ``age``, who turns ``turning`` this year, cannot open an FHSA (None: they can)."""
     if age < law.opening_age:
@@ -115,6 +141,7 @@ def married_since(person: Any) -> int | None:
 def _homes_of(owner: Any, own: bool) -> Iterable[Owned]:
     """The homes ``owner`` has or had, for ``owner`` (``own``) or for their spouse."""
     from ...model import EventKind
+    from .. import item_block
 
     profile = owner.profile("CA")
     for home in owner.model.registries.homes.get_items(owner):
@@ -126,25 +153,19 @@ def _homes_of(owner: Any, own: bool) -> Iterable[Owned]:
             bought = None if home is None else home.purchase_period
             since = None if bought is None else month_number(*bought)
             yield Owned(since, month_number(event.year, event.month), own or (home is not None and home.joint))
+    last_years = [
+        block.last_lived_in_own_home
+        for account in owner.model.registries.registered_accounts.get_items(owner)
+        if (block := item_block(account, "CA")) is not None and block.last_lived_in_own_home is not None
+    ]
+    if last_years:
+        yield Owned(None, month_number(max(last_years), _MONTHS), own)
 
 
 def owned_homes(person: Any) -> list[Owned]:
     """The homes ``person`` and their spouse own, or sold, so far (see the module docstring)."""
-    from .. import item_block
-
     found = list(_homes_of(person, True))
-    last_years = [
-        block.last_lived_in_own_home
-        for account in person.model.registries.registered_accounts.get_items(person)
-        if (block := item_block(account, "CA")) is not None and block.last_lived_in_own_home is not None
-    ]
-    if last_years:
-        found.append(Owned(None, month_number(max(last_years), _MONTHS)))
     spouse = person.spouse
     if spouse is not None and "CA" in spouse.profiles:
-        married = married_since(person)
-        for home in _homes_of(spouse, False):
-            since = max((one for one in (home.since, married) if one is not None), default=None)
-            if home.until is None or since is None or home.until >= since:
-                found.append(home if home.own else Owned(since, home.until, False))
+        found.extend(from_the_marriage(_homes_of(spouse, False), married_since(person)))
     return found

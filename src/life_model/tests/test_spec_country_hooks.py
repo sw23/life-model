@@ -243,6 +243,22 @@ class TestCountryBlocksOnItems(unittest.TestCase):
             fragments.SpecFragment(country="ZY", item_blocks={"Job": ZedlandJob})
 
 
+class TestACountryBlockOnARegisteredAccount(unittest.TestCase):
+    def test_the_block_is_written_back_as_it_is_now(self):
+        """The block an account was built with is written back, or what the country's ``account`` extractor gives instead."""
+        now: dict = {}
+        blocks = {"block_field": "zedland", "item_blocks": {"RegisteredAccount": ZedlandJob}}
+        register_fragments(self, zz={**blocks, "extractors": {"account": lambda extract: now}})
+        tfsa = {"kind": "zz_tfsa", "country": "ZZ", "id": "tfsa", "balance": 0, "growth_pct": 0}
+        tfsa["zedland"] = {"union_member": True}
+        model = build(spec_with({"accounts": [*spec_with().people[0].accounts, tfsa]}))
+        (written,) = _Extractor(model).registered_accounts(model.household.people["rae"])
+        self.assertEqual(written.zedland, ZedlandJob(union_member=True))
+        now["zedland"] = ZedlandJob(union_member=False)
+        (written,) = _Extractor(model).registered_accounts(model.household.people["rae"])
+        self.assertEqual(written.zedland, ZedlandJob(union_member=False))
+
+
 class TestACountryBlockOnAPurchase(unittest.TestCase):
     def test_a_block_on_a_purchase_is_there_when_it_is_paid(self):
         """The transfer tax at closing reads the buyer's standing."""

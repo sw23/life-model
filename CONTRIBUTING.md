@@ -225,8 +225,6 @@ expected failure until the engine closes it. The known limitations today:
   Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). A
   home's own `canada` block is delivered after the closing, so the municipality is read from the event's. Money from an
   FHSA or the Home Buyers' Plan is in the check when it is withdrawn before the purchase.
-- **A registered account's country block** (`accounts[].canada`) is not written back by `spec_from_model`, so an FHSA's
-  history and a Home Buyers' Plan balance from before the run are lost.
 - **A child added while the run goes on** (`person.add_child`) is not reported to a country's record, so the benefits
   already scheduled do not count the child until the next July. A birth planned in the spec (`children[].birth_year` in a later
   year) is counted from the month after it.

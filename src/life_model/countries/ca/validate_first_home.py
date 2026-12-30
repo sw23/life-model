@@ -8,9 +8,11 @@ among the neutral checks (the CA fragment's ``SpecFragment.check_points``: :func
 
 * ``first_home_field_misplaced`` (an error): a field of ``accounts[].canada`` on an account it does not belong to;
 * ``fhsa_history_not_given`` (an error): an FHSA with a balance that does not say when it was opened;
+* ``fhsa_contributed_above_limits`` (a warning): more ``contributed`` than the limits of the years since then allow;
 * ``fhsa_cannot_open`` (an error): an FHSA opened in the run by somebody who may not open one;
 * ``first_home_withdrawal_not_qualifying`` (an error): an ``hbp_withdrawal``, or an ``fhsa_withdrawal`` that names a
-  home, by somebody who is not a first-time buyer, or for a home that is not bought in time;
+  home, by somebody who is not a first-time buyer, or for a home that is not bought in time, is not in Canada or is their
+  spouse's alone;
 * ``first_home_money_after_closing`` (a warning): one that comes after the purchase, whose cash cannot pay for it;
 * ``hbp_limit_exceeded`` (a warning): more than the plan's limit, whose rest is a taxable withdrawal;
 * ``first_time_buyer_not_given`` and ``first_time_buyer_contradicted`` (warnings): the land transfer tax refund, which
@@ -23,12 +25,32 @@ gives: those owned at the start, bought and sold by events, and ``last_lived_in_
 from collections.abc import Iterator
 from typing import Any
 
-from .first_home import Owned, cannot_open, month_number, owned_recently, purchase_in_time
+from .first_home import (
+    HALF_CENT,
+    Owned,
+    cannot_be_for,
+    cannot_open,
+    from_the_marriage,
+    month_number,
+    owned_recently,
+    purchase_in_time,
+)
 
 __all__ = ["check_first_home"]
 
 CA = "CA"
-_FHSA_FIELDS = ("opened", "contributed", "transferred_from_rrsp", "undeducted", "first_qualifying_withdrawal")
+_FHSA_FIELDS = (
+    "opened",
+    "contributed",
+    "transferred_from_rrsp",
+    "undeducted",
+    "above_limits",
+    "above_limits_transferred",
+    "above_limits_withdrawn",
+    "carry_forward",
+    "restored_room",
+    "first_qualifying_withdrawal",
+)
 _HBP_FIELDS = ("hbp_first_withdrawal", "hbp_balance", "hbp_withdrawn")
 _PLAN_EVENTS = ("hbp_withdrawal", "fhsa_withdrawal")
 
@@ -79,9 +101,16 @@ class _Checks:
         for event, month in zip(spec.events, self.months, strict=True):
             if isinstance(event, s.MarryEvent):
                 self._marry(event.person, event.spouse, month)
-        #: ``home id -> (event index, month, buyer)`` of each purchase.
-        self.bought = {
-            event.home.id: (i, self.months[i], event.person)
+        #: ``home id -> (event index, month, buyer, home)`` of each purchase: by an event, or before the run (no index) for a
+        #: home whose month is known.
+        self.bought: dict[str, tuple[int | None, int | None, str, Any]] = {
+            home.id: (None, since, person.id, home)
+            for person in spec.people
+            for home, since in self._held_at_the_start(person)
+            if home.id is not None and since is not None
+        }
+        self.bought |= {
+            event.home.id: (i, self.months[i], event.person, event.home)
             for i, event in enumerate(spec.events)
             if isinstance(event, s.BuyHomeEvent) and event.home.id is not None
         }
@@ -108,18 +137,23 @@ class _Checks:
 
     # --- the homes --------------------------------------------------------------------------------
 
-    def _homes_of(self, owner: str, own: bool) -> Iterator[Owned]:
+    def _held_at_the_start(self, person: Any) -> Iterator[tuple[Any, int | None]]:
+        """The homes in ``person``'s ``housing``, with the month each was bought in (None: not said)."""
         from ...spec import schema as s
 
-        homes = []
         block = self.spec.canada
         bought = {one.home: one.month for one in (block.home_purchases or ())} if block is not None else {}
-        for home in self.people[owner].housing if owner in self.people else ():
+        for home in person.housing:
             if isinstance(home, s.Home):
                 since = None if home.purchase_year is None else month_number(home.purchase_year, 1)
                 if home.id in bought:
                     since = month_number(*map(int, bought[home.id].split("-")))
-                homes.append((home, since))
+                yield home, since
+
+    def _homes_of(self, owner: str, own: bool) -> Iterator[Owned]:
+        from ...spec import schema as s
+
+        homes = list(self._held_at_the_start(self.people[owner])) if owner in self.people else []
         homes += [
             (event.home, month)
             for event, month in zip(self.spec.events, self.months, strict=True)
@@ -132,20 +166,18 @@ class _Checks:
                 if event.action == "sell_home" and home.id is not None and event.home == home.id
             ]
             yield Owned(since, sales[0] if sales else None, own or bool(getattr(home, "joint", False)))
+        for account in self.people[owner].accounts if owner in self.people else ():
+            last = getattr(getattr(account, "canada", None), "last_lived_in_own_home", None)
+            if last is not None:
+                yield Owned(None, month_number(last, 12), own)
 
     def homes(self, who: str) -> list[Owned]:
         """The homes ``who`` and their spouse have in the spec, as :func:`~life_model.countries.ca.first_home.owned_homes`
         has them in a run."""
         found = list(self._homes_of(who, True))
-        for account in self.people[who].accounts:
-            last = getattr(getattr(account, "canada", None), "last_lived_in_own_home", None)
-            if last is not None:
-                found.append(Owned(None, month_number(last + 1, 1) - 1))
         spouse, married = self.spouses.get(who, (None, None))
-        for home in self._homes_of(spouse, False) if spouse is not None else ():
-            since = max((one for one in (home.since, married) if one is not None), default=None)
-            if home.until is None or since is None or home.until >= since:
-                found.append(home if home.own else Owned(since, home.until, False))
+        if spouse is not None:
+            found.extend(from_the_marriage(self._homes_of(spouse, False), married))
         return found
 
     # --- the checks -------------------------------------------------------------------------------
@@ -167,18 +199,21 @@ class _Checks:
             for i, event in enumerate(self.spec.events)
             if isinstance(event, s.AddAccountEvent) and event.person in self.people
         ]
-        opened: set[str] = set()
+        opened: set[str] = {
+            person.id
+            for _, person, account, _ in places
+            if of_canada(account) and account.canada is not None and account.canada.opened is not None
+        }
         for path, person, account, month in places:
             if not isinstance(account, s.RegisteredAccount):
                 continue
             block = account.canada
             if block is not None:
-                yield from self._misplaced(path, account, block)
+                yield from self._misplaced(path, person, account, block)
+                yield from self._above_the_limits(path, person, block)
             if not of_canada(account) or account.kind != "fhsa" or person.id in opened:
                 continue
             opened.add(person.id)
-            if block is not None and block.opened is not None:
-                continue
             if account.balance:
                 yield Finding(
                     ERROR,
@@ -206,19 +241,53 @@ class _Checks:
         # Living elsewhere is the cross_border feature's to refuse.
         return cannot_open((month - month_number(*birth)) // 12, year - birth[0], True, owned, self.law.fhsa)
 
-    def _misplaced(self, path: str, account: Any, block: Any) -> Iterator:
+    def _above_the_limits(self, path: str, person: Any, block: Any) -> Iterator:
+        """A year's limit and what carries into the next make no more than the annual limit for each year since the opening."""
+        from ...spec.validate import WARNING, Finding
+
+        if block.opened is None:
+            return
+        last = self.checker.start - (self.checker.start_month == 1)
+        most = self.law.fhsa.annual_limit * max(0, last - block.opened + 1)
+        if block.contributed > most + HALF_CENT:
+            yield Finding(
+                WARNING,
+                f"{path}.canada.contributed",
+                f"{block.contributed:,.0f} is more than the limits from {block.opened} to {last} allow {person.name}'s FHSAs "
+                f"({most:,.0f}): it is taken as deducted already, but for undeducted and the excess of a negative "
+                "opening_room.",
+                "give what was above the limits as canada.above_limits, not in contributed.",
+                "fhsa_contributed_above_limits",
+            )
+
+    def _closed(self, person: Any, block: Any) -> bool:
+        """Whether the FHSAs that ``block`` tells of had to close before the run."""
+        if block.opened is None:
+            return False
+        law, born = self.law.fhsa, person.birth
+        birth_year = int(born.split("-")[0]) if born else self.checker.start - person.age
+        ends = [block.opened + law.maximum_participation_years, birth_year + law.closing_age]
+        if block.first_qualifying_withdrawal is not None:
+            ends.append(block.first_qualifying_withdrawal + law.closing_years_after_withdrawal)
+        return min(ends) < self.checker.start
+
+    def _misplaced(self, path: str, person: Any, account: Any, block: Any) -> Iterator:
         from ...spec.validate import ERROR, Finding
 
-        belongs = {"fhsa": _FHSA_FIELDS, "rrsp": _HBP_FIELDS, "spousal_rrsp": _HBP_FIELDS}
+        belongs = {"fhsa": _FHSA_FIELDS, "rrsp": _HBP_FIELDS, "spousal_rrsp": _HBP_FIELDS, "rrif": _HBP_FIELDS}
         mine = belongs.get(account.kind, ()) if account.country == CA else ()
+        if mine is _HBP_FIELDS and self._closed(person, block):
+            mine = (*_HBP_FIELDS, *_FHSA_FIELDS)
         wrong = [name for name in (*_FHSA_FIELDS, *_HBP_FIELDS) if getattr(block, name) and name not in mine]
         incomplete = []
         if not wrong and block.opened is None:
             incomplete += [f"{name} without opened" for name in _FHSA_FIELDS if getattr(block, name)]
         if not wrong and (block.hbp_first_withdrawal is None) != (not block.hbp_balance):
             incomplete.append("one of hbp_first_withdrawal and hbp_balance without the other")
-        if block.transferred_from_rrsp + block.undeducted > block.contributed:
+        if block.transferred_from_rrsp + block.undeducted > block.contributed + HALF_CENT:
             incomplete.append("contributed that is less than transferred_from_rrsp and undeducted together")
+        if max(block.above_limits_transferred, block.above_limits_withdrawn) > (block.above_limits or 0) + HALF_CENT:
+            incomplete.append("above_limits that is less than the part of it transferred or withdrawn")
         start = self.checker.start
         incomplete += [
             f"a {name} that is not before the run"
@@ -230,7 +299,8 @@ class _Checks:
                 ERROR,
                 f"{path}.canada",
                 f"the account's Canadian fields have {what}.",
-                "the fhsa fields go together on an fhsa account, the hbp fields on an rrsp or spousal_rrsp account.",
+                "the fhsa fields go together on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), "
+                "the hbp fields on an rrsp, spousal_rrsp or rrif account.",
                 "first_home_field_misplaced",
             )
 
@@ -251,6 +321,8 @@ class _Checks:
         purchase = self.bought.get(event.home)
         if purchase is None or purchase[2] not in (event.person, self.spouses.get(event.person, (None, None))[0]):
             reason = f"no buy_home event of {name} or their spouse buys {event.home!r}"
+        elif (why := self._cannot_be_for(event.person, purchase)) is not None:
+            reason = why
         elif purchase[1] is not None:
             bought_year, bought_month = divmod(purchase[1], 12)
             if not purchase_in_time(now, (bought_year, bought_month + 1), law):
@@ -268,7 +340,11 @@ class _Checks:
                 else "date the withdrawal and the purchase in time, or leave out home (the withdrawal is then taxable).",
                 "first_home_withdrawal_not_qualifying",
             )
-        elif purchase is not None and purchase[1] is not None and self._order(i) > self._order(purchase[0]):
+        elif (
+            purchase is not None
+            and purchase[1] is not None
+            and (purchase[0] is None or self._order(i) > self._order(purchase[0]))
+        ):
             yield Finding(
                 WARNING,
                 f"events[{i}]",
@@ -276,6 +352,15 @@ class _Checks:
                 "date it before the buy_home event: an earlier month, or an earlier at.day.",
                 "first_home_money_after_closing",
             )
+
+    def _cannot_be_for(self, who: str, purchase: tuple) -> str | None:
+        """Why the home of ``purchase`` does not qualify for ``who``, wherever and whenever it is bought (None: it does)."""
+        _, month, buyer, home = purchase
+        places = self.checker.residences(self.people[buyer])
+        lived = [place.country for place in places if month is None or place.month <= month]
+        married = self.spouses.get(who, (None, None))[1]
+        joint = home.joint and (married is None or month is None or married <= month)
+        return cannot_be_for(home.country or (lived or [places[0].country])[-1], buyer == who or joint)
 
     def _order(self, i: int) -> tuple:
         """Where event ``i`` fires among the events, as the validator orders them (the spec's list order does not count)."""

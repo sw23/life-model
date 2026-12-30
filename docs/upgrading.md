@@ -66,8 +66,15 @@ How far the results have been checked differs by part, so compare them with your
 - **Tax withheld from pay** has been compared with the Canada Revenue Agency's payroll calculator.
 - **Registered accounts, investments, homes and deaths** have been compared with other programs in part. The rest was
   checked against the official rules only.
-- **CPP and OAS, family benefits and the first-home plans** have not been compared with another calculator. Their
-  tests are worked by hand from the official rules.
+- **OAS** and its recovery tax have been compared with other calculators on the amounts of 2022 to 2025.
+- **The CPP retirement pension**, claimed at 65 on a record of earnings, has been compared with another calculator for 2022
+  to 2026. That covers little of the enhanced part of the pension, which mostly rests on our own reading of the law; it
+  gives the maximum pensions that are published. Early and late claims, survivor's pensions and the death benefit have
+  not been compared.
+- **Family benefits and the first-home plans** have not been compared with another calculator. Their tests are worked
+  by hand from the official rules.
+
+"Known problems in 0.7.0" below has two that meet some households in Ontario.
 
 ### Social Security amounts for 2027
 
@@ -127,6 +134,14 @@ loads. Delete the line: results stay the same. Growth follows the economy or the
 
 The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, with nothing to install.
 `life_model.tools` no longer has a `dashboard` tool.
+
+### Known problems in 0.7.0
+
+- **A U.S. citizen in Canada whose accounts are all in Canadian dollars** has their U.S. tax in the ledger in U.S. dollars
+  marked as Canadian ones. The bank pays the right amount, but the ledger does not add up, so a run with
+  `--checks strict` stops with a `conservation` error. An account in U.S. dollars, even a small one, avoids it.
+- **A December withdrawal in Canada that empties an account** and goes on to the next one can leave part of the year's tax
+  unpaid. It becomes a debt that is paid in January. In an example with $43,000 of tax, $96 was left. The returns are right.
 
 ### Corrected rules in 0.7.0
 

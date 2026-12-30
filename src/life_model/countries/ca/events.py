@@ -25,7 +25,7 @@ from ...model import Event
 from .accounts import convert, taxable_withdrawal
 from .facts import year_law
 from .fhsa import FHSARoom, fhsa_state
-from .first_home import owned_homes, owned_recently, purchase_in_time
+from .first_home import cannot_be_for, owned_homes, owned_recently, purchase_in_time
 
 __all__ = [
     "EVENT_BUILDERS",
@@ -168,11 +168,27 @@ def _not_first_home(context: Any, law: Any, *, own_only: bool) -> str | None:
     try:
         home = context.item(context.event.home)
     except KeyError:
-        return None  # not bought yet: the validator checked that it will be, in time
+        return _will_not_qualify(context)
+    reason = cannot_be_for(home.jurisdiction.country, home.share_of(context.person) > 0)
+    if reason is not None:
+        return reason
     bought = home.purchase_period
     if bought is None or not purchase_in_time(now, bought, law):
         return "the home was bought too long before"
     return None
+
+
+def _will_not_qualify(context: Any) -> str | None:
+    """Why the home the event names, which is not bought yet, will not qualify (None: it will). The validator checked who buys
+    it, and that they do in time."""
+    model, household = context.model, context.model.household
+    events = (*household.spec.events, *household.live_events)
+    purchases = (one for one in events if one.action == "buy_home" and one.home.id == context.event.home)
+    purchase = next(purchases, None)
+    if purchase is None:
+        return None
+    country = purchase.home.country or context.person_of(purchase.person).residence_at(model.year, model.month).country
+    return cannot_be_for(country, purchase.home.joint or purchase.person == context.event.person)
 
 
 def _log(context: Any, message: str) -> None:

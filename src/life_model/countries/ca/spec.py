@@ -18,7 +18,8 @@ Canada contributes:
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
   event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
   pension adjustment) and on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
-  first-home plans before the run), delivered to the built home, its purchase, the job or the account;
+  first-home plans before the run), delivered to the built home, its purchase, the job or the account. The account's is
+  written back as it is now (:func:`~life_model.countries.ca.spec_extract.first_home_block`);
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
@@ -77,8 +78,10 @@ def _build_policies(build: Any) -> None:
 
 def household_block(extract: Any) -> dict[str, Any]:
     """The household's ``canada`` block: what a run from this month needs from before it."""
+    from .spec_extract import warn_of_what_is_lost
     from .spec_models import models
 
+    warn_of_what_is_lost(extract)
     fields = {**earlier_returns(extract), **home_history(extract)}
     return {"canada": models().CanadaHousehold(**fields)} if fields else {}
 
@@ -137,6 +140,7 @@ def fragment() -> Any:
     from ...spec.fragments import SpecFragment
     from .events import EVENT_BUILDERS
     from .spec_builders import PERSON_BUILDERS
+    from .spec_extract import first_home_block
     from .spec_models import models
     from .validate import check_spec
     from .validate_first_home import check_first_home
@@ -154,7 +158,7 @@ def fragment() -> Any:
             "RegisteredAccount": m.CanadaAccount,
         },
         person_builders={**PERSON_BUILDERS, "policies": _build_policies},
-        extractors={"household": household_block},
+        extractors={"account": first_home_block, "household": household_block},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,
