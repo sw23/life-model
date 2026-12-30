@@ -567,6 +567,27 @@ class TestEventActions(unittest.TestCase):
         self.assertIs(alex.apartments[0], built.items["beach"])
         self.assertTrue(any("bought" in e.message for e in built.model.event_log.list))
 
+    def test_a_rental_ends_after_the_renters_death(self):
+        # Whoever inherits pays the rent; the event ends it whether it names them or the renter.
+        for named in ("alex", "bo"):
+            with self.subTest(named=named):
+                data = self._couple()
+                data["people"][0]["housing"] = [
+                    {"kind": "rental", "id": "flat", "rent_monthly": 1000, "rent_growth_pct": 0}
+                ]
+                data["events"] = [
+                    {"at": 2027, "person": "alex", "action": "die"},
+                    {"at": 2029, "person": named, "action": "end_rental", "rental": "flat"},
+                ]
+                built = build(data)
+                built.model.run()
+                self.assertEqual(built.people["bo"].apartments, [])
+                rent = {}
+                for entry in built.model.ledger.entries:
+                    if str(entry.sink).startswith("rent"):
+                        rent[entry.year] = rent.get(entry.year, 0) + entry.amount
+                self.assertEqual(rent, {2026: 12_000, 2027: 12_000, 2028: 12_000})
+
     def test_expenses_and_spending(self):
         data = minimal()
         events = [

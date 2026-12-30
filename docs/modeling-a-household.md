@@ -256,6 +256,13 @@ too much.
   paying it, but does not deduct the interest, a surviving spouse included. (A co-signer could; the model does not know of
   one. In a household saved part way through a run, an inherited loan counts as the heir's own.)
 
+### Rent and dependents at a death
+
+- **The rent** of the deceased (`kind: rental`) goes on for whoever inherits, to the end of the run. If nobody goes on
+  living there, add an `end_rental` event for the month the lease would end.
+- **The support of a dependent** and the costs of a child pass to whoever inherits too, and so does the claim of them as a
+  dependent.
+
 ### The last return of a household
 
 When the last person dies, or one with nobody left in the household to inherit, their return for the year is figured at the

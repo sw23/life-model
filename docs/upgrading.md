@@ -137,6 +137,8 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   $12,000 of property tax, the last federal tax of somebody who dies in July 2026 is $15,165 in place of $16,393.
 - **Student loan interest** is deducted only for the person who took out the loan. An heir or a surviving spouse who went on
   paying a private loan deducted up to $2,500 a year, and an heir also what the deceased had paid.
+- **An `end_rental` event** ends a rental that passed to somebody else at a death, also when it names the person who died. The
+  rent went on to the end of the run.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country

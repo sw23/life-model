@@ -525,7 +525,9 @@ def _start_rental(builder: "_Builder", person, item: s.Rental) -> None:
 
 def _end_rental(builder: "_Builder", person, rental_id: str) -> None:
     rental = builder.built.items[rental_id]
-    builder.model.registries.apartments.unregister(person, rental)
+    # After a death the rental is the inheritor's, whoever the event names.
+    for renter in (person, *builder.built.people.values()):
+        builder.model.registries.apartments.unregister(renter, rental)
     rental.remove()
 
 
