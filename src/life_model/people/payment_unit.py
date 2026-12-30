@@ -954,7 +954,8 @@ class PaymentUnit:
         """The cash to ask of the fixed-income holdings of ``source`` (after a reserve's bank accounts) so that the
         banks cover ``bills`` and the year's tax, with its surplus (:func:`_covering_draw`). What a redemption books
         moves the tax either way: a fund's gain and deferred interest raise it, a fund's loss and the interest a CD
-        forfeits lower it. No money moves."""
+        forfeits lower it. The redemption itself takes the forfeited interest off the holdings on top of the cash.
+        No money moves."""
         reserve = source == "reserve"
         spare = self._available_for(source)
         available = sum(
@@ -980,6 +981,7 @@ class PaymentUnit:
             with preserved_income(self.members):
                 raised = self._preview_redemption(source, gross) if gross > 0 else 0.0
                 taxes = self.coordinator.tax_with()
+            # Holdings that run out raise less than they are asked for: then everything they have is needed.
             return min(available, max(0.0, bills + taxes - bank + (gross - raised)))
 
         return _covering_draw(need)
@@ -988,9 +990,10 @@ class PaymentUnit:
         """The cash :meth:`_raise_cash` of ``amount`` would raise from ``source``, booking the income on the members'
         ledgers (:meth:`Person.preview_redemption <life_model.people.person.Person.preview_redemption>`)."""
         reserve = source == "reserve"
+        room = self._available_for(source)
         raised = 0.0
         for member in self._members_for(source):
-            if raised >= amount:
+            if raised >= amount or (room is not None and room < 0.005):
                 break
             landing = _currency_of(member.cash_destination, self.currency)
             want = self.members[0].model.fx.convert(amount - raised, self.currency, landing)
@@ -1002,9 +1005,12 @@ class PaymentUnit:
                     for a in member.bank_accounts
                     if getattr(a, "reserve", False) and a is not primary
                 )
-                got = min(want, held)
+                got = min(want, held) if room is None else min(want, held, room)
+                room = None if room is None else room - got
             if want > got:
-                got += member.preview_redemption(want - got, reserve=reserve)
+                cash, taken = member.preview_redemption(want - got, reserve=reserve, max_reduction=room)
+                got += cash
+                room = None if room is None else room - taken
             raised += self._to_unit(got, landing)
         return raised
 
