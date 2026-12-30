@@ -13,7 +13,7 @@
   can never be deducted. The money leaves in the order it came in, the oldest first (s.146(5)(a)(iv.1)). Events happen
   at the start of a month, so a withdrawal reaches the contributions made by events in its own month so far and in the
   two months before it. A contribution plan pays at the end of a month: the third month back is in the 89 days too,
-  because its end is 59 to 62 days before. A contribution of the calendar year before stays deducted: that year is
+  because its end is 60 to 63 days before. A contribution of the calendar year before stays deducted: that year is
   settled.
 * **The repayments** start in the second year after the first withdrawal, or in the fifth for one in the years of the
   temporary relief, and take fifteen years. Each year's share is the balance over the years left. The person's own
