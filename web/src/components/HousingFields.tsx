@@ -10,7 +10,7 @@ interface Props {
 export function RentalFields({ item, onChange }: Props) {
   return (
     <div className="row">
-      <TextField label="Name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
+      <TextField label="Rental name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
       <NumberField
         label="Monthly rent"
         prefix="$"
@@ -27,7 +27,7 @@ export function OwnedHomeFields({ item, onChange }: Props) {
   const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
   return (
     <>
-      <TextField label="Name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
+      <TextField label="Home name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
       <div className="row">
         <NumberField
           label="Price paid"
