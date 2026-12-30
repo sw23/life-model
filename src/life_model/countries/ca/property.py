@@ -11,8 +11,8 @@
   principal. Ontario's retail sales tax on the premium, paid in cash at closing, is not charged.
 * :func:`exempt_gain`: the principal residence exemption (Income Tax Folio S1-F3-C2). For each year a family (a person
   and their spouse) owned more than one home, only one can be designated: the home sold first takes the years it needs,
-  and a later one what is left. An owned home is taken to be lived in. A home owned before the run with no purchase year counts
-  from the run's first year.
+  and a later one what is left (with none left, nothing is exempt). An owned home is taken to be lived in. A home owned before
+  the run with no purchase year counts from the run's first year.
 * :func:`designate_at_death`: the same exemption for the homes deemed sold together at a death, whose years go where they
   exempt the most.
 * :func:`is_flipped`: a home sold within twelve months of its purchase has no exemption, and its profit is income in
@@ -102,7 +102,9 @@ def _years_owned(home: Any, year: int) -> range:
 
 
 def _share(designated: Collection[int], owned: Collection[int]) -> float:
-    return min(1.0, (1 + len(designated)) / len(owned))
+    """The exempt part of a gain: ``(1 + years designated) / years owned``. A home designated for no year was never the
+    principal residence, and nothing is exempt (S1-F3-C2, 2.13 and 2.17)."""
+    return min(1.0, (1 + len(designated)) / len(owned)) if designated else 0.0
 
 
 def _years_used(person: Any, *homes: Any) -> set[int]:
@@ -120,22 +122,28 @@ def designate_years(homes: "Sequence[tuple[range, float]]", taken: Collection[in
     """The years to designate each of ``homes`` for, given as its years owned (all to the same last year) and its gain, so
     that the most gain is exempt: each year to one home at most, and none of ``taken``.
 
-    A year designated exempts the same part of a home's gain as any other, its gain over its years owned, until all but
-    one are designated (the formula gives that one). So the home with the most gain per year owned goes first. It takes
-    the earliest years it can: the later a year, the more of the homes were owned in it."""
-    given = [frozenset[int]() for _ in homes]
+    A year designated exempts a home's gain over its years owned. The first counts twice, for the one the formula adds, which
+    a home owned in one calendar year has no use for; after it come all the years but one. The years go in the order of what
+    they exempt, each the earliest it can be: the later a year, the more of the homes were owned in it."""
+    wanted = []
+    for index, (owned, gain) in enumerate(homes):
+        a_year = gain / len(owned)
+        wanted.append((a_year * min(2, len(owned)), index))
+        wanted += [(a_year, index)] * (len(owned) - 2)
+    given: list[set[int]] = [set() for _ in homes]
     used = set(taken)
-    for index in sorted(range(len(homes)), key=lambda i: homes[i][1] / len(homes[i][0]), reverse=True):
-        owned = homes[index][0]
-        given[index] = frozenset([year for year in owned if year not in used][: len(owned) - 1])
-        used |= given[index]
-    return given
+    for _, index in sorted(wanted, key=lambda one: one[0], reverse=True):
+        year = next((year for year in homes[index][0] if year not in used), None)
+        if year is not None:
+            given[index].add(year)
+            used.add(year)
+    return [frozenset(years) for years in given]
 
 
 def exempt_share(home: Any, person: Any, year: int) -> float:
     """The part of a gain on ``home`` in ``year`` that the exemption covers: ``(1 + years designated) / years owned``, at
-    most all of it. The years are kept in ``person``'s profile, and count against the family's other homes once the home
-    is sold."""
+    most all of it, and nothing with no year left to designate. The years are kept in ``person``'s profile, and count against
+    the family's other homes once the home is sold."""
     from .profile import ca_profile
 
     owned = _years_owned(home, year)

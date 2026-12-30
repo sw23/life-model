@@ -174,3 +174,22 @@ class TestASale(unittest.TestCase):
         _, lines = self.sold([], [bought, self.sale("condo", 8)])
         self.assertAlmostEqual(lines["T1:13000"], 40000, places=6)
         self.assertNotIn("T1:12700", lines)
+
+    def test_no_year_left_to_designate(self):
+        # The first home takes 2005 to 2025 and the second 2026: 2/22 of 220,000 is exempt. The third has no year, so all of
+        # its 170,000 is a gain: half of 200,000 + 170,000.
+        homes = [
+            home("first", 300000, current_value=400000, purchase_year=2005),
+            home("second", 300000, current_value=520000, purchase_year=2005),
+            home("third", 300000, current_value=470000, purchase_year=2010),
+        ]
+        _, lines = self.sold(homes, [self.sale("first", 5), self.sale("second", 6), self.sale("third", 7)])
+        self.assertAlmostEqual(lines["T1:12700"], 185000, places=6)
+
+    def test_a_home_owned_in_one_calendar_year(self):
+        # Without a purchase year each counts from 2026. The first is exempt for that year, and the second has none.
+        homes = [home(key, 300000, current_value=400000) for key in ("first", "second")]
+        _, lines = self.sold(homes[:1], [self.sale("first")])
+        self.assertEqual(lines["T1:15000"], 0)
+        _, lines = self.sold(homes, [self.sale("first"), self.sale("second", 7)])
+        self.assertAlmostEqual(lines["T1:12700"], 50000, places=6)

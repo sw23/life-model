@@ -202,9 +202,14 @@ def by_brute_force(homes, taken) -> float:
     years = sorted(set().union(*(owned for owned, _ in homes)) - taken)
     choices = [[None, *(i for i, (owned, _) in enumerate(homes) if year in owned)] for year in years]
     return max(
-        sum(gain * min(1, (1 + given.count(i)) / len(owned)) for i, (owned, gain) in enumerate(homes))
+        sum(gain * exempt_part(given.count(i), len(owned)) for i, (owned, gain) in enumerate(homes))
         for given in itertools.product(*choices)
     )
+
+
+def exempt_part(designated: int, owned: int) -> float:
+    """What the exemption covers of a gain: nothing without a year designated (S1-F3-C2, 2.13 and 2.17)."""
+    return min(1.0, (1 + designated) / owned) if designated else 0.0
 
 
 class TestTwoHomes(unittest.TestCase):
@@ -242,8 +247,8 @@ class TestTwoHomes(unittest.TestCase):
         self.assertAlmostEqual(self.taxed(*homes), 67500, places=6)
 
     def test_years_an_earlier_sale_used(self):
-        # A flat sold in February takes 2016 to 2025. Only 2026 is left in June: 2/11 of 220,000 and 1/11 of 198,000 are
-        # exempt, and half of 180,000 + 180,000 is taxed.
+        # A flat sold in February takes 2016 to 2025. Only 2026 is left in June: 2/11 of 220,000 is exempt and nothing of
+        # the other home's gain, and half of 180,000 + 198,000 is taxed.
         sale = {"action": "sell_home", "person": "pat", "at": {"year": 2026, "month": 2}, "home": "flat"}
         found = []
         for keys in ("ab", "ba"):
@@ -255,7 +260,14 @@ class TestTwoHomes(unittest.TestCase):
             model.run()
             found.append(final_return(model.household.people["pat"]).detail.lines["T1:12700"])
         for one in found:
-            self.assertAlmostEqual(one, 180000, places=6)
+            self.assertAlmostEqual(one, 189000, places=6)
+
+    def test_the_first_year_of_a_home_exempts_the_most(self):
+        # Only 2025 and 2026 are left. With one each, 2/11 of both gains is exempt: 40,000 and 36,000. (Both to the first
+        # would exempt 3/11 of its gain, 60,000.)
+        homes = [(range(2016, 2027), 220000.0), (range(2016, 2027), 198000.0)]
+        given = designate_years(homes, range(2016, 2025))
+        self.assertEqual([len(years) for years in given], [1, 1])
 
     def couple(self, *housing, sold=()) -> float:
         """The taxable gains on the return of Robin, who inherits Pat's homes in 2026 and dies in June 2027."""
@@ -314,7 +326,7 @@ class TestTwoHomes(unittest.TestCase):
                 for (owned, _), years in zip(homes, given, strict=True):
                     self.assertLessEqual(years, set(owned))
                 exempt = sum(
-                    gain * min(1, (1 + len(years)) / len(owned))
+                    gain * exempt_part(len(years), len(owned))
                     for (owned, gain), years in zip(homes, given, strict=True)
                 )
                 self.assertAlmostEqual(exempt, by_brute_force(homes, taken), places=4)
