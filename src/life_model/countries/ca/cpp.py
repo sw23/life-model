@@ -102,6 +102,12 @@ def month_reached(birth: int, age: int) -> int:
     return birth + age * MONTHS + 1
 
 
+def _raising_a_child(month: int, children: "tuple[int, ...]", law: CAPensionsYear) -> bool:
+    """Whether ``month`` is one with a child for the drop-out: from the month after a birth to the month of the birthday it
+    ends at."""
+    return any(born < month <= born + law.cpp_child_rearing_age * MONTHS for born in children)
+
+
 def _period(
     earnings: Mapping[int, float], birth: int, end: int, years: CPPYears, first_age: int, last_age: int
 ) -> list[_Year]:
@@ -149,8 +155,7 @@ def retirement_parts(
         return amount / len(one.months) * average / years.ympe(one.year)
 
     def raising_a_child(month: int) -> bool:
-        # From the month after the birth to the month of the birthday the drop-out ends at.
-        return any(born < month <= born + law.cpp_child_rearing_age * MONTHS for born in children)
+        return _raising_a_child(month, children, law)
 
     normal = month_reached(birth, law.cpp_normal_age)
     basic = law.cpp_basic_months
@@ -199,12 +204,19 @@ def qualifies(
     years: CPPYears,
     law: CAPensionsYear,
     ages: tuple[int, int],
+    children: "tuple[int, ...]" = (),
 ) -> bool:
     """Whether the contributions are enough for a survivor's pension and a death benefit (s.44(3)): for one year in
     three of the contributory period and no fewer than three, or for ten. A year after the one of the normal age counts
-    only when it was worked."""
+    only when it was worked, and so does one spent raising a child: its months are not in the period (s.49(d))."""
     normal_year = (birth + law.cpp_normal_age * MONTHS) // MONTHS
-    period = [one for one in _period(earnings, birth, end, years, *ages) if one.year <= normal_year or one.base > 0]
+
+    def counts(one: _Year) -> bool:
+        if one.base > 0:
+            return True
+        return one.year <= normal_year and not all(_raising_a_child(month, children, law) for month in one.months)
+
+    period = [one for one in _period(earnings, birth, end, years, *ages) if counts(one)]
     worked = sum(one.base > 0 for one in period)
     if worked >= law.cpp_qualifying_years:
         return True
@@ -223,14 +235,23 @@ def age_factor(months: int, law: CAPensionsYear) -> float:
 
 
 def post_retirement(
-    earned: float, year: int, *, birth: int, months_before: int, years: CPPYears, law: CAPensionsYear
+    earned: float,
+    year: int,
+    *,
+    birth: int,
+    months_before: int,
+    years: CPPYears,
+    law: CAPensionsYear,
+    months: int = MONTHS,
 ) -> float:
     """The monthly post-retirement benefit ``earned`` in ``year`` gives from January of the next one, in that one's money
     (s.59.1). ``months_before`` is the months of ``year`` before the pension started: the earnings up to their part of the
-    maximums went to the pension. ``law`` is the next year's."""
+    maximums went to the pension. ``months`` is how many of the year's are pensionable: the year contributions end in has
+    that part of its maximums and exemption (s.17). ``law`` is the next year's."""
+    share = months / MONTHS
     ympe, yampe = years.ympe(year), years.yampe(year)
-    base = min(earned, ympe) if earned > years.basic_exemption(year) else 0.0
-    second = 0.0 if yampe is None else max(0.0, min(earned, yampe) - ympe)
+    base = min(earned, ympe * share) if earned > years.basic_exemption(year) * share else 0.0
+    second = 0.0 if yampe is None else max(0.0, min(earned, yampe * share) - ympe * share)
     before = months_before / MONTHS
     base = max(0.0, base - ympe * before)
     second = second if yampe is None else max(0.0, second - yampe * before)

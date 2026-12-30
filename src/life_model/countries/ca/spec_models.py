@@ -65,6 +65,7 @@ def models() -> CASpecModels:
             "children_raised",
             "claim_age",
             "pension_paid_monthly",
+            "post_retirement_paid_monthly",
             "survivor_pension_monthly",
         )
 
@@ -101,6 +102,13 @@ def models() -> CASpecModels:
             "benefits and without any survivor's pension. Needs claim_age, the age it was claimed at.",
             unit="money/month",
         )
+        post_retirement_paid_monthly: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The part of pension_paid_monthly that is post-retirement benefits, from work done while "
+            "receiving the pension. A survivor's pension is not figured on it, so give it for someone who is married or "
+            "has a survivor's pension. Without it, all of pension_paid_monthly is taken as the retirement pension.",
+            unit="money/month",
+        )
         survivor_pension_monthly: s.NonNegativeMoney | None = s.spec_field(
             None,
             description="The CPP survivor's pension already paid when the run starts, before tax.",
@@ -117,6 +125,8 @@ def models() -> CASpecModels:
                 raise ValueError("give statement_at_65_monthly, earnings_history or pension_paid_monthly")
             if self.pension_paid_monthly is not None and self.claim_age is None:
                 raise ValueError("pension_paid_monthly needs claim_age, the age the pension was claimed at")
+            if (self.post_retirement_paid_monthly or 0) > (self.pension_paid_monthly or 0):
+                raise ValueError("post_retirement_paid_monthly is a part of pension_paid_monthly: it cannot be more")
             return self
 
     class CanadaOAS(s.SpecModel):

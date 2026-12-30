@@ -1275,6 +1275,7 @@ The person's standing in the Canada Pension Plan (feature cpp). The pension is f
 | `children_raised` | list[string] (optional) |  | — |  | Birth months of the children the person received the child benefit or the family allowance for (the child-rearing drop-out). Read with earnings_history. |
 | `claim_age` | number (optional) | age | — |  | The age the pension is claimed at (60 to 70), past or to come. A claim_public_pension event replaces it; without either it is never claimed. |
 | `pension_paid_monthly` | number (optional) | CAD/month | — |  | The retirement pension already paid when the run starts, before tax, with its post-retirement benefits and without any survivor's pension. Needs claim_age, the age it was claimed at. |
+| `post_retirement_paid_monthly` | number (optional) | CAD/month | — |  | The part of pension_paid_monthly that is post-retirement benefits, from work done while receiving the pension. A survivor's pension is not figured on it, so give it for someone who is married or has a survivor's pension. Without it, all of pension_paid_monthly is taken as the retirement pension. |
 | `survivor_pension_monthly` | number (optional) | CAD/month | — |  | The CPP survivor's pension already paid when the run starts, before tax. |
 
 ## CanadaOAS

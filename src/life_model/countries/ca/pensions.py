@@ -57,6 +57,7 @@ from .cpp import (
 from .estate import heir_of
 from .facts import year_law
 from .oas import first_qualified, pension_share, whole_years
+from .payroll import pensionable_months
 from .profile import CPPSpouse, CPPStanding, OASStanding, ca_profile
 from .t1 import pct, recovery_tax
 
@@ -175,10 +176,20 @@ class CanadaPensionPlan(PublicPensionDefaults):
         return year * MONTHS + month
 
     def adjustment(self, claim: Any) -> float:
-        """The early or late factor on the pension at 65 (:func:`~life_model.countries.ca.cpp.age_factor`)."""
+        """The early or late factor on the pension at 65 (:func:`~life_model.countries.ca.cpp.age_factor`), at the rates of
+        the year the pension started."""
         person = claim.person
         start = self.first_payment(claim)
-        law = pensions_law(person, max(start // MONTHS, person.model.start_year))
+        year = start // MONTHS
+        law = pensions_law(person, max(year, person.model.start_year))
+        config = person.model.country_config(self.country)
+        if year < config.published_years()[0]:
+            history = config.cpp_history
+            rates = {
+                "cpp_early_reduction_pct_per_month": history.rate_in(history.early_reduction_pct_per_month, year),
+                "cpp_late_increase_pct_per_month": history.rate_in(history.late_increase_pct_per_month, year),
+            }
+            law = law.model_copy(update=rates)
         return age_factor(start - month_reached(_birth(person), law.cpp_normal_age), law)
 
     def indexation(self, year: int, currency: str | None = None, *, model: Any = None) -> float:
@@ -262,17 +273,24 @@ class CanadaPensionPlan(PublicPensionDefaults):
         return parts.times(self.index_ratio(claim.model, since, claim.model.year))
 
     def post_retirement_benefits(self, claim: Any) -> float:
-        """This month's post-retirement benefits: one for each past year with earnings after the pension started."""
+        """This month's post-retirement benefits: those paid since before the run, when stated apart from the pension, and one
+        for each past year of the run with earnings after the pension started."""
         person = claim.person
         model = person.model
         start, birth = self.first_payment(claim), _birth(person)
-        years, total = cpp_years(person), 0.0
+        since_before = self.standing(person).post_retirement_paid_monthly
+        years, total = cpp_years(person), since_before * self.index_ratio(model, model.start_year, model.year)
         for year, earned in self.record_for(person).by_year().items():
             if not max(start // MONTHS, model.start_year) <= year < model.year or earned <= 0:
                 continue
             before = max(0, start - year * MONTHS)
             law = pensions_law(person, year + 1)
-            monthly = post_retirement(earned, year, birth=birth, months_before=before, years=years, law=law)
+            months = len(
+                pensionable_months(person.birth_year, person.birth_month, year, year_law(person, year).payroll)
+            )
+            monthly = post_retirement(
+                earned, year, birth=birth, months_before=before, years=years, law=law, months=months
+            )
             total += monthly * self.index_ratio(model, year + 1, model.year)
         return total
 
@@ -342,6 +360,7 @@ class CanadaPensionPlan(PublicPensionDefaults):
             years=cpp_years(person),
             law=pensions_law(person, model.year),
             ages=self._ages(person),
+            children=standing.children,
         )
         return parts, enough
 

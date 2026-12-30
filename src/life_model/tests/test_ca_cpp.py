@@ -11,6 +11,7 @@ from unittest import mock
 
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.cpp import NOTHING, CPPYears, Parts, post_retirement, retirement_parts, survivor_amount
+from ..countries.ca.pensions import CA_CPP
 from ..spec.validate import validate_spec
 from ..tax.income import IncomeLedger
 from .test_ca_payroll import employee, returned, run
@@ -251,6 +252,48 @@ class TestTheRetirementPension(unittest.TestCase):
         # 73,860. 73,860 x (0.833% + 10,700 / 76,700 x 0.833%) / 12 = 58.42, x 1.168 = 68.23.
         self.assertAlmostEqual(got[2028, 1], 1088.33 * 1.02 + 68.23, delta=0.02)
 
+    def test_work_in_the_year_someone_turns_70(self):
+        """70 in June 2026, receiving 1,000 since 65, with a salary of 150,000: contributions are for January to June, on
+        75,000 and half the year's maximums (s.17). Base: 74,600 / 2 = 37,300. Second: 85,000 / 2 - 37,300 = 5,200. From January
+        2027: 71,540 x (0.5 x (0.625% + 0.208%) + 5,200 / 74,600 x 0.833%) x 1.42 / 12 = 40.17. In 2028 it is only
+        indexed."""
+        job = {"id": "job", "company": "Example Analytics", "salary_annual": 150000}
+        spec = household(
+            {
+                "birth": "1956-06",
+                "cpp": {"pension_paid_monthly": 1000, "claim_age": 65},
+                "jobs": [job],
+                "retirement_age": 75,
+            },
+            end=2028,
+        )
+        got = paid(spec)[2]["Pat"]
+        self.assertAlmostEqual(got[2027, 1], 1027 + 40.17, delta=0.005)
+        self.assertAlmostEqual(got[2028, 1], (1027 + 40.17) * 1.02, delta=0.01)
+
+    def test_the_adjustment_follows_the_year_the_pension_started(self):
+        """Canada Pension Plan Regulations, ss.78.3 and 78.4, for 60 months early (at 60) and late (at 70), first paid in
+        February: early 0.50% a month in 2011 (x 0.70), 0.52% in 2012, 0.54%, 0.56%, 0.58%, and 0.60% from 2016 (x 0.64);
+        late 0.57% in 2011 (x 1.342), 0.64% in 2012 (x 1.384) and 0.70% from 2013 (x 1.42). Before 2011, 0.5% both ways
+        (x 0.70 and x 1.30)."""
+        early = {2005: 0.7, 2011: 0.7, 2012: 0.688, 2013: 0.676, 2014: 0.664, 2015: 0.652, 2016: 0.64, 2020: 0.64}
+        late = {2005: 1.3, 2010: 1.3, 2011: 1.342, 2012: 1.384, 2013: 1.42, 2025: 1.42, 2026: 1.42}
+        for age, factors in ((60, early), (70, late)):
+            for year, factor in factors.items():
+                spec = household(
+                    {"birth": f"{year - age}-01", "cpp": {"pension_paid_monthly": 700, "claim_age": age}}, end=2026
+                )
+                if year == 2026:  # first paid in the run, in February
+                    spec["people"][0]["public_pensions"][0] = {
+                        "program": "ca_cpp",
+                        "statement_at_65_monthly": 700,
+                        "claim_age": age,
+                    }
+                with self.subTest(age=age, year=year):
+                    model, _ = run(spec)
+                    claim = model.household.people["pat"].public_pension("ca_cpp")
+                    self.assertAlmostEqual(CA_CPP.adjustment(claim), factor, places=9)
+
     def test_who_never_contributed_has_none(self):
         claim = {"action": "claim_public_pension", "program": "ca_cpp", "person": "pat", "at": {"age": 65}}
         spec = household({"birth": "1961-06"}, end=2027, events=[claim])
@@ -307,6 +350,78 @@ class TestADeath(unittest.TestCase):
             married=True,
         )
         self.assertAlmostEqual(paid(spec)[2]["Robin"][2026, 7], 1441.25, places=6)
+
+    def test_post_retirement_benefits_are_not_in_a_survivors_pension(self):
+        """Pat dies in June 2026, Robin is over 65. Robin's own: 1,450, of which 250 are post-retirement benefits; Pat had
+        1,000. 60% is 600, less 40% of it = 360, but no more than 1,441.25 - 1,200 = 241.25: 1,691.25 from July, all
+        indexed in 2027. Pat's own: 1,000, of which 250: Robin, without a pension, receives 60% of 750 = 450."""
+        mine = {"pension_paid_monthly": 1450, "post_retirement_paid_monthly": 250, "claim_age": 65}
+        theirs = {"pension_paid_monthly": 1000, "claim_age": 65}
+        for pat, robin, before, after in (
+            (theirs, mine, 1450, 1691.25),
+            ({**theirs, "post_retirement_paid_monthly": 250}, None, None, 450),
+        ):
+            spec = household(
+                {"birth": "1960-06", "cpp": pat},
+                {"birth": "1959-03", "cpp": robin},
+                end=2027,
+                events=[{**DIES, "at": {"year": 2026}}],
+                married=True,
+            )
+            with self.subTest(pat=pat):
+                received = paid(spec)[2]
+                self.assertAlmostEqual(received["Pat"][2026, 6], 1000, places=6)
+                self.assertEqual(received["Robin"].get((2026, 6)), before)
+                self.assertAlmostEqual(received["Robin"][2026, 7], after, places=6)
+                self.assertAlmostEqual(received["Robin"][2027, 1], after * 1.027, places=6)
+
+    def test_post_retirement_benefits_beside_a_survivors_pension_paid_since_before(self):
+        """What is paid stays what was stated: 512 + 100 + 360 = 972, x 1.027 in 2027."""
+        entry = {
+            "pension_paid_monthly": 612,
+            "post_retirement_paid_monthly": 100,
+            "claim_age": 60,
+            "survivor_pension_monthly": 360,
+        }
+        got = paid(household({"birth": "1959-03", "cpp": entry}, end=2027))[2]["Pat"]
+        self.assertAlmostEqual(got[2026, 1], 972, places=6)
+        self.assertAlmostEqual(got[2027, 1], 972 * 1.027, places=6)
+
+    def test_a_survivors_pension_on_one_claimed_before_the_rates_changed(self):
+        """Pat claimed at 60 in January of 2011, 2014 or 2016 and receives 1,000 less 60 months at that year's rate: 700,
+        664 or 640. Robin, over 65 without a pension, receives 60% of 1,000 from July."""
+        for year, amount in ((2011, 700), (2014, 664), (2016, 640)):
+            spec = household(
+                {"birth": f"{year - 60}-01", "cpp": {"pension_paid_monthly": amount, "claim_age": 60}},
+                {"birth": "1958-03"},
+                end=2026,
+                events=[{**DIES, "at": {"year": 2026, "month": 6}}],
+                married=True,
+            )
+            with self.subTest(year=year):
+                received = paid(spec)[2]
+                self.assertAlmostEqual(received["Pat"][2026, 6], amount, places=6)
+                self.assertAlmostEqual(received["Robin"][2026, 7], 600, places=6)
+
+    def test_years_raising_a_child_leave_the_test_of_the_record(self):
+        """Pat, born June 1978, dies in June 2026 with 8 years of contributions (2018 to 2025). The period touches 1996 to
+        2026 = 31 years, a third is 10.3. Children born in January 1999 and January 2004 exclude February 1999 to January 2011
+        (s.49(d)): the years 2000 to 2010 leave whole and 20 are left, a third 6.7. With the first child alone (to January
+        2006), 2000 to 2005 leave: 25, a third 8.3."""
+        history = {year: 40000 for year in range(2018, 2026)}
+        for children, pays in (([], False), (["1999-01"], False), (["1999-01", "2004-01"], True)):
+            spec = household(
+                {"birth": "1978-06", "cpp": {"earnings_history": history, "children_raised": children}},
+                {"birth": "1978-03"},
+                end=2026,
+                events=[{**DIES, "at": {"year": 2026}}],
+                married=True,
+            )
+            with self.subTest(children=children):
+                model, result, received = paid(spec)
+                self.assertEqual("Robin" in received, pays)
+                lines = returned(result, model, "robin", 2026).detail.lines
+                self.assertAlmostEqual(lines.get("T1:13000", 0), 2500 if pays else 0, places=6)
 
     def test_a_contributor_who_dies_young(self):
         """Pat dies in June 2026 at 40 (born June 1986), with the YMPE every year from 2006 (18 in June 2004): the period
@@ -377,6 +492,8 @@ class TestTheSpec(unittest.TestCase):
             {"claim_age": 65},
             {"statement_at_65_monthly": 900, "earnings_history": {2025: 50000}},
             {"pension_paid_monthly": 900},
+            {"statement_at_65_monthly": 900, "post_retirement_paid_monthly": 100},
+            {"pension_paid_monthly": 900, "post_retirement_paid_monthly": 901, "claim_age": 65},
         ):
             with self.subTest(entry=entry):
                 self.assertTrue([f for f in validate_spec(household({"birth": "1961-06", "cpp": entry}))])
@@ -402,10 +519,14 @@ class TestTheSpec(unittest.TestCase):
     def test_a_run_can_be_written_back(self):
         from ..spec import spec_from_model
 
-        entry = {"earnings_history": {2024: 50000}, "children_raised": ["1990-05"], "claim_age": 65}
-        model, _ = run(household({"birth": "1962-06", "cpp": entry}, end=2026))
-        (written,) = spec_from_model(model).people[0].public_pensions
-        self.assertEqual(written.model_dump(exclude_none=True), {"program": "ca_cpp", **entry})
+        for birth, entry in (
+            ("1962-06", {"earnings_history": {2024: 50000}, "children_raised": ["1990-05"], "claim_age": 65}),
+            ("1958-06", {"pension_paid_monthly": 900.0, "post_retirement_paid_monthly": 100.0, "claim_age": 65}),
+        ):
+            with self.subTest(entry=entry):
+                model, _ = run(household({"birth": birth, "cpp": entry}, end=2026))
+                (written,) = spec_from_model(model).people[0].public_pensions
+                self.assertEqual(written.model_dump(exclude_none=True), {"program": "ca_cpp", **entry})
 
 
 if __name__ == "__main__":

@@ -235,8 +235,11 @@ class CPPStanding:
 
     #: The statement's pension at 65, a month, in the money of the run's first year.
     statement_monthly: float | None = None
-    #: The retirement pension paid since before the run, a month, in the money of the run's first year.
+    #: The retirement pension paid since before the run, a month, in the money of the run's first year, without the
+    #: post-retirement benefits paid with it when they were stated apart.
     paid_monthly: float | None = None
+    #: Those benefits, a month, in the same money.
+    post_retirement_paid_monthly: float = 0.0
     #: The birth months (counted from year 0) of the children the person raised, for the child-rearing drop-out.
     children: tuple[int, ...] = ()
     #: The spouses who died, for the survivor's pension (one is paid: the larger).
