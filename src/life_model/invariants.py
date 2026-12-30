@@ -171,9 +171,11 @@ class YearContext:
         return cache
 
     def people(self) -> dict[int, Any]:
+        """Everybody of the run by id, with those who have died (``Person.is_deceased``)."""
         from .people.person import Person
 
-        return {agent.unique_id: agent for agent in self.model.agents if isinstance(agent, Person)}
+        living = [agent for agent in self.model.agents if isinstance(agent, Person)]
+        return {person.unique_id: person for person in [*self.model.deceased_people, *living]}
 
 
 accepts_aliases(YearContext)

@@ -2633,6 +2633,7 @@ class Person(LifeModelAgent):
         self.stat_brokerage_balance = self.brokerage_balance
 
     def in_reporting(self, amount: float, currency: str | None) -> float:
+        self.model.deceased_people.append(self)
         """``amount`` of ``currency`` (None: the reporting currency) in the reporting currency at this month's rate:
         how the person's stats are kept (``amount`` itself in a one-currency model)."""
         model = self.model

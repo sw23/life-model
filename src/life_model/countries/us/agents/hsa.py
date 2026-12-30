@@ -124,13 +124,14 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         months = self.eligible_months(self.model.year)
         return limit if months == 12 else limit * months / 12
 
-    def eligible_months(self, year: int) -> int:
-        """The months of ``year`` the owner is an eligible individual: covered by the HDHP (``hdhp_start`` to
+    def eligible_months(self, year: int, person: "Person | None" = None) -> int:
+        """The months of ``year`` ``person`` (the owner, or the one they had the account from) is an eligible individual: covered by the HDHP (``hdhp_start`` to
         ``hdhp_end``) and not entitled to Medicare (IRC §223(b)(7)), which the engine takes to be from the month the
         owner reaches the Medicare eligibility age when the household gives them Medicare (``Person.medicare``)."""
+        person = person or self.person
         end = self.hdhp_end
-        if self.person.medicare:
-            year_of, month_of = medicare_from(self.person)
+        if person.medicare:
+            year_of, month_of = medicare_from(person)
             last = (year_of - 1, 12) if month_of == 1 else (year_of, month_of - 1)
             end = last if end is None else min(end, last)
         if self.hdhp_start is None and end is None:
