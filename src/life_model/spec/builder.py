@@ -7,9 +7,9 @@
 
 The builder owns construction order. Mesa agents step in construction order within a
 stage priority, and several results depend on it (``bank_accounts[0]`` receives income, the first
-family member heads the tax unit, same-priority agents run in insertion order). So the builder never
-uses the order the user wrote things in: :func:`canonical` sorts every list into a fixed order and
-the builder then constructs, for all people at each step:
+family member heads the tax unit, same-priority agents run in insertion order). So the builder does not
+use the order the user wrote things in, except for a person's homes, whose first is the main one: :func:`canonical`
+sorts every other list into a fixed order and the builder then constructs, for all people at each step:
 
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);
@@ -36,7 +36,7 @@ other public pension claims, the standing Roth conversion after the savings poli
 marriage.
 
 Within one step, items are ordered by ``(id, canonical JSON)``, so two items without ids still have
-a deterministic order. Shuffling any list in a spec therefore yields an identical model.
+a deterministic order. Shuffling any list in a spec but a person's homes therefore yields an identical model.
 
 Opening balances go through documented constructor arguments rather than adjustments after
 construction: brokerage tax lots through ``BrokerageAccount(lots=)``, and a loan in progress through
@@ -196,7 +196,6 @@ ACCOUNT_KIND_ORDER = (
     "529",
 )
 DEBT_KIND_ORDER = ("car", "student", "credit_card", "heloc", "bridge_line", "unpaid_bills_debt")
-HOUSING_KIND_ORDER = ("home", "rental")
 INSURANCE_KIND_ORDER = (
     "life",
     "health",
@@ -234,6 +233,12 @@ def sorted_jobs(jobs: Iterable[Any]) -> list:
     """``jobs`` in canonical order: the W-2 jobs, then the person's business."""
     jobs = list(jobs)
     return _sorted(j for j in jobs if isinstance(j, s.Job)) + [j for j in jobs if not isinstance(j, s.Job)]
+
+
+def sorted_housing(housing: Iterable[Any]) -> list:
+    """``housing`` in canonical order: the homes as given, since the first is the main one, then the rentals."""
+    housing = list(housing)
+    return [h for h in housing if h.kind == "home"] + _sorted(h for h in housing if h.kind != "home")
 
 
 def sorted_pensions(entries: Iterable[s.SpecModel]) -> list:
@@ -275,8 +280,8 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
     ``dump(canonical(spec))`` is what :func:`~life_model.spec.extract.spec_from_model` reproduces
     for a freshly built model, and two specs that differ only in list order canonicalize equally.
     Collections of entities are sorted; ordered values keep their order (vesting schedules, trust
-    beneficiaries, marriage spouses), except brokerage lots, which are sold FIFO and so are put in the
-    order they were acquired in (year and month; lots of one month keep their order).
+    beneficiaries, marriage spouses, a person's homes: :func:`sorted_housing`), except brokerage lots, which are sold
+    FIFO and so are put in the order they were acquired in (year and month; lots of one month keep their order).
     """
     from ..account.brokerage import acquisition_date
     from .residence import start_month
@@ -300,7 +305,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
                     "jobs": sorted_jobs(p.jobs),
                     "accounts": _sorted([lots_in_acquisition_order(a) for a in p.accounts], ACCOUNT_KIND_ORDER),
                     "debts": _sorted(p.debts, DEBT_KIND_ORDER),
-                    "housing": _sorted(p.housing, HOUSING_KIND_ORDER),
+                    "housing": sorted_housing(p.housing),
                     "insurance": _sorted(p.insurance, INSURANCE_KIND_ORDER),
                     "giving": _sorted(p.giving),
                     "children": _sorted(p.children),

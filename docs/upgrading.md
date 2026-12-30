@@ -200,9 +200,12 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   $1,000, or part of it, of income over $100,000, so nothing above $109,000 (half of these amounts on a separate return).
   With an income of $90,000, a mortgage of $300,000 at 6%, a property tax of $12,000 and $200 a month of insurance, the
   federal tax for 2026 is $7,456 in place of $7,984. A return for an earlier year does not change.
-- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The model takes
-  the two with the most interest. Somebody with mortgages of $200,000, $240,000 and $300,000 at 6% deducts $31,811 in 2026
-  in place of $43,592. The property tax of every home still counts.
+- **Mortgage interest on more than two homes** is not deducted: the law allows the main home and one other. The main home is
+  the first one listed in `housing`, with or without a mortgage, and the other is the one with the most interest. Somebody
+  with mortgages of $200,000, $240,000 and $300,000 at 6%, in this order, deducts $29,454 in 2026 in place of $43,592. The
+  property tax of every home still counts. A spec with more than two homes should list the main one first. The builder
+  now keeps the order of a person's homes, which it sorted before, and so do the keys of homes without an `id`
+  (`alex.housing[0]`).
 - **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the
   refinance. They went by the balance at the refinance, so a large payment before it, or a balance over $750,000, lowered the
   deduction. A loan of $1,100,000 from December 2016 at 6%, refinanced without cash in July 2026, deducts $56,068 of

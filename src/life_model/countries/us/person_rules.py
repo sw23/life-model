@@ -27,7 +27,6 @@ legacy names (``person.itemized_deductions(...)``, ``person.withdraw_from_pretax
   retirement age, 59.5.
 """
 
-from itertools import combinations
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...ledger import FlowKind
@@ -860,35 +859,54 @@ def _home_of(debt: "Debt") -> "Home":
 
 def _qualified_home_debts(members: "Sequence[Person]", status: FilingStatus) -> "list[tuple[Person, Debt]]":
     """The home debts of a return with who owes each, on its qualified residences: the main home and one other that the
-    taxpayer chooses each year (IRC §163(h)(4)(A)(i)). A married couple filing separately has two homes together, one
-    each or, if both agree, both one spouse's ((ii)).
+    taxpayer chooses each year (IRC §163(h)(4)(A)(i)).
 
-    Nothing in the model says which home is the main one. With more than two homes it is taken to be one of the two with
-    the most interest to deduct, and separate filers to agree on those two. A home bought or sold in the year can change
-    the choice from that month on; a loan paid off can not (Pub. 936, "More than one second home")."""
+    The first home is taken to be the main one, with or without a debt on it (:attr:`Person.homes_in_order`; a couple's are
+    the homes of the first spouse in the family, then the other's), and the other is the one with the most interest to deduct.
+    A married couple filing separately is "treated as 1 taxpayer" with one home each or, if both agree, both one spouse's
+    ((ii)): the two are the couple's main home and one other, and the spouses are taken to agree when one owns both.
+
+    When the first home is sold, the next is the main one from that month on. A home bought or sold in the year can change
+    the other one from that month on too; a loan paid off can not (Pub. 936, "More than one second home")."""
     people = list(members)
     if status == FilingStatus.MARRIED_FILING_SEPARATELY:
         spouse = people[0].spouse or getattr(people[0], "deceased_spouse_this_year", None)
         if spouse is not None:
             people.append(spouse)
     debts = [(person, debt) for person in people for debt in _home_debts(person)]
-    if len({id(_home_of(debt)) for _, debt in debts}) > 2:
-        debts = _on_the_best_two(debts, status)
+    homes = [(person, home) for person in people for home in _homes(person)]
+    if len({home.unique_id for _, home in homes} | {_home_of(debt).unique_id for _, debt in debts}) > 2:
+        held = _months_held(people, homes)
+        for _, debt in debts:
+            held.setdefault(_home_of(debt).unique_id, set(range(1, 13)))  # a line on a home of somebody else
+        debts = _on_two_homes(debts, held, status)
     return [(person, debt) for person, debt in debts if person in members]
 
 
-def _on_the_best_two(debts: "list[tuple[Person, Debt]]", status: FilingStatus) -> "list[tuple[Person, Debt]]":
-    """``debts`` on the two homes with the most interest to deduct (on separate returns together), chosen again when the
-    homes held change; a debt is divided by those months."""
-    homes: dict[int, Home] = {}
+def _months_held(people: "list[Person]", homes: "list[tuple[Person, Home]]") -> dict[int, set[int]]:
+    """The months of this year in which each of ``homes``, with whose of ``people`` (one person or a couple) it is, was
+    theirs, by the home's ``unique_id``, the main one first. A home that passed from one to the other is one home."""
+    if any(person.is_deceased for person in people):
+        whose = dict.fromkeys(people, 0)  # the homes of the two are in one order since the death
+    else:
+        whose = {person: person.family.members.index(person) for person in people}
     held: dict[int, set[int]] = {}
-    for person, debt in debts:
-        home = _home_of(debt)
-        homes[id(home)] = home
-        held.setdefault(id(home), set()).update(_months_held(person, debt))
+    for person, home in sorted(homes, key=lambda one: (whose[one[0]], one[1].rank)):
+        bought = home.purchase_period
+        first = bought[1] if bought is not None and bought[0] == home.model.year else 1
+        end = home.left_in or (home.model.month if person.is_deceased else 13)
+        held.setdefault(home.unique_id, set()).update(range(first, end))
+    return held
+
+
+def _on_two_homes(
+    debts: "list[tuple[Person, Debt]]", held: dict[int, set[int]], status: FilingStatus
+) -> "list[tuple[Person, Debt]]":
+    """``debts`` on the main home, the first of ``held``, and on the other home with the most interest to deduct (on separate
+    returns together), chosen again when the homes held change; a debt is divided by those months."""
     groups: dict[tuple[int, ...], set[int]] = {}
     for month in range(1, 13):
-        groups.setdefault(tuple(key for key in homes if month in held[key]), set()).add(month)
+        groups.setdefault(tuple(home for home, months in held.items() if month in months), set()).add(month)
 
     def deducted(part: "list[tuple[Person, Debt]]") -> float:
         if status != FilingStatus.MARRIED_FILING_SEPARATELY:
@@ -898,34 +916,24 @@ def _on_the_best_two(debts: "list[tuple[Person, Debt]]", status: FilingStatus) -
             returns.setdefault(id(person), []).append((person, debt))
         return sum(_interest_in_periods(own, status, None, None) for own in returns.values())
 
-    chosen: dict[int, set[int]] = {key: set() for key in homes}
-    for together, months in groups.items():
-        best = together
-        if len(together) > 2:
+    chosen: dict[int, set[int]] = {home: set() for home in held}
+    for homes, months in groups.items():
+        main, others = homes[:1], homes[1:]
+        if len(others) > 1:
             part = [(person, debt.paid_in(months)) for person, debt in debts]
             best = max(
-                combinations(together, 2),
-                key=lambda pair: deducted([(p, d) for p, d in part if id(_home_of(d)) in pair]),
+                others,
+                key=lambda other: deducted([(p, d) for p, d in part if _home_of(d).unique_id in (*main, other)]),
             )
-        for key in best:
-            chosen[key] |= months
+            others = (best,)
+        for home in main + others:
+            chosen[home] |= months
     # One part a debt: two parts of the same debt would count against the limit as if both were owed at once.
     return [
-        (person, debt if chosen[key] >= held[key] else debt.paid_in(chosen[key]))
+        (person, debt if chosen[home] >= held[home] else debt.paid_in(chosen[home]))
         for person, debt in debts
-        if chosen[key := id(_home_of(debt))]
+        if chosen[home := _home_of(debt).unique_id]
     ]
-
-
-def _months_held(person: "Person", debt: "Debt") -> range:
-    """The months of this year in which ``person`` held the home that secures ``debt``, with or without a debt on it."""
-    home, starts = _home_of(debt), _secured_by(debt).month_starts
-    bought = home.purchase_period
-    first = bought[1] if bought is not None and bought[0] == debt.model.year else 1
-    if not starts:
-        return range(first, 13)
-    left = home.sold or person.is_deceased
-    return range(min(first, starts[0].month), (starts[-1].month if left else 12) + 1)
 
 
 def _interest_in_periods(
