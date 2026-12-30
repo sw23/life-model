@@ -9,6 +9,7 @@ The rates are the CRA's (T4127, 124th edition). For 2026: CPP 5.95% of earnings 
 which 3,519.45 is base and 711 the first additional), CPP2 4% from there to 85,000 (416), EI 1.63% to 68,900 (1,123.07).
 """
 
+import itertools
 import unittest
 
 import yaml
@@ -16,6 +17,7 @@ import yaml
 from ..api import build
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.payroll import (
+    Contributions,
     PaidEarlier,
     contributions_on,
     lump_sum_tax,
@@ -128,27 +130,106 @@ class TestTheReturn(unittest.TestCase):
         self.assertEqual(found.cpp_refund, 0)
 
 
+#: A payment nothing is contributed on.
+NOTHING = Contributions(cpp_wages=0, cpp2_wages=0, ei_wages=0, cpp_base=0, cpp_additional=0, cpp2=0, ei=0)
+
+
 class TestWithholding(unittest.TestCase):
     def tax(self, **changes):
-        inputs = {"age": 40, "bonus": 0.0, "earlier_bonuses": 0.0, "bonus_enhanced": 0.0, "law": LAW, **changes}
+        inputs = {"age": 40, "bonus": 0.0, "earlier_bonuses": 0.0, "earlier": PaidEarlier(), "law": LAW, **changes}
         return paycheque_tax(**inputs)
+
+    def after(self, months: int, monthly: float, now: float, bonus: float = 0.0, law=LAW):
+        """The tax on a month's pay of ``now`` and a ``bonus``, after ``months`` of ``monthly`` from the same employer."""
+        ceiling = law.payroll.cpp_ympe - law.payroll.cpp_basic_exemption
+        cpp_wages = min(ceiling, months * (monthly - law.payroll.cpp_basic_exemption / 12))
+        earlier = PaidEarlier(months * monthly, cpp_wages)
+        paid = contributions_on(now + bonus, earlier, law.payroll)
+        return self.tax(regular=now, bonus=bonus, paid=paid, earlier=earlier, law=law)
 
     def test_a_monthly_paycheque_of_80000_a_year(self):
         # A = 12 x (6,666.67 - 63.75) = 79,235. Federal 8,193.22 + 20,712 x 20.5% = 12,439.18, less 14% of
         # 16,452 + 3,519.45 + 1,123.07 + 1,501 = 3,163.3728: 9,275.8072 / 12.
-        federal, ontario = self.tax(regular=80000 / 12, regular_enhanced=63.75)
+        federal, ontario = self.tax(regular=80000 / 12, paid=contributions_on(80000 / 12, PaidEarlier(), LAW.payroll))
         self.assertAlmostEqual(federal, 9275.8072 / 12, places=6)
         # Ontario 2,721.4955 + 25,344 x 9.15% = 5,040.4715, less 5.05% of 17,631.52 = 890.39176, plus the premium 750.
         self.assertAlmostEqual(ontario, 4900.07974 / 12, places=6)
 
     def test_a_bonus_is_taxed_at_the_rate_it_reaches(self):
         # On 80,000 a year (CPP and EI at their maximums) 10,000 is taxed at 20.5% and 9.15%.
-        without = self.tax(regular=80000 / 12, regular_enhanced=0)
-        federal, ontario = self.tax(regular=80000 / 12, regular_enhanced=0, bonus=10000)
+        without = self.tax(regular=80000 / 12, paid=NOTHING)
+        federal, ontario = self.tax(regular=80000 / 12, paid=NOTHING, bonus=10000)
         self.assertAlmostEqual(federal - without[0], 2050, places=6)
         self.assertAlmostEqual(ontario - without[1], 915, places=6)
-        beside = self.tax(regular=80000 / 12, regular_enhanced=0, bonus=10000, beside=True)
+        beside = self.tax(regular=80000 / 12, paid=NOTHING, bonus=10000, beside=True)
         self.assertAlmostEqual(beside[0], 2050, places=6)
+
+    def test_after_a_fall_in_pay_the_maximums_paid_are_credited(self):
+        # Nine months of 10,000 paid the year's 3,519.45 and 1,123.07. On 2,500 a month, nothing more is contributed:
+        # 14% of 30,000 - 16,452 - 1,501 - 4,642.52 = 1,036.6272.
+        federal, ontario = self.after(9, 10000, 2500)
+        self.assertAlmostEqual(federal, 1036.6272 / 12, places=6)
+        # 5.05% of 30,000 - 12,989 - 4,642.52 = 624.60824, above twice the tax reduction's 300; and the premium 300.
+        self.assertAlmostEqual(ontario, 924.60824 / 12, places=6)
+
+    def test_after_a_fall_in_pay_what_was_paid_is_credited(self):
+        # Ten months of 5,000 paid 47,083.33 x 4.95% = 2,330.625 and 815, more than a year of 3,000 would (1,608.75 and
+        # 586.80). The first additional CPP is 2,708.33 x 1% a month: 36,000 - 325 = 35,675 is taxed.
+        federal, ontario = self.after(10, 5000, 3000)
+        self.assertAlmostEqual(federal, 0.14 * (35675 - 16452 - 1501 - 3145.625) / 12, places=6)
+        self.assertAlmostEqual(ontario, (0.0505 * (35675 - 12989 - 3145.625) + 300) / 12, places=6)
+
+    def test_the_payroll_calculator_after_a_fall_in_pay(self):
+        """A result of the CRA's Payroll Deductions Online Calculator for January 2027: 2,674.03 after pay of 47,785.13
+        with 2,546.39 of CPP and 783.68 of EI withheld."""
+        law = CONFIG.for_year(2027).this_year
+        earlier = PaidEarlier(47785.13, 2546.39 / 0.0575)
+        paid = contributions_on(2674.03, earlier, law.payroll)
+        federal, ontario = self.tax(regular=2674.03, paid=paid, earlier=earlier, law=law)
+        self.assertAlmostEqual(federal, 122.46, delta=0.02)
+        self.assertAlmostEqual(ontario, 90.88, delta=0.02)
+
+    def test_the_month_a_maximum_is_reached_credits_it(self):
+        # Eight months of 8,500 leave 71,100 - 65,666.67 = 5,433.33 of CPP and 900 of EI: a month of 6,000 pays both, but
+        # a year of it is 68,500 and 72,000. CPP is credited in full, 3,519.45. A = 12 x (6,000 - 54.3333) = 71,348.
+        federal, _ = self.after(8, 8500, 6000)
+        self.assertAlmostEqual(
+            federal,
+            (0.14 * 58523 + 0.205 * (71348 - 58523) - 0.14 * (16452 + 1501 + 3519.45 + 1123.07)) / 12,
+            places=6,
+        )
+
+    def test_the_months_after_a_large_bonus(self):
+        # 3,000 a month and 75,000 in January paid both maximums. From May nothing is contributed:
+        # 14% of 36,000 - 16,452 - 1,501 - 4,642.52 = 1,876.6272.
+        earlier = PaidEarlier(87000, 71100)
+        federal, _ = self.tax(regular=3000, paid=NOTHING, earlier=earlier, earlier_bonuses=75000)
+        self.assertAlmostEqual(federal, 1876.6272 / 12, places=6)
+
+    def test_a_bonus_after_a_fall_in_pay(self):
+        # Both maximums are credited with the bonus and without it: 5,000 more is taxed at 14% and 5.05%.
+        without, found = self.after(9, 10000, 2500), self.after(9, 10000, 2500, bonus=5000)
+        self.assertAlmostEqual(found[0] - without[0], 700, places=6)
+        self.assertAlmostEqual(found[1] - without[1], 252.5, places=6)
+
+    def test_a_bonus_adds_its_own_contributions_to_those_paid(self):
+        # After ten months of 5,000, 3,000 and a bonus of 1,000: a quarter of the 3,708.33 CPP is on and of the 4,000 EI
+        # is on is the bonus's. It adds 1,000 less 9.270833 of additional CPP, and credits of 45.890625 and 16.30.
+        earlier = PaidEarlier(50000, 565000 / 12)
+        paid = contributions_on(4000, earlier, LAW.payroll)
+        federal, _ = self.tax(regular=3000, bonus=1000, paid=paid, earlier=earlier)
+        regular = 12 * (3000 - paid.enhanced * 0.75)
+        base = 0.14 * (regular - 16452 - 1501 - 3145.625) / 12
+        self.assertAlmostEqual(federal - base, 0.14 * (1000 - 9.270833333 - 45.890625 - 16.30), places=6)
+
+    def test_steady_pay_and_a_rise_are_unchanged(self):
+        first = self.after(0, 5000, 5000)
+        for months in (3, 11):
+            for before in (5000, 3000):
+                with self.subTest(months=months, before=before):
+                    found = self.after(months, before, 5000)
+                    self.assertAlmostEqual(found[0], first[0], places=6)
+                    self.assertAlmostEqual(found[1], first[1], places=6)
 
     def test_a_pension_claims_the_age_and_pension_amounts(self):
         # 40,000 a year at 71 is 1,727.60 federal, 953.0865 Ontario and a premium of 450.
@@ -217,6 +298,36 @@ class TestAHousehold(unittest.TestCase):
         checks = {check.item: check for check in model_checks(model, 2026)}
         self.assertEqual(set(checks), {"cpp", "cpp2", "ei"})
         self.assertEqual((checks["cpp"].maximum, checks["ei"].maximum), (71100, 68900))
+
+    def tax_by_month(self, **changes) -> list[float]:
+        """The income tax withheld each month of 2026 from 10,000 a month to September, then the ``change_job`` event."""
+        event = {"action": "change_job", "person": "pat", "job": "job", "at": {"year": 2026, "month": 10}, **changes}
+        spec = employee(jobs=[{"id": "job", "company": "Example Analytics", "salary_annual": 120000}])
+        model = build(yaml.safe_dump({**spec, "events": [event]}), seed=1, checks="strict")
+        totals = [0.0]
+        for _ in range(12):
+            model.step()
+            totals.append(model.household.people["pat"].profile("CA").payments[2026].withheld)
+        return [after - before for before, after in itertools.pairwise(totals)]
+
+    def test_a_cut_in_pay_is_credited_with_the_contributions_paid(self):
+        # As in test_after_a_fall_in_pay_the_maximums_paid_are_credited.
+        for month, tax in enumerate(self.tax_by_month(salary_annual=30000)[9:], 10):
+            with self.subTest(month=month):
+                self.assertAlmostEqual(tax, (1036.6272 + 924.60824) / 12, places=6)
+
+    def test_a_new_employer_credits_only_what_it_withheld(self):
+        # From November (the old job pays through October). A year of 2,500: 26,500 x 4.95% = 1,311.75 and 489 are
+        # credited, and 26,500 x 1% = 265 of additional CPP is deducted.
+        new = {"id": "new", "company": "Example Consulting LLC", "salary_annual": 30000}
+        income, credited = 30000 - 265, 1311.75 + 489
+        federal = 0.14 * (income - 16452 - 1501 - credited)
+        # Ontario's is above twice the reduction's 300, so nothing is taken off; the premium is 300.
+        ontario = 0.0505 * (income - 12989 - credited)
+        self.assertGreater(ontario, 600)
+        for month, tax in enumerate(self.tax_by_month(stop=True, new_job=new)[10:], 11):
+            with self.subTest(month=month):
+                self.assertAlmostEqual(tax, (federal + ontario + 300) / 12, places=6)
 
     def test_the_employers_share(self):
         from ..countries.ca.tax_system import CA_TAX_SYSTEM

@@ -12,10 +12,12 @@
   employers, or an exemption not used in full) is refunded, and a self-employed person pays both halves.
 * :func:`paycheque_tax`, :func:`pension_tax` and :func:`lump_sum_tax`: the withholding. A periodic payment is taxed as a
   twelfth of the tax on twelve of them, with the credits Form TD1 lets the payee claim from their own age and income (no
-  spouse amount, no low-income credit); a bonus, at the tax it adds to the year's.
+  spouse amount, no low-income credit); a bonus, at the tax it adds to the year's. The CPP and EI credited are never less
+  than the employer has withheld.
 """
 
 from dataclasses import dataclass, replace
+from math import isclose
 
 from .config import CAPayrollYear, CATaxYear
 from .on428 import ontario_return
@@ -205,35 +207,61 @@ def _annual_tax(facts: T1Facts, law: CATaxYear) -> tuple[float, float]:
     return federal.tax, ontario.tax + ontario.lines.get("ON428:62140", 0.0) + ontario.health_premium
 
 
+def _credited_to_date(before: float, regular: float, bonus: float, most: float) -> tuple[float, float]:
+    """The least wages a contribution is credited on for the year (T4127, the notes under factor K2), without a ``bonus``
+    and with it: those the employer withheld it on ``before`` this payment, or the yearly maximum (``most``) once this
+    payment reaches it. ``regular`` and ``bonus`` are this payment's."""
+
+    def at_least(paid: float, credited: float) -> float:
+        return most if paid > most or isclose(paid, most) else credited
+
+    return at_least(before + regular, before), at_least(before + regular + bonus, before + bonus)
+
+
 def paycheque_tax(
     *,
     age: int,
     regular: float,
     bonus: float,
     earlier_bonuses: float,
-    regular_enhanced: float,
-    bonus_enhanced: float,
+    paid: Contributions,
+    earlier: PaidEarlier,
     law: CATaxYear,
     beside: bool = False,
     months: int = MONTHS,
 ) -> tuple[float, float]:
-    """The federal and Ontario tax withheld from a month's paycheque: ``regular`` taxable pay, a ``bonus``, and the
-    enhanced CPP contributions on each. ``beside`` is a payment made apart from the paycheque (a vest): ``regular`` is
-    then only what the month's paycheque was, and tax is withheld on the bonus alone."""
+    """The federal and Ontario tax withheld from a month's paycheque: ``regular`` taxable pay and a ``bonus``, with the
+    contributions ``paid`` on the two together and what the same employer paid and withheld ``earlier`` in the year.
+    ``beside`` is a payment made apart from the paycheque (a vest): ``regular`` is then only what the month's paycheque
+    was, and tax is withheld on the bonus alone.
+
+    The year's CPP and EI are credited as if every month were like this one, but on no less than was withheld by now
+    (:func:`_credited_to_date`): after a fall in pay or a large bonus, that is more."""
     payroll = law.payroll
     year = MONTHS * regular
     exemption = payroll.cpp_basic_exemption * months / MONTHS
     ceiling = (payroll.cpp_ympe - payroll.cpp_basic_exemption) * months / MONTHS
 
-    def credits(pay: float) -> dict:
-        pensionable = min(max(0.0, pay * months / MONTHS - exemption), ceiling)
-        insurable = min(pay, payroll.ei_max_insurable_earnings)
+    taxable = bonus if beside else regular + bonus
+    of_bonus = bonus / taxable if taxable > 0 else 0.0
+    of_regular = 1 - of_bonus
+    most_insurable = payroll.ei_max_insurable_earnings
+    cpp_so_far = _credited_to_date(earlier.cpp_wages, paid.cpp_wages * of_regular, paid.cpp_wages * of_bonus, ceiling)
+    ei_so_far = _credited_to_date(
+        min(earlier.wages, most_insurable), paid.ei_wages * of_regular, paid.ei_wages * of_bonus, most_insurable
+    )
+
+    def credits(pay: float, *, with_bonus: bool = False) -> dict:
+        pensionable = max(min(max(0.0, pay * months / MONTHS - exemption), ceiling), cpp_so_far[with_bonus])
+        insurable = max(min(pay, most_insurable), ei_so_far[with_bonus])
         return {
             "cpp_credit_base": pensionable * pct(payroll.cpp_base_rate_pct),
             "ei_credit_base": insurable * pct(payroll.ei_employee_rate_pct),
         }
 
-    base = T1Facts(age=age, employment=year, enhanced_cpp_deduction=MONTHS * regular_enhanced, **credits(year))
+    base = T1Facts(
+        age=age, employment=year, enhanced_cpp_deduction=MONTHS * paid.enhanced * of_regular, **credits(year)
+    )
     federal = ontario = 0.0
     if not beside:
         whole = _annual_tax(base, law)
@@ -245,8 +273,8 @@ def paycheque_tax(
             replace(
                 base,
                 employment=added,
-                enhanced_cpp_deduction=base.enhanced_cpp_deduction + bonus_enhanced,
-                **credits(added),
+                enhanced_cpp_deduction=base.enhanced_cpp_deduction + paid.enhanced * of_bonus,
+                **credits(added, with_bonus=True),
             ),
             law,
         )
