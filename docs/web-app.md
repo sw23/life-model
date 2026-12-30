@@ -44,7 +44,7 @@ The figures at the top sum up the whole simulation, and the charts below show ea
   judge: $6.7 million in 2072 is worth $1.7 million in 2026.
 - A line such as "2 assumptions to check" appears when the simulator had to assume something that matters. Open it to
   see what, and how to replace the assumption.
-- **All years as a table** has the exact amounts.
+- **All years as a table** has the exact amounts, which the figures at the top round.
 
 Click a year on a chart to see what happened in it: where the money came from, which bills it paid, and how the tax was
 worked out. These details are always in that year's own dollars.
@@ -53,20 +53,20 @@ worked out. These details are always in that year's own dollars.
 
 ## 4. Try a change
 
-To see what a decision costs, note the results, change one field, and look again. In the "Married homeowners" example,
-change John's **Retires at** from 60 to 58:
+**Compare a change** keeps the household as it is, and shows the difference that your edits make. In the "Married homeowners"
+example, choose it above the figures, then change John's **Retires at** from 60 to 58:
 
-| In 2026 dollars | Retires at 60 | Retires at 58 |
-|---|---|---|
-| Net worth in 2072 | $1,732,850 | $1,654,203 |
-| Taxes paid | $334.2K | $306.2K |
-| Years with unpaid bills | 0 | 0 |
+![The comparison: a table of both results with their difference, both lines of net worth on one chart, and the income and costs before and now side by side](../img/web-app-compare.png)
 
-The figures at the top are rounded, and show $1.7M both times, so take the net worth from the table. Your amounts can
-differ a little, since tax data and rules are updated.
+Two years less of pay leave the couple with $78,647 less in 2072, in 2026 dollars, and every bill is still paid. Your
+amounts can differ a little, since tax data and rules are updated.
 
-The app shows one household at a time and has no undo for your own edits. Use **Save file** before a larger change, and
-**Open file** to go back.
+- Every edit counts from the same start, so change one thing at a time to see what each is worth.
+- **Go back to before** undoes your changes, to try something else. **Stop comparing** keeps them.
+- If the money runs out on one side, the amounts are compared up to that year.
+- On a phone, a bar under the form shows the difference while you edit. Tap it to see the rest.
+
+The comparison is still there after you close the page. **Save file** saves only the household as it is now.
 
 :::{note}
 The simulation uses the same growth every year unless the household says otherwise, and real markets do not. A plan

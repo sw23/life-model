@@ -8,6 +8,7 @@
   --rule-strong: light-dark(#c4c4c4, #555555);
   --accent: light-dark(#2370cd, #6aabf1);
   --critical: #dc3c3d;
+  --series-0: light-dark(#767676, #a0a0a0);
   --series-1: light-dark(#257de0, #338ced);
   --series-2: light-dark(#f47230, #e76624);
   --series-3: light-dark(#00b894, #00a888);
@@ -107,6 +108,18 @@ details.entry > summary small { margin-left: 6px; font-weight: 400; }
 .tile { display: grid; align-content: start; }
 .tile span { font-size: 13px; color: var(--ink-2); }
 .tile strong { font-size: 26px; font-weight: 600; line-height: 1.3; }
+.filters button { margin-left: auto; }
+
+.comparison > header { flex-wrap: wrap; }
+.comparison table { margin-top: 6px; font-size: 15px; }
+.comparison thead th { position: static; }
+.comparison th { font-weight: 400; color: var(--ink-2); }
+.comparison th[scope="row"] { text-align: left; white-space: normal; }
+.comparison tr:last-child > * { border-bottom: 0; }
+.comparison strong { font-weight: 600; }
+.comparison-bar { display: none; }
+/* Side by side where both fit. */
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 14px; }
 
 .chart figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; font-size: 13px; color: var(--ink-2); }
@@ -118,6 +131,7 @@ details.entry > summary small { margin-left: 6px; font-weight: 400; }
 .plot .axis, .plot .crosshair { stroke: var(--rule-strong); }
 .plot .selected { stroke: var(--ink-2); stroke-width: 1.5; }
 .plot .line { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .before { stroke-dasharray: 5 5; }
 .plot .dot { fill: currentColor; stroke: var(--surface); stroke-width: 2; }
 .tooltip {
   position: absolute; top: 12px; pointer-events: none; white-space: nowrap; font-size: 13px;
@@ -154,8 +168,24 @@ dialog textarea { width: 100%; height: 56vh; margin: 10px 0; padding: 10px; font
   main:not(.crash) > .results { position: sticky; top: 75px; max-height: calc(100vh - 95px); overflow-y: auto; }
 }
 @media (max-width: 900px) {
-  main { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  /* Not a grid, in which the comparison bar could not stick to the bottom of the window. */
+  main { display: flex; flex-direction: column; align-items: stretch; padding: 12px; }
+  main.crash { align-items: center; }
+  .comparison-bar {
+    position: sticky; z-index: 1; bottom: 8px; display: flex; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; border-color: var(--accent); box-shadow: 0 4px 24px rgb(0 0 0 / 0.25);
+  }
+  .comparison-bar > :last-child { color: var(--accent); white-space: nowrap; }
   .top { position: static; }
+}
+/* The names of the figures go above them, where they do not fit beside them. */
+@media (max-width: 560px) {
+  .comparison tr { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--rule); padding: 6px 0; }
+  .comparison tr > * { border: 0; padding: 2px 0; text-align: left; }
+  .comparison thead td { display: none; }
+  .comparison th[scope="row"] { grid-column: 1 / -1; font-size: 13px; }
+  .comparison tr:last-child { border-bottom: 0; }
+  .comparison h2 { flex: 1 0 100%; }
 }
 /* Safari on phones zooms in on a field with smaller text, and stays zoomed. */
 @media (pointer: coarse) { input, select, textarea { font-size: 16px; } dialog textarea { font-size: 16px; } }

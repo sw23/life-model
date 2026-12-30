@@ -93,6 +93,8 @@ export interface Engine {
   upgrade(household: Household): Promise<Household>;
   toYaml(household: Household): Promise<string>;
   run(household: Household): Promise<RunOutcome>;
+  /** Run a household that is not the one on the page: `explain` stays about the last `run`. */
+  runAside(household: Household): Promise<RunOutcome>;
   /** A markdown account of a year of the last run. */
   explain(year: number): Promise<string>;
   validate(household: Household): Promise<Finding[]>;

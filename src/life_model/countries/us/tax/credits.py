@@ -73,7 +73,7 @@ class ReturnFacts:
     tax_before_credits: float
     #: Form 1040 line 16 plus Schedule 2 line 1z (regular tax), for the minimum tax credit limit (Form 8801 line 22).
     regular_tax: float = 0.0
-    #: Form 6251 line 9 this year (tentative minimum tax).
+    #: Form 6251 line 9 this year (tentative minimum tax, less the foreign tax credit against it).
     tentative_minimum_tax: float = 0.0
     #: Earned income per member (W-2 box 1 wages plus net self-employment earnings less half of SE tax).
     earned_income: list[float] = field(default_factory=list)

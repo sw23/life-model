@@ -161,6 +161,8 @@ class Insurance(LifeModelAgent):
         self.person.spending.add_expense(self.annual_premium, category="insurance_premium", currency=self.currency)
         self.stat_premiums_paid += self.annual_premium
         self.premium_paid_year = (self.model.year, self.annual_premium)
+        #: Who was insured then: a policy passes to the survivor with the estate.
+        self.premium_paid_for = self.person
         return True
 
     def file_claim(self, claim_amount: float, description: str, *, charge_loss: bool = True) -> InsuranceClaim | None:

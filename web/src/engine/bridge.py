@@ -104,8 +104,9 @@ def to_yaml(household: dict[str, Any]) -> str:
     return dumps(api.load_spec(household))
 
 
-def run(household: dict[str, Any]) -> dict[str, Any]:
-    """Validate and run a household. ``nominal`` and ``real`` (start-year money) are None when it has errors."""
+def run(household: dict[str, Any], remember: bool = True) -> dict[str, Any]:
+    """Validate and run a household. ``nominal`` and ``real`` (start-year money) are None when it has errors.
+    :func:`explain` is about the last run to ``remember``."""
     global _last_result
     findings = _findings(household)
     if any(finding["level"] == "error" for finding in findings):
@@ -115,7 +116,8 @@ def run(household: dict[str, Any]) -> dict[str, Any]:
         warnings.simplefilter("ignore")  # the findings and the summary's conservation_failures carry them
         result = api.run(household, seed=DEFAULT_SEED if seed is None else seed)
         summaries = {"nominal": _summary(result), "real": _summary(result.real_terms())}
-    _last_result = result
+    if remember:
+        _last_result = result
     return {"findings": findings, **summaries, "deaths": _deaths(result)}
 
 

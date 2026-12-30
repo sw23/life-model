@@ -54,6 +54,7 @@ export function startBrowserEngine(onStatus: (status: EngineStatus) => void): En
     upgrade: (household) => call("upgrade", household),
     toYaml: (household) => call("toYaml", household),
     run: (household) => call("run", household),
+    runAside: (household) => call("run", household, false),
     explain: (year) => call("explain", year),
     validate: (household) => call("validate", household),
     change: (household, patch) => call("change", household, patch),

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { RunOutcome } from "../engine/types";
 import { newHousehold } from "./edit";
-import { discardSaved, loadResults, loadSaved, save, saveResults, savedText } from "./storage";
+import { discardSaved, loadBefore, loadResults, loadSaved, save, saveBefore, saveResults, savedText } from "./storage";
 import type { Household } from "./types";
 
 const store = new Map<string, string>();
@@ -63,4 +63,16 @@ it("shows saved results only for the same household and build", () => {
   vi.stubGlobal("__BUILD__", "this build");
   discardSaved();
   expect(loadResults(household)).toBeNull();
+});
+
+it("keeps what a household is compared with, to simulate again in another build", () => {
+  const household = newHousehold(2026);
+  const outcome = { findings: [], nominal: null, real: null, deaths: [] } as RunOutcome;
+  expect(loadBefore()).toBeNull();
+  saveBefore({ household, outcome });
+  expect(loadBefore()).toEqual({ household, outcome });
+  vi.stubGlobal("__BUILD__", "the next build");
+  expect(loadBefore()).toEqual({ household, outcome: null });
+  saveBefore(null);
+  expect(loadBefore()).toBeNull();
 });

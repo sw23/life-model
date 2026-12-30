@@ -223,7 +223,7 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `qbi_deduction` | `float` | Qualified business income deduction (Form 8995). |
 | `kiddie_tax` | `float` | Form 8814 tax on a child's interest and dividends (part of line 16). |
 | `alternative_minimum_taxable_income` | `float` | Form 6251 line 4. |
-| `tentative_minimum_tax` | `float` | Form 6251 line 9. |
+| `tentative_minimum_tax` | `float` | Form 6251 line 7 (line 9 without a foreign tax credit). |
 | `amt_credit_generated` | `float` | Minimum tax credit this year's AMT creates for later years (Form 8801). |
 | `credits_nonrefundable` | `dict` | The nonrefundable part of each credit. |
 | `credits_refundable` | `dict` | The refundable part of each credit. |

@@ -134,6 +134,15 @@ class TestBridge(unittest.TestCase):
         self.assertTrue(self.call("explain", 2030)["value"].startswith("# 2030"))
         self.assertIn("outside the simulated years", self.call("explain", 1990)["error"])
 
+    def test_a_run_aside_is_not_the_one_explained(self):
+        household = self.call("example", "single_renter")["value"]
+        other = self.call("example", "married_homeowners")["value"]
+        self.call("run", household)
+        explained = self.call("explain", 2030)
+        self.assertEqual(self.call("run", other, False), self.call("run", other, False))
+        self.assertEqual(self.call("explain", 2030), explained)
+        self.assertNotEqual(self.call("run", other), self.call("run", household))
+
 
 if __name__ == "__main__":
     unittest.main()

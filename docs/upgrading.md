@@ -103,6 +103,19 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   ($2,050 and $6,000) in 2026. The earned income credit without children also goes by the age at death.
 - **Medicare for a birthday on the 1st of a month** (`birth_day: 1`) starts in the month before, and so do its premiums. An
   HSA takes contributions for a month less.
+- **One spouse's capital loss in Pennsylvania** no longer lowers the other's gain, which the state does not allow on a
+  joint return either. With a gain of $50,000 and a spouse's loss of $30,000 the tax is $921 higher.
+- **State amounts for older filers** go by the age at death for somebody who died in the year. In Georgia the return of a
+  person who died at 64 excluded up to $65,000 of retirement income in place of $35,000. A 65th birthday on January 1
+  (67th in Michigan) counts for the year before in Arizona, California, Illinois, Indiana, Michigan, Missouri and
+  Virginia, as it does on the federal return.
+- **Long-term care premiums in the year of a death** are deductible up to the limit for the age at death: $1,860 in place
+  of $4,960 in 2026 for somebody who died at 60, before the birthday. A surviving spouse's return takes the age of the one
+  who was insured, not the survivor's.
+- **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
+  foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
+  test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country
+  pack of your own reaches this, as Canada has no cross-border rules yet.
 - **A loan behind or ahead of its schedule** can be saved part way through a run (`spec_from_model`) and loaded again. A
   student loan that had been deferred or was on an income-driven plan, and a loan paid off early, were refused, or came
   back owing a different amount. They are now written with `schedule: statement`, which may carry fewer

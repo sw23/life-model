@@ -30,11 +30,14 @@ from ...tax.income import IncomeType, preserved_income
 from ...tax_system import FilingUnit, YearEndSettlement
 from . import person_rules, regions
 from .accounts import federal_retirement_age
+from .ages import age_at_year_end, attained_age
 from .earlier_income import household_of
 from .income_rules import (
     CAPITAL_LOSS_CARRYFORWARD_SOURCE,
     CAPITAL_LOSS_DEDUCTION_SOURCE,
+    CAPITAL_LOSS_NETTING_SOURCE,
     US_TAX_CURRENCY,
+    capital_gains_by_month,
     early_distributions,
     federal_deductions_by_month,
     ledger_benefit_test_income,
@@ -526,11 +529,18 @@ class USFilingUnit:
         return totals
 
     def _state_member(
-        self, member: "Person", year: int, draw: float, business: float, inherited: float = 0.0
+        self,
+        member: "Person",
+        year: int,
+        draw: float,
+        business: float,
+        inherited: float = 0.0,
+        spouse_loss: float = 0.0,
     ) -> StateMember:
         """``member`` as the state packs read them, with their part of a prospective pre-tax ``draw`` (``inherited`` of
-        it from inherited accounts) and their ``business`` profit under self-employment tax. What of the draw is
-        inherited or from an HSA is never an early distribution."""
+        it from inherited accounts), their ``business`` profit under self-employment tax and the part of their
+        capital losses that offsets the other spouse's gains (``spouse_loss``). What of the draw is inherited or from an
+        HSA is never an early distribution."""
         income = member.income.totals_by_type()
         early, special = early_distributions(member), special_distributions(member.income)
         if draw > 0:
@@ -544,12 +554,14 @@ class USFilingUnit:
         for kinds in federal_deductions_by_month(member.income).values():
             for kind, amount in kinds.items():
                 deductions[kind] = deductions.get(kind, 0.0) + amount
+        if spouse_loss:
+            deductions["spouse_capital_loss"] = spouse_loss
         wages = max(0.0, ledger_fica_wages(member.income))
         payroll_tax = social_security_tax(wages, self.config) + medicare_tax(wages, self.filing_status, self.config)
         if business > 0:
             payroll_tax += self_employment_tax(business, wages, self.config).total
         return StateMember(
-            member.age_in(year),
+            age_at_year_end(member, year),
             ledger_retirement_income(member.income) + draw,
             getattr(member, "birth_year", None),
             income=income,
@@ -557,7 +569,28 @@ class USFilingUnit:
             special_distributions=special,
             federal_deductions=deductions,
             payroll_tax=payroll_tax,
+            attained_age=attained_age(member, year),
         )
+
+    def losses_against_the_other_spouse(self) -> "dict[int, dict[int | None, float]]":
+        """What each member's net capital loss of the year takes off the other member's net gain on the return, by the
+        month of the losses (``spouse_capital_loss``, which a state may not allow)."""
+        if len(self.members) < 2:
+            return {}
+        by_month = {m.unique_id: capital_gains_by_month(m.income) for m in self.members}
+        net = {key: sum(months.values()) for key, months in by_month.items()}
+        gain = sum(amount for amount in net.values() if amount > 0)
+        lost = -sum(amount for amount in net.values() if amount < 0)
+        if gain <= 0 or lost <= 0:
+            return {}
+        share = min(1.0, gain / lost)
+        out: dict[int, dict[int | None, float]] = {}
+        for key, months in by_month.items():
+            if net[key] < 0:
+                losses = {month: -amount for month, amount in months.items() if amount < 0}
+                scale = share * -net[key] / sum(losses.values())
+                out[key] = {month: amount * scale for month, amount in losses.items()}
+        return out
 
     def state_income_tax_due(
         self,
@@ -624,12 +657,20 @@ class USFilingUnit:
         draws = self._prospective_withdrawal_allocation(additional_income) if additional_income > 0 else {}
         inherited = self.prospective_inherited_allocation(additional_income) if additional_income > 0 else {}
         agi = self.agi(ordinary_bump + additional_preferential)
+        spouse_losses = self.losses_against_the_other_spouse()
         household = StateHousehold(
             federal_agi=agi,
             children=counts["ctc"],
             other_dependents=counts["other"],
             members=tuple(
-                self._state_member(m, year, draws.get(m.unique_id, 0.0), business, inherited.get(m.unique_id, 0.0))
+                self._state_member(
+                    m,
+                    year,
+                    draws.get(m.unique_id, 0.0),
+                    business,
+                    inherited.get(m.unique_id, 0.0),
+                    sum(spouse_losses.get(m.unique_id, {}).values()),
+                )
                 for m, business in zip(self.members, se_profits(self), strict=True)
             ),
             federal_senior_deduction=senior_deduction(self.members, self.filing_status, agi, year, self.config),
@@ -950,7 +991,8 @@ class USFilingUnit:
         year's capital-gain netting, with ``additional_income`` from a prospective pre-tax withdrawal.
 
         Settlement nets gains and losses (and applies prior-year carryforwards) only after the waterfall's
-        last step. When that netting would change anything (a carryforward, or a net loss of either term) the
+        last step. When that netting would change anything (a carryforward, or a net loss of either term), or one
+        spouse has a net loss and the other a net gain (which a state may tax apart), the
         sale's previewed gains are booked on a scratch copy of the members' ledgers, netted exactly
         as settlement will net them, taxed, and rolled back. Sizing a step against gains that are not netted would
         tax gains a carryforward is about to cancel, over-selling and leaving the excess in the bank
@@ -975,8 +1017,13 @@ class USFilingUnit:
             previews[member.unique_id] = (member_long, member_short)
         carryforward = sum(us_profile(m).capital_loss_carryforward for m in self.members)
         realized = self._unit_gains({m.unique_id: self._capital_gain_totals(m) for m in self.members})
+        own = [
+            sum(capital_gains_by_month(m.income).values()) + sum(g or 0.0 for g in previews.get(m.unique_id, ()))
+            for m in self.members
+        ]
         if self._capital_losses_settled() or (
             carryforward == 0
+            and not min(own) < 0 < max(own)
             and realized[IncomeType.LONG_TERM_CAPITAL_GAIN] + long_term >= 0
             and realized[IncomeType.SHORT_TERM_CAPITAL_GAIN] + short_term >= 0
         ):
@@ -1126,7 +1173,7 @@ class USFilingUnit:
                 # Only a loss of the losing term, or a gain of the gaining one, is used up.
                 take = min(remaining, max(0.0, -sign * gains[term]))
                 if take > 0:
-                    member.income.add(term, sign * take, source="capital_loss_netting", currency=US_TAX_CURRENCY)
+                    member.income.add(term, sign * take, source=CAPITAL_LOSS_NETTING_SOURCE, currency=US_TAX_CURRENCY)
                     gains[term] += sign * take
                     remaining -= take
 
@@ -1135,7 +1182,9 @@ class USFilingUnit:
         for member in self.members:
             for income_type, amount in gains_by_member[member.unique_id].items():
                 if amount != 0:
-                    member.income.add(income_type, -amount, source="capital_loss_netting", currency=US_TAX_CURRENCY)
+                    member.income.add(
+                        income_type, -amount, source=CAPITAL_LOSS_NETTING_SOURCE, currency=US_TAX_CURRENCY
+                    )
 
     def _reduce_gains(self, gains_by_member: "dict[int, dict[IncomeType, float]]", amount: float) -> None:
         """Post negative ledger entries cancelling ``amount`` of the unit's realized gains.
