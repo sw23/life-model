@@ -94,7 +94,7 @@ order the death hooks run in.
 **Further rules**: ZY's pension counts residence, so no pay is covered (``covered_earnings``); its region packs are
 the head's provinces with their months and surtax; an employer pension recovers the employee's basis over
 :data:`ZY_PENSION_RECOVERY_PAYMENTS` (240) payments; with ``home_exemption`` (off by default) a home sale exempts up to
-:data:`ZY_HOME_EXEMPTION` (250,000 ZYD) of its gain. Province ``W`` is listed but not simulated (``check_region``
+:data:`ZY_HOME_EXEMPTION` (250,000 ZYD) of its gain, and with ``split_home_gains`` each spouse reports half. Province ``W`` is listed but not simulated (``check_region``
 refuses it), and the model frame of a model that involves ZY gains a ``ZY Residents`` count.
 
 ``register_zy(case)`` registers the country for one test; ``zy_country(system)`` is its registry entry.
@@ -128,7 +128,7 @@ from ...frame_columns import FrameColumn
 from ...ledger import FlowKind
 from ...people.country_profile import Alias, AliasTable, CountryProfile
 from ...people.payment_unit import BillLine
-from ...property_rules import HousingItems, PropertyRulesDefaults
+from ...property_rules import HomeSaleShare, HousingItems, PropertyRulesDefaults
 from ...public_pension import PublicPensionDefaults, ResidenceRecord
 from ...tax.brackets import apply_brackets
 from ...tax.income import IncomeType
@@ -388,6 +388,8 @@ class ZYTaxSystem(TaxSystemDefaults):
     prorate_part_year: bool = False
     #: Exempt up to :data:`ZY_HOME_EXEMPTION` of the gain on a home sale (``housing_items``).
     home_exemption: bool = False
+    #: Put half of a couple's gain on a home sale on each return, each with half of that exemption (``home_sale_shares``).
+    split_home_gains: bool = False
 
     country = "ZY"
     currency = "ZYD"
@@ -869,6 +871,13 @@ class ZYTaxSystem(TaxSystemDefaults):
         if not self.home_exemption or home is None:
             return HousingItems()
         return HousingItems(sale_exclusion=ZY_HOME_EXEMPTION)
+
+    def home_sale_shares(self, home, gain, year):
+        """With :attr:`split_home_gains`, half of a couple's ``gain`` and of the exemption for each spouse."""
+        whole = super().home_sale_shares(home, gain, year)
+        if not self.split_home_gains or home.person.spouse is None:
+            return whole
+        return [HomeSaleShare(who, gain / 2, whole[0].exclusion / 2) for who in (home.person, home.person.spouse)]
 
     def pension_exclusion(self, pension):
         """The employee's basis recovered evenly over :data:`ZY_PENSION_RECOVERY_PAYMENTS` payments."""

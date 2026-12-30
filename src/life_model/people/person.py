@@ -32,6 +32,9 @@ if TYPE_CHECKING:
 #: spellings: they name the country whose spec fragment keeps the field for its residences (the U.S.).
 _STATE_FIELD = "state"
 
+#: How long before the sale of the main home the next one can be bought for the two to be one move (:meth:`Person.note_main_home`).
+MOVING_MONTHS = 12
+
 
 def _legacy_region_country(field: str) -> str | None:
     """The country whose spec fragment keeps the residences' region ``field`` in its legacy placement, or None (importing the spec
@@ -328,6 +331,11 @@ class Person(LifeModelAgent):
         self._widowed_year: int | None = None
         # A spouse who died this year: their income so far this year is on this person's joint return.
         self.deceased_spouse_this_year: Person | None = None
+        #: The spouse who died in the run, until the person marries again.
+        self.late_spouse: Person | None = None
+        #: The homes that were the person's main one, each with the ``(year, month)`` it became that (None: since it was
+        #: bought), or None while they had no home (:meth:`note_main_home`).
+        self.main_homes: list[tuple[tuple[int, int] | None, Any]] = []
         #: The people who died this year whose year of income this person settles, as the surviving spouse or the heir
         #: their estate passed to (each on the survivor's joint return, or on a final return of their own).
         self.final_returns: list[Person] = []
@@ -474,6 +482,28 @@ class Person(LifeModelAgent):
         """This person's homes, the main one first: those of the household spec in its order, then each one bought or
         inherited since. A surviving spouse's follow the order of the couple's (:meth:`_join_homes_of`)."""
         return sorted(self.homes, key=lambda home: home.rank)
+
+    def note_main_home(self) -> None:
+        """Bring :attr:`main_homes` up to date: the main home is the first of :attr:`homes_in_order`, for both spouses the
+        first of the couple's (those of the first spouse in the family, then the other's).
+
+        The next home is the main one from the month the last was sold. One bought up to :data:`MOVING_MONTHS` before that
+        is taken as a move, and is the main one from its purchase."""
+        if self.is_deceased:
+            return
+        couple = [self] if self.spouse is None else [m for m in self.family.members if m in (self, self.spouse)]
+        main = next((home for member in couple for home in member.homes_in_order), None)
+        if not self.main_homes:
+            self.main_homes.append((None, main))
+            return
+        before = self.main_homes[-1][1]
+        if main is before:
+            return
+        since = (self.model.year, self.model.month)
+        bought = None if main is None or before is None or not before.sold else main.purchase_period
+        if bought is not None and month_index(*since) - month_index(*bought) <= MOVING_MONTHS:
+            since = bought
+        self.main_homes.append((since, main))
 
     def next_home_rank(self) -> int:
         """The place (``Home.rank``) after every home this person has or sold this year."""
@@ -1595,6 +1625,7 @@ class Person(LifeModelAgent):
             record.on_marriage(spouse)
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
         self.spouse_death_year = self.spouse_death_month = None
+        self.late_spouse = None
         if link_spouse:
             # Merge the spouse's family into this person's family so the couple settles as a
             # single joint tax unit (otherwise each spouse could sit in a separate family and
@@ -1706,7 +1737,12 @@ class Person(LifeModelAgent):
     def pre_step(self):
         if self.is_deceased:
             return
+        if not self.main_homes:
+            self.note_main_home()  # as the run begins
         self._check_mortality()
+
+    def post_step(self):
+        self.note_main_home()
 
     def _check_mortality(self):
         """Determine whether the person dies this month and, if so, orchestrate the death.
@@ -2654,7 +2690,8 @@ class Person(LifeModelAgent):
         spouse._widowed_year = self.model.year
         spouse.spouse_death_year = self.model.year
         spouse.spouse_death_month = self.model.month
-        spouse.deceased_spouse_this_year = self
+        spouse.deceased_spouse_this_year = spouse.late_spouse = self
+        self.main_homes.append(((self.model.year, self.model.month), None))
         # Public pension survivor benefits, in each program both spouses have a claim on (started or not).
         for program, claim in self.public_pension_claims.items():
             survivor = spouse.public_pension_claims.get(program)

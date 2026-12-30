@@ -17,24 +17,34 @@
 The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
 (:func:`~life_model.housing.home.qualified_residence_interest`), the deduction of the PMI premiums from 2026
-(:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`) and the §121 exclusion
-(:func:`section_121_exclusion`).
+(:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`) and the §121 exclusion on the main home
+(:func:`home_sale_exclusion`).
 """
 
-from typing import Any
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
-from ...property_rules import HousingItems, PropertyRulesDefaults
+from ...property_rules import HomeSaleShare, HousingItems, PropertyRulesDefaults
 from .profile import us_profile
+
+if TYPE_CHECKING:
+    from ...people.person import Person
 
 __all__ = [
     "COMMUNITY_PROPERTY_STATES",
     "US_PROPERTY_RULES",
+    "HomeSaleExclusion",
     "USPropertyRules",
+    "home_sale_exclusion",
     "mortgage_grandfathered_cap",
     "section_121_exclusion",
     "set_mortgage_grandfathered_cap",
+    "us_home_sale_shares",
     "us_housing_items",
 ]
+
+#: The two years of IRC §121, in months.
+TWO_YEARS = 24
 
 
 #: The states whose law makes what spouses acquire community property. Alaska, Florida, Kentucky, South Dakota and
@@ -82,42 +92,135 @@ def set_mortgage_grandfathered_cap(mortgage: Any, value: float) -> None:
     mortgage.set_grandfathered_cap("US", value)
 
 
-def _sells_as_surviving_spouse(home: Any, person: Any) -> bool:
-    """Whether ``person``, selling ``home`` now, gets a couple's maximum as a surviving spouse (IRC §121(b)(4)):
-    unmarried, at most two years after the death, with the two years of ownership (by either spouse) already met just
-    before it. The use test is assumed met. A death known only by its year counts as in January, so the larger amount
-    never runs too long."""
-    from ...debt.terms import months_between
+@dataclass(frozen=True)
+class HomeSaleExclusion:
+    """What IRC §121 excludes of the gain on a sale of a home now: at most ``limit`` dollars, and at most the ``share`` of
+    the gain that is not allocated to nonqualified use (§121(b)(5)). ``sellers`` are the people whose exclusion it is."""
 
+    limit: float
+    share: float = 1.0
+    sellers: "tuple[Person, ...]" = ()
+
+    def of(self, gain: float) -> float:
+        """The part of ``gain``, in dollars, that is excluded."""
+        return min(self.limit, max(0.0, gain) * self.share)
+
+
+def home_sale_exclusion(home: Any, person: Any) -> HomeSaleExclusion:
+    """The §121 exclusion of ``person``, selling ``home`` now.
+
+    * The home was owned, and was the main home, for two of the last five years (§121(a)). The main home is the first one
+      (:attr:`Person.main_homes`); the first at the start of the run counts as that since it was bought. A home owned before
+      the run with no purchase year passes the ownership test.
+    * No other gain was excluded in the two years before (§121(b)(3)).
+    * On a joint return it is enough that either spouse owned the home. The couple's maximum needs both to meet the other
+      two tests; when one does, the maximum is that of a single person (§121(b)(2), (d)(1)).
+    * A surviving spouse who has not married again counts the months the home was the deceased's main one (§121(d)(2)), and
+      keeps the couple's maximum for two years (:func:`_keeps_couples_maximum`). Another heir's ownership and use begin at
+      the death.
+    * The gain of the time from 2009 on before the home was the main one is not excluded (:func:`_qualified_share`).
+
+    The reduced exclusion of §121(c) is not modeled, and neither is the choice not to exclude a gain (§121(f))."""
+    from .person_rules import _on_return_of
+
+    now = _month((home.model.year, home.model.month))
+    members, _ = _on_return_of(person)
+    for one in (*members, person.spouse):
+        if one is not None:
+            one.note_main_home()
+    if not _owned_two_years(home, now):
+        return HomeSaleExclusion(0.0)
+    sellers = tuple(one for one in members if _qualifies(one, home, now, late=one.late_spouse))
+    if not sellers:
+        return HomeSaleExclusion(0.0)
+    maximum = home.model.config.housing.section_121_exclusion
+    couple = len(sellers) == 2 or _keeps_couples_maximum(person, home, now)
+    limit = maximum.married_filing_jointly if couple else maximum.single
+    return HomeSaleExclusion(limit, _qualified_share(home, person, now), sellers)
+
+
+def _month(period: "tuple[int, int]") -> int:
+    """``(year, month)`` as an absolute month number."""
+    from ...model import month_index
+
+    return month_index(*period)
+
+
+def _owned_two_years(home: Any, at: int) -> bool:
+    return home.purchase_period is None or at - _month(home.purchase_period) >= TWO_YEARS
+
+
+def _qualifies(person: Any, home: Any, at: int, late: Any = None) -> bool:
+    """Whether ``person``, with the time of their ``late`` spouse, used ``home`` as the main one for two of the five years
+    before the month ``at``, and excluded no other gain in the last two."""
+    if len(_months_as_main([person, late], home, at - 5 * 12, at)) < TWO_YEARS:
+        return False
+    last = us_profile(person).last_excluded_home_sale
+    return last is None or at - _month(last) >= TWO_YEARS
+
+
+def _keeps_couples_maximum(person: Any, home: Any, now: int) -> bool:
+    """Whether ``person`` sells ``home`` with a couple's maximum as a surviving spouse (IRC §121(b)(4)): unmarried, at most
+    two years after the death, when both spouses met the tests just before it. A death known only by its year counts as in
+    January, so the larger amount never runs too long."""
     if person.spouse is not None or person.spouse_death_year is None:
         return False
-    death = (person.spouse_death_year, person.spouse_death_month or 1)
-    if months_between(death, (home.model.year, home.model.month)) > 24:
-        return False
-    return home.purchase_period is None or months_between(home.purchase_period, death) >= 24
+    death = _month((person.spouse_death_year, person.spouse_death_month or 1))
+    couple = [one for one in (person, person.late_spouse) if one is not None]
+    return (
+        now - death <= TWO_YEARS
+        and _owned_two_years(home, death)
+        and all(_qualifies(one, home, death) for one in couple)
+    )
+
+
+def _months_as_main(people: "list[Person | None]", home: Any, since: int, until: int) -> set[int]:
+    """The months from ``since`` to before ``until`` in which ``home`` was the main one of any of ``people``."""
+    months: set[int] = set()
+    for person in people:
+        if person is None:
+            continue
+        starts = [since if start is None else _month(start) for start, _ in person.main_homes]
+        for (_, main), start, end in zip(person.main_homes, starts, [*starts[1:], until], strict=True):
+            if main is home:
+                months.update(range(max(since, start), min(until, end)))
+    return months
+
+
+def _qualified_share(home: Any, person: Any, now: int) -> float:
+    """The share of the gain that is not allocated to nonqualified use (IRC §121(b)(5)): the months from 2009 on when
+    ``home`` was not the main one of ``person`` or a spouse, over all the months owned. The months after it last was that do
+    not count. A home whose purchase date is not known counts as bought when the run began."""
+    model = home.model
+    bought = _month(home.purchase_period or (model.start_year, model.start_month))
+    used = _months_as_main([person, person.spouse, person.late_spouse], home, bought, now)
+    if not used:
+        return 1.0
+    nonqualified = set(range(max(bought, _month((2009, 1))), max(used))) - used
+    return 1.0 - len(nonqualified) / (now - bought)
 
 
 def section_121_exclusion(home: Any, person: Any) -> float:
-    """The §121 exclusion available on a sale of ``home`` now: the filing status's maximum (a couple's also for a
-    surviving spouse within two years of the death, §121(b)(4)), or 0 when the home was bought less than two years ago
-    (the ownership test, IRC §121(a); the use test is assumed met, and the reduced exclusion of §121(c) is not
-    modeled). A home owned before the run with no purchase year passes. A home inherited from someone other than a
-    spouse counts as bought at the death; a surviving spouse's ownership includes the deceased's (§121(d)(2))."""
-    from .tax.federal import FilingStatus
+    """The most a sale of ``home`` by ``person`` now can exclude, in dollars (:func:`home_sale_exclusion`): the maximum of
+    their return, 0 when the tests are not met, or less for a home that became the main one after it was bought, by its gain
+    before any selling costs."""
+    exclusion = home_sale_exclusion(home, person)
+    if exclusion.share == 1.0 or not exclusion.limit:
+        return exclusion.limit
+    gain = home.home_value - home.cost_basis - home.total_improvements
+    return exclusion.of(home.model.fx.convert(gain, home.currency, "USD"))
 
+
+def us_home_sale_shares(home: Any, gain: float) -> list[HomeSaleShare]:
+    """The ``gain`` on a sale of ``home`` now, in its currency, all on the return of the owner it is listed under, less the
+    exclusion. An exclusion that is used counts against the other sales of the next two years."""
+    exclusion = home_sale_exclusion(home, home.person)
     model = home.model
-    housing = model.config.housing
-    joint_return = us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
-    if joint_return or _sells_as_surviving_spouse(home, person):
-        exclusion = housing.section_121_exclusion.married_filing_jointly
-    else:
-        exclusion = housing.section_121_exclusion.single
-    if home.purchase_period is not None:
-        from ...debt.terms import months_between
-
-        if months_between(home.purchase_period, (model.year, model.month)) < 24:
-            return 0.0
-    return exclusion
+    excluded = model.fx.convert(exclusion.of(model.fx.convert(gain, home.currency, "USD")), "USD", home.currency)
+    if excluded > 0:
+        for seller in exclusion.sellers:
+            us_profile(seller).last_excluded_home_sale = (model.year, model.month)
+    return [HomeSaleShare(home.person, gain, excluded)]
 
 
 def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:

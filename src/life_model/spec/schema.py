@@ -2626,7 +2626,8 @@ class Home(SpecModel):
     purchase_year: Year | None = spec_field(
         None,
         description="Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a "
-        "home owned before the start: the test passes).",
+        "home owned before the start: the test passes). For a home that becomes the main one later, the gain is divided "
+        "by the time since then (unset: since the start).",
         unit="year",
         core="Home.purchase_year",
     )
@@ -3650,8 +3651,8 @@ class Person(SpecModel):
     )
     housing: list[Housing] = spec_field(
         default_factory=list,
-        description="Homes and rentals. The first home is the main one, which matters with more than two: the U.S. return "
-        "deducts mortgage interest on the main home and one other.",
+        description="Homes and rentals. The first home is the main one: the U.S. return excludes the gain on a sale of the "
+        "main home only, and with more than two homes deducts mortgage interest on the main one and one other.",
     )
     insurance: list[Insurance] = spec_field(default_factory=list, description="Insurance policies.")
     public_pensions: list["PublicPension"] = spec_field(
@@ -3767,8 +3768,8 @@ class Widowed(SpecModel):
     year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
     month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
         None,
-        description="The month the spouse died (1-12). In the U.S. a home sold up to two years after the death still gets "
-        "a couple's $500,000 exclusion; without the month the two years count from January.",
+        description="The month the spouse died (1-12). In the U.S. the main home sold up to two years after the death still "
+        "gets a couple's $500,000 exclusion; without the month the two years count from January.",
         unit="month",
         core="Person.spouse_death_month",
     )
@@ -3923,7 +3924,8 @@ class BuyHomeEvent(EventBase):
 
 
 class SellHomeEvent(EventBase):
-    """Sell a home: pay off the mortgage, realize the equity, tax the gain above the exclusion."""
+    """Sell a home: pay off the mortgage, realize the equity, tax the gain above the exclusion (in the U.S.
+    for the main home only)."""
 
     ACTS_ON: ClassVar[str | None] = "home"
 

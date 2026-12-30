@@ -206,6 +206,13 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   property tax of every home still counts. A spec with more than two homes should list the main one first. The builder
   now keeps the order of a person's homes, which it sorted before, and so do the keys of homes without an `id`
   (`alex.housing[0]`).
+- **The gain on a home sale is excluded for the main home only, and once in two years** (IRC §121). Every home sold had the
+  whole exclusion. The main home is the first one listed in `housing`, as for the mortgage interest. A single person with
+  a house and a cabin who sells the cabin with a gain of $240,000 in 2026, and has no other income, pays $27,688 of federal
+  tax in place of nothing. When the main home is sold, the next one becomes the main home: after two years its gain is
+  excluded, except the part for the time before. A couple needs both spouses to have used the home for two years for the
+  $500,000, so a sale soon after a marriage during the run has $250,000. One home sold after two years, and a move from one
+  home to the next, are taxed as before. A spec with more than one home should list the main one first.
 - **A mortgage from before December 16, 2017 that is refinanced** keeps the $1,000,000 limit for the months before the
   refinance. They went by the balance at the refinance, so a large payment before it, or a balance over $750,000, lowered the
   deduction. A loan of $1,100,000 from December 2016 at 6%, refinanced without cash in July 2026, deducts $56,068 of
