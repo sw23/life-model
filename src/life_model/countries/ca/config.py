@@ -390,7 +390,7 @@ class CABenefitsYear(StrictModel):
         "The phase-out by number of children (the last row is for that many or more): ``(children, percent of the "
         "income between the thresholds, reduction at the second threshold, percent of the income above it)`` rows."
     )
-    ccb_least_monthly: float | None = _field("A smaller monthly CCB is paid as one amount in July.")
+    ccb_least_monthly: float | None = _field("A smaller monthly CCB is paid at once for the benefit year.")
     gst_adult_amount: float | None = _field(
         "The credit per adult a year, and for the first child of a single parent (any increase included)."
     )
@@ -403,7 +403,7 @@ class CABenefitsYear(StrictModel):
     gst_adult_age: int | None = _field(
         "The age from which a person without a spouse or a child has the credit, and at which a child stops counting."
     )
-    gst_least_quarterly: float | None = _field("A smaller quarterly credit is paid as one amount in July.")
+    gst_least_quarterly: float | None = _field("A smaller quarterly credit is paid at once for the benefit year.")
     gst_increase_pct: float | None = _field("A temporary increase that the three amounts include, percent.")
     gst_increase_last_base_year: int | None = _field("The last tax year whose return has the increase.")
     gst_top_up_pct: float | None = _field("A one-time payment on this return, percent of the year's credit.")
@@ -438,7 +438,7 @@ class CAOntarioBenefitsYear(StrictModel):
     property_credit_family_threshold: float | None = _field("For a couple, a single parent or a single senior.")
     property_credit_senior_family_threshold: float | None = _field("For a senior with a spouse or a child.")
     property_credit_reduction_pct: float | None = _field("Its reduction, percent of the income above the threshold.")
-    single_payment_max: float | None = _field("A Trillium Benefit up to this a year is paid as one amount in July.")
+    single_payment_max: float | None = _field("A Trillium Benefit up to this a year is paid at once.")
     least_payment: float | None = _field("A Trillium Benefit up to this a year is not paid.")
     smallest_payment: float | None = _field("A smaller one than this a year is raised to it.")
 

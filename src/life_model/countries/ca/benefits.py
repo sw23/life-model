@@ -17,12 +17,20 @@ A year's returns set what is paid from July of the next year to the June after (
 
 Each month counts the people at its start: a child born in March counts from April, one who turns 6 in March has the
 younger child's amount in March, and one who turns 18 in December is last paid for in December. A child to be born in the
-run counts from the month after the birth. Small benefits are paid as one amount in July, as the law of each says.
+run counts from the month after the birth.
+
+**Small benefits** are paid at once, as the law of each says: in July, or in the first month of the benefit year that has an
+amount, when the family begins to have the benefit later (a first child is born, or an adult turns 19). Whether a benefit is
+small goes by the children born by then. What a later birth adds is paid in its own months.
 
 **Who is paid.** The CCB goes to the mother when the couple has one, else to the first of the two; the others to the first of
 the two. When the family changes, :func:`refigure` figures the payments left again from the next month, as the CRA does: at
 a marriage on both incomes, and at a death on the survivor's own. The payment of the month of a death goes to the surviving
 spouse. The children of a person who leaves no spouse go to the heir, whose family has their benefits from the next month.
+The one-time payment of June 2026 is by law a payment for January 2026 (ITA s.122.5(3.004) and (4.4)), so a later change does
+not touch its amount: each recipient keeps theirs after a marriage, and a surviving spouse has the one of the person who died.
+Without a spouse it is paid to nobody (Booklet RC4210: nothing to the estate of a person who died before the month of a
+payment). A run that starts from February to June 2026 takes its family for January's.
 
 **The first months of a run** are paid on returns from before it, which the household enters
 (``canada.earlier_returns``, :meth:`CAProfile.add_earlier_return
@@ -35,8 +43,8 @@ and the seniors' homeowners' property tax grant, and any other province's benefi
 is taken as its principal residence.
 """
 
-from collections.abc import Iterator
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ...ledger import FlowKind
@@ -113,6 +121,10 @@ class Family:
         """The ages of the children born and under ``age`` at the start of the month ``when``."""
         ages = (age_at_start(child, when) for child in self.children)
         return [found for found in ages if 0 <= found < age]
+
+    def born_by(self, when: tuple[int, int]) -> "Family":
+        """This family with the children born before the month ``when`` only."""
+        return replace(self, children=tuple(child for child in self.children if age_at_start(child, when) >= 0))
 
 
 def family_of(person: Any, *, without: Any = None, children: "tuple[Any, ...]" = ()) -> Family:
@@ -204,25 +216,23 @@ def ccb_payments(family: Family, base_year: int, first: "tuple[int, int] | None"
         return []
     law, ontario = _law(family, base_year)
 
-    def canada(when: tuple[int, int]) -> float:
-        ages = family.under(law.ccb_end_age, when)
+    def canada(of: Family, when: tuple[int, int]) -> float:
+        ages = of.under(law.ccb_end_age, when)
         younger = sum(age < law.ccb_school_age for age in ages)
         return ccb_amount(younger, len(ages) - younger, income, law) / _MONTHS
 
-    def province(when: tuple[int, int]) -> float:
-        return ontario_child_benefit(len(family.under(ontario.child_benefit_end_age, when)), income, ontario) / _MONTHS
+    def province(of: Family, when: tuple[int, int]) -> float:
+        return ontario_child_benefit(len(of.under(ontario.child_benefit_end_age, when)), income, ontario) / _MONTHS
+
+    def small(_: float, year: float) -> bool:
+        return year < law.ccb_least_monthly * _MONTHS
 
     months = benefit_year_months(base_year)
-    monthly = [(when, canada(when)) for when in months]
-    paid = sum(amount for _, amount in monthly)
-    small = paid < law.ccb_least_monthly * _MONTHS
     mothers = [one for one in family.adults if one.gender is GenderAtBirth.FEMALE]
     payee = mothers[0] if len(mothers) == 1 else family.adults[0]
     return [
-        *_pay(CCB, monthly, small, family, payee, base_year, first),
-        *_pay(
-            ONTARIO_CHILD_BENEFIT, [(when, province(when)) for when in months], False, family, payee, base_year, first
-        ),
+        *_pay(CCB, canada, months, small, family, payee, base_year, first),
+        *_pay(ONTARIO_CHILD_BENEFIT, province, months, lambda _, year: False, family, payee, base_year, first),
     ]
 
 
@@ -233,23 +243,35 @@ def gst_payments(family: Family, base_year: int, first: "tuple[int, int] | None"
         return []
     law, _ = _law(family, base_year)
 
-    def yearly(when: tuple[int, int]) -> float:
-        children = len(family.under(law.gst_adult_age, when))
-        if family.single and not children and age_at_start(family.adults[0], when) < law.gst_adult_age:
-            return 0.0
-        return gst_credit_amount(family.single, children, income, law)
-
     months = [when for when in benefit_year_months(base_year) if when[1] in _QUARTERS]
-    quarterly = [(when, yearly(when) / len(months)) for when in months]
-    small = sum(amount for _, amount in quarterly) < law.gst_least_quarterly * len(months)
+
+    def quarterly(of: Family, when: tuple[int, int]) -> float:
+        children = len(of.under(law.gst_adult_age, when))
+        if of.single and not children and age_at_start(of.adults[0], when) < law.gst_adult_age:
+            return 0.0
+        return gst_credit_amount(of.single, children, income, law) / len(months)
+
+    def small(payment: float, _: float) -> bool:
+        return payment < law.gst_least_quarterly
+
     payee = family.adults[0]
-    payments = _pay(GST_CREDIT, quarterly, small, family, payee, base_year, first)
-    if law.gst_top_up_month is not None and (first is None or first <= law.gst_top_up_month):
-        # On the credit of the January before it.
-        amount = pct(law.gst_top_up_pct) * yearly((law.gst_top_up_month[0], 1))
+    payments = _pay(GST_CREDIT, quarterly, months, small, family, payee, base_year, first)
+    when = law.gst_top_up_month
+    if when is not None and (first is None or (first <= when and not _settled(payee.model, when, first))):
+        amount = pct(law.gst_top_up_pct) * len(months) * quarterly(family, _top_up_january(when))
         if amount > 0:
-            payments.append(ScheduledPayment(GST_CREDIT, law.gst_top_up_month, amount, payee.unique_id))
+            payments.append(ScheduledPayment(GST_CREDIT, when, amount, payee.unique_id))
     return payments
+
+
+def _top_up_january(when: tuple[int, int]) -> tuple[int, int]:
+    """The month whose family the one-time payment of the month ``when`` is for."""
+    return when[0], 1
+
+
+def _settled(model: Any, when: tuple[int, int], first: tuple[int, int]) -> bool:
+    """Whether the family that the one-time payment of ``when`` is for was settled in the run before the month ``first``."""
+    return bool(model.simulated_years) and first > _top_up_january(when)
 
 
 def trillium_payments(family: Family, base_year: int, first: "tuple[int, int] | None" = None) -> list[ScheduledPayment]:
@@ -261,56 +283,73 @@ def trillium_payments(family: Family, base_year: int, first: "tuple[int, int] | 
     senior = any(one.age_in(base_year) >= law.senior_age for one in family.adults)
     paid = _housing(family, base_year)
 
-    def monthly(when: tuple[int, int]) -> float:
-        children = len(family.under(law.child_age, when))
-        return trillium_amount(len(family.adults), children, senior, income, paid, law) / _MONTHS
+    months = benefit_year_months(base_year)
 
-    amounts = [(when, monthly(when)) for when in benefit_year_months(base_year)]
-    total = sum(amount for _, amount in amounts)
+    def entitled(of: Family, when: tuple[int, int]) -> float:
+        children = len(of.under(law.child_age, when))
+        return trillium_amount(len(of.adults), children, senior, income, paid, law) / _MONTHS
+
+    total = sum(entitled(family, when) for when in months)
     if total <= law.least_payment:
         return []
-    if total < law.smallest_payment:
-        amounts = [(when, law.smallest_payment / _MONTHS) for when, _ in amounts]
-    small = total <= law.single_payment_max
-    return _pay(TRILLIUM, amounts, small, family, family.adults[0], base_year, first)
+    raised = max(1.0, law.smallest_payment / total)
+
+    def monthly(of: Family, when: tuple[int, int]) -> float:
+        return entitled(of, when) * raised
+
+    def small(_: float, year: float) -> bool:
+        return year <= law.single_payment_max
+
+    return _pay(TRILLIUM, monthly, months, small, family, family.adults[0], base_year, first)
 
 
 def _pay(
     kind: str,
-    amounts: "list[tuple[tuple[int, int], float]]",
-    small: bool,
+    amount: "Callable[[Family, tuple[int, int]], float]",
+    months: "list[tuple[int, int]]",
+    small: "Callable[[float, float], bool]",
     family: Family,
     payee: Any,
     base_year: int,
     first: "tuple[int, int] | None",
 ) -> list[ScheduledPayment]:
-    """The payments of a benefit year's ``amounts`` by month from the month ``first``. A ``small`` benefit is one payment in
-    the first month of the benefit year. Once that is past, it was paid before the run; and what a family that changes
-    in the run had in its one payment for the months left comes off them."""
-    total = sum(amount for _, amount in amounts)
+    """The payments of the benefit year ``months`` from the month ``first``, at ``amount`` for the family in each month.
+
+    A benefit that is ``small`` (asked with the first payment and the year's total, for the children born by the first month
+    with an amount) is one payment in that month. What a later birth adds is paid in its own months. When the first month is
+    before the run, the one payment was made then. In the run, what an earlier one had for the months left comes off them."""
     key = (kind, base_year)
-    records = [one.profile(CA).paid_in_july for one in (*family.adults, *family.left)]
-    had = sum(record.pop(key, 0.0) for record in records)
-    started = first is not None and first > amounts[0][0]
+    records = [one.profile(CA).paid_at_once for one in (*family.adults, *family.left)]
+    earlier = [one for record in records for one in record.pop(key, [])]
     running = bool(payee.model.simulated_years)
-    if not started or not running:
-        had = 0.0
-    if small and started and not running:
-        records[0][key] = total
-        return []
-    left = [(when, amount) for when, amount in amounts if amount > 0 and (first is None or when >= first)]
-    due = sum(amount for _, amount in left)
-    # What the one payment of July had for the months left.
-    ahead = had * len(left) / len(amounts)
+    # One that was still to come is no longer in the schedule.
+    had = [one for one in earlier if running and first is not None and min(one) < first]
     if had:
         records[0][key] = had
+    left = {when: due for when in months if (first is None or when >= first) and (due := amount(family, when)) > 0}
+    # Before the run, the family it starts with is taken to have been the same since July.
+    since = left if running else [when for when in months if amount(family, when) > 0]
+    if not left:
+        return []
+    begins = min(since)
+    known = family.born_by(begins)
+    at_once = {}
+    if small(amount(known, begins), sum(amount(known, when) for when in months)):
+        at_once = {when: due for when in months if when >= begins and (due := amount(known, when)) > 0}
+    if first is not None and begins < first and at_once:
+        records[0][key] = [at_once]
+        left = {when: due - at_once.get(when, 0.0) for when, due in left.items()}
+        at_once = {}
+    due = sum(left.values())
+    ahead = sum(paid for one in had for when, paid in one.items() if when in left)
     if ahead >= due:
         return []
-    left = [(when, amount * (1 - ahead / due)) for when, amount in left]
-    if small:
-        records[0][key] = total
-        left = [(first if started else amounts[0][0], due - ahead)]
-    return [ScheduledPayment(kind, when, amount, payee.unique_id) for when, amount in left]
+    part = 1 - ahead / due
+    if at_once:
+        records[0].setdefault(key, []).append({when: paid * part for when, paid in at_once.items()})
+        left = {when: due - at_once.get(when, 0.0) for when, due in left.items()}
+        left[begins] += sum(at_once.values())
+    return [ScheduledPayment(kind, when, due * part, payee.unique_id) for when, due in left.items() if due > 0]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -371,7 +410,7 @@ def refigure(family: Family) -> None:
     model = family.adults[0].model
     index = model.year * _MONTHS + model.month - 1 + (1 if model.simulated_years else 0)
     first = (index // _MONTHS, index % _MONTHS + 1)
-    _drop(model, (*family.adults, *family.left), first)
+    _drop(model, (*family.adults, *family.left), first, family.adults)
     people = {one.unique_id: one for one in family.adults}
     for payment in _due(family, first):
         model.schedule_benefit(CA_TAX_SYSTEM, payment, people[payment.recipient])
@@ -391,17 +430,30 @@ def _due(family: Family, first: tuple[int, int]) -> Iterator[ScheduledPayment]:
                 yield from payments(family, base_year, first)
 
 
-def _drop(model: Any, people: "tuple[Any, ...]", first: tuple[int, int]) -> None:
-    """Take Canada's payments to ``people`` from the month ``first`` out of the schedule."""
+def _drop(model: Any, people: "tuple[Any, ...]", first: tuple[int, int], keepers: "tuple[Any, ...]" = ()) -> None:
+    """Take Canada's payments to ``people`` from the month ``first`` out of the schedule, but for a one-time payment settled
+    before it: that stays theirs when they are one of the ``keepers``, and goes to the keeper they were married to when they
+    are not."""
     mine = {id(one) for one in people}
+
+    def kept(payment: ScheduledPayment, recipient: Any) -> Any:
+        if payment.kind != GST_CREDIT or payment.when[1] in _QUARTERS or not _settled(model, payment.when, first):
+            return None
+        if any(one is recipient for one in keepers):
+            return recipient
+        return next((one for one in keepers if one is recipient.spouse), None)
+
     for when in [when for when in model.scheduled_benefits if when >= first]:
-        kept = [
-            (system, payment, recipient)
-            for system, payment, recipient in model.scheduled_benefits[when]
-            if system.country != CA or id(recipient) not in mine
-        ]
-        if kept:
-            model.scheduled_benefits[when] = kept
+        stay = []
+        for system, payment, recipient in model.scheduled_benefits[when]:
+            if system.country == CA and id(recipient) in mine:
+                recipient = kept(payment, recipient)
+                if recipient is None:
+                    continue
+                payment = replace(payment, recipient=recipient.unique_id)
+            stay.append((system, payment, recipient))
+        if stay:
+            model.scheduled_benefits[when] = stay
         else:
             del model.scheduled_benefits[when]
 

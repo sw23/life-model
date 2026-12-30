@@ -308,8 +308,9 @@ class CAProfile(CountryProfile):
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
         self.housing: dict[int, HousingPaid] = {}
-        #: The benefits paid as one amount in July, ``(kind, tax year) -> amount``.
-        self.paid_in_july: dict[tuple[str, int], float] = {}
+        #: The small benefits paid as one amount, ``(kind, tax year) -> [{month: what the payment had for it}, ...]``. Each was paid
+        #: in its first month.
+        self.paid_at_once: dict[tuple[str, int], list[dict[tuple[int, int], float]]] = {}
         #: The adjusted cost base of the holdings outside registered plans, by security.
         self.acb_pools = ACBPools()
 

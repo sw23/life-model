@@ -291,8 +291,8 @@ FEATURES: tuple[Feature, ...] = (
         "trillium",
         "Ontario Trillium Benefit",
         "The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property "
-        "tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once in "
-        "July). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out.",
+        "tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once). "
+        "The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out.",
         "Every Ontario resident household.",
         ("tax_years.<year>.ontario_benefits", "earlier_years"),
         ("CATaxSystem.trillium", "CATaxSystem.benefit_recipient (after a recipient's death)"),
