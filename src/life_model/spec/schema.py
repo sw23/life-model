@@ -3648,7 +3648,11 @@ class Person(SpecModel):
     debts: list[Debt] = spec_field(
         default_factory=list, description="Debts (car, student, credit_card, heloc, bridge_line, unpaid_bills_debt)."
     )
-    housing: list[Housing] = spec_field(default_factory=list, description="Homes and rentals.")
+    housing: list[Housing] = spec_field(
+        default_factory=list,
+        description="Homes and rentals. The first home is the main one, which matters with more than two: the U.S. return "
+        "deducts mortgage interest on the main home and one other.",
+    )
     insurance: list[Insurance] = spec_field(default_factory=list, description="Insurance policies.")
     public_pensions: list["PublicPension"] = spec_field(
         default_factory=list,

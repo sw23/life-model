@@ -8,8 +8,10 @@
 * A run that starts in July files a return for July to December: six months of a property tax of $12,000 a year.
 * Interest counts for what the loan paid for while it was owed (IRC §163(h)(3)(A) and (B)): paying a loan off, drawing on it
   or refinancing it later in the year changes nothing for the months before.
-* The interest of the main home and one other home counts (§163(h)(4)(A)). A couple with separate returns has two homes
-  together.
+* The interest of the main home and one other home counts (§163(h)(4)(A)). The first home is the main one, with a loan or
+  without, and the other is the one with the most interest. A couple with separate returns has two homes together.
+* A loan from before December 16, 2017 keeps its $1,000,000 limit when it is refinanced, up to the old balance
+  (§163(h)(3)(F)(ii)(I)). The months before keep all of it.
 * From 2026, mortgage insurance premiums count like the interest (§163(h)(3)(E) and (F)(i)(III)), less 10% for each $1,000
   or part of it of adjusted gross income over $100,000 (separate returns: $500 and $50,000).
 
@@ -70,6 +72,9 @@ class _Homes(unittest.TestCase):
         price = price or 2 * (amount or 100_000)
         down = HomePurchase(down_payment=price - amount) if purchase else None
         return Home(owner, name, price, value_growth_pct=0, mortgage=loan, expenses=expenses, purchase=down)
+
+    def homes(self, *owners_and_amounts, **options):
+        return [self.home(p, a, name=f"Home {i}", tax=1_000, **options) for i, (p, a) in enumerate(owners_and_amounts)]
 
     def insured(self, owner, amount=300_000, *, monthly=200, **options):
         """A home whose loan is 90% of its price, with a premium of $200 a month."""
@@ -177,10 +182,7 @@ def year_of(amount, first=13, last=24):
 
 
 class TestTwoHomes(_Homes):
-    def homes(self, *owners_and_amounts, **options):
-        return [self.home(p, a, name=f"Home {i}", tax=1_000, **options) for i, (p, a) in enumerate(owners_and_amounts)]
-
-    def test_the_two_with_the_most_interest(self):
+    def test_the_first_and_the_one_with_the_most_interest(self):
         kim = self.people()
         homes = self.homes((kim, 200_000), (kim, 100_000), (kim, 300_000))
         found = []
@@ -198,13 +200,18 @@ class TestTwoHomes(_Homes):
 
     def test_separate_returns_share_two_homes(self):
         separate = FilingStatus.MARRIED_FILING_SEPARATELY
-        for amounts, expected in (((200_000, 100_000), (True, False)), ((100_000, 200_000), (False, True))):
-            with self.subTest(amounts=amounts):
+        # The first of the couple's homes, and the other with the most interest: one each, or both of one spouse.
+        for kims, lees, expected in (
+            ((200_000,), (100_000, 150_000), (200_000, 150_000)),
+            ((100_000,), (200_000, 150_000), (100_000, 200_000)),
+            ((100_000, 200_000), (150_000,), (300_000, 0)),
+            ((), (100_000, 150_000, 200_000), (0, 300_000)),
+        ):
+            with self.subTest(kims=kims, lees=lees):
                 kim, lee = self.people(names=("Kim", "Lee"), income=60_000, status=separate)
-                self.homes((kim, amounts[0]), (lee, amounts[1]), (lee, 150_000))
-                parts = {"Kim": 0.0, "Lee": year_of(150_000)}
-                parts["Kim" if expected[0] else "Lee"] += year_of(200_000)
-                self.assertEqual(self.part("mortgage_interest"), {n: round(p, 2) for n, p in parts.items()})
+                self.homes(*((kim, a) for a in kims), *((lee, a) for a in lees))
+                parts = {"Kim": round(year_of(expected[0]), 2), "Lee": round(year_of(expected[1]), 2)}
+                self.assertEqual(self.part("mortgage_interest"), parts)
 
     def test_a_loan_paid_off_does_not_change_the_choice(self):
         # The third home's interest to July is the least for the year, although it is more than the second's to July.
@@ -239,6 +246,167 @@ class TestTwoHomes(_Homes):
         self.homes((kim, 300_000), (kim, 200_000))
         self.insured(kim, 100_000, name="Small")
         self.assertEqual(self.part("mortgage_insurance"), {"Kim": 0})
+
+
+class TestTheMainHome(_Homes):
+    """The first home is the main one."""
+
+    def assert_interest(self, expected, year=2026, who="Kim"):
+        self.assertEqual(self.part("mortgage_interest", year)[who], round(expected, 2))
+
+    def test_with_the_least_interest(self):
+        kim = self.people()
+        self.homes((kim, 100_000), (kim, 200_000), (kim, 300_000))
+        self.assert_interest(year_of(100_000) + year_of(300_000))
+
+    def test_without_a_mortgage(self):
+        kim = self.people()
+        self.homes((kim, 0), (kim, 200_000), (kim, 300_000))
+        self.assert_interest(year_of(300_000))
+
+    def test_two_homes_count_whatever_is_owed_on_them(self):
+        for amounts in ((0, 300_000), (300_000, 0), (200_000, 100_000)):
+            with self.subTest(amounts=amounts):
+                kim = self.people()
+                self.homes(*((kim, amount) for amount in amounts))
+                self.assert_interest(sum(year_of(amount) for amount in amounts if amount))
+
+    def test_the_insurance_follows(self):
+        for first, expected in ((0, 0), (100_000, 1_200)):
+            with self.subTest(first=first):
+                kim = self.people()
+                if first:
+                    self.insured(kim, first, monthly=100, name="Main")
+                else:
+                    self.home(kim)
+                    self.insured(kim, 100_000, monthly=100, name="Small")
+                self.homes((kim, 200_000), (kim, 300_000))
+                self.assertEqual(self.part("mortgage_insurance"), {"Kim": expected})
+
+    def test_of_a_couple(self):
+        # The first spouse's first home, whoever is asked and in whichever order the homes were made.
+        kim, lee = self.people(names=("Kim", "Lee"), income=60_000)
+        cabin, flat = self.homes((lee, 300_000), (lee, 200_000))
+        house = self.home(kim)
+        found = []
+
+        def ask():
+            for home in (house, cabin, flat):
+                found.append([US_TAX_SYSTEM.housing_items(home, p, 2026).deductible_interest > 0 for p in (kim, lee)])
+
+        self.at(12, ask)
+        self.assert_interest(year_of(300_000), who="Kim+Lee")
+        self.assertEqual(found, [[False, False], [False, True], [False, False]])
+
+    def test_sold_the_next_is_the_main_one(self):
+        kim = self.people()
+        first, *_ = self.homes((kim, 0), (kim, 100_000), (kim, 200_000), (kim, 300_000))
+        self.at(8, first.sell)
+        self.assert_interest(year_of(300_000) + year_of(100_000, 20, 24))
+
+    def test_a_home_bought_comes_last(self):
+        kim = self.people()
+        self.homes((kim, 100_000), (kim, 200_000))
+        self.at(7, lambda: self.home(kim, 0, name="New", purchase=True))
+        self.assert_interest(year_of(100_000) + year_of(200_000))
+
+    def test_a_home_bought_after_a_sale(self):
+        # January to June the old main home and the most of the others; from July the first of the others.
+        kim = self.people()
+        first, *_ = self.homes((kim, 0), (kim, 100_000), (kim, 200_000))
+        self.at(7, first.sell)
+        self.at(7, lambda: self.home(kim, 0, name="New", purchase=True))
+        self.assert_interest(year_of(200_000) + year_of(100_000, 19, 24))
+
+    def test_stays_when_a_spouse_dies(self):
+        for status in (None, FilingStatus.MARRIED_FILING_SEPARATELY):
+            for who, left in ((0, "Lee"), (1, "Kim")):
+                with self.subTest(status=status, dies=who):
+                    people = self.people(names=("Kim", "Lee"), income=60_000, years=2, status=status)
+                    first, *_ = self.homes((people[0], 0), (people[1], 200_000), (people[1], 300_000))
+                    self.at(9, people[who].die)
+                    filed = self.part("mortgage_interest")
+                    self.assertAlmostEqual(sum(filed.values()), year_of(300_000), places=1)
+                    self.assertIs(people[1 - who].homes_in_order[0], first)
+                    (later,) = [r for r in self.returns if r.year == 2027]
+                    self.assertEqual(later.member_names, (left,))
+                    self.assertAlmostEqual(
+                        later.itemized_components["mortgage_interest"], year_of(300_000, 25, 36), places=2
+                    )
+
+    def test_an_inherited_home_comes_after_the_heirs_own(self):
+        kim, lee = self.people(names=("Kim", "Lee"), married=False)
+        self.homes((kim, 300_000), (lee, 100_000), (lee, 200_000))
+        self.at(9, kim.die)
+        filed = self.part("mortgage_interest")
+        self.assertEqual(filed["Kim"], round(year_of(300_000, 13, 20), 2))
+        expected = year_of(100_000) + year_of(200_000, 13, 20) + year_of(300_000, 21, 24)
+        self.assertEqual(filed["Lee"], round(expected, 2))
+
+    def test_on_the_last_return_of_somebody_who_dies(self):
+        kim, _lee = self.people(names=("Kim", "Lee"), married=False)
+        self.homes((kim, 0), (kim, 200_000), (kim, 300_000))
+        self.at(9, kim.die)
+        filed = self.part("mortgage_interest")
+        self.assertEqual(filed["Kim"], round(year_of(300_000, 13, 20), 2))
+        self.assertEqual(filed["Lee"], round(year_of(300_000, 21, 24), 2))
+
+    def test_with_no_one_to_inherit(self):
+        kim = self.people()
+        self.homes((kim, 0), (kim, 200_000), (kim, 300_000))
+        self.at(9, kim.die)
+        self.assert_interest(year_of(300_000, 13, 20))
+
+    def test_a_line_on_a_home_of_somebody_else(self):
+        kim, lee = self.people(names=("Kim", "Lee"), married=False)
+        (theirs, *_) = self.homes((lee, 0), (kim, 100_000), (kim, 200_000))
+        HomeEquityLine(kim, home=theirs, credit_limit=50_000, balance=50_000, improvement_balance=50_000, rate_pct=6)
+        self.assert_interest(year_of(100_000) + year_of(200_000))
+
+
+class TestALoanFromBefore2018(_Homes):
+    """1,100,000 borrowed in December 2016 at 6%: about 930,000 is owed in 2026, all of it under the old limit."""
+
+    def loan(self, **options):
+        kim = self.people(income=300_000)
+        return kim, self.home(kim, 1_100_000, origination="2016-12", **options).mortgage
+
+    def test_refinanced_without_cash(self):
+        _, loan = self.loan()
+        self.at(7, lambda: loan.refinance(6, term_years=30))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(loan.interest_paid_this_year, 2)})
+
+    def test_refinanced_after_a_large_payment(self):
+        # What is left after a payment of more than 200,000 is refinanced. All of the year's debt is from 2016.
+        kim, loan = self.loan()
+        cash = kim.bank_accounts[0]
+        self.at(
+            5,
+            lambda: loan.prepay_surplus(date(2026, 5, 31), cash_floor=cash.balance - 400_000),
+            stage="post_step",
+        )
+        self.at(7, lambda: loan.refinance(6, term_years=30))
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(loan.interest_paid_this_year, 2)})
+        self.assertLess(loan.principal, 700_000)
+
+    def test_refinanced_with_cash_for_improvements(self):
+        # The cash of 200,000 is new debt, with no room under $750,000 beside the old: six months of it are over the limit.
+        _, loan = self.loan()
+        old = {}
+
+        def refinance():
+            old["balance"] = loan.principal
+            loan.refinance(6, term_years=30, cash_out=200_000, cash_out_for_improvements=True)
+
+        self.at(7, refinance)
+        (deducted,) = self.part("mortgage_interest").values()
+        balances = [start.balance for start in loan.lien.month_starts]
+        allowed = sum(balances[:6]) + 6 * old["balance"]
+        self.assertAlmostEqual(deducted, loan.interest_paid_this_year * allowed / sum(balances), places=2)
+
+    def test_not_refinanced(self):
+        _, loan = self.loan()
+        self.assertEqual(self.part("mortgage_interest"), {"Kim": round(loan.interest_paid_this_year, 2)})
 
 
 class TestThePhaseOut(unittest.TestCase):

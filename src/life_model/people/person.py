@@ -470,6 +470,16 @@ class Person(LifeModelAgent):
         return self.model.registries.homes.get_items(self)
 
     @property
+    def homes_in_order(self) -> list:
+        """This person's homes, the main one first: those of the household spec in its order, then each one bought or
+        inherited since. A surviving spouse's follow the order of the couple's (:meth:`_join_homes_of`)."""
+        return sorted(self.homes, key=lambda home: home.rank)
+
+    def next_home_rank(self) -> int:
+        """The place (``Home.rank``) after every home this person has or sold this year."""
+        return max((home.rank for home in (*self.homes, *self.paid_on_sold_homes.homes)), default=-1) + 1
+
+    @property
     def apartments(self):
         """Get all apartments for this person from the registry"""
         return self.model.registries.apartments.get_items(self)
@@ -2164,10 +2174,13 @@ class Person(LifeModelAgent):
 
         if not is_spouse:
             self._inherit_deferred(inheritor, self._owned_financial_agents())
-            for home in self.homes:
+        else:
+            inheritor._join_homes_of(self)
+        self._keep_what_was_paid()  # as it was this person's
+        if not is_spouse:
+            for rank, home in enumerate(self.homes_in_order, start=inheritor.next_home_rank()):
                 home.pass_to_heir()
-
-        self._keep_what_was_paid()
+                home.rank = rank  # after the heir's own
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
 
@@ -2350,6 +2363,20 @@ class Person(LifeModelAgent):
         kept.homes = [home.pass_on() for home in self.homes]
         kept.home_equity_lines = [line.pass_on() for line in self.home_equity_lines]
         kept.student_loans = [loan.pass_on() for loan in self.student_loans]
+
+    def _join_homes_of(self, decedent: "Person") -> None:
+        """Put the homes of ``decedent``, this person's spouse who died, before or after this person's own, as the two are
+        in the family, so that a death does not change which home is the couple's first."""
+        own = [home.rank for home in (*self.homes, *self.paid_on_sold_homes.homes)]
+        joining = [*decedent.homes, *decedent.paid_on_sold_homes.homes]
+        if not own or not joining:
+            return
+        ranks = [home.rank for home in joining]
+        members = self.family.members
+        first = members.index(decedent) < members.index(self)
+        shift = min(own) - 1 - max(ranks) if first else max(own) + 1 - min(ranks)
+        for home in joining:
+            home.rank += shift
 
     def _reassign_owned_agents(self, inheritor: "Person"):
         """Reassign ownership of every owned agent (accounts, homes, jobs, insurance, debts) to

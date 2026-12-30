@@ -47,10 +47,10 @@ from .builder import (
     ACCOUNT_KIND_ORDER,
     COVERAGE_TERMS,
     DEBT_KIND_ORDER,
-    HOUSING_KIND_ORDER,
     INSURANCE_KIND_ORDER,
     _sorted,
     sorted_elections,
+    sorted_housing,
     sorted_pensions,
 )
 from .residence import ambiguous_region, default_region_country
@@ -484,7 +484,7 @@ class _Extractor:
             jobs=jobs,
             accounts=_sorted(self.accounts(person, job_ids), ACCOUNT_KIND_ORDER),
             debts=_sorted(self.debts(person, housing), DEBT_KIND_ORDER),
-            housing=_sorted(housing, HOUSING_KIND_ORDER),
+            housing=sorted_housing(housing),
             insurance=_sorted(self.insurance(person), INSURANCE_KIND_ORDER),
             public_pensions=self.public_pensions(person),
             healthcare=self.healthcare(person),
@@ -1197,7 +1197,7 @@ class _Extractor:
 
     def housing(self, person) -> list:
         out: list = []
-        for index, home in enumerate(person.homes):
+        for index, home in enumerate(person.homes_in_order):
             mortgage = None
             if home.mortgage is not None:
                 m = home.mortgage
