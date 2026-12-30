@@ -27,11 +27,12 @@ JSON object with ``ok``; a failure has ``error`` (``kind`` ``validation`` or ``r
 ``message``) and ``findings``, mirroring ``life-model --json``.
 """
 
+import inspect
 import sys
 from collections.abc import Callable
 from typing import Any
 
-from . import api
+from . import __version__, api
 
 SERVER_NAME = "life-model"
 INSTRUCTIONS = (
@@ -276,7 +277,12 @@ def _server_class():
 
 def create_server():
     """The MCP server with every tool in :data:`TOOLS` registered."""
-    server = _server_class()(SERVER_NAME, instructions=INSTRUCTIONS)
+    server_class = _server_class()
+    if "version" in inspect.signature(server_class).parameters:  # mcp >= 2
+        server = server_class(SERVER_NAME, instructions=INSTRUCTIONS, version=__version__)
+    else:  # FastMCP takes no version, and reports the SDK's own unless its low-level server has one
+        server = server_class(SERVER_NAME, instructions=INSTRUCTIONS)
+        server._mcp_server.version = __version__
     for tool in TOOLS:
         server.tool()(tool)
     return server

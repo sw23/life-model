@@ -47,7 +47,6 @@ retirement:
     annual_additions_limit: 60000
   ira:
     contribution_limit: 6000
-    default_growth_rate: 7.0
   rmd_distribution_periods:
     - [72, 25.0]
     - [73, 24.0]
@@ -87,10 +86,8 @@ social_security:
 
 accounts:
   bank:
-    default_interest_rate: 0.0
     compound_rate: 12
-  brokerage:
-    default_growth_rate: 7.0
+  brokerage: {}
   hsa:
     contribution_limit: 4000
     contribution_limit_family: 8000
@@ -100,7 +97,6 @@ accounts:
   plan_529:
     annual_contribution_limit: 19000
     lifetime_contribution_limit: 500000
-    default_growth_rate: 7.0
     qualified_expense_penalty: 10.0
 
 insurance:

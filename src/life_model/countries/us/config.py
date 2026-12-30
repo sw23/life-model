@@ -1019,9 +1019,6 @@ class Job401kContribLimitConfig(StrictModel):
 
 class IRAConfig(StrictModel):
     contribution_limit: int = Field(ge=0)
-    #: Deprecated and ignored: growth follows the economy or the account's own rate. Not in the packaged
-    #: defaults; still accepted in an overlay for one release.
-    default_growth_rate: float | None = Field(default=None, ge=0)
 
 
 class RetirementConfig(StrictModel):
@@ -1195,9 +1192,6 @@ class HSAAccountConfig(StrictModel):
 class Plan529Config(StrictModel):
     annual_contribution_limit: int = Field(ge=0)
     lifetime_contribution_limit: int = Field(ge=0)
-    #: Deprecated and ignored: growth follows the economy or the account's own rate. Not in the packaged
-    #: defaults; still accepted in an overlay for one release.
-    default_growth_rate: float | None = Field(default=None, ge=0)
     qualified_expense_penalty: float = Field(ge=0, le=100)
 
 
