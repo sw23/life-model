@@ -590,6 +590,17 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   estate pays it before it is dissolved. A single person of 70 who drew $80,000 from an IRA before dying in September owes
   $7,065 of federal tax for 2026; it was 0. Lifetime tax totals are higher in every run in which everybody dies.
   See "The last return of a household" in the [modeling guide](modeling-a-household.md).
+- **An account that names its own beneficiary** goes to that person when nobody inherits the rest of the estate. The
+  account left the books with the estate, an HSA was taxed on the owner's last return, and other accounts could be used to
+  pay the owner's tax. This can only happen in Python, with a beneficiary from another `Family` of the same model: in a
+  household spec everybody is an heir. A $100,000 IRA left to such a person now becomes their inherited account.
+- **The `contribution_limits` check** no longer reports a person who died. It counted their 401(k) deferrals without the
+  catch-up, and their IRA and HSA contributions as the heir's. A run with `--checks strict` stopped when somebody of 50 or
+  older who had deferred $32,500 in 2026 died and left an heir ("limit 24,500"). No amount in a projection changes.
+- **`explain`** no longer lists the estate as a bill paid from cash when nobody inherits. What was left, and the debts
+  nobody pays, are in a section of their own, "The dissolved estate". With $394,000 left after $6,000 of spending, it said
+  that $400,000 was paid from cash; it says $6,000. What an account pays without going through a bank (a gift straight from
+  an IRA) has a line of its own too, and interest added to unpaid bills counts as new debt.
 - **Short- and long-term capital gains and losses** of one year are netted against each other. In a year with a net gain,
   a short-term loss came off ordinary income while the whole long-term gain got the lower rates, so the tax was too low
   ($1,400 on a $20,000 loss and a $50,000 gain, in a 22% bracket). A long-term loss came off qualified dividends instead

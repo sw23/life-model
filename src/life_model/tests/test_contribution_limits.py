@@ -16,12 +16,17 @@ catch-up wages 150,000) and the rules:
 * IRC §414(v)(7): the catch-up of someone the employer paid over the threshold the year before is Roth."""
 
 import unittest
+from typing import ClassVar
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
+from ..countries.us.agents.hsa import HealthSavingsAccount
 from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.tax.household import _round_ira_limit
 from ..countries.us.tax.self_employment import self_employed_plan_contribution, self_employment_tax
+from ..healthcare import Medicare
 from ..invariants import check_model
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
@@ -472,6 +477,99 @@ class TestRothCatchUp(unittest.TestCase):
         self.assertEqual([config.tax_year(y).roth_catch_up_wage_threshold for y in (2025, 2026)], [None, 150_000])
         # 26 CFR 1.414(v)-2(a)(3): an increase is rounded to the next lower multiple of 5,000.
         self.assertEqual(config.tax_year(2028, inflation_factor=1.06).roth_catch_up_wage_threshold, 155_000)
+
+
+class TestTheCheckerAfterADeath(unittest.TestCase):
+    """What somebody contributed before they died is held to their own limits, at the age they would have reached that
+    year (26 CFR 1.414(v)-1(g)(3) for the 401(k)), whoever has the account now. Limits for 2026: 401(k) 24,500, and
+    8,000 more from 50 or 11,250 at 60-63; IRA 7,500, and 1,100 from 50 (IRS Notice 2025-67); HSA 4,400, and 1,000 from
+    55 (Rev. Proc. 2025-19, IRC §223(b)(3))."""
+
+    LIMITS: ClassVar = {
+        "401k": {49: 24_500, 50: 32_500, 60: 35_750, 63: 35_750, 64: 32_500},
+        "ira": {49: 7_500, 50: 8_600, 60: 8_600, 63: 8_600, 64: 8_600},
+        "roth": {49: 7_500, 50: 8_600, 60: 8_600, 63: 8_600, 64: 8_600},
+        "hsa": {49: 4_400, 50: 4_400, 60: 5_400, 63: 5_400, 64: 5_400},
+    }
+    KINDS: ClassVar = {"ira": TraditionalIRA, "roth": RothIRA, "hsa": HealthSavingsAccount}
+
+    def _run(self, kind, age, heir, heir_age, *, extra=0.0, checks="strict", match=0.0):
+        """Kim and Lee each contribute the most they may by February and Kim, ``age``, dies in November, leaving all
+        to Lee, ``heir`` ("spouse" or "other"). ``extra`` goes into Kim's account over the limit."""
+        model = LifeModel(start_year=2026, end_year=2027, seed=1, checks=checks)
+        family = Family(model)
+        people = [Person(family, name, a, 90, Spending(model, 0)) for name, a in (("Kim", age), ("Lee", heir_age))]
+        events = []
+        for person in people:
+            BankAccount(person, company="Bank", balance=500_000, interest_pct=0)
+            if kind == "401k":
+                job = Job(person, company=f"{person.name}'s", salary=Salary(model, base_annual=300_000))
+                account = Job401kAccount(job, pretax_contrib_pct=20, growth_pct=0, match_tiers=[(match, 20)])
+            else:
+                account = self.KINDS[kind](person, balance=0, growth_pct=0)
+                events.append(LifeEvent(2026, "pay in", lambda account=account: account.contribute(50_000), month=2))
+            if person is people[0] and extra:
+                events.append(LifeEvent(2026, "extra", lambda a=account: self._over(model, a, extra), month=3))
+        kim, lee = people
+        if heir == "spouse":
+            kim.get_married(lee)
+        LifeEvents(model, [*events, LifeEvent(2026, "death", kim.die, month=11)])
+        model.run()
+        paid = sum(e.amount for e in model.ledger.entries if e.kind == "contribution" and e.agent_id == kim.unique_id)
+        return model, kim, paid
+
+    @staticmethod
+    def _over(model, account, amount):
+        if isinstance(account, Job401kAccount):
+            account.pretax_balance += amount
+        else:
+            account.balance += amount
+        model.ledger.post(amount, "contribution", to_account=account, source="test", agent=account.person)
+
+    def test_a_full_contribution_is_within_the_limit(self):
+        for kind, limits in self.LIMITS.items():
+            for age, limit in limits.items():
+                for heir in ("spouse", "other"):
+                    for heir_age in (40, 62):
+                        with self.subTest(kind=kind, age=age, heir=heir, heir_age=heir_age):
+                            model, _, paid = self._run(kind, age, heir, heir_age)
+                            self.assertAlmostEqual(paid, limit, places=2)
+                            self.assertEqual(check_model(model), [])
+
+    def test_the_catch_up_stays_outside_annual_additions(self):
+        # A match that fills 72,000 beside 24,500 of regular deferrals; the catch-up is the decedent's, not the heir's.
+        for heir in ("spouse", "other"):
+            for heir_age in (40, 62):
+                with self.subTest(heir=heir, heir_age=heir_age):
+                    model, _, _ = self._run("401k", 61, heir, heir_age, match=200)
+                    self.assertEqual(check_model(model), [])
+
+    def test_an_excess_is_still_found_and_named(self):
+        for kind, message in (("401k", "401(k) elective"), ("ira", "IRA"), ("hsa", "HSA")):
+            with self.subTest(kind=kind):
+                # A younger heir, whose limit is lower, and one with a higher limit than Kim's.
+                for age, heir_age in ((60, 40), (49, 62)):
+                    model, kim, _ = self._run(kind, age, "spouse", heir_age, extra=300, checks="off")
+                    (over,) = [v for v in check_model(model) if v.invariant == "contribution_limits"]
+                    self.assertTrue(over.message.startswith(message), over.message)
+                    self.assertAlmostEqual(over.amount, 300, places=2)
+                    self.assertEqual((over.year, over.person_id), (2026, kim.unique_id))
+
+    def test_a_spouse_on_medicare_takes_the_hsa_over(self):
+        # Kim had a year of coverage; that Lee is no eligible individual (IRC §223(b)(7)) says nothing about Kim's.
+        model = LifeModel(start_year=2026, end_year=2027, seed=1, checks="strict")
+        family = Family(model)
+        kim, lee = (Person(family, name, a, 90, Spending(model, 0)) for name, a in (("Kim", 60), ("Lee", 70)))
+        for person in (kim, lee):
+            BankAccount(person, company="Bank", balance=100_000, interest_pct=0)
+        kim.get_married(lee)
+        Medicare(lee)
+        hsa = HealthSavingsAccount(kim, balance=0, growth_pct=0)
+        events = [LifeEvent(2026, "pay in", lambda: hsa.contribute(5_400), month=2)]
+        LifeEvents(model, [*events, LifeEvent(2026, "death", kim.die, month=11)])
+        model.run()
+        self.assertIs(hsa.person, lee)
+        self.assertEqual(check_model(model), [])
 
 
 class TestPhasedOutIRALimit(unittest.TestCase):

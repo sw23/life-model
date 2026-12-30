@@ -1046,15 +1046,18 @@ order:
 
 The inheritor's payment unit pays each charge in its own currency, carrying any shortfall as debt.
 
-At a death with no one to inherit there is no transfer, estate tax or probate. The last return is made at once, for the
+At a death with no one to inherit there is no estate tax or probate, and only an account that names a surviving
+beneficiary (a person of another family in the model) passes to anybody. The last return is made at once, for the
 decedent and anybody whose final return they were settling (`Person._settle_last_returns`):
 
-1. the estate pays the end-of-life costs the bank could not;
-2. each death tax system's `on_death(person, month)`;
-3. each account kind's country's `end_deferred(decedent, accounts)`;
-4. the year's settlement, as in December but with no waterfall draw (`PaymentUnit.settle_last_return`), whose balance due or
+1. each death tax system's `on_death(person, month)`;
+2. the accounts that name a beneficiary pass to them, each with its basis moved by `basis_at_death` and through
+   `inherit_deferred`, as above;
+3. the estate pays the end-of-life costs the bank could not;
+4. each account kind's country's `end_deferred(decedent, accounts)` on what is left;
+5. the year's settlement, as in December but with no waterfall draw (`PaymentUnit.settle_last_return`), whose balance due or
    refund goes to the decedent's tax balances, and no benefit is scheduled from it;
-5. the estate pays the balances due from what it holds, and is dissolved.
+6. the estate pays the balances due from what it holds, and is dissolved.
 
 A system that cannot do this yet sets `last_return_at_death` to False. While one that taxes any of them does, no system
 makes a last return. The Canadian system does so until its `death` feature is filled in.

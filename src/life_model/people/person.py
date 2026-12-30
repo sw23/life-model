@@ -1857,16 +1857,28 @@ class Person(LifeModelAgent):
         """With no one to inherit, figure this person's last return now, with those of the people they were settling
         for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it).
 
-        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first, then its rule for the
-        accounts left to the estate (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes
-        them has no last return yet (``TaxSystem.last_return_at_death``), no system's return is made.
+        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first. Then the accounts that name
+        a surviving beneficiary (somebody of another family) pass to them outside the estate, as beside an heir, and pay
+        none of its bills or tax: whether a creditor can reach them is for the law of each state (Commissioner v. Stern,
+        357 U.S. 39), which is not modeled. Then comes each system's rule for the accounts left to the estate
+        (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes them has no last return yet
+        (``TaxSystem.last_return_at_death``), no system's return is made.
         """
         from .payment_unit import PaymentUnit
 
         members = [self, *self.final_returns]
         self.final_returns = []
         systems = PaymentUnit(members, household=self.family).coordinator.systems()
-        if not all(getattr(system, "last_return_at_death", True) for system in systems):
+        returns = all(getattr(system, "last_return_at_death", True) for system in systems)
+        designated = self._designated_accounts()
+        if returns or designated:
+            for system in self._death_tax_systems():
+                system.on_death(self, (self.model.year, self.model.month))
+        steps = None
+        for account, _ in designated:
+            steps = self._step_up_basis(account, 1.0, steps)
+        self._transfer_designated_accounts()
+        if not returns:
             return
         # The estate's other assets pay the end-of-life costs the bank could not. A medical cost they cannot pay either is
         # no cost of the year (the funeral is paid first).
@@ -1880,8 +1892,6 @@ class Person(LifeModelAgent):
             left = min(cost, unpaid)
             medical.final_cost = (cost - left, currency)
             unpaid -= left
-        for system in self._death_tax_systems():
-            system.on_death(self, (self.model.year, self.model.month))
         for system, accounts in self._accounts_by_system(self._owned_financial_agents()):
             system.end_deferred(self, accounts)
         # A new unit: the death rules may have booked income that brings in another system.
@@ -2163,10 +2173,7 @@ class Person(LifeModelAgent):
             passing_outside_residual += value
             if recipient is spouse:
                 share += value
-        for acct in self._owned_financial_agents():
-            beneficiary = self._designated_beneficiary(acct)
-            if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
-                continue
+        for acct, beneficiary in self._designated_accounts():
             balance = self._estate_value(getattr(acct, "balance", 0.0), acct)
             passing_outside_residual += balance
             if beneficiary is spouse:
@@ -2193,6 +2200,15 @@ class Person(LifeModelAgent):
         beneficiary = getattr(account, "beneficiary", None)
         return beneficiary if isinstance(beneficiary, Person) else None
 
+    def _designated_accounts(self) -> "list[tuple[Any, Person]]":
+        """The accounts that pass to a designated beneficiary who has survived this person, each with that person."""
+        found = []
+        for account in self._owned_financial_agents():
+            person = self._designated_beneficiary(account)
+            if person is not None and person is not self and not person.is_deceased:
+                found.append((account, person))
+        return found
+
     def _transfer_designated_accounts(self):
         """Route each account with a designated surviving beneficiary directly to that person.
 
@@ -2202,10 +2218,7 @@ class Person(LifeModelAgent):
         rollover. A predeceased beneficiary is skipped, so the account falls through to the residual-estate path.
         """
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
-        for acct in self._owned_financial_agents():
-            beneficiary = self._designated_beneficiary(acct)
-            if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
-                continue
+        for acct, beneficiary in self._designated_accounts():
             balance = acct.balance
             if beneficiary is not spouse:
                 self._inherit_deferred(beneficiary, [acct])
@@ -2337,7 +2350,7 @@ class Person(LifeModelAgent):
         decedent still holds leaves the household: assets are dissolved and debts, unpaid tax included, discharged
         (posted so the books still balance)."""
         from ..base_classes import FinancialAccount
-        from ..ledger import owned_lines
+        from ..ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, owned_lines
 
         cause = f"estate of {self.name} dissolved (no beneficiary)"
         self._pay_tax_from_estate()
@@ -2345,14 +2358,14 @@ class Person(LifeModelAgent):
             value = snap_money(value - self._estate_paid.get(label, 0.0))
             if value > 0:
                 self.model.ledger.post(
-                    value, FlowKind.FORFEIT, from_account=label, sink="dissolved estate", cause=cause, agent=self
+                    value, FlowKind.FORFEIT, from_account=label, sink=DISSOLVED_ESTATE, cause=cause, agent=self
                 )
             elif value < 0:
                 self.model.ledger.post(
                     -value,
                     FlowKind.FORFEIT,
                     to_account=label,
-                    source="debts discharged with the estate",
+                    source=DISCHARGED_DEBTS,
                     cause=cause,
                     agent=self,
                 )
@@ -2384,7 +2397,7 @@ class Person(LifeModelAgent):
         """
         from ..account.bank import BankAccount
         from ..housing.home import Home
-        from ..ledger import owned_lines
+        from ..ledger import account_label, describe_account, owned_lines
 
         ledger = self.model.ledger
         target = to_label or cash_label(self)
@@ -2395,11 +2408,13 @@ class Person(LifeModelAgent):
             if isinstance(agent, Home):
                 rank = 2
                 value += sum(v for _, v, debt in lines if getattr(getattr(debt, "lien", None), "home", None) is agent)
-            assets.append((rank, label, value - self._estate_paid.get(label, 0.0)))
-        for _, label, value in sorted(assets, key=lambda asset: asset[0]):
+            assets.append((rank, label, value - self._estate_paid.get(label, 0.0), agent))
+        for _, label, value, agent in sorted(assets, key=lambda asset: asset[0]):
             taken = min(value, ledger.source_amount_for(amount, label, target))
             if taken < 0.005:
                 continue
+            if label == account_label(agent):
+                ledger.name_label(label, describe_account(agent))
             arrived = ledger.received_for(taken, label, target)
             ledger.post_transfer(taken, label, to_label, kind, sink=sink, cause=cause, agent=self)
             self._estate_paid[label] = self._estate_paid.get(label, 0.0) + taken
@@ -2618,6 +2633,7 @@ class Person(LifeModelAgent):
         flows = self.model._flow_stat_names()
         for name in self.STATS_OWNED - flows:
             setattr(self, name, 0)
+        self.model.deceased_people.append(self)
         self.remove()
 
     def collect_stats(self):

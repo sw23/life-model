@@ -819,6 +819,8 @@ class LifeModel(mesa.Model):
         self._monthly_rows: list[dict] = []
         # This year's flow stats of agents removed during it (see LifeModelAgent.remove).
         self._departed_flows: dict[str, float] = {}
+        #: The people who have died, in order: a death takes them out of :attr:`agents`.
+        self.deceased_people: list = []
         # Attributes snapshotted before post_step (see add_agent_stat(..., pre_post=True)).
         self._pre_post_attrs: set[str] = {"base_salary", "base_spending"}
         self._closing_sheet = None

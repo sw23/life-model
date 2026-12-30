@@ -93,6 +93,10 @@ class FlowKind(str, Enum):
     FX_REVALUATION = "fx_revaluation"  #: Change in a foreign-currency balance's value in the reporting currency.
 
 
+#: Where the assets go, and where the relief from the debts comes from, at a death with no one to inherit.
+DISSOLVED_ESTATE = "dissolved estate"
+DISCHARGED_DEBTS = "debts discharged with the estate"
+
 #: One-line meaning of every :class:`FlowKind` (rendered into docs/outputs.md).
 FLOW_KIND_DOCS: dict[str, str] = {
     "wage": "Salary paid by an employer.",

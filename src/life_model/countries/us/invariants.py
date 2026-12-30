@@ -28,18 +28,29 @@ if TYPE_CHECKING:
     from ...model import LifeModel
 
 
-def _contributions_by(ctx: YearContext) -> dict[str, dict[int, float]]:
+def _contributor(entry: Any, account: Any) -> int | None:
+    """Who had ``account`` when ``entry`` was paid into it: a contribution names them, and a death may have passed the
+    account on since. One that names nobody is the account's owner's."""
+    if entry.agent_id is not None:
+        return entry.agent_id
+    return getattr(getattr(account, "person", None), "unique_id", None)
+
+
+def _contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
     """``{account label: {person_id: dollars}}`` of contributions (employee and employer) this year."""
     from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
-    out: dict[str, dict[int, float]] = {}
+    agents = ctx.agents_by_label()
+
+    out: dict[str, dict[int | None, float]] = {}
     for entry in ctx.entries:
         if entry.kind != FlowKind.CONTRIBUTION.value or entry.to_account is None:
             continue
         if entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE):
             continue  # employer money (SEP / profit sharing) or after-tax 401k money: 415(c) only, below
         by_person = out.setdefault(entry.to_account, {})
-        by_person[entry.agent_id] = by_person.get(entry.agent_id, 0.0) + entry.amount
+        person_id = _contributor(entry, agents.get(entry.to_account))
+        by_person[person_id] = by_person.get(person_id, 0.0) + entry.amount
     return out
 
 
@@ -47,7 +58,8 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
     catch-up) across a person's 401(k)s, 415(c) annual additions per employer (the dollar limit, without the
     catch-up), the shared IRA limit (plus the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
-    month of HDHP coverage."""
+    month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
+    account now."""
     from .accounts import job_401k_catch_up_limit, regular_401k_deferrals
     from .agents.hsa import HealthSavingsAccount, HSAType
     from .agents.job401k import Job401kAccount
@@ -57,37 +69,36 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     config = ctx.model.config_for_year(ctx.year)
     params = ctx.model.tax_params_for_year(ctx.year)
     agents = ctx.agents_by_label()
-    people = ctx.people()
-    deferrals: dict[int, float] = {}
-    ira: dict[int, float] = {}
-    hsa: dict[int, tuple[float, list[tuple[float, int]]]] = {}
-    # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions.
-    additions: dict[int | str, tuple[list[str], float, float]] = {}
+    people: dict[int | None, Any] = dict(ctx.people().items())
+    deferrals: dict[int | None, float] = {}
+    ira: dict[int | None, float] = {}
+    hsa: dict[int | None, tuple[float, list[tuple[float, int]]]] = {}
+    # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions,
+    # and whose they are.
+    additions: dict[int | str, tuple[list[str], float, float, int | None]] = {}
 
-    def add_to_plan(label: str, deferred: float, other: float) -> None:
+    def add_to_plan(label: str, person_id: int | None, deferred: float, other: float) -> None:
         job = getattr(agents.get(label), "job", None)
         employer = label if job is None else id(job.employer_pay)
-        labels, deferrals_there, others_there = additions.get(employer, ([], 0.0, 0.0))
+        labels, deferrals_there, others_there, worker = additions.get(employer, ([], 0.0, 0.0, person_id))
         labels = labels if label in labels else [*labels, label]
-        additions[employer] = (labels, deferrals_there + deferred, others_there + other)
+        additions[employer] = (labels, deferrals_there + deferred, others_there + other, worker)
 
     for label, by_person in _contributions_by(ctx).items():
         account = agents.get(label)
-        total = sum(by_person.values())
-        if isinstance(account, Job401kAccount):
-            add_to_plan(label, total, 0.0)
-            for person_id, amount in by_person.items():
+        for person_id, amount in by_person.items():
+            if isinstance(account, Job401kAccount):
+                add_to_plan(label, person_id, amount, 0.0)
                 deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
-        elif isinstance(account, (TraditionalIRA, RothIRA)):
-            owner = account.person.unique_id
-            ira[owner] = ira.get(owner, 0.0) + total
-        elif isinstance(account, HealthSavingsAccount):
-            owner = account.person.unique_id
-            base = config.accounts.hsa.contribution_limit_family
-            if account.hsa_type != HSAType.FAMILY:
-                base = config.accounts.hsa.contribution_limit
-            paid, coverages = hsa.get(owner, (0.0, []))
-            hsa[owner] = (paid + total, [*coverages, (base, account.eligible_months(ctx.year))])
+            elif isinstance(account, (TraditionalIRA, RothIRA)):
+                ira[person_id] = ira.get(person_id, 0.0) + amount
+            elif isinstance(account, HealthSavingsAccount):
+                base = config.accounts.hsa.contribution_limit_family
+                if account.hsa_type != HSAType.FAMILY:
+                    base = config.accounts.hsa.contribution_limit
+                paid, coverages = hsa.get(person_id, (0.0, []))
+                months = account.eligible_months(ctx.year, people.get(person_id))
+                hsa[person_id] = (paid + amount, [*coverages, (base, months)])
     from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
     for entry in ctx.entries:
@@ -96,11 +107,12 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
             and entry.cause in (SELF_EMPLOYED_EMPLOYER_CAUSE, AFTER_TAX_401K_CAUSE)
         )
         if employer and entry.to_account is not None:
-            add_to_plan(entry.to_account, 0.0, entry.amount)
+            person_id = _contributor(entry, agents.get(entry.to_account))
+            add_to_plan(entry.to_account, person_id, 0.0, entry.amount)
 
     violations = []
 
-    def age_of(person_id: int) -> int | None:
+    def age_of(person_id: int | None) -> int | None:
         person = people.get(person_id)
         return None if person is None else person.age_in(ctx.year)
 
@@ -122,13 +134,13 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         limit = config.get_job_401k_contrib_limit(age if age is not None else 0)
         over(person_id, paid, limit, "401(k) elective deferrals (402(g))")
     annual_additions = config.get_job_401k_annual_additions_limit()
-    for labels, deferred, other in additions.values():
-        person = getattr(agents.get(labels[0]), "person", None)
+    for labels, deferred, other, worker in additions.values():
+        age = age_of(worker)
         # Catch-up deferrals are outside 415(c).
-        catch_up = 0 if person is None else job_401k_catch_up_limit(person.age_in(ctx.year), config)
+        catch_up = 0 if age is None else job_401k_catch_up_limit(age, config)
         names = " and ".join(ctx.model.ledger.describe(label) for label in labels)
         over(
-            getattr(person, "unique_id", None),
+            worker,
             regular_401k_deferrals(deferred, catch_up) + other,
             annual_additions,
             f"{names} annual additions (415(c))",

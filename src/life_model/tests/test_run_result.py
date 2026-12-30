@@ -19,7 +19,10 @@ from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount
 from ..account.job401k import Job401kAccount
 from ..api import run
+from ..charity.donation import Donation, DonationType
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..debt.car_loan import CarLoan
+from ..housing.home import Home, HomeExpenses, Mortgage
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import EventKind, LifeModel
 from ..montecarlo import MonteCarlo, MonteCarloResult
@@ -210,6 +213,125 @@ class TestExplain(unittest.TestCase):
         self.assertIn("wage from Acme (John)", text)
         self.assertIn("child tax credit", text)
         self.assertIn("mortgage on John's house", text)
+
+
+class TestExplainHowBillsWerePaid(unittest.TestCase):
+    """The lines under "How they were paid" add up to the bills, and only what left a bank or the cash is "cash on hand"."""
+
+    def setUp(self):
+        self.model = LifeModel(start_year=2026, end_year=2027, seed=1, checks="strict")
+        self.family = Family(self.model)
+        self.events = []
+
+    def person(self, name, age=45, bank=100_000, spending=12_000):
+        person = Person(self.family, name, age, 100, Spending(self.model, spending), state="TX")
+        BankAccount(person, company="Bank", balance=bank, interest_pct=0)
+        return person
+
+    def dies(self, person, month):
+        self.events.append(LifeEvent(2026, "death", person.die, month=month, stage="post_step"))
+
+    def story(self, year=2026):
+        LifeEvents(self.model, self.events)
+        self.result = self.model.run()
+        self.assertTrue(all(record.ok for record in self.result.conservation()))
+        sections = {}
+        for part in self.result.explain(year).split("\n## ")[1:]:
+            heading, *lines = part.split("\n")
+            sections[heading] = [line for line in lines if line]
+        return sections
+
+    def from_cash(self):
+        rows = self.result.ledger[self.result.ledger["year"] == 2026]
+        out = rows[rows["from_account"].fillna("").str.startswith(("BankAccount:", "Cash:"))]
+        return out[(out["kind"] != "forfeit")]["amount"].sum()
+
+    def test_a_dissolved_estate_is_no_bill(self):
+        # Six months of 1,000, then 94,000 and stocks are left.
+        sam = self.person("Sam")
+        BrokerageAccount(sam, company="Broker", balance=300_000, growth_pct=0, dividend_yield_pct=0)
+        self.dies(sam, 6)
+        story = self.story()
+        self.assertEqual(story["Bills"], ["- spending: living expenses: $6,000"])
+        self.assertEqual(story["How they were paid"], ["- from cash on hand (income and bank balances): $6,000"])
+        self.assertEqual(story["The dissolved estate"], ["- what was left, with no one to inherit it: $394,000"])
+
+    def test_the_debts_of_the_estate(self):
+        # No interest on the home loan: 8,000 a year is paid, 4,000 of it before the death.
+        sam = self.person("Sam", spending=0)
+        loan = Mortgage(current_balance=200_000, original_amount=240_000, remaining_months=300, rate_pct=0, pmi=False)
+        Home(sam, "House", 300_000, value_growth_pct=0, mortgage=loan, expenses=HomeExpenses(self.model, 0, 0, 0))
+        self.dies(sam, 6)
+        story = self.story()
+        self.assertEqual(
+            story["The dissolved estate"],
+            [
+                "- what was left, with no one to inherit it: $396,000",
+                "- its debts, which nobody pays: $196,000",
+            ],
+        )
+        self.assertEqual(story["How they were paid"], ["- from cash on hand (income and bank balances): $4,000"])
+        self.assertNotIn("Growth and other inflows", story)
+
+    def test_taxes_the_estate_pays_with_its_stocks(self):
+        # 100,000 of wages in six months: 13,170 and 7,650 of tax. 20,000 is in cash, so 820 comes from the stocks.
+        sam = self.person("Sam", bank=20_000, spending=200_000)
+        Job(sam, company="Co", role="Analyst", salary=Salary(self.model, base_annual=200_000))
+        BrokerageAccount(sam, company="Broker", balance=300_000, growth_pct=0, dividend_yield_pct=0)
+        self.dies(sam, 6)
+        story = self.story()
+        self.assertEqual(
+            story["How they were paid"],
+            [
+                "- directly from Sam's BrokerageAccount (Broker): $820",
+                "- from cash on hand (income and bank balances): $120,000",
+                "- tax due that the estate paid, counted above: $20,820",
+            ],
+        )
+        self.assertEqual(story["The dissolved estate"], ["- what was left, with no one to inherit it: $299,180"])
+
+    def test_taxes_the_estate_cannot_pay(self):
+        # The unpaid tax is among the bills already, so it is not among the debts too.
+        sam = self.person("Sam", bank=20_000, spending=200_000)
+        Job(sam, company="Co", role="Analyst", salary=Salary(self.model, base_annual=200_000))
+        self.dies(sam, 6)
+        story = self.story()
+        self.assertEqual(
+            story["How they were paid"],
+            [
+                "- from cash on hand (income and bank balances): $120,000",
+                "- tax due that the estate paid, counted above: $20,000",
+                "- tax due that the estate could not pay: $820",
+            ],
+        )
+        self.assertNotIn("The dissolved estate", story)
+
+    def test_an_heir_takes_everything(self):
+        sam, _ = self.person("Sam"), self.person("Lee")
+        TraditionalIRA(sam, balance=100_000, growth_pct=0)
+        self.dies(sam, 6)
+        story = self.story()
+        self.assertEqual(story["How they were paid"], ["- from cash on hand (income and bank balances): $18,000"])
+        self.assertAlmostEqual(self.from_cash(), 18_000)
+        self.assertNotIn("The dissolved estate", story)
+
+    def test_a_gift_straight_from_an_account(self):
+        sam = self.person("Sam", age=75)
+        TraditionalIRA(sam, balance=246_000, growth_pct=0)
+        Donation(sam, "Food Bank", 4_000, donation_type=DonationType.QCD)
+        story = self.story()
+        self.assertIn("- gift: Food Bank: $4,000", story["Bills"])
+        self.assertIn("- directly from Sam's TraditionalIRA: $4,000", story["How they were paid"])
+        self.assertIn(
+            f"- from cash on hand (income and bank balances): ${self.from_cash():,.0f}", story["How they were paid"]
+        )
+
+    def test_interest_added_to_unpaid_bills(self):
+        # Nothing is in the bank, so nothing is paid from it.
+        self.person("Sam", bank=0)
+        story = self.story()
+        self.assertTrue(any("interest on unpaid bills" in line for line in story["Bills"]))
+        self.assertEqual(story["How they were paid"][0], "- from cash on hand (income and bank balances): $0")
 
 
 class TestYearlyStatFrame(unittest.TestCase):
