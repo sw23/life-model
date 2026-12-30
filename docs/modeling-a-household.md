@@ -150,6 +150,14 @@ In the year of a purchase or a sale, the U.S. return deducts the mortgage intere
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.
 
+Spouses who file separately each pay their bills from their own money. The costs of a home, also of one that both own, are
+bills of the spouse it is listed under. So all of the mortgage interest, the insurance premiums and the property tax are on
+that spouse's return, within the limits of one separate return ($375,000 of debt). That is the law when one spouse pays them
+([IRS Publication 504](https://www.irs.gov/publications/p504), Table 1). By law each deducts half when the money comes from
+a joint bank account, or is community property. The model does not divide the costs then (nor community income), so the tax
+on the two returns can be too high: with a mortgage of $750,000 at 6%, $12,000 of property tax and two salaries of $200,000,
+by about $5,300 in 2026.
+
 The U.S. return deducts mortgage interest on two homes at most, the main home and one other. **With more than two homes,
 list the main one first** in `housing`, even when it has no mortgage: the first home is taken as the main one, and the other
 is the one of the rest with the most interest.
