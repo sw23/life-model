@@ -12,6 +12,7 @@ from pathlib import Path
 
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
+from life_model.countries import known_countries
 
 BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
 
@@ -76,6 +77,13 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(rates["equity_return"], varying.equity_mean)
         for name in ("inflation", "wage_growth", "home_appreciation", "cash_yield"):
             self.assertEqual(rates[name], getattr(varying, f"{name}_mean"), name)
+
+    def test_the_regions_are_those_that_can_be_simulated(self):
+        regions = self.call("catalog")["value"]["regions"]
+        self.assertEqual(set(regions), {country.code for country in known_countries() if country.simulated})
+        self.assertEqual(regions["CA"], ["ON"])
+        self.assertIn("NY", regions["US"])
+        self.assertNotIn("DEFAULT", regions["US"])
 
     def test_deaths(self):
         household = self.call("example", "retiree_couple")["value"]

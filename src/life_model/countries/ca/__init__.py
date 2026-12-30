@@ -27,13 +27,15 @@ Its parts, one module each:
 Its currency is the Canadian dollar (:data:`CAD`). It is the second pack (``order`` 10), and a person may live in it.
 """
 
+from typing import Any
+
 from ...currency import Currency
 from .. import Country
 from .config import CAConfigModel
 from .hooks import CA_HEALTH_SYSTEM, CA_MORTALITY_TABLE, CA_PROPERTY_RULES
 from .pensions import CA_CPP, CA_OAS
 from .profile import CAProfile
-from .provinces import PROVINCE_CODES
+from .provinces import PROVINCE_CODES, require_pack
 from .spec import fragment as _spec_fragment
 from .tax_system import CA_TAX_SYSTEM
 
@@ -42,6 +44,12 @@ def _account_kinds():
     from .accounts import CA_ACCOUNT_KINDS
 
     return CA_ACCOUNT_KINDS
+
+
+def _check_province(_model: Any, region: str) -> None:
+    """A province a person lives in needs a tax pack: raises :class:`~life_model.countries.UnknownRegionError` otherwise
+    (``Country.check_region``)."""
+    require_pack(region)
 
 
 #: The Canadian dollar. ``CA$`` is the unambiguous international symbol.
@@ -65,6 +73,7 @@ COUNTRY = Country(
     profile_factory=CAProfile,
     order=10,
     simulated=True,
+    check_region=_check_province,
 )
 
 #: :data:`COUNTRY` under the pack's own name.

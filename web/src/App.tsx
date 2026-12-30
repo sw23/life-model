@@ -10,7 +10,8 @@ import { YearDetail } from "./components/YearDetail";
 import { type EngineStatus, startBrowserEngine } from "./engine/browser";
 import type { Catalog, Engine, WarmStart } from "./engine/types";
 import { same } from "./history";
-import { householdCountry, newHousehold } from "./household/edit";
+import { householdCountry } from "./household/countries";
+import { newHousehold } from "./household/edit";
 import { type Before, loadBefore, loadResults, loadSaved, save, saveBefore, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
@@ -44,7 +45,7 @@ function useEngine() {
 
 export function App() {
   const { engine, status, retry } = useEngine();
-  const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0, rates: {} });
+  const [catalog, setCatalog] = useState<Catalog>({ examples: [], regions: {}, flatRates: {}, rates: {} });
   const history = useHistory<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
   const household = history.value;
   // The household as it was opened: while it is unchanged, opening another one loses nothing.

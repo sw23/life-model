@@ -68,6 +68,10 @@ slot and hook (**The stub packs as a worked example**, below); the U.S. pack
 the spec schema, the builder, another pack), that is an engine gap: the engine gets a new slot or hook, separately,
 keeping U.S. outputs byte-identical, and the pack then fills it.
 
+The [web app](web-app.md) is not part of the package, so a pack does not appear in its form by itself:
+[its README](https://github.com/sw23/life-model/blob/main/web/README.md#add-a-country) says how to add a country there. A
+household in any simulated country already runs there, edited as text.
+
 ### The checklist
 
 1. **Code, currency and regions.** `Country(code, name, currency, region_field=, regions=, region_aliases=)` with

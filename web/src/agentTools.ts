@@ -1,6 +1,7 @@
 import type { Engine, Finding, RunOutcome } from "./engine/types";
 import { yearRanges } from "./format";
-import { householdCountry, newHousehold } from "./household/edit";
+import { COUNTRIES, COUNTRY_CODES, householdCountry, isCountry } from "./household/countries";
+import { newHousehold } from "./household/edit";
 import type { Household } from "./household/types";
 import { ruinYear } from "./outlook";
 
@@ -159,8 +160,8 @@ export function agentTools(host: AgentHost): AgentTool[] {
           start_from: { type: "string", description: "Instead of yaml: new, or an example such as married_homeowners." },
           country: {
             type: "string",
-            enum: ["US", "CA"],
-            description: "Where a new household lives: the U.S., or Ontario in Canada. The page's country unless given.",
+            enum: COUNTRY_CODES,
+            description: `Where a new household lives: ${COUNTRY_CODES.map((code) => `${code} for ${COUNTRIES[code].inText}`).join(", ")}. The page's country unless given.`,
           },
         },
       },
@@ -173,7 +174,7 @@ export function agentTools(host: AgentHost): AgentTool[] {
           const { household, findings } = await host.engine().parse(String(yaml));
           return household ? show(before, household, signal) : { changed: false, errors: errorsIn(findings) };
         }
-        if (country !== undefined && country !== "US" && country !== "CA") throw new Error("country must be US or CA.");
+        if (country !== undefined && !isCountry(country)) throw new Error(`country must be one of ${COUNTRY_CODES.join(", ")}.`);
         if (start_from === "new")
           return show(before, newHousehold(new Date().getFullYear(), country ?? householdCountry(before)), signal);
         const names = (await host.engine().catalog()).examples.map(({ name }) => name);

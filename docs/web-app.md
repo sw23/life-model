@@ -16,12 +16,11 @@ The form is on the left, and the results are on the right. Every edit runs the s
 
 ## 2. Fill in the form
 
-**Household** has the years to simulate, the **Country** ([Canada](#if-you-live-in-canada) means Ontario), and **Yearly
-growth**: how fast investments, prices, pay and home values rise.
-Small changes to these rates make a large difference over decades.
+**Household** has the years to simulate, the [**Country**](#if-you-live-outside-the-us), and **Yearly growth**: how
+fast investments, prices, pay and home values rise. Small changes to these rates make a large difference over decades.
 
 Each person has a card of their own. Use **+ Add a person** for a spouse or partner, then tick the box under Household
-if they are married, since that changes their taxes. These fields are easy to get wrong:
+if they are married, since that changes their taxes. These fields are easy to get wrong, and some are for the U.S. only:
 
 | Field | What to enter |
 |---|---|
@@ -39,16 +38,21 @@ reload the page.
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
 
-(if-you-live-in-canada)=
+(if-you-live-outside-the-us)=
 
-### If you live in Canada
+### If you live outside the U.S.
 
-Set **Country**, under Household, to **Canada (Ontario)**. The simulation then uses federal and Ontario taxes, CPP and Old Age
-Security, and amounts are in Canadian dollars. Ontario is the only province so far, and the first year must be 2026 or later.
+Set **Country**, under Household. The simulation then uses that country's taxes, public pensions and accounts, and amounts
+are in its currency. The form shows the fields that the country has, and each person's **State** becomes the country's own, such
+as **Province**. The menu lists the regions that can be simulated.
 
 Do this first. Changing the country keeps people, jobs, homes, debts and bank accounts with the same numbers, but it does not
-convert them, and it removes what is simulated for the other country only, such as a 401(k). A message says what went, and **Undo** brings
-it back. These fields are Canada's own:
+convert them, and it removes what the simulator does not have for the new country, such as a 401(k) outside the U.S. A message
+says what went, and **Undo** brings it back.
+
+#### Canada
+
+Ontario is the only province so far, and the first year must be 2026 or later. These fields are Canada's own:
 
 | Field | What to enter |
 |---|---|

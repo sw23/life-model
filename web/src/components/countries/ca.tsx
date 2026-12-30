@@ -9,18 +9,12 @@ import {
   setOldAgeSecurityAge,
   setYearsInCanada,
   yearsInCanada,
-} from "../household/edit";
-import type { Household } from "../household/types";
-import { NumberField } from "./fields";
-
-interface Props {
-  household: Household;
-  index: number;
-  onChange(household: Household): void;
-}
+} from "../../household/countries/ca";
+import { NumberField } from "../fields";
+import type { CountryFields, PersonProps } from "./fields";
 
 /** Canada's public pensions: the Canada Pension Plan and Old Age Security. */
-export function CanadaFields({ household, index, onChange }: Props) {
+function Pensions({ household, index, onChange }: PersonProps) {
   const person = household.people[index];
   const pension = canadaPension(person);
   const recorded = pension?.earnings_history !== undefined;
@@ -50,7 +44,7 @@ export function CanadaFields({ household, index, onChange }: Props) {
       </div>
       <NumberField
         label={collectsCanadaPension(person) ? "CPP they get now, before tax" : "CPP at 65, from their statement"}
-        prefix="$"
+        money
         suffix="a month"
         value={canadaPensionAmount(person)}
         placeholder={recorded ? "From their earnings record" : "Nothing"}
@@ -67,7 +61,7 @@ export function CanadaFields({ household, index, onChange }: Props) {
 }
 
 /** What Old Age Security depends on. */
-export function YearsInCanada({ household, index, onChange }: Props) {
+function YearsInCanada({ household, index, onChange }: PersonProps) {
   const person = household.people[index];
   return (
     <NumberField
@@ -80,7 +74,7 @@ export function YearsInCanada({ household, index, onChange }: Props) {
   );
 }
 
-export function CanadaHealthNote() {
+function Health() {
   return (
     <>
       <h3>Health</h3>
@@ -91,3 +85,5 @@ export function CanadaHealthNote() {
     </>
   );
 }
+
+export const CA: CountryFields = { BesideRetirement: YearsInCanada, Pensions, Health, policiesShown: () => 0 };

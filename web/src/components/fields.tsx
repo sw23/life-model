@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { createContext, type ReactNode, useContext, useId, useState } from "react";
 
 /**
  * Keeps browsers and password managers from offering to fill a field: the household's names and numbers are not the
@@ -15,11 +15,20 @@ export const noAutofill = {
   "data-form-type": "other", // Dashlane
 };
 
+/** Goes before the amounts of whoever's fields these are. */
+export const CurrencySymbol = createContext("$");
+
+/** How the form shows an amount outside a field, to the whole unit. */
+export function useMoney(): (value: number) => string {
+  const symbol = useContext(CurrencySymbol);
+  return (value) => symbol + Math.round(value).toLocaleString("en-US");
+}
+
 const format = (value: number | undefined) =>
   value === undefined ? "" : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 function read(text: string): number | null {
-  const cleaned = text.replace(/[,$%\s]/g, "");
+  const cleaned = text.replace(/[,%\s\p{Sc}]/gu, "");
   return cleaned !== "" && Number.isFinite(Number(cleaned)) ? Number(cleaned) : null;
 }
 
@@ -27,7 +36,8 @@ interface NumberFieldProps {
   label: string;
   value: number | undefined;
   onChange(value: number): void;
-  prefix?: string;
+  /** Whether it is an amount of money, shown with the currency's symbol. */
+  money?: boolean;
   suffix?: string;
   whole?: boolean;
   min?: number;
@@ -50,9 +60,10 @@ function describeRange({ whole, min = 0, max = Infinity }: Pick<NumberFieldProps
  * stays when the field is left, with what is wrong with it and the number still in use.
  */
 export function NumberField(props: NumberFieldProps) {
-  const { label, value, onChange, prefix, suffix, whole, min = 0, max = Infinity, placeholder, onClear } = props;
+  const { label, value, onChange, money, suffix, whole, min = 0, max = Infinity, placeholder, onClear } = props;
   const [draft, setDraft] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ text: string; value: number | undefined } | null>(null);
+  const symbol = useContext(CurrencySymbol);
   const id = useId();
   const accepts = (number: number | null) =>
     number !== null && number >= min && number <= max && (!whole || Number.isInteger(number));
@@ -63,7 +74,7 @@ export function NumberField(props: NumberFieldProps) {
   return (
     <Labeled label={label} id={id}>
       <span className="affixed">
-        {prefix && <span aria-hidden="true">{prefix}</span>}
+        {money && <span aria-hidden="true">{symbol}</span>}
         <input
           id={id}
           inputMode={whole ? "numeric" : "decimal"}

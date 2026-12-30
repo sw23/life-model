@@ -1,20 +1,45 @@
 import { describe, expect, it } from "vitest";
-import { setCountry } from "./country";
-import { addAccount, addItem, addPerson, newChild, newHousehold, setContribution, setHomeState, setOwnInsurance, setSavings, updatePerson } from "./edit";
+import { COUNTRIES, COUNTRY_CODES } from "./countries";
+import type { CountryForm } from "./countries/form";
+import { setOwnInsurance } from "./countries/us";
+import { foreignTo, setCountry } from "./country";
+import { addAccount, addItem, addPerson, newChild, newHousehold, setContribution, setHomeRegion, setSavings, updatePerson } from "./edit";
 import type { Household } from "./types";
 
 const american = newHousehold(2026);
 const canadian = newHousehold(2026, "CA");
 
 describe("changing the country", () => {
-  it("makes a new household the other country's new one, and back", () => {
-    expect(setCountry(american, "CA").household).toEqual(canadian);
-    expect(setCountry(canadian, "US").household).toEqual(american);
-    expect(setCountry(american, "CA").lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false });
+  it("makes a new household the other country's new one, whichever they are", () => {
+    for (const from of COUNTRY_CODES)
+      for (const to of COUNTRY_CODES) {
+        const { household, lost } = setCountry(newHousehold(2026, from), to);
+        expect(household, `${from} to ${to}`).toEqual(newHousehold(2026, to));
+        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false });
+      }
+  });
+
+  it("tells what is another country's, however many there are", () => {
+    const third: CountryForm = {
+      ...COUNTRIES.CA,
+      accounts: { isa: { name: "ISA" }, tfsa: { name: "TFSA" } },
+      pensions: ["state_pension"],
+      insurance: ["ltc"],
+      fields: ["third"],
+      lifeTable: true,
+    };
+    const there = foreignTo(third, [COUNTRIES.US, COUNTRIES.CA]);
+    expect(there.pensions).toEqual(["social_security", "ca_cpp", "ca_oas"]);
+    expect(there.insurance).toEqual(["health"]); // it has long-term care insurance too
+    const foreign = ["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => there.isAccount({ kind }));
+    expect(foreign).toEqual(["401k", "rrsp"]);
+    const inCanada = foreignTo(COUNTRIES.CA, [COUNTRIES.US, third]);
+    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "third"]);
+    expect(["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => inCanada.isAccount({ kind }))).toEqual(["401k", "isa", "annuity"]);
   });
 
   it("moves everyone, from whatever state", () => {
-    const { people, meta } = setCountry(setHomeState(addPerson(american), 1, "TX"), "CA").household;
+    const { people, meta } = setCountry(setHomeRegion(addPerson(american), 1, "TX"), "CA").household;
     expect(people.map(({ residency }) => residency)).toEqual([[{ country: "CA", province: "ON" }], [{ country: "CA", province: "ON" }]]);
     expect(meta.default_country).toBe("CA");
   });

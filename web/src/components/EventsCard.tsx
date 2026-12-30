@@ -1,6 +1,5 @@
 import {
   addEvent,
-  countryOf,
   EVENT_ACTIONS,
   type EventAction,
   eventChoices,
@@ -10,6 +9,7 @@ import {
   removeEvent,
   updateEvent,
 } from "../household/edit";
+import { countryOf, formOf, placeOf } from "../household/countries";
 import type { EventTime, Household, Housing, LifeEvent } from "../household/types";
 import { AddMenu, Entry } from "./Entry";
 import type { EditorProps } from "./HouseholdEditor";
@@ -19,7 +19,7 @@ import { NumberField, SelectField, YearField } from "./fields";
 export function EventsCard({ household, catalog, onChange, onRemove, onNotice, onEditText }: EditorProps) {
   const events = household.events ?? [];
   const add = (action: EventAction) => {
-    const next = addEvent(household, action, catalog.states[0]);
+    const next = addEvent(household, action, catalog.regions);
     if (typeof next === "string") onNotice(next);
     else onChange(next);
   };
@@ -43,7 +43,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
           </Entry>
         );
       })}
-      <AddMenu label="Add an event" choices={eventChoices(household)} onAdd={add} />
+      <AddMenu label="Add an event" choices={eventChoices(household, catalog.regions)} onAdd={add} />
     </section>
   );
 }
@@ -141,16 +141,16 @@ const asOptions = (choices: Named[]) => choices.map(({ id, label }) => ({ value:
 
 function Details({ household, catalog, event, onChange, onEditText }: FieldsProps) {
   const buyer = household.people.find(({ id }) => id === event.person);
-  const inCanada = buyer !== undefined && countryOf(household, buyer) === "CA";
+  const fees = buyer && formOf(countryOf(household, buyer))?.homeFees;
   switch (event.action as EventAction) {
     case "one_time_expense":
-      return <NumberField label="Amount" prefix="$" value={event.amount} onChange={(amount) => onChange({ amount })} />;
+      return <NumberField label="Amount" money value={event.amount} onChange={(amount) => onChange({ amount })} />;
     case "recurring_expense":
       return (
         <div className="row">
           <NumberField
             label="Amount a year"
-            prefix="$"
+            money
             value={event.amount_annual}
             onChange={(amount_annual) => onChange({ amount_annual })}
           />
@@ -177,7 +177,7 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       ) : (
         <NumberField
           label="New yearly spending"
-          prefix="$"
+          money
           value={event.amount_annual}
           onChange={(amount_annual) => onChange({ amount_annual })}
         />
@@ -186,7 +186,7 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       return <JobChange {...{ household, event, onChange, onEditText }} />;
     case "buy_home":
       return typeof event.home === "object" ? (
-        <PurchaseFields {...{ event, inCanada, onChange }} home={event.home} />
+        <PurchaseFields {...{ event, fees, onChange }} home={event.home} />
       ) : null;
     case "sell_home":
       return (
@@ -201,7 +201,6 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       return typeof event.rental === "object" ? (
         <RentalFields
           item={event.rental}
-          inCanada={inCanada}
           onChange={(change) => onChange({ rental: { ...(event.rental as Housing), ...change } })}
         />
       ) : null;
@@ -214,17 +213,20 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
           onChange={(rental) => onChange({ rental })}
         />
       );
-    case "move":
-      return event.state !== undefined ? (
+    case "move": {
+      const { country, region } = placeOf(event);
+      const field = formOf(country)?.region.field;
+      return country !== undefined && field !== undefined && region !== undefined ? (
         <SelectField
           label="To"
-          value={event.state}
-          options={[...new Set([...catalog.states, event.state])].map((code) => ({ value: code, label: code }))}
-          onChange={(state) => onChange({ state })}
+          value={region}
+          options={[...new Set([...(catalog.regions[country] ?? []), region])].map((code) => ({ value: code, label: code }))}
+          onChange={(next) => onChange({ [field]: next })}
         />
       ) : (
         <p className="note">This move is to another country; edit it as text.</p>
       );
+    }
   }
 }
 
@@ -257,7 +259,7 @@ function JobChange({ household, event, onChange }: Omit<FieldsProps, "catalog">)
       {!event.stop && (
         <NumberField
           label="New yearly salary"
-          prefix="$"
+          money
           value={event.salary_annual}
           onChange={(salary_annual) => onChange({ salary_annual })}
         />

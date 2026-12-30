@@ -1,4 +1,27 @@
 import { describe, expect, it } from "vitest";
+import { accountChoices, countryOf, householdCountry } from "./countries";
+import {
+  canadaPension,
+  setCanadaPension,
+  setCanadaPensionAge,
+  setOldAgeSecurityAge,
+  setYearsInCanada,
+  yearsInCanada,
+} from "./countries/ca";
+import {
+  lacksBenefit,
+  medicalCosts,
+  needsInsurance,
+  ownInsurance,
+  payrollPremium,
+  setBenefit,
+  setMarketplace,
+  setMedicalCosts,
+  setMedicare,
+  setOwnInsurance,
+  setPayrollPremium,
+  socialSecurity,
+} from "./countries/us";
 import {
   addAccount,
   addEvent,
@@ -8,60 +31,42 @@ import {
   areMarried,
   canContribute,
   canRemoveAccount,
-  canadaPension,
   contributionTo,
-  countryOf,
   EVENT_ACTIONS,
   eventChoices,
   type EventAction,
   freeId,
-  homeState,
-  householdCountry,
+  homeRegion,
   housingChoices,
-  lacksBenefit,
   loanChange,
   loanTerms,
-  medicalCosts,
   merge,
-  needsInsurance,
   neverPaidOff,
   newHome,
   newChild,
   newHousehold,
   newJob,
   newRental,
-  ownInsurance,
   ownRate,
-  payrollPremium,
   removeEvent,
   removeItem,
   removePerson,
   savingsChoices,
   setAge,
-  setBenefit,
   setBirthMonth,
-  setCanadaPension,
-  setCanadaPensionAge,
   setContribution,
-  setHomeState,
-  setMarketplace,
+  setHomeRegion,
   setMarried,
-  setMedicalCosts,
-  setMedicare,
-  setOldAgeSecurityAge,
-  setOwnInsurance,
-  setPayrollPremium,
   setPlanJob,
   setRate,
   setRetirementAge,
   setSavings,
   setYears,
-  setYearsInCanada,
-  socialSecurity,
   updatePerson,
-  yearsInCanada,
 } from "./edit";
 import type { Household, Residence } from "./types";
+
+const REGIONS = { US: ["CA", "NY"], CA: ["ON"] };
 
 const couple: Household = {
   spec_version: 2,
@@ -240,7 +245,7 @@ describe("household edits", () => {
     const household = { ...newHousehold(2026), events: [
       { id: "flat", action: "start_rental", person: "person_1", at: { age: 45 }, rental: newRental("rental_9") },
     ] };
-    const next = addEvent(household, "end_rental", "CA") as Household;
+    const next = addEvent(household, "end_rental", REGIONS) as Household;
     expect(next.events?.[1].at).toEqual({ year: 2041 });
   });
 
@@ -290,7 +295,7 @@ describe("household edits", () => {
     let household = addItem(newHousehold(2026), 0, "housing", { ...newHome("x"), id: undefined });
     household = addItem(household, 0, "housing", newRental("flat"));
     for (const action of Object.keys(EVENT_ACTIONS) as EventAction[]) {
-      const next = addEvent(household, action, "CA");
+      const next = addEvent(household, action, REGIONS);
       if (typeof next === "string") throw new Error(next);
       household = next;
     }
@@ -301,14 +306,14 @@ describe("household edits", () => {
   });
 
   it("explains why an event cannot be added", () => {
-    expect(addEvent(newHousehold(2026), "sell_home", "CA")).toBe("Add a home first.");
+    expect(addEvent(newHousehold(2026), "sell_home", REGIONS)).toBe("Add a home first.");
   });
 
   it("removes the sale of a home with the event that buys it", () => {
-    const bought = addEvent(newHousehold(2026), "buy_home", "CA") as Household;
+    const bought = addEvent(newHousehold(2026), "buy_home", REGIONS) as Household;
     expect(housingChoices(bought, "home")).toHaveLength(1);
     expect(bought.events?.[0].down_payment).toBe(60000);
-    const sold = addEvent(bought, "sell_home", "CA") as Household;
+    const sold = addEvent(bought, "sell_home", REGIONS) as Household;
     expect(removeEvent(sold, 0)).toEqual(newHousehold(2026));
   });
 
@@ -323,18 +328,19 @@ describe("household edits", () => {
 
 describe("where a person lives", () => {
   it("is the household's state until they have one", () => {
-    expect(homeState(couple.people[0])).toBe("");
-    const texan = setHomeState(couple, 0, "TX");
+    expect(homeRegion(couple, couple.people[0])).toBe("");
+    const texan = setHomeRegion(couple, 0, "TX");
     expect(texan.people[0].residency).toEqual([{ state: "TX" }]);
-    expect(homeState(texan.people[0])).toBe("TX");
-    expect(setHomeState(texan, 0, "").people[0]).not.toHaveProperty("residency");
+    expect(homeRegion(texan, texan.people[0])).toBe("TX");
+    expect(setHomeRegion(texan, 0, "").people[0]).not.toHaveProperty("residency");
   });
 
-  it("is not a single state for someone who moves or lives abroad", () => {
-    const living = (residency: Residence[]) => homeState({ ...couple.people[0], residency });
+  it("is not a single one for someone who moves, or lives in a country the form does not know", () => {
+    const living = (residency: Residence[]) => homeRegion(couple, { ...couple.people[0], residency });
     expect(living([{ state: "CA" }, { from: "2030-01", state: "NY" }])).toBeUndefined();
     expect(living([{ from: "2030-01", state: "NY" }])).toBeUndefined();
-    expect(living([{ country: "CA", province: "ON" }])).toBeUndefined();
+    expect(living([{ country: "FR" }])).toBeUndefined();
+    expect(living([{ country: "CA", province: "ON" }])).toBe("ON"); // a province, for someone in Canada
   });
 
   it("is in the U.S. unless the first residence is abroad", () => {
@@ -370,9 +376,24 @@ describe("a household in Canada", () => {
     expect(newChild(couple)).not.toHaveProperty("cost_override_annual");
   });
 
-  it("offers no move to another state", () => {
-    expect(eventChoices(start)).not.toHaveProperty("move");
-    expect(eventChoices(couple)).toEqual(EVENT_ACTIONS);
+  it("offers a move only where there is another region to move to", () => {
+    expect(eventChoices(start, REGIONS)).not.toHaveProperty("move");
+    expect(eventChoices(couple, REGIONS)).toEqual({ ...EVENT_ACTIONS, move: "Move to another state" });
+    const regions = { CA: ["BC", "ON"] };
+    expect(eventChoices(start, regions).move).toBe("Move to another province");
+    expect(addEvent(start, "move", regions)).toMatchObject({ events: [{ country: "CA", province: "BC" }] });
+  });
+
+  it("offers the country's accounts", () => {
+    expect(Object.keys(accountChoices("CA"))).toEqual(["bank", "brokerage", "rrsp", "tfsa", "rrif"]);
+    expect(Object.keys(accountChoices("FR"))).toEqual(["bank", "brokerage"]);
+  });
+
+  it("can have someone in another country, whose region says which", () => {
+    const [first, second] = addPerson(start).people;
+    const mixed = { ...start, people: [first, { ...second, residency: [{ state: "TX" }] }] };
+    expect(setHomeRegion(mixed, 1, "NY").people[1].residency).toEqual([{ country: "US", state: "NY" }]);
+    expect(setHomeRegion(mixed, 1, "").people[1].residency).toEqual([{ country: "US" }]);
   });
 
   it("names a CPP amount for whether it is paid yet", () => {
@@ -432,12 +453,12 @@ describe("Social Security and state", () => {
   });
 
   it("moves a married couple to another state together", () => {
-    const states = (household: Household) => household.people.map(homeState);
-    const two = addPerson(setHomeState(start, 0, "CA"));
+    const states = (household: Household) => household.people.map((person) => homeRegion(household, person));
+    const two = addPerson(setHomeRegion(start, 0, "CA"));
     expect(states(two)).toEqual(["CA", "CA"]);
-    expect(states(setHomeState(two, 0, "NY"))).toEqual(["NY", "CA"]); // not married
+    expect(states(setHomeRegion(two, 0, "NY"))).toEqual(["NY", "CA"]); // not married
     const couple = setMarried(two, two.people[0].id, two.people[1].id, true);
-    expect(states(setHomeState(couple, 1, "NY"))).toEqual(["NY", "NY"]);
+    expect(states(setHomeRegion(couple, 1, "NY"))).toEqual(["NY", "NY"]);
   });
 });
 

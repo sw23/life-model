@@ -1,21 +1,8 @@
-import { CANADIAN_CHILD_COSTS, type Country, countryTerms, idsIn, merge, withoutUsesOf } from "./edit.ts";
+import { idsIn, merge } from "./base.ts";
+import type { CountryForm } from "./countries/form";
+import { accountKind, COUNTRIES, COUNTRY_CODES, type Country, DEFAULT_COUNTRY, termsIn } from "./countries/index.ts";
+import { withoutUsesOf } from "./edit.ts";
 import type { Account, Household, InsurancePolicy, LifeEvent, Person } from "./types";
-
-/** What the simulator has for one country only. The rest of a household can live in either. */
-const ONLY_IN: Record<Country, { accounts: string[]; events: string[]; insurance: string[]; pensions: string[] }> = {
-  US: {
-    accounts: ["401k", "traditional_ira", "roth_ira", "hsa", "529", "inherited_pretax", "inherited_roth", "annuity"],
-    events: ["claim_social_security", "convert_to_roth", "move", "expatriate"],
-    insurance: ["health", "ltc"],
-    pensions: ["social_security"],
-  },
-  CA: {
-    accounts: ["rrsp", "spousal_rrsp", "rrif", "tfsa", "fhsa", "lira", "rpp_dc"],
-    events: ["convert_rrsp_to_rrif", "hbp_withdrawal", "fhsa_withdrawal", "fhsa_transfer", "move", "expatriate"],
-    insurance: [],
-    pensions: ["ca_cpp", "ca_oas"],
-  },
-};
 
 /** What a household loses when it changes country. */
 export interface Lost {
@@ -26,62 +13,76 @@ export interface Lost {
   randomDeaths: boolean;
 }
 
+type Owned = "pensions" | "events" | "insurance" | "fields";
+
+/** What `others` have and `home` does not. What none of them claims, a household keeps wherever it lives. */
+export function foreignTo(home: CountryForm, others: CountryForm[]) {
+  const only = (list: Owned) => others.flatMap((form) => form[list]).filter((name) => !home[list].includes(name));
+  return {
+    pensions: only("pensions"),
+    events: only("events"),
+    insurance: only("insurance"),
+    fields: only("fields"),
+    isAccount: ({ kind }: Account) =>
+      (!(kind in home.accounts) && others.some(({ accounts }) => kind in accounts)) ||
+      (!home.lifeTable && accountKind(kind)?.needsLifeTable === true),
+  };
+}
+type Foreign = ReturnType<typeof foreignTo>;
+
 /**
- * The household living in another country, and what it had that only the old one has. Amounts keep their numbers, in the
- * new country's currency; pensions start again from the new country's, which cannot be told from the old one's.
+ * The household living in another country, and what it had that the simulator does not have there. Amounts keep their
+ * numbers, in the new country's currency; public pensions start again, since one country's do not tell another's.
  */
 export function setCountry(household: Household, country: Country): { household: Household; lost: Lost } {
-  const old = ONLY_IN[country === "CA" ? "US" : "CA"];
-  const goes = (event: LifeEvent) => {
-    const { action, program, account } = event as LifeEvent & { program?: string; account?: Account | string };
-    return (
-      old.events.includes(action) ||
-      (program !== undefined && old.pensions.includes(program)) ||
-      (typeof account === "object" && account !== null && old.accounts.includes(account.kind))
-    );
-  };
-  const accounts = household.people.flatMap(({ accounts = [] }) => accounts.filter(({ kind }) => old.accounts.includes(kind)));
-  const insurance = household.people.flatMap(({ insurance = [] }) => insurance.filter(({ kind }) => old.insurance.includes(kind)));
-  const { default_state: _, default_country: _country, reporting_currency: _currency, ...meta } = household.meta;
-  const moved = merge<Household>(household, {
-    meta: country === "US" ? meta : { ...meta, default_country: country },
-    people: household.people.map((person) => inCountry(person, country)),
+  const others = COUNTRY_CODES.filter((code) => code !== country).map((code) => COUNTRIES[code]);
+  const foreign = foreignTo(COUNTRIES[country], others);
+  const goes = ({ action, program, account }: LifeEvent) =>
+    // A move names a region of the old country.
+    action === "move" ||
+    foreign.events.includes(action) ||
+    (typeof program === "string" && foreign.pensions.includes(program)) ||
+    (typeof account === "object" && account !== null && foreign.isAccount(account as Account));
+  const accounts = household.people.flatMap(({ accounts = [] }) => accounts.filter(foreign.isAccount));
+  const insurance = household.people.flatMap(({ insurance = [] }) => insurance.filter(({ kind }) => foreign.insurance.includes(kind)));
+  const { default_state: _, default_country: _country, reporting_currency: _currency, ...rest } = household.meta;
+  const meta = country === DEFAULT_COUNTRY ? rest : { ...rest, default_country: country };
+  const moved = merge<Household>(without(household, foreign.fields), {
+    meta,
+    people: household.people.map((person) => ({
+      ...inCountry(person, country, foreign),
+      ...termsIn(meta, country, person.age),
+    })),
     events: household.events?.filter((event) => !goes(event)).map((event) => {
       const { home } = event;
-      return withoutCanada(typeof home === "object" ? { ...event, home: withoutCanada(home) } : event);
+      return without(typeof home === "object" ? { ...event, home: without(home, foreign.fields) } : event, foreign.fields);
     }),
+    // Each is a choice on one country's tax return.
     tax_elections: undefined,
-    canada: undefined,
   });
   const next = withoutUsesOf(moved, idsIn([accounts, household.events?.filter(goes)]));
   const kept = new Set(next.events?.map(({ id }) => id));
   const events = (household.events ?? []).filter((event) => goes(event) || (event.id !== undefined && !kept.has(event.id)));
-  const randomDeaths = country === "CA" && household.people.some(({ mortality }) => mortality === "stochastic");
+  const randomDeaths = !COUNTRIES[country].lifeTable && household.people.some(({ mortality }) => mortality === "stochastic");
   return { household: next, lost: { accounts, insurance, events, randomDeaths } };
 }
 
-/** Without the fields that only a Canadian job, home or purchase has. */
-function withoutCanada<T extends object>(item: T): T {
-  return merge<T & { canada?: unknown }>(item, { canada: undefined } as Partial<T & { canada?: unknown }>);
-}
+const without = <T extends object>(item: T, fields: string[]): T =>
+  merge(item, Object.fromEntries(fields.map((field) => [field, undefined])) as Partial<T>);
 
-function inCountry(person: Person, country: Country): Person {
-  const old = ONLY_IN[country === "CA" ? "US" : "CA"];
-  const orNothing = <T>(items: T[] | undefined) => (items && items.length > 0 ? items : undefined);
-  const canadian = country === "CA";
-  return merge(person, {
+/** A person without what only other countries have, and where they lived. */
+function inCountry(person: Person, country: Country, foreign: Foreign): Person {
+  const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
+  const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind));
+  return merge(without(person, foreign.fields), {
     residency: undefined,
     prior_residence: undefined,
-    healthcare: undefined,
-    roth_conversion: undefined,
-    // The simulator has no Canadian life table.
-    ...(canadian && person.mortality === "stochastic" && { mortality: undefined }),
-    accounts: person.accounts?.filter(({ kind }) => !old.accounts.includes(kind)),
-    insurance: orNothing(person.insurance?.filter(({ kind }) => !old.insurance.includes(kind))),
-    // Its fields are for a U.S. paycheck; Canada's deductions need none.
-    jobs: person.jobs?.map((job) => (canadian ? merge(job, { payroll: undefined }) : withoutCanada(job))),
-    housing: person.housing?.map(withoutCanada),
-    children: canadian ? person.children?.map((child) => ({ ...CANADIAN_CHILD_COSTS, ...child })) : person.children,
-    ...countryTerms(country, person.age),
+    public_pensions: undefined,
+    ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
+    accounts: person.accounts?.filter((account) => !foreign.isAccount(account)),
+    insurance: insurance?.length ? insurance : undefined,
+    jobs: person.jobs?.map((job) => without(job, foreign.fields)),
+    housing: person.housing?.map((home) => without(home, foreign.fields)),
+    children: person.children?.map((child) => ({ ...childCosts, ...child })),
   });
 }

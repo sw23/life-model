@@ -2,39 +2,15 @@ import {
   canContribute,
   type Contribution,
   contributionTo,
-  LAST_CONTRIBUTION,
   setContribution,
   setPlanJob,
   stopsAtRetirement,
   updateItem,
 } from "../household/edit";
 import type { Account, Household, Person } from "../household/types";
-import { money } from "../format";
+import { accountKind, accountName } from "../household/countries";
 import { Entry } from "./Entry";
-import { NumberField, SelectField } from "./fields";
-
-export const ACCOUNT_NAMES: Record<string, string> = {
-  bank: "Bank account",
-  brokerage: "Brokerage account",
-  "401k": "401(k)",
-  traditional_ira: "Traditional IRA",
-  roth_ira: "Roth IRA",
-  hsa: "HSA",
-  "529": "529 plan",
-  pension: "Pension",
-  annuity: "Annuity",
-  trust: "Trust",
-  daf: "Donor-advised fund",
-  fixed_income: "Fixed income",
-  cash_reserve: "Cash reserve",
-  inherited_pretax: "Inherited IRA",
-  inherited_roth: "Inherited Roth IRA",
-  rrsp: "RRSP",
-  spousal_rrsp: "Spousal RRSP",
-  rrif: "RRIF",
-  tfsa: "TFSA",
-  fhsa: "FHSA",
-};
+import { NumberField, SelectField, useMoney } from "./fields";
 
 interface Props {
   household: Household;
@@ -52,23 +28,24 @@ interface FieldsProps extends Props {
   set(change: Partial<Account>): void;
 }
 
-/** A 401(k), an IRA, an HSA, an RRSP or a TFSA: its balance and what goes into it each year. */
+/** An employer's plan, or an account that takes a yearly contribution: its balance and what goes into it each year. */
 export function RetirementAccount(props: Props) {
   const { household, index, position, onChange, onRemove } = props;
+  const money = useMoney();
   const person = household.people[index];
   const account = person.accounts?.[position];
   if (!account) return null;
   const set = (change: Partial<Account>) => onChange(updateItem(household, index, "accounts", position, change));
-  const Fields = account.kind === "401k" ? PlanFields : YearlyFields;
+  const Fields = accountKind(account.kind)?.plan ? PlanFields : YearlyFields;
   return (
-    <Entry title={ACCOUNT_NAMES[account.kind]} detail={describe(person, account)} onRemove={onRemove}>
+    <Entry title={accountName(account.kind)} detail={describe(person, account, money)} onRemove={onRemove}>
       <Fields {...props} {...{ person, account, set }} />
     </Entry>
   );
 }
 
-function describe(person: Person, account: Account): string {
-  if (account.kind === "401k") {
+function describe(person: Person, account: Account, money: (value: number) => string): string {
+  if (accountKind(account.kind)?.plan) {
     const balance = money((account.pretax_balance ?? 0) + (account.roth_balance ?? 0));
     if (account.job === undefined) return `${balance}, from an old employer`;
     return `${balance}, saving ${(account.pretax_contrib_pct ?? 0) + (account.roth_contrib_pct ?? 0)}% of pay`;
@@ -78,7 +55,7 @@ function describe(person: Person, account: Account): string {
     typeof contribution === "number"
       ? `, saving ${money(contribution)} a year`
       : contribution === "limit"
-        ? `, saving ${account.country === "CA" ? "all their room" : "the yearly limit"}`
+        ? `, saving ${accountKind(account.kind)?.room ? "all their room" : "the yearly limit"}`
         : "";
   return money(account.balance ?? 0) + saving;
 }
@@ -107,13 +84,13 @@ function PlanFields({ household, index, position, person, account, set, onChange
       <div className="row">
         <NumberField
           label="Pre-tax balance"
-          prefix="$"
+          money
           value={account.pretax_balance ?? 0}
           onChange={(pretax_balance) => set({ pretax_balance })}
         />
         <NumberField
           label="Roth balance"
-          prefix="$"
+          money
           value={account.roth_balance ?? 0}
           onChange={(roth_balance) => set({ roth_balance })}
         />
@@ -177,14 +154,14 @@ function YearlyFields({ household, index, position, person, account, set, onChan
   const contribution = contributionTo(person, account);
   const choose = (next: Exclude<Contribution, "other">) => onChange(setContribution(household, index, position, next));
   const hsa = account.kind === "hsa";
-  const canadian = account.kind === "rrsp" || account.kind === "tfsa";
-  const lastAge = LAST_CONTRIBUTION[account.kind];
+  const { room, yearly } = accountKind(account.kind) ?? {};
+  const lastAge = yearly?.until;
   return (
     <>
       <div className="row">
         <NumberField
           label="Balance"
-          prefix="$"
+          money
           value={account.balance ?? 0}
           onChange={(balance) => set({ balance })}
         />
@@ -199,12 +176,12 @@ function YearlyFields({ household, index, position, person, account, set, onChan
             onChange={(coverage) => set({ coverage })}
           />
         )}
-        {canadian && (
+        {room && (
           <NumberField
             label="Room for the first year"
-            prefix="$"
+            money
             value={account.opening_room}
-            placeholder={account.kind === "tfsa" ? "The year's limit" : "None"}
+            placeholder={room.unset}
             onChange={(opening_room) => set({ opening_room })}
             onClear={() => set({ opening_room: undefined })}
           />
@@ -226,26 +203,24 @@ function YearlyFields({ household, index, position, person, account, set, onChan
               options={[
                 { value: "", label: "Nothing" },
                 { value: "amount", label: "An amount" },
-                { value: "limit", label: canadian ? "All their room" : "The yearly limit" },
+                { value: "limit", label: room ? "All their room" : "The yearly limit" },
               ]}
               onChange={(choice) => choose(choice === "" ? undefined : choice === "limit" ? "limit" : 3000)}
             />
             {typeof contribution === "number" && (
-              <NumberField label="Amount a year" prefix="$" value={contribution} onChange={choose} />
+              <NumberField label="Amount a year" money value={contribution} onChange={choose} />
             )}
           </div>
           {contribution !== undefined && (
             <p className="note">
-              Never more than {canadian ? "their contribution room" : "the yearly legal limit"}.
+              Never more than {room ? "their contribution room" : "the yearly legal limit"}.
               {stopsAtRetirement(person, account) &&
                 ` Stops at retirement${lastAge ? ` or ${lastAge}, whichever is first` : ""}.`}
             </p>
           )}
         </>
       ) : null}
-      {canadian && (
-        <p className="note">Their room is in the CRA's My Account. Later years add what the law allows.</p>
-      )}
+      {room && <p className="note">{room.source}</p>}
       {hsa && <p className="note">Only a high-deductible health plan allows saving in an HSA.</p>}
     </>
   );

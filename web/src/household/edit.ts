@@ -1,53 +1,41 @@
+import { addItem, freeId, idsIn, merge, removeAt, replaceAt, updateItem, updatePerson } from "./base.ts";
+import {
+  accountKind,
+  type Country,
+  countryOf,
+  DEFAULT_COUNTRY,
+  followed,
+  formOf,
+  isCountry,
+  placeOf,
+  residencyIn,
+  termsIn,
+} from "./countries/index.ts";
 import type {
   Account,
   Child,
   Debt,
   Economy,
-  Healthcare,
   Household,
   Housing,
-  InsurancePolicy,
   Job,
   LifeEvent,
   Marriage,
   Meta,
   Person,
   PersonLists,
-  PublicPension,
 } from "./types";
+
+export { addItem, freeId, idsIn, merge, updateItem, updatePerson };
 
 /** Edits to a household. Each returns a new one and leaves its argument alone. */
 
-/** The age the simulator assumes someone started work at, to estimate their Social Security from their pay. */
-const CAREER_START = 22;
-
 // The amounts below are picked so that a new household can afford any one of the things it can add.
 
-/** The countries the form knows. In Canada people live in Ontario, the only province the simulator has. */
-export type Country = "US" | "CA";
-
-export function newHousehold(startYear: number, country: Country = "US"): Household {
+export function newHousehold(startYear: number, country: Country = DEFAULT_COUNTRY): Household {
   const meta: Meta = { name: "My household", start_year: startYear, end_year: startYear + 50 };
-  if (country !== "US") meta.default_country = country;
+  if (country !== DEFAULT_COUNTRY) meta.default_country = country;
   return { spec_version: 2, meta, people: [newPerson("person_1", "Alex", meta, country)] };
-}
-
-/** What a person has because of where they live. */
-export function countryTerms(country: Country, age: number): Partial<Person> {
-  if (country === "CA")
-    return {
-      residency: [{ country, province: "ON" }],
-      prior_residence: [{ country, years: adultYears(age) }],
-      public_pensions: [
-        { program: "ca_cpp", claim_age: 65, statement_at_65_monthly: 1000 },
-        { program: "ca_oas", claim_age: 65 },
-      ],
-    };
-  return {
-    healthcare: { medical_costs: true, medicare: true },
-    // Without this they would pay Social Security tax and never get a benefit.
-    public_pensions: [{ program: "social_security", claim_age: 67, assumed_career_start_age: CAREER_START, fra_from_birth_year: true }],
-  };
 }
 
 /** A person whose spec leaves nothing for the simulator to assume, so it has no warnings. */
@@ -66,7 +54,7 @@ function newPerson(id: string, name: string, meta: Meta, country: Country): Pers
       { kind: "brokerage", id: `${id}_brokerage`, balance: 10000 },
     ],
     savings_policy: { cash_floor: 10000, sweep_to: `${id}_brokerage` },
-    ...countryTerms(country, age),
+    ...termsIn(meta, country, age),
   };
 }
 
@@ -99,13 +87,10 @@ export function newRental(id: string): Housing {
   return { kind: "rental", id, name: "Apartment", rent_monthly: 1200, rent_growth_pct: "economy" };
 }
 
-export function newChild(household: Household, country = "US"): Child {
+export function newChild(household: Household, country: string = DEFAULT_COUNTRY): Child {
   const child = { id: freeId(household, "child"), name: "Child", birth_year: household.meta.start_year };
-  return country === "CA" ? { ...child, ...CANADIAN_CHILD_COSTS } : child;
+  return { ...child, ...formOf(country)?.childCosts };
 }
-
-/** The simulator has no typical cost of a child in Canada, and refuses one without an amount. */
-export const CANADIAN_CHILD_COSTS = { cost_override_annual: 12000, college_cost_annual: 10000 };
 
 /** Debts the form can add, and the only kinds it edits. */
 export const NEW_DEBTS = { car: "Car loan", student: "Student loan", credit_card: "Credit card" } as const;
@@ -118,82 +103,27 @@ export function newDebt(household: Household, kind: keyof typeof NEW_DEBTS): Deb
   return { kind, id, name: "Credit card", ...card, ...cardPayment("fixed") };
 }
 
-/** Accounts the form can add for someone in each country. */
-export const NEW_ACCOUNTS = {
-  US: {
-    bank: "Bank account",
-    brokerage: "Brokerage account",
-    "401k": "401(k)",
-    traditional_ira: "Traditional IRA",
-    roth_ira: "Roth IRA",
-    hsa: "HSA",
-  },
-  CA: { bank: "Bank account", brokerage: "Brokerage account", rrsp: "RRSP", tfsa: "TFSA", rrif: "RRIF" },
-} as const;
-export type NewAccount = keyof (typeof NEW_ACCOUNTS)["US"] | keyof (typeof NEW_ACCOUNTS)["CA"];
-
-/** `item` with `change`; a field changed to undefined is removed. */
-export function merge<T extends object>(item: T, change: Partial<T>): T {
-  return Object.fromEntries(Object.entries({ ...item, ...change }).filter(([, value]) => value !== undefined)) as T;
+/** The state, province or the like that a person lives in throughout: "" when they give none, or undefined when a list of
+ * regions cannot say where they live (they move, or live in a country the form does not know). */
+export function homeRegion(household: Household, person: Person): string | undefined {
+  const field = formOf(countryOf(household, person))?.region.field;
+  const [first = {}, ...moves] = person.residency ?? [];
+  const others = Object.keys(first).filter((key) => key !== "country" && key !== field);
+  return field === undefined || moves.length > 0 || others.length > 0 ? undefined : (placeOf(first).region ?? "");
 }
 
-const replaceAt = <T>(items: T[], index: number, item: T): T[] => items.map((old, i) => (i === index ? item : old));
-const removeAt = <T>(items: T[], index: number): T[] => items.filter((_, i) => i !== index);
-
-/** Every id in `value`, however deep. Ids are unique across a household. */
-export function idsIn(value: unknown, found = new Set<string>()): Set<string> {
-  if (Array.isArray(value)) for (const item of value) idsIn(item, found);
-  else if (value !== null && typeof value === "object") {
-    for (const [field, item] of Object.entries(value)) {
-      if (field === "id" && typeof item === "string") found.add(item);
-      else idsIn(item, found);
-    }
-  }
-  return found;
-}
-
-/** The first of `prefix_1`, `prefix_2`, ... that nothing in the household uses. */
-export function freeId(household: Household, prefix: string): string {
-  const used = idsIn(household);
-  let n = 1;
-  while (used.has(`${prefix}_${n}`)) n++;
-  return `${prefix}_${n}`;
-}
-
-export function updatePerson(household: Household, index: number, change: Partial<Person>): Household {
-  return { ...household, people: replaceAt(household.people, index, merge(household.people[index], change)) };
-}
-
-/** The state a person lives in throughout: "" for the household's, or undefined when a list of states cannot say
- * where they live (they move, or live in another country). */
-export function homeState(person: Person): string | undefined {
-  const residency = person.residency ?? [];
-  if (residency.length === 0) return "";
-  const { state, ...rest } = residency[0];
-  return residency.length === 1 && state && Object.keys(rest).length === 0 ? state : undefined;
-}
-
-/** The code of the country a person lives in when the simulation starts. */
-export function countryOf({ meta }: Household, person: Person): string {
-  const first = (person.residency ?? []).find(({ from }) => from === undefined);
-  if (first?.country !== undefined) return first.country;
-  if (first?.state !== undefined) return "US";
-  return first?.province !== undefined ? "CA" : (meta.default_country ?? "US");
-}
-
-/** The country everyone starts in, if it is one the form knows. */
-export function householdCountry(household: Household): Country | undefined {
-  const [first, ...others] = new Set(household.people.map((person) => countryOf(household, person)));
-  return others.length === 0 && (first === "US" || first === "CA") ? first : undefined;
-}
-
-/** Set where someone lives, and a spouse who lives in the same state. */
-export function setHomeState(household: Household, index: number, state: string): Household {
-  const before = homeState(household.people[index]);
-  const moves = (person: Person, i: number) =>
-    i === index || (homeState(person) === before && areMarried(household, person.id, household.people[index].id));
-  const residency = state ? [{ state }] : undefined;
-  return { ...household, people: household.people.map((person, i) => (moves(person, i) ? merge(person, { residency }) : person)) };
+/** Set the region someone lives in, and that of a spouse who lives in the same one. */
+export function setHomeRegion(household: Household, index: number, region: string): Household {
+  const { meta, people } = household;
+  const chosen = people[index];
+  const country = countryOf(household, chosen);
+  const together = (person: Person) =>
+    person === chosen ||
+    (areMarried(household, person.id, chosen.id) &&
+      countryOf(household, person) === country &&
+      homeRegion(household, person) === homeRegion(household, chosen));
+  const residency = residencyIn(meta, country, region);
+  return { ...household, people: people.map((person) => (together(person) ? merge(person, { residency }) : person)) };
 }
 
 /** The month (1-12) in a YYYY-MM date. */
@@ -213,145 +143,18 @@ function birthFor(meta: Meta, age: number, month: number): string {
 /** `person` with a birth year that agrees with their age; unchanged without a birth month. */
 function withBirth(person: Person, meta: Meta, month = birthMonth(person)): Person {
   if (month === undefined) return person;
-  const born = { ...person, birth: birthFor(meta, person.age, month) };
-  // Full retirement age is 67 only for those born since 1960.
-  return changePension(born, "social_security", { fra_from_birth_year: true });
-}
-
-type Program = "social_security" | "ca_cpp" | "ca_oas";
-
-const pensionOf = ({ public_pensions }: Person, program: Program) =>
-  public_pensions?.find((item) => item.program === program);
-
-export const socialSecurity = (person: Person) => pensionOf(person, "social_security");
-export const canadaPension = (person: Person) => pensionOf(person, "ca_cpp");
-export const oldAgeSecurity = (person: Person) => pensionOf(person, "ca_oas");
-
-/** `person` with a change to a pension; unchanged without that pension. */
-function changePension(person: Person, program: Program, change: Partial<PublicPension>): Person {
-  if (!pensionOf(person, program)) return person;
-  return {
-    ...person,
-    public_pensions: person.public_pensions?.map((item) => (item.program === program ? merge(item, change) : item)),
-  };
-}
-
-const withPension = (person: Person, pension: PublicPension): Person => ({
-  ...person,
-  public_pensions: [...(person.public_pensions ?? []), pension],
-});
-
-export function setClaimAge(household: Household, index: number, claim_age: number): Household {
-  return updatePerson(household, index, changePension(household.people[index], "social_security", { claim_age }));
-}
-
-/** Set the monthly Social Security benefit at full retirement age, or have it estimated from earnings. */
-export function setBenefit(household: Household, index: number, monthly: number | undefined): Household {
-  const person = household.people[index];
-  const estimated = monthly === undefined && socialSecurity(person)?.earnings_history === undefined;
-  return updatePerson(
-    household,
-    index,
-    // The simulator takes an amount or an assumed career, not both.
-    changePension(person, "social_security", {
-      pia_override_monthly: monthly,
-      assumed_career_start_age: estimated ? CAREER_START : undefined,
-    }),
-  );
-}
-
-/** Whether Social Security would pay someone nothing for want of an amount or any earnings to estimate it from. */
-export function lacksBenefit(person: Person): boolean {
-  const pension = socialSecurity(person);
-  return (
-    pension !== undefined &&
-    pension.pia_override_monthly === undefined &&
-    pension.earnings_history === undefined &&
-    (person.jobs ?? []).length === 0
-  );
-}
-
-/** Whether someone claimed the Canada Pension Plan before the simulation. */
-export function collectsCanadaPension(person: Person): boolean {
-  const claimed = canadaPension(person)?.claim_age;
-  return claimed !== undefined && person.age > claimed;
-}
-
-/** What the Canada Pension Plan pays a month: now, or by the statement at 65. */
-export function canadaPensionAmount(person: Person): number | undefined {
-  const pension = canadaPension(person);
-  return pension?.pension_paid_monthly ?? pension?.statement_at_65_monthly;
-}
-
-/** `person` with a CPP amount under the name it goes by: the simulator refuses one paid before it is claimed. */
-function withCanadaPension(person: Person, monthly = canadaPensionAmount(person)): Person {
-  if (monthly === undefined) return person;
-  const paid = collectsCanadaPension(person);
-  return changePension(person, "ca_cpp", {
-    pension_paid_monthly: paid ? monthly : undefined,
-    statement_at_65_monthly: paid ? undefined : monthly,
-    // These go with one of the two.
-    earnings_history: undefined,
-    children_raised: undefined,
-    ...(!paid && { post_retirement_paid_monthly: undefined }),
-  });
-}
-
-/** Set the monthly CPP pension. Without one there is nothing to pay it on, so the pension goes. */
-export function setCanadaPension(household: Household, index: number, monthly: number | undefined): Household {
-  const person = household.people[index];
-  if (monthly !== undefined) {
-    const claimed = canadaPension(person) ? person : withPension(person, { program: "ca_cpp", claim_age: 65 });
-    return updatePerson(household, index, withCanadaPension(claimed, monthly));
-  }
-  const others = (person.public_pensions ?? []).filter(({ program }) => program !== "ca_cpp");
-  return updatePerson(household, index, { public_pensions: others.length > 0 ? others : undefined });
-}
-
-export function setCanadaPensionAge(household: Household, index: number, claim_age: number): Household {
-  return updatePerson(household, index, withCanadaPension(changePension(household.people[index], "ca_cpp", { claim_age })));
-}
-
-export function setOldAgeSecurityAge(household: Household, index: number, claim_age: number): Household {
-  const person = household.people[index];
-  const claimed = oldAgeSecurity(person)
-    ? changePension(person, "ca_oas", { claim_age })
-    : withPension(person, { program: "ca_oas", claim_age });
-  return updatePerson(household, index, claimed);
-}
-
-/** The most years someone can have lived anywhere since they were 18. */
-export const adultYears = (age: number) => Math.max(0, age - 18);
-
-export const yearsInCanada = ({ prior_residence }: Person) => prior_residence?.find(({ country }) => country === "CA")?.years;
-
-export function setYearsInCanada(household: Household, index: number, years: number): Household {
-  return updatePerson(household, index, withYearsInCanada(household.people[index], years));
-}
-
-function withYearsInCanada(person: Person, years: number): Person {
-  const others = (person.prior_residence ?? []).filter(({ country }) => country !== "CA");
-  return { ...person, prior_residence: [...others, { country: "CA", years }] };
-}
-
-/** `after` with the years in Canada of someone who has always lived there, or no more than they can have. */
-function withAdultYears(before: Person, after: Person): Person {
-  const years = yearsInCanada(before);
-  const most = adultYears(after.age);
-  return years !== undefined && (years === adultYears(before.age) || years > most) ? withYearsInCanada(after, most) : after;
+  return { ...person, birth: birthFor(meta, person.age, month) };
 }
 
 /** Set an age, moving the birth year with it. */
 export function setAge(household: Household, index: number, age: number): Household {
   const before = household.people[index];
-  const older = withAdultYears(before, withInsuranceDates(before, { ...before, age }));
-  // Only an amount changes its name with age.
-  const pensioner = collectsCanadaPension(older) === collectsCanadaPension(before) ? older : withCanadaPension(older);
-  return updatePerson(household, index, withBirth(pensioner, household.meta));
+  return updatePerson(household, index, followed(before, withBirth({ ...before, age }, household.meta)));
 }
 
 export function setBirthMonth(household: Household, index: number, month: number): Household {
-  return updatePerson(household, index, withBirth(household.people[index], household.meta, month));
+  const before = household.people[index];
+  return updatePerson(household, index, followed(before, withBirth(before, household.meta, month)));
 }
 
 /** Set the first or last year. Ages are those at the start, so a new first year moves the birth years. */
@@ -360,17 +163,17 @@ export function setYears(household: Household, change: { start_year?: number; en
   if (meta.start_year === household.meta.start_year) return { ...household, meta };
   const month = monthOf(meta.start);
   if (month !== undefined) meta.start = `${meta.start_year}-${String(month).padStart(2, "0")}`;
-  return { ...household, meta, people: household.people.map((person) => withBirth(person, meta)) };
+  return { ...household, meta, people: household.people.map((person) => followed(person, withBirth(person, meta))) };
 }
 
 /** Add a person, who lives where the first does. */
 export function addPerson(household: Household): Household {
   const id = freeId(household, "person");
   const [first] = household.people;
-  const country = countryOf(household, first) === "CA" ? "CA" : "US";
-  const state = homeState(first);
-  const person = newPerson(id, `Person ${household.people.length + 1}`, household.meta, country);
-  if (state) person.residency = [{ state }];
+  const country = countryOf(household, first);
+  const region = homeRegion(household, first);
+  const person = newPerson(id, `Person ${household.people.length + 1}`, household.meta, isCountry(country) ? country : DEFAULT_COUNTRY);
+  if (region) person.residency = residencyIn(household.meta, country, region);
   return { ...household, people: [...household.people, person] };
 }
 
@@ -384,52 +187,27 @@ export function removePerson(household: Household, index: number): Household {
   );
 }
 
-export function addItem<L extends keyof PersonLists>(
-  household: Household,
-  index: number,
-  list: L,
-  item: PersonLists[L],
-): Household {
-  const items = [...(household.people[index][list] ?? []), item];
-  return updatePerson(household, index, { [list]: items } as Partial<Person>);
-}
-
-export function updateItem<L extends keyof PersonLists>(
-  household: Household,
-  index: number,
-  list: L,
-  position: number,
-  change: Partial<PersonLists[L]>,
-): Household {
-  const items = (household.people[index][list] ?? []) as PersonLists[L][];
-  const changed = replaceAt(items, position, merge(items[position], change));
-  return updatePerson(household, index, { [list]: changed } as Partial<Person>);
-}
-
 /** Add a job, or the reason there cannot be one. */
 export function addJob(household: Household, index: number): Household | string {
   const { id, name, age, retirement_age } = household.people[index];
   if (retirement_age < age)
     return `${name || "This person"} has already retired. To add a job, first raise “Retires at” to ${age} or more.`;
   const next = addItem(household, index, "jobs", newJob(freeId(household, `${id}_job`)));
-  return updatePerson(next, index, withInsuranceDates(household.people[index], next.people[index]));
+  return updatePerson(next, index, followed(household.people[index], next.people[index]));
 }
 
-/** Add an account. A 401(k) goes with the first job that has none, or else is one from an old employer. */
-export function addAccount(household: Household, index: number, kind: NewAccount): Household {
-  if (kind === "rrsp" || kind === "tfsa" || kind === "rrif")
-    return addItem(household, index, "accounts", { kind, country: "CA", balance: 10000 });
-  if (kind === "hsa") return addItem(household, index, "accounts", { kind, coverage: "individual", balance: 2000 });
-  if (kind !== "401k") return addItem(household, index, "accounts", { kind, balance: 10000 });
+/** Add an account. An employer's plan goes with the first job that has none, or else is one from an old employer. */
+export function addAccount(household: Household, index: number, kind: string): Household {
+  const { start, plan } = accountKind(kind) ?? {};
+  const next = addItem(household, index, "accounts", { kind, ...start });
   const { jobs = [], accounts = [] } = household.people[index];
-  const job = jobs.findIndex(
-    ({ id, kind }) => kind !== "self_employed" && !accounts.some((account) => id !== undefined && account.job === id),
-  );
-  const next = addItem(household, index, "accounts", { kind, pretax_balance: 10000 });
+  const job = plan
+    ? jobs.findIndex(({ id, kind }) => kind !== "self_employed" && !accounts.some((account) => id !== undefined && account.job === id))
+    : -1;
   return job < 0 ? next : setPlanJob(next, index, accounts.length, job);
 }
 
-/** Say which job, by position, a 401(k) comes with. One from an old employer (undefined) takes no contributions. */
+/** Say which job, by position, an employer's plan comes with. One from an old employer (undefined) takes no contributions. */
 export function setPlanJob(household: Household, index: number, position: number, job: number | undefined): Household {
   if (job === undefined) {
     const left = updateItem(household, index, "accounts", position, NO_JOB);
@@ -437,14 +215,15 @@ export function setPlanJob(household: Household, index: number, position: number
   }
   const person = household.people[index];
   const id = person.jobs?.[job].id ?? freeId(household, `${person.id}_job`);
-  const starting = person.accounts?.[position].job === undefined;
+  const account = person.accounts?.[position];
+  const starting = account && account.job === undefined;
   return updateItem(updateItem(household, index, "jobs", job, { id }), index, "accounts", position, {
     job: id,
-    ...(starting && { pretax_contrib_pct: 6, match_tiers: [{ match_pct: 50, up_to_pay_pct: 6 }] }),
+    ...(starting && accountKind(account.kind)?.plan),
   });
 }
 
-/** What a 401(k) loses with its job; it keeps its balances. */
+/** What an employer's plan loses with its job; it keeps its balances. */
 const NO_JOB: Partial<Account> = {
   job: undefined,
   pretax_contrib_pct: undefined,
@@ -454,14 +233,11 @@ const NO_JOB: Partial<Account> = {
 };
 
 /** The accounts that take a yearly contribution. */
-export const takesContribution = ({ kind }: Account) => ["traditional_ira", "roth_ira", "hsa", "rrsp", "tfsa"].includes(kind);
+export const takesContribution = ({ kind }: Account) => accountKind(kind)?.yearly !== undefined;
 
-/** The age an account stops taking contributions: an HSA with Medicare, and an RRSP when it has to be a RRIF. */
-export const LAST_CONTRIBUTION: Record<string, number | undefined> = { hsa: 65, rrsp: 71 };
-
-/** The age contributions stop at: retirement, since an IRA or an RRSP needs earnings, or the account's last age. */
+/** The age contributions stop at: retirement, since most need earnings, or the last age the account takes them. */
 const contributionEnd = ({ retirement_age }: Person, kind: string) =>
-  Math.min(retirement_age, LAST_CONTRIBUTION[kind] ?? Infinity);
+  Math.min(retirement_age, accountKind(kind)?.yearly?.until ?? Infinity);
 
 export const canContribute = (person: Person, account: Account) =>
   takesContribution(account) && contributionEnd(person, account.kind) > person.age;
@@ -496,8 +272,7 @@ export function setContribution(
   const others = plans.filter((plan) => plan !== old);
   if (contribution === undefined)
     return updatePerson(household, index, { contribution_plans: others.length > 0 ? others : undefined });
-  // Payroll contributions to an HSA are free of payroll tax too.
-  const payroll = kind === "hsa" && person.jobs?.some((job) => job.kind !== "self_employed");
+  const payroll = accountKind(kind)?.yearly?.payroll && person.jobs?.some((job) => job.kind !== "self_employed");
   const plan = merge(old ?? { account: id, source: payroll ? "payroll" : "bank", until_age: contributionEnd(person, kind) }, {
     amount_annual: contribution === "limit" ? undefined : contribution,
     max_out: contribution === "limit" ? true : undefined,
@@ -515,108 +290,7 @@ export function setRetirementAge(household: Household, index: number, retirement
     const kind = before.accounts?.find(({ id }) => id === plan.account)?.kind ?? "";
     return plan.until_age === contributionEnd(before, kind) ? { ...plan, until_age: contributionEnd(after, kind) } : plan;
   });
-  return updatePerson(household, index, withInsuranceDates(before, { ...after, contribution_plans }));
-}
-
-const MEDICARE_AGE = 65;
-const isEmployed = ({ kind }: Job) => kind !== "self_employed";
-
-/** The age someone's own insurance starts: when an employer's ends, or undefined for from the first year. */
-export function insuranceStart({ jobs = [], age, retirement_age }: Person): number | undefined {
-  return jobs.some(isEmployed) && retirement_age > age ? Math.floor(retirement_age) : undefined;
-}
-
-/** Whether someone has years without either an employer's insurance or Medicare. */
-export const needsInsurance = (person: Person) => (insuranceStart(person) ?? person.age) < MEDICARE_AGE;
-
-/** The health insurance someone buys until Medicare; "other" when only text can edit it. */
-export function ownInsurance({ insurance = [] }: Person): InsurancePolicy | "other" | undefined {
-  const policies = insurance.filter(({ kind }) => kind === "health");
-  if (policies.length === 0) return undefined;
-  return policies.length === 1 && policies[0].coverage_end_age === MEDICARE_AGE - 1 ? policies[0] : "other";
-}
-
-/** Set the yearly premium, in today's prices, of the insurance someone buys until Medicare. */
-export function setOwnInsurance(household: Household, index: number, premium_annual: number | undefined): Household {
-  const person = household.people[index];
-  const old = ownInsurance(person);
-  const others = (person.insurance ?? []).filter((policy) => policy !== old);
-  if (premium_annual === undefined)
-    return updatePerson(household, index, { insurance: others.length > 0 ? others : undefined });
-  if (typeof old === "object") return changeOwnInsurance(household, index, { premium_annual });
-  const policy = merge<InsurancePolicy>(
-    { kind: "health", premium_annual, coverage_amount: 1000000, coverage_end_age: MEDICARE_AGE - 1 },
-    { coverage_start_age: insuranceStart(person) },
-  );
-  return updatePerson(household, index, { insurance: [...others, policy] });
-}
-
-/**
- * Say that someone's own insurance is from the ACA marketplace, whose tax credit depends on the monthly price of a
- * benchmark plan; or, without one, that it is not.
- */
-export function setMarketplace(household: Household, index: number, slcsp_monthly: number | undefined): Household {
-  const old = ownInsurance(household.people[index]);
-  const terms = typeof old === "object" ? old.marketplace : undefined;
-  return changeOwnInsurance(household, index, {
-    marketplace: slcsp_monthly === undefined ? undefined : { advance_monthly: "estimate", ...terms, slcsp_monthly },
-  });
-}
-
-function changeOwnInsurance(household: Household, index: number, change: Partial<InsurancePolicy>): Household {
-  const person = household.people[index];
-  const old = ownInsurance(person);
-  const insurance = person.insurance?.map((policy) => (policy === old ? merge(policy, change) : policy));
-  return updatePerson(household, index, { insurance });
-}
-
-/** `after` with their own insurance starting when they now need it, if that is when it started `before`. */
-function withInsuranceDates(before: Person, after: Person): Person {
-  const policy = ownInsurance(after);
-  if (typeof policy !== "object" || policy.coverage_start_age !== insuranceStart(before)) return after;
-  const moved = merge(policy, { coverage_start_age: insuranceStart(after) });
-  return { ...after, insurance: after.insurance?.map((item) => (item === policy ? moved : item)) };
-}
-
-/** What someone pays for care beyond insurance: a yearly amount, or what is typical for their age. */
-export function medicalCosts({ healthcare }: Person): number | "typical" | undefined {
-  return healthcare?.medical_costs_annual ?? (healthcare?.medical_costs ? "typical" : undefined);
-}
-
-export function setMedicalCosts(household: Household, index: number, costs: number | "typical" | undefined): Household {
-  return changeHealthcare(household, index, {
-    medical_costs: costs === "typical" ? true : undefined,
-    medical_costs_annual: typeof costs === "number" ? costs : undefined,
-  });
-}
-
-export function setMedicare(household: Household, index: number, medicare: boolean): Household {
-  return changeHealthcare(household, index, { medicare: medicare || undefined });
-}
-
-function changeHealthcare(household: Household, index: number, change: Partial<Healthcare>): Household {
-  const healthcare = merge(household.people[index].healthcare ?? {}, change);
-  return updatePerson(household, index, { healthcare: Object.keys(healthcare).length > 0 ? healthcare : undefined });
-}
-
-/** The position of the job whose pay covers health insurance; -1 without an employer. */
-function insuringJob({ jobs = [] }: Person): number {
-  const paying = jobs.findIndex(({ payroll }) => payroll?.health_premium_monthly);
-  return paying >= 0 ? paying : jobs.findIndex(isEmployed);
-}
-
-export const hasEmployer = (person: Person) => insuringJob(person) >= 0;
-
-export const payrollPremium = (person: Person) => person.jobs?.[insuringJob(person)]?.payroll?.health_premium_monthly;
-
-/** Set what an employer takes out of someone's pay each month for health insurance. */
-export function setPayrollPremium(household: Household, index: number, monthly: number | undefined): Household {
-  const position = insuringJob(household.people[index]);
-  if (position < 0) return household;
-  const payroll = merge(household.people[index].jobs?.[position].payroll ?? {}, { health_premium_monthly: monthly });
-  return updateItem(household, index, "jobs", position, {
-    payroll: Object.keys(payroll).length > 0 ? payroll : undefined,
-  });
+  return updatePerson(household, index, followed(before, { ...after, contribution_plans }));
 }
 
 const isLoan = ({ kind }: Debt) => kind === "car" || kind === "student";
@@ -760,7 +434,7 @@ export function setSavings(
 export function removeItem(household: Household, index: number, list: keyof PersonLists, position: number): Household {
   const items = (household.people[index][list] ?? []) as PersonLists[typeof list][];
   const next = updatePerson(household, index, { [list]: removeAt(items, position) } as Partial<Person>);
-  const person = withInsuranceDates(household.people[index], next.people[index]);
+  const person = followed(household.people[index], next.people[index]);
   return withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]));
 }
 
@@ -791,7 +465,7 @@ function withoutSavingsUsing(person: Person, ids: Set<string>): Person {
       if (ids.has(account) || (profit_pct !== undefined && !hasBusiness) || (source === "payroll" && !hasPayroll))
         return false;
       const target = accounts.find(({ id }) => id === account);
-      return !(target?.kind === "401k" && target.job === undefined);
+      return !(target && accountKind(target.kind)?.plan && target.job === undefined);
     });
     if (kept.length < plans.length) change.contribution_plans = kept.length > 0 ? kept : undefined;
   }
@@ -823,7 +497,7 @@ function withIds(household: Household): Household {
   household.people.forEach((person, index) => {
     for (const list of ["jobs", "housing"] as const) {
       (person[list] ?? []).forEach((item, position) => {
-        // Only a 401(k) or an employee's job can be named; a business has no use for an id.
+        // Only an employee's job can be named; a business has no use for an id.
         if (item.id === undefined && item.kind !== "self_employed")
           next = updateItem(next, index, list, position, { id: freeId(next, `${person.id}_${list === "jobs" ? "job" : "home"}`) });
       });
@@ -864,14 +538,19 @@ export const EVENT_ACTIONS = {
   sell_home: "Sell a home",
   start_rental: "Start renting",
   end_rental: "Stop renting",
-  move: "Move to another state",
+  move: "Move",
 } as const;
 export type EventAction = keyof typeof EVENT_ACTIONS;
 
-/** The events to offer: the only move in the form is to another state. */
-export function eventChoices(household: Household): Partial<typeof EVENT_ACTIONS> {
+/** The regions that can be simulated, by country. */
+export type Regions = Record<string, string[] | undefined>;
+
+/** The events to offer. The only move in the form is to another region of the first person's country, if it has one. */
+export function eventChoices(household: Household, regions: Regions): Partial<Record<EventAction, string>> {
   const { move: _, ...others } = EVENT_ACTIONS;
-  return householdCountry(household) === "CA" ? others : EVENT_ACTIONS;
+  const country = countryOf(household, household.people[0]);
+  const form = formOf(country);
+  return form && (regions[country]?.length ?? 0) > 1 ? { ...others, move: `Move to another ${form.region.name}` } : others;
 }
 
 /** The year an event happens; undefined when that cannot be told. */
@@ -897,7 +576,7 @@ function yearToEnd(household: Household, id: string): number {
 }
 
 /** The household with a new event, or the reason there cannot be one. */
-export function addEvent(original: Household, action: EventAction, defaultState: string): Household | string {
+export function addEvent(original: Household, action: EventAction, regions: Regions): Household | string {
   const household = withIds(original);
   const { people, meta } = household;
   const worker = people.find((person) => jobChoices(person).length > 0);
@@ -930,7 +609,11 @@ export function addEvent(original: Household, action: EventAction, defaultState:
     sell_home: () => ({ home: homes[0].id, at: { year: yearToEnd(household, homes[0].id) } }),
     start_rental: () => ({ rental: newRental(freeId(household, "rental")) }),
     end_rental: () => ({ rental: rentals[0].id, at: { year: yearToEnd(household, rentals[0].id) } }),
-    move: () => ({ state: defaultState }),
+    move: () => {
+      const country = countryOf(household, people[0]);
+      const to = regions[country]?.find((region) => region !== homeRegion(household, people[0]));
+      return residencyIn(meta, country, to)?.[0] ?? {};
+    },
   };
   const event: LifeEvent = {
     id: freeId(household, "event"),
