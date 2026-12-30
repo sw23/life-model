@@ -1097,7 +1097,10 @@ class FixedIncomeAccount(SpecModel):
     )
     name: str | None = spec_field(None, description="Issuer or fund name.", core="FixedIncomeHolding.name")
     face: NonNegativeMoney = spec_field(
-        description="Current value on the statement (a Treasury's face).", unit="money", core="FixedIncomeHolding.face"
+        description="Current value on the statement (a Treasury's face). An I bond's value with all its interest: "
+        "TreasuryDirect shows a bond less than five years old without the last three months of interest, so add them.",
+        unit="money",
+        core="FixedIncomeHolding.face",
     )
     rate_pct: Percent = spec_field(
         description="A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield.",
@@ -1138,7 +1141,8 @@ class FixedIncomeAccount(SpecModel):
     )
     accrued_interest: NonNegativeMoney = spec_field(
         0.0,
-        description="An I bond's interest included in face (taxed at redemption). A CD's interest earned before the "
+        description="An I bond's interest included in face (taxed at redemption; cashing the bond within five "
+        "years forfeits the last three months of it). A CD's interest earned before the "
         "start that face (the statement's principal) leaves out, e.g. from the purchase month to the start: added "
         "to the value and taxed when paid (at maturity).",
         unit="money",
@@ -3093,7 +3097,7 @@ class Healthcare(SpecModel):
 
 
 class Donation(SpecModel):
-    """A recurring charitable donation."""
+    """A recurring charitable donation. It ends when the person dies, or goes on with a surviving spouse."""
 
     CORE_CLASS = "Donation"
 

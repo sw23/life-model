@@ -21,6 +21,7 @@ from ..model import LifeModel
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
+from ..spec import build_household, spec_from_model
 from ..tax.income import IncomeType, preserved_income
 from .stub_countries import FX, ZZTaxSystem, register_stub_countries
 
@@ -88,11 +89,11 @@ class TestAMonthlyBillIsPaidInFull(unittest.TestCase):
                 alex = _alex()
                 bond = _i_bond(alex, reserve=reserve)
                 alex.model.step()
-                # No inflation: 4% compounded semiannually. The run has seen one month of interest to forfeit.
-                interest = 100_000 * (1.02 ** (1 / 6) - 1)
-                value = 100_000 + interest
+                # No inflation: 4% compounded semiannually. January's interest and that of the two months before the run
+                # are forfeited: what is cashed is worth what it was three months earlier (31 CFR §359.7).
+                value = 100_000 * 1.02 ** (1 / 6)
                 self.assertEqual(alex.debt, 0)
-                self.assertAlmostEqual(bond.balance, value - BILL / (1 - interest / value), places=6)
+                self.assertAlmostEqual(bond.balance, value - BILL * 1.02 ** (3 / 6), places=6)
                 self.assertAlmostEqual(alex.bank_account_balance, 0, places=6)
 
     def test_no_penalty_no_gross_up(self):
@@ -181,6 +182,91 @@ class TestAnIBondCashedInParts(unittest.TestCase):
         alex.redeem_fixed_income(100_500, reserve=False)
         self.assertGreater(bond.balance, 200)
         self.assertAlmostEqual(alex.redeem_fixed_income(200, reserve=False), 200, places=6)
+
+
+class TestAnIBondBoughtBeforeTheRun(unittest.TestCase):
+    """31 CFR §359.7: a bond cashed within five years is worth what it was three months earlier, never less than its
+    issue price. The first months of a run forfeit interest that was earned before it."""
+
+    @staticmethod
+    def bond(months=0, *, config=None, **terms) -> FixedIncomeHolding:
+        """A bond of 100,000 at the start of 2026, ``months`` later, for an owner with no bills."""
+        model = LifeModel(start_year=2026, end_year=2032, seed=1, checks="strict", config=config or _config())
+        alex = Person(Family(model), "Alex", 50, 45, Spending(model, base_annual=0))
+        BankAccount(owner=alex, company="Bank", balance=0, interest_pct=0)
+        given: dict[str, Any] = {"rate_pct": 4, "accrued_interest": 8_000, "purchased": "2024-01", "reserve": False}
+        bond = FixedIncomeHolding(alex, kind="i_bond", face=100_000, **(given | terms))
+        for _ in range(months):
+            model.step()
+        return bond
+
+    def test_forfeits_three_months_from_the_first(self):
+        for months in range(6):
+            with self.subTest(months=months):
+                bond = self.bond(months)
+                cash = bond.redeem(bond.balance)
+                self.assertAlmostEqual(cash, 100_000 * 1.02 ** ((months - 3) / 6), places=6)
+                self.assertAlmostEqual(bond.person.income.entries[-1].amount, cash - 92_000, places=6)
+
+    def test_forfeits_three_months_when_cashed_in_parts(self):
+        for months in (0, 1, 2):
+            with self.subTest(months=months):
+                bond = self.bond(months)
+                cash = bond.redeem(60_000)
+                bond.model.step()
+                cash += bond.redeem(bond.balance)
+                before = 60_000 * 1.02 ** (-3 / 6)
+                rest = (100_000 * 1.02 ** (months / 6) - 60_000) * 1.02 ** (-2 / 6)
+                self.assertAlmostEqual(cash, before + rest, places=6)
+
+    def test_never_below_the_issue_price(self):
+        # 100,300 on a bond issued for 100,000 or with no interest stated: only what it has earned is lost.
+        for accrued in (0, 300):
+            with self.subTest(accrued=accrued):
+                bond = self.bond(1, accrued_interest=accrued)
+                self.assertAlmostEqual(bond.redeem(bond.balance), 100_000 - accrued, places=6)
+
+    def test_at_the_earliest_the_bond_is_a_year_old_and_the_run_has_seen_the_three_months(self):
+        bond = self.bond(0, purchased="2025-11", accrued_interest=0)
+        for _ in range(10):
+            self.assertEqual(bond.redeemable, 0)
+            bond.model.step()
+        self.assertEqual((bond.model.year, bond.model.month), (2026, 11))
+        self.assertAlmostEqual(bond.redeem(bond.balance), 100_000 * 1.02 ** (7 / 6), places=6)
+
+    def test_after_five_years_nothing_is_forfeited(self):
+        for purchased, forfeited in (("2021-02", True), ("2021-01", False), ("2015-06", False)):
+            with self.subTest(purchased=purchased):
+                bond = self.bond(purchased=purchased)
+                self.assertAlmostEqual(
+                    bond.redeem(bond.balance), 100_000 * (1.02 ** (-3 / 6) if forfeited else 1), places=6
+                )
+
+    def test_no_interest_nothing_to_forfeit(self):
+        bond = self.bond(1, rate_pct=0)
+        self.assertEqual(bond.redeem(bond.balance), 100_000)
+
+    def test_a_quote_changes_nothing(self):
+        bond = self.bond()
+        self.assertEqual(bond.quote_for(2_000), bond.quote_for(2_000))
+        bond.model.step()
+        self.assertAlmostEqual(bond.balance, 100_000 * 1.02 ** (1 / 6), places=6)
+
+    def test_a_saved_and_loaded_household_forfeits_the_same(self):
+        for months in (12, 24):
+            for later in (0, 1, 2, 3):
+                with self.subTest(months=months, later=later):
+                    unbroken = self.bond(months, config=FinancialConfig(), purchased="2024-04")
+                    saved = spec_from_model(unbroken.model)
+                    built = build_household(saved, config=FinancialConfig())
+                    (loaded,) = built.model.registries.fixed_income.get_all_items()
+                    for bond in (unbroken, loaded):
+                        for _ in range(later):
+                            bond.model.step()
+                    first, second = unbroken.quote(unbroken.balance), loaded.quote(loaded.balance)
+                    self.assertGreater(first.lost, 1_000)
+                    self.assertAlmostEqual(first.lost, second.lost, places=2)
+                    self.assertAlmostEqual(first.cash, second.cash, places=2)
 
 
 class TestAHoldingInAnotherCurrency(unittest.TestCase):
