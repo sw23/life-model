@@ -141,8 +141,8 @@ keeping U.S. outputs byte-identical, and the pack then fills it.
    conversion this way (`countries/us/spec_builders.py`); Canada records the returns from before the run
    this way (`countries/ca/spec.py`).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
-   `policy_accounts`, `job`, `work`, `accounts`, `insurance`, `healthcare`, `public_pensions`, `person`, `marriage`,
-   `household`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   `policy_accounts`, `job`, `work`, `accounts`, `account`, `insurance`, `healthcare`, `public_pensions`, `person`,
+   `marriage`, `household`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
    parts (or its account entries), so the neutral extractor writes none of them. The U.S. pack writes its
    fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
@@ -270,7 +270,7 @@ is empty by default.
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (last: household-level fields such as `estimated_payments`). |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (last: household-level fields such as `estimated_payments`). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 
@@ -1441,7 +1441,7 @@ What is real today:
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
   block with the people's returns from before the run (`canada.earlier_returns`) and what the principal residence exemption
   needs from then (`canada.designated_years`, `canada.home_purchases`). What an owner did with a first-home plan
-  before the run is in the account's `canada` block. See "Canada (CA)" under Countries in
+  before the run is in the account's `canada` block, which a household saved during a run has too. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
   with one typed section per area, for 2026 and 2027, each naming its primary source. A section is empty until its
@@ -1571,30 +1571,48 @@ both can pay for the same one.
 - *Who is a first-time buyer* differs by law, so each test is its own (`countries/ca/first_home.py`). To open an FHSA: no home
   of the person or their spouse lived in during this calendar year or the four before. For an FHSA's qualifying withdrawal: the
   same years, the person's own homes only, and not the last 30 days. For the Home Buyers' Plan: the same years, a spouse's home
-  too, and not the last 30 days. For the land transfer tax refund: never to have owned a home anywhere, which the
+  too, and not the last 30 days. A spouse's homes count from the marriage on. For the land transfer tax refund: never to have owned a home anywhere, which the
   spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
-  withdrawal, or when the spec contradicts it. A home sold before the run is the account's `last_lived_in_own_home`.
+  withdrawal, or when the spec contradicts it. A home sold before the run is the account's `last_lived_in_own_home`,
+  on an account of the person who owned it.
+- *Which home.* It must be in Canada, and the person who withdraws must own a share of it: they buy it, or they are married by
+  the purchase and it is `joint`. A couple who buy a joint home can each withdraw from their own plans. The validator refuses
+  any other withdrawal, and in a run it is an ordinary, taxed one.
 - *When.* The home is bought from the month before the withdrawal to the end of September of the next year. Money that is to pay
   for it must be withdrawn first: in an earlier month or on an earlier `at.day` (the order of the events in the
   spec does not count). It is then in the bank at the closing, and a down payment by `cash_funding` uses it. The
   validator warns of a withdrawal that comes after the purchase. The cash check of `cash_funding` leaves out the land
   transfer tax refund (up to 4,000) and Toronto's tax, so a first-time buyer borrows a little more than they need, and one
   in Toronto may be a little short.
-- *The 89-day rule.* An RRSP contribution made in the month of a Home Buyers' Plan withdrawal or the two months before it
-  is not deductible, as far as it is more than what is left in that RRSP after the withdrawal. A contribution of the
-  year before that the rule reaches stays deducted.
+- *The 89-day rule.* An RRSP contribution less than 90 days before a Home Buyers' Plan withdrawal is not deductible, as far
+  as the withdrawal took it out. The oldest money leaves first, so that is what the recent contributions are more than what
+  is left in that RRSP. Events happen at the start of a month and a contribution plan pays at its end, so the rule reaches
+  what a plan paid in the three months before the withdrawal's, and what an event contributed in that month or the two before.
+  A contribution of the year before that the rule reaches stays deducted.
 - *Repayment* starts in the second year after the first withdrawal, or in the fifth for a first withdrawal from 2022 to
   2028: 2031 for one in 2026, 2032 for one in 2027. Each year's share is the balance over the years left of fifteen. RRSP
   contributions are repayments up to the year's share unless `hbp_repayment` says otherwise, and what is missing is
   income. After the year the person turns 71 every share is income.
 - *The FHSA's end* is December 31 of the fifteenth year, of the year the holder turns 71, or of the year after the first
   qualifying withdrawal. What is left then moves to an RRSP or a RRIF, except an excess, which is income and no longer an
-  excess. One that the accounts do not hold is taxed until the next years' limits cover it. Contributions are
-  deducted at once unless `fhsa_deduction` says otherwise.
+  excess. One that the accounts do not hold is taxed until the next years' limits cover it.
+- *The FHSA's deduction.* Contributions are deducted at once unless `fhsa_deduction` says otherwise. What was put in above a
+  year's limit is deducted in the later years whose limits cover it, also when it was withdrawn as income since. A taxable
+  withdrawal gives room back the next January, but does not raise the deduction limit. In a spec, what was above the
+  limits before the run is `above_limits`, not `contributed`; the validator warns of a `contributed` that the limits
+  since the opening cannot hold (`fhsa_contributed_above_limits`).
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to
-  continue the repayments of the Home Buyers' Plan; with none, the balance is income on the final return.
+  continue the repayments of the Home Buyers' Plan; with none, the balance is income on the final return. No share of what they
+  take over is due in the year of the death.
+- *Saving.* A household saved during a run (`spec_from_model`) has each person's history in the `canada` block of an account:
+  the FHSA's on an FHSA (on the RRSP or RRIF once the FHSAs had to close), the Home Buyers' Plan's on an RRSP or a RRIF. Saved at a
+  year's end and run on, it has the returns of the uninterrupted run. Saved part-way through a year, it starts that
+  year again, and a taxable FHSA withdrawal made in it gives no room back the next January. A marriage of the run is
+  taken as one from before it. Somebody without a registered account has nowhere to keep the history, and the save warns.
+  An RRSP's own contributions are not in the saved household: one above the room that is still to be deducted, and, part-way
+  through a year, what went in that year, are not deducted after it.
 - *Not modeled:* canceling a Home Buyers' Plan withdrawal when the purchase falls through, and taking an FHSA's
   excess out as a designated amount.
 
