@@ -1504,6 +1504,10 @@ of both spouses:
   property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
   payment due in the month a person without a spouse dies is not paid to the estate.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
+  The monthly tax on an over-contribution goes on until it is withdrawn or new room covers it, and nothing is waived. For
+  an RRSP it is on what is over at the month's end, so not in the month of a death, and a withdrawal lowers it whether it
+  came before the contribution or after; for a TFSA or an FHSA the month of the death counts, and from the next month the
+  excess is the contribution of a spouse who takes the account over.
 - *Canada Pension Plan.* Disability and children's benefits, credit splitting after a divorce, pension sharing between spouses and
   the enhanced plan's credits for years with a young child are not modeled. A statement's pension at 65 grows with the plan's
   maximum earnings, not with the work done in the run, and is taken as all base pension when a survivor's pension is combined

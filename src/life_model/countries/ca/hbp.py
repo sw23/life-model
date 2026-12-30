@@ -46,6 +46,8 @@ class HomeBuyersPlan:
         self.early = 0.0
         #: Contributions the 89-day rule keeps from being deducted, by the year they were made.
         self.not_deductible: dict[int, float] = {}
+        #: The first month of each of those years that the rule reached back to.
+        self.lost_from: dict[int, int] = {}
         #: What was designated as a repayment, and what was income, in the years that are settled.
         self.repaid: dict[int, float] = {}
         self.missed: dict[int, float] = {}
@@ -110,6 +112,8 @@ class HomeBuyersPlan:
             for who, given in recent.items():
                 hbp = who.profile("CA").hbp
                 already = hbp.not_deductible.get(year, 0.0)
+                first = max(1, self.person.model.month - self._law(year).recent_contribution_days // DAYS_IN_MONTH)
+                hbp.lost_from[year] = min(first, hbp.lost_from.get(year, first))
                 share = lost * given / sum(recent.values())
                 hbp.not_deductible[year] = min(already + share, self._given_this_year(account, who))
         self.person.receive_cash(taken, kind=FlowKind.WITHDRAWAL, from_account=account, cause="Home Buyers' Plan")
@@ -177,11 +181,14 @@ class HomeBuyersPlan:
         state = self.person.profile("CA").rooms.get("rrsp")
         if state is None or state.year != year:
             return 0.0
-        to_others = sum(
+        return max(0.0, state.contributed - self.given_to_others(year) - self.not_deductible.get(year, 0.0))
+
+    def given_to_others(self, year: int) -> float:
+        """The person's contributions of ``year`` to plans that are not theirs."""
+        return sum(
             account.contributions_by.get(self.person, {}).get(year, 0.0)
             for account in self.person.model.registries.registered_accounts.get_all_items()
         )
-        return max(0.0, state.contributed - to_others - self.not_deductible.get(year, 0.0))
 
     def outside_room(self, year: int) -> float:
         """The contributions of ``year`` that are not deductible and use no room (none once :meth:`close_year` has

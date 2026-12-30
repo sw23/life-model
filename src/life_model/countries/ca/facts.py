@@ -27,6 +27,7 @@ __all__ = [
     "Carryforwards",
     "age_on_return",
     "carry_forward",
+    "of_plan",
     "return_contributions",
     "spousal_income",
     "t1_facts",
@@ -182,10 +183,10 @@ def _months_married(member: Any, year: int) -> float:
 
 def _rrsp_deduction(member: Any, year: int) -> float:
     """``member``'s RRSP deduction for ``year``, for the contributions made so far."""
-    from .accounts import rrsp_deduction
+    from .accounts import room_in, rrsp_deduction
 
-    state = member.profile("CA").rooms.get("rrsp")
-    if state is None or state.year != year:
+    state = room_in(member, "rrsp", year)
+    if state is None:
         return 0.0
     # An excess in an FHSA that closes counts as a contribution.
     return rrsp_deduction(state, member.profile("CA").hbp.outside_room(year) - closing_excess(member, year))
@@ -199,13 +200,11 @@ def _fhsa_deduction(member: Any, year: int) -> float:
 
 def spousal_income(member: Any, income: Any) -> float:
     """What ``member``'s ``income`` has of withdrawals from a spouse's plans (attributed on Form T2205)."""
-    owners = (
-        (item.amount, getattr(item.entry.origin, "person", None)) for item in income.items if _of_plan(item.entry)
-    )
+    owners = ((item.amount, getattr(item.entry.origin, "person", None)) for item in income.items if of_plan(item.entry))
     return sum(amount for amount, owner in owners if owner is not member)
 
 
-def _of_plan(entry: Any) -> bool:
+def of_plan(entry: Any) -> bool:
     """Whether the entry is a withdrawal from an RRSP or a RRIF."""
     return entry.income_type is IncomeType.PRETAX_DISTRIBUTION and entry.source in _RRSP_KINDS | _FUND_KINDS
 

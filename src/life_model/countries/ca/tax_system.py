@@ -73,6 +73,7 @@ from .estate import (
     pass_first_home_plans,
     pass_holding,
     pass_home,
+    pass_tfsa_excess,
     pay_out_plans,
     probate_value,
 )
@@ -233,7 +234,7 @@ class CATaxSystem(TaxSystemDefaults):
         federal = self.federal_tax(member, year, income, inputs)
         provincial = self.provincial_tax(province, member, year, income, federal, inputs)
         payroll = self.payroll_settlement(member, year, income) if income.total(*PAY_TYPES) else NO_PART
-        registered = self.registered_plan_taxes(member, year)
+        registered = self.registered_plan_taxes(member, year, income)
         payments = ca_profile(member).payments.get(year)
         withheld = payments.withheld if payments is not None else 0.0
         instalments = payments.instalments if payments is not None else 0.0
@@ -335,11 +336,11 @@ class CATaxSystem(TaxSystemDefaults):
             detail=settled,
         )
 
-    def registered_plan_taxes(self, member: Any, year: int) -> TaxPart:
+    def registered_plan_taxes(self, member: Any, year: int, income: CAIncome) -> TaxPart:
         """The monthly taxes on ``member``'s over-contributions, which have returns of their own (T1-OVP, RC243 and RC728) but
         are settled with the year's tax (:func:`~life_model.countries.ca.accounts.excess_tax`), and the tax on what an
         estate that nobody inherits has of the member's FHSAs (its T3 return)."""
-        taxes = excess_tax(member, year)
+        taxes = excess_tax(member, year, income)
         left = ca_profile(member).estate_income if member.is_deceased else 0.0
         if left:
             taxes["T3"] = estate_income_tax(left, year_law(member, year))
@@ -784,12 +785,13 @@ class CATaxSystem(TaxSystemDefaults):
         the years of the principal residence exemption for all the homes at once. The deemed sales are
         :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
         nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
-        plans pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`), the CPP survivor's pension
-        starts and the death benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the
+        plans and a TFSA's excess pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`,
+        :func:`~life_model.countries.ca.estate.pass_tfsa_excess`), the CPP survivor's pension starts and the death benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the
         family's benefits are figured again for who is left."""
         ca_profile(person).probate_value = probate_value(person)
         designate_homes(person)
         pass_first_home_plans(person)
+        pass_tfsa_excess(person)
         settle_cpp_at_death(person)
         heir = heir_of(person)
         leave_children(person)
