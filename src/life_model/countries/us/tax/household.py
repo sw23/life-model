@@ -538,6 +538,14 @@ def finish_federal(
     # regular tax of Form 6251 line 10, Form 8801 lines 14 and 22 and Form 1116 line 20.
     regular_tax = taxes.ordinary_tax + taxes.preferential_tax + kiddie + taxes.excess_advance_ptc
 
+    abroad = getattr(unit, "abroad", None)
+
+    def foreign_credit_against(tax: float) -> float:
+        if abroad is None:
+            return 0.0
+        figures = abroad.credit_against(tax, taxes.total_income)
+        return 0.0 if figures is None else min(figures.credit, tax)
+
     params = config.tax.federal.amt
     carryforward = sum(amt_credit_carryforward(m) for m in unit.members)
     tentative = 0.0
@@ -561,12 +569,15 @@ def finish_federal(
         taxes.federal += result.amt
         if result.amt > 0 and iso > 0:
             exclusion = alternative_minimum_tax(inputs, status, params, brackets, include_deferral_items=False)
-            taxes.amt_credit_generated = minimum_tax_credit_generated(result, exclusion, regular_tax)
+            taxes.amt_credit_generated = minimum_tax_credit_generated(
+                result, exclusion, regular_tax, None if abroad is None else foreign_credit_against
+            )
+        if abroad is not None and carryforward > 0:
+            tentative -= foreign_credit_against(tentative)
 
     # Form 1116 (Schedule 3 line 1): the first nonrefundable credit, limited by the regular tax and the AMT; the
     # other credits are limited by what it leaves.
     foreign_credit = carried_back = 0.0
-    abroad = getattr(unit, "abroad", None)
     if abroad is not None:
         figures = abroad.foreign_tax_credit(regular_tax + taxes.amt, taxes.total_income)
         if figures is not None:

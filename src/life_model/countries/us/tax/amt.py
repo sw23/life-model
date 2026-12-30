@@ -14,9 +14,12 @@ by as much as the exemption (§55(d)(2)); the tentative minimum tax uses 26%/28%
 
 Only deferral items (the ISO spread here) create a minimum tax credit: Form 8801 Part I refigures the
 year's AMT on exclusion items alone, and the rest carries forward, usable in a later year up to the
-regular tax (after other nonrefundable credits) less that year's tentative minimum tax.
+regular tax (after other nonrefundable credits) less that year's tentative minimum tax. Both credits' amounts read the
+taxes after the foreign tax credit: the regular tax less its own (§55(c)(1)), the tentative minimum tax less the
+credit figured against it (§55(b)(1)(A), §59(a); Form 6251 line 8, Form 8801 line 12).
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -54,7 +57,7 @@ class AMTResult:
     amti: float = 0.0
     exemption: float = 0.0
     taxable_excess: float = 0.0
-    #: Line 9: tentative minimum tax.
+    #: Line 7: tentative minimum tax, before the foreign tax credit (line 8).
     tentative_minimum_tax: float = 0.0
     #: Line 11: alternative minimum tax.
     amt: float = 0.0
@@ -167,17 +170,28 @@ def _part_iii(
     return min(line38, line39)
 
 
-def minimum_tax_credit_generated(amt: AMTResult, exclusion_only: AMTResult, regular_tax: float) -> float:
-    """Form 8801 lines 15-18: the year's AMT less the net minimum tax on exclusion items."""
-    net_on_exclusions = max(0.0, exclusion_only.tentative_minimum_tax - regular_tax)
-    return max(0.0, amt.amt - net_on_exclusions)
+def minimum_tax_credit_generated(
+    amt: AMTResult,
+    exclusion_only: AMTResult,
+    regular_tax: float,
+    foreign_tax_credit: "Callable[[float], float] | None" = None,
+) -> float:
+    """Form 8801 lines 12-18: the year's AMT less the net minimum tax on exclusion items. ``foreign_tax_credit`` gives
+    the credit against each of the taxes (None: the return has none)."""
+
+    def after_credit(tax: float) -> float:
+        return tax if foreign_tax_credit is None else tax - foreign_tax_credit(tax)
+
+    regular = after_credit(regular_tax)
+    net_on_exclusions = max(0.0, after_credit(exclusion_only.tentative_minimum_tax) - regular)
+    return max(0.0, max(0.0, after_credit(amt.tentative_minimum_tax) - regular) - net_on_exclusions)
 
 
 def minimum_tax_credit_allowed(
     carryforward: float, regular_tax_after_credits: float, tentative_minimum_tax: float
 ) -> float:
     """Form 8801 lines 21-25: the carryforward, up to the regular tax (less other nonrefundable credits)
-    over this year's tentative minimum tax."""
+    over this year's tentative minimum tax (Form 6251 line 9, less its foreign tax credit)."""
     return max(0.0, min(carryforward, regular_tax_after_credits - tentative_minimum_tax))
 
 

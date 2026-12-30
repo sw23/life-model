@@ -193,7 +193,8 @@ tax:
       # distribution "included in federal income" is "not taxable for California purposes"). Not modeled: its tax on what
       # an HSA earns. A qualifying surviving spouse has two personal exemption credits (Form 540 line 7).
       # The exemption credits ($6 less for each $2,500 of AGI over the threshold, $1,250 separate) are modeled;
-      # blind credits are not. A separate return uses the single schedule.
+      # blind credits are not. A separate return uses the single schedule. A 65th birthday on January 1 counts for the
+      # year before (Form 540 Booklet, line 9).
       CA:
         years:
           # vintage: 2025, source: FTB 2025 California Tax Rate Schedules (X, Y, Z) and 2025 Form 540 Booklet (standard
@@ -209,6 +210,7 @@ tax:
             federal_deductions_disallowed: [hsa, employer_hsa]
             hsa_distributions_taxable: false
             senior_credit: 153
+            age_attained_day_before_birthday: true
             dependent_credit: 475
             credit_phaseout:
               start: {single: 252203, married_filing_jointly: 504411, head_of_household: 378310, married_filing_separately: 252203}
@@ -231,6 +233,7 @@ tax:
             federal_deductions_disallowed: [hsa, employer_hsa]
             hsa_distributions_taxable: false
             senior_credit: 158
+            age_attained_day_before_birthday: true
             dependent_credit: 491
             credit_phaseout:
               start: {single: 252203, married_filing_jointly: 504411, head_of_household: 378310, married_filing_separately: 252203}
@@ -283,13 +286,14 @@ tax:
       # A conversion to a Roth IRA is not taxed. What the federal return taxes of an HSA's distributions is interest at
       # any age (72 P.S. §7303(a)(6); PA Schedule A line 14).
       # Elective 401(k) deferrals are compensation (61 Pa. Code §101.6). A loss in one class of income reduces no other
-      # class, and none is carried to another year (PA-40 instructions, "PA Income Classes"). The only deductions are
+      # class, and none is carried to another year (PA-40 instructions, "PA Income Classes"). On a joint return one
+      # spouse's loss does not reduce the other's gain either ("Joint Income - Joint Returns"). The only deductions are
       # for medical and health savings accounts, 529 and ABLE plans and, from 2025, student loan interest (2025 PA-40
       # instructions, line 10; Schedule O): not for an IRA, half of self-employment tax or a self-employed person's own
       # plan (PA Personal Income Tax Guide, Deductions and Credits).
       PA:
         flat_rate: 3.07
-        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss, capital_loss_carryforward]
+        federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss, capital_loss_carryforward, spouse_capital_loss]
         retirement_income_taxable: false
         early_distributions_taxed: [withdrawal, annuity]
         ss_taxable: false
@@ -297,13 +301,16 @@ tax:
       # federally taxed retirement income, employer pensions included and at any age, and Social Security are
       # subtracted (IL-1040 Line 5; 35 ILCS 5/203(a)(2)(F): IRC 402, 403, 406-408, so not an HSA, IRC 223).
       # The exemption allowance ($2,850 a filer, 2025) is modeled as a standard deduction, with $2,850 a dependent
-      # and $1,000 a filer of 65 or over (lines 10a, 10b and 10d); its AGI phase-out over $250k/$500k is not modeled.
+      # and $1,000 a filer of 65 or over (lines 10a, 10b and 10d; "attained the age of 65 before the end of the taxable
+      # year", 35 ILCS 5/204(d), in the Internal Revenue Code's terms, 5/102); its AGI phase-out over $250k/$500k is not
+      # modeled.
       # A surviving spouse is single (line 10a, "Widowed"). Federally tax-exempt interest is income (line 2), most
       # Illinois bonds' included and always through a fund (Publication 101).
       IL:
         flat_rate: 4.95
         dependent_exemption: 2850
         additional_exemption_65: 1000
+        age_attained_day_before_birthday: true
         municipal_interest_taxable: true
         surviving_spouse_files_as: single
         retirement_income_taxable: false
@@ -425,7 +432,9 @@ tax:
         # the surviving spouse inherited (MCL 206.30(8)(c); Form 4884 instructions, "Qualifying benefits").
         # From 67, a filer born from 1946 may subtract $20,000 / $40,000 from any income instead, where that is more;
         # for one born from 1953 it is less the exemptions and, except in 2026-2028, taxable Social Security. One born
-        # before 1946 subtracts interest, dividends and gains up to a limit, less the retirement subtraction.
+        # before 1946 subtracts interest, dividends and gains up to a limit, less the retirement subtraction. 67 is reached
+        # the day before the birthday, and not by an older spouse who died before it (MI-1040 instructions, Schedule 1
+        # line 26; Form 4884 instructions, line 6b).
         # A qualifying surviving spouse files as single (MI-1040 line 7).
         # Not modeled: a surviving spouse's choice of the older decedent's birth year, 401(k) savings the employer did
         # not match (taxable), and the higher amounts for work outside Social Security.
@@ -437,6 +446,7 @@ tax:
             surviving_spouse_files_as: single
             personal_exemption: 5800
             dependent_exemption: 5800
+            age_attained_day_before_birthday: true
             early_distributions_taxed: [withdrawal, conversion]
             inherited_is_retirement_income: false
             retirement_exclusion:
@@ -455,6 +465,7 @@ tax:
             surviving_spouse_files_as: single
             personal_exemption: 5900
             dependent_exemption: 5900
+            age_attained_day_before_birthday: true
             early_distributions_taxed: [withdrawal, conversion]
             inherited_is_retirement_income: false
             retirement_exclusion:
@@ -514,7 +525,8 @@ tax:
       VA:
         # One schedule for every status. The age deduction ($12,000 per filer 65 or older, against any income) is
         # reduced a dollar per dollar of AGI over $50,000 ($75,000 married; Social Security not subtracted here).
-        # A qualifying surviving spouse files as single (Virginia Tax, Filing Status).
+        # A qualifying surviving spouse files as single (Virginia Tax, Filing Status). For 2025 a filer is 65 if born on or
+        # before January 1, 1961 (Form 760 instructions, pp.9 and 11).
         years:
           # vintage: 2025, source: Virginia Tax 2025 Form 760 Instructions p.35 (rates), p.9 (exemptions), p.11 (standard and
           # age deductions)
@@ -526,6 +538,7 @@ tax:
             personal_exemption: 930
             dependent_exemption: 930
             additional_exemption_65: 800
+            age_attained_day_before_birthday: true
             retirement_exclusion:
               - {amount: 12000, min_age: 65, applies_to: any, phaseout_start: {single: 50000, married_filing_jointly: 75000, married_filing_separately: 75000}}
           # vintage: 2026, source: Virginia Tax 2026 Form 760ES (Rev. 09/25); Va. Code 58.1-322.03 (standard deduction through
@@ -537,13 +550,14 @@ tax:
         # A.R.S. 43-1022(22)(c): 25% of a net long-term gain on assets acquired after 2011 is subtracted (Form 140 line
         # 24; every asset is taken to be, and the gain is what a short-term loss leaves of it). A.R.S. 43-1022(35)
         # (Laws 2026 ch. 140, from 2025): so is the federal deduction for seniors. A qualifying surviving spouse files as
-        # head of household (Form 140 instructions, box 5).
+        # head of household (Form 140 instructions, box 5). A 65th birthday on January 1 counts for the year before (box 8).
         years:
           # vintage: 2025, source: Arizona DOR 2025 Form 140 Instructions lines 38, 43, 46, 49; A.R.S. 43-1041, 43-1023
           2025:
             flat_rate: 2.5
             standard_deduction: {single: 15750, married_filing_jointly: 31500, head_of_household: 23625, married_filing_separately: 15750}
             additional_exemption_65: 2100
+            age_attained_day_before_birthday: true
             dependent_credit: 100
             other_dependent_credit: 25
             long_term_gain_exclusion: 0.25
@@ -555,6 +569,7 @@ tax:
             flat_rate: 2.5
             standard_deduction: {single: 16100, married_filing_jointly: 32200, head_of_household: 24150, married_filing_separately: 16100}
             additional_exemption_65: 2100
+            age_attained_day_before_birthday: true
             dependent_credit: 125
             other_dependent_credit: 25
             long_term_gain_exclusion: 0.25
@@ -568,7 +583,8 @@ tax:
         capital_gains_taxable: false
       IN:
         # County income taxes not modeled; $2,500 per dependent is the $1,000 exemption plus the $1,500 for a
-        # dependent child (applied to every dependent).
+        # dependent child (applied to every dependent). The $1,000 at 65 goes with the federal additional standard
+        # deduction (IC 6-3-1-3.5(a)(4)(B): IRC 63(f)), its rule for the age included.
         years:
           # vintage: 2025, source: Indiana DOR 2025 IT-40 booklet (SP 265, rev 12/25), IT-40 line 8 and Schedule 3
           2025:
@@ -576,17 +592,20 @@ tax:
             personal_exemption: 1000
             dependent_exemption: 2500
             additional_exemption_65: 1000
+            age_attained_day_before_birthday: true
           # vintage: 2026, source: Indiana DOR Departmental Notice #1 (effective 2026-01-01); in.gov/dor tax rates (2.95%)
           2026:
             flat_rate: 2.95
             personal_exemption: 1000
             dependent_exemption: 2500
             additional_exemption_65: 1000
+            age_attained_day_before_birthday: true
       MO:
         # Missouri's chart applies to each spouse's share of a joint return; the joint rows double the thresholds
         # (exact when each share is past the top threshold). The head-of-household $1,400 exemption is in its
         # standard deduction, and in a qualifying surviving spouse's, who has the joint deduction and a single person's
-        # chart (lines 14-15). The deduction is the federal one, with its additional amount at 65 (RSMo 143.131.2).
+        # chart (lines 14-15). The deduction is the federal one, with its additional amount at 65 (RSMo 143.131.2), and so
+        # its rule for the age.
         # Capital gains are subtracted, qualified dividends are not (MO-A line 18: Form 1040 line 7a). Not modeled: the
         # federal income tax deduction, the public-pension exemption and the
         # private-pension exemption's income phase-out ($6,000 per person modeled).
@@ -599,6 +618,7 @@ tax:
               married_filing_jointly: [[0, 2626, 0], [2627, 5252, 2.0], [5253, 7878, 2.5], [7879, 10504, 3.0], [10505, 13130, 3.5], [13131, 15756, 4.0], [15757, 18382, 4.5], [18383, .inf, 4.7]]
             standard_deduction: {single: 15750, married_filing_jointly: 31500, head_of_household: 25025, married_filing_separately: 15750, qualifying_surviving_spouse: 32900}
             additional_exemption_65: {single: 2000, married_filing_jointly: 1600, head_of_household: 2000, married_filing_separately: 1600, qualifying_surviving_spouse: 1600}
+            age_attained_day_before_birthday: true
             surviving_spouse_files_as: single
             retirement_exclusion: {amount: 6000}
             capital_gains_taxable: false
@@ -609,6 +629,7 @@ tax:
               married_filing_jointly: [[0, 2696, 0], [2697, 5392, 2.0], [5393, 8088, 2.5], [8089, 10784, 3.0], [10785, 13480, 3.5], [13481, 16176, 4.0], [16177, 18872, 4.5], [18873, .inf, 4.7]]
             standard_deduction: {single: 16100, married_filing_jointly: 32200, head_of_household: 25550, married_filing_separately: 16100, qualifying_surviving_spouse: 33600}
             additional_exemption_65: {single: 2050, married_filing_jointly: 1650, head_of_household: 2050, married_filing_separately: 1650, qualifying_surviving_spouse: 1650}
+            age_attained_day_before_birthday: true
             surviving_spouse_files_as: single
             retirement_exclusion: {amount: 6000}
             capital_gains_taxable: false

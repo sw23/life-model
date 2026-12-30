@@ -811,7 +811,15 @@ class USReturnAbroad:
         taxes.foreign_earned_income_excluded = excluded
 
     def foreign_tax_credit(self, tax: float, income: float) -> Any:
-        """The year's Form 1116 credit against ``tax`` (the regular tax and the AMT) on ``income`` (the return's
+        """The year's Form 1116 credit against ``tax`` (the regular tax and the AMT), whose carryovers :meth:`record`
+        keeps (:meth:`credit_against`)."""
+        figures = self.credit_against(tax, income)
+        if figures is not None:
+            self.credit = figures
+        return figures
+
+    def credit_against(self, tax: float, income: float) -> Any:
+        """The foreign tax credit of a return whose tax is ``tax``, on ``income`` (the return's
         total income): by category, the foreign tax passed in (the part on excluded income disallowed, §911(d)(6))
         up to the U.S. tax on the foreign-source share, with the head's carryovers. The income a treaty re-sources is
         foreign-source in a separate category for each treaty and category (:func:`resourced_category`), with the
@@ -843,11 +851,10 @@ class USReturnAbroad:
         paid.extend(separate.items())
         carried = (*head.foreign_tax_carryovers, *head.foreign_tax_unused_limits)
         ftc = _foreign_tax_credit((*separate, *(name for name in carried if RESOURCED in name.split(":"))))
-        self.credit = ftc.figure(
+        return ftc.figure(
             tax=tax, income=income, foreign_income=baskets, foreign_tax=ftc.by_category(paid), profile=head,
             year=self.unit.members[0].model.year,
         )  # fmt: skip
-        return self.credit
 
     def taxed_by_source(self, tax: float) -> "dict[tuple[str, str], tuple[float, float]]":
         """The return's ``tax`` (federal income tax before the foreign tax credit) by ``(income category, source

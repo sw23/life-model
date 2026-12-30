@@ -676,8 +676,8 @@ class StateStandardDeductionConfig(StrictModel):
 
 
 class StateFilerAge(StrictModel):
-    """Whom a state's rule for older filers covers: ``min_age`` to ``max_age`` by the end of the year, born in
-    ``born_from`` - ``born_through``."""
+    """Whom a state's rule for older filers covers: ``min_age`` to ``max_age`` by the end of the year (or a death in it),
+    born in ``born_from`` - ``born_through``."""
 
     min_age: int = Field(default=0, ge=0)
     max_age: int | None = None
@@ -741,7 +741,8 @@ class StateCreditPhaseout(StrictModel):
 #: Federal deductions and exclusions a state may not allow (:attr:`StateTaxPack.federal_deductions_disallowed`):
 #: a W-2 job's pre-tax 401(k) deferral, a traditional IRA contribution, the owner's HSA contributions (by payroll or
 #: not) and the employer's, half of self-employment tax, a sole proprietor's own SEP IRA or solo 401(k), student loan
-#: interest, a net capital loss against other income, and the capital losses of earlier years against the year's gains.
+#: interest, a net capital loss against other income, the capital losses of earlier years against the year's gains, and one
+#: spouse's net capital loss against the other's net gain on a joint return.
 StateDisallowedDeduction = Literal[
     "401k_deferral",
     "ira",
@@ -753,6 +754,7 @@ StateDisallowedDeduction = Literal[
     "student_loan_interest",
     "capital_loss",
     "capital_loss_carryforward",
+    "spouse_capital_loss",
 ]
 
 #: Filing-status keys a state pack's brackets may define (missing ones fall back: head of household and
@@ -839,6 +841,9 @@ class StateTaxPack(StrictModel):
     credit_phaseout: StateCreditPhaseout | None = None
     #: Extra exemption (or additional standard deduction) per filer 65 or older, one amount or one by status.
     additional_exemption_65: "Annotated[float, Field(ge=0)] | dict[str, float]" = 0.0
+    #: Whether the state counts an age from the day before the birthday, as the federal return does for 65, so that a
+    #: birth on January 1 counts for the year before (:func:`~life_model.countries.us.ages.attained_age`).
+    age_attained_day_before_birthday: bool = False
     #: Whether a separate filer's exemptions and standard deduction reach interest, dividends and capital gains
     #: (not in Massachusetts).
     separate_exemptions_cover_investments: bool = True

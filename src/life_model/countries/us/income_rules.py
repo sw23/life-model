@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CAPITAL_LOSS_CARRYFORWARD_SOURCE",
     "CAPITAL_LOSS_DEDUCTION_SOURCE",
+    "CAPITAL_LOSS_NETTING_SOURCE",
     "EMPLOYER_HSA_MEMO",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
@@ -49,6 +50,7 @@ __all__ = [
     "UNTAXED_DISTRIBUTIONS",
     "US_TAX_CURRENCY",
     "add_deduction",
+    "capital_gains_by_month",
     "early_distributions",
     "entry_in_usd",
     "federal_deductions_by_month",
@@ -87,6 +89,9 @@ CAPITAL_LOSS_DEDUCTION_SOURCE = "capital_loss_deduction"
 #: The source of the part of the year's capital gains that losses of earlier years cancel (Schedule D lines 6 and 14),
 #: posted as negative gains.
 CAPITAL_LOSS_CARRYFORWARD_SOURCE = "capital_loss_carryforward"
+
+#: The source of the entries that set the return's capital gains and losses against each other.
+CAPITAL_LOSS_NETTING_SOURCE = "capital_loss_netting"
 
 #: The source of the student loan interest deduction (Schedule 1 line 21), posted as negative ordinary income.
 STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
@@ -267,6 +272,17 @@ _DEDUCTION_KINDS = {
     CAPITAL_LOSS_DEDUCTION_SOURCE: "capital_loss",
 }
 _PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
+
+
+def capital_gains_by_month(ledger: "IncomeLedger") -> "dict[int | None, float]":
+    """The year's own capital gains and losses in the ledger by the month booked, before the return nets them."""
+    out: dict[int | None, float] = {}
+    for entry in ledger.legacy_entries():
+        if entry.income_type not in (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN):
+            continue
+        if entry.source not in (CAPITAL_LOSS_NETTING_SOURCE, CAPITAL_LOSS_CARRYFORWARD_SOURCE):
+            out[entry.month] = out.get(entry.month, 0.0) + entry.amount
+    return out
 
 
 def _federal_deductions_in(entry: "IncomeEntry") -> "dict[str, float]":

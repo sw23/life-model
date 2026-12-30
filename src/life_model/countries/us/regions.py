@@ -119,6 +119,10 @@ def _disallowed_by_region(unit: "USFilingUnit", year: int, key) -> "dict[str | N
             bucket = out.setdefault(key(month), {})
             for kind, amount in kinds.items():
                 bucket[kind] = bucket.get(kind, 0.0) + amount
+    for months in unit.losses_against_the_other_spouse().values():
+        for month, amount in months.items():
+            bucket = out.setdefault(key(month), {})
+            bucket["spouse_capital_loss"] = bucket.get("spouse_capital_loss", 0.0) + amount
     return out
 
 

@@ -16,7 +16,7 @@ rate a foreign home's property tax and mortgage interest convert at."""
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ..ages import attained_age
+from ..ages import age_at_year_end, attained_age
 from ..income_rules import US_TAX_CURRENCY
 from ..profile import us_profile
 from .federal import FilingStatus
@@ -92,10 +92,10 @@ def _charitable_deductions(member: "Person") -> float:
 
 
 def deductible_insurance_premiums(person: "Person") -> float:
-    """Long-term care insurance premiums the person paid this year, up to the year's §213(d)(10) limit
-    for their age (a medical expense, IRS Pub. 502, and a qualified HSA expense, §223(d)(2)(C)(ii)).
-    Medicare premiums are already in the person's medical costs; other health premiums are left out
-    (only some are qualified HSA expenses, and pre-tax payroll premiums are already excluded from wages)."""
+    """Long-term care insurance premiums the person paid this year, or a spouse who died in it, up to the year's
+    §213(d)(10) limit for the insured's age (a medical expense, IRS Pub. 502, and a qualified HSA expense,
+    §223(d)(2)(C)(ii)). Medicare premiums are already in the person's medical costs; other health premiums are left
+    out (only some are qualified HSA expenses, and pre-tax payroll premiums are already excluded from wages)."""
     from ....insurance.coverage import LongTermCareCoverage
 
     year = person.model.year
@@ -106,8 +106,9 @@ def deductible_insurance_premiums(person: "Person") -> float:
         if paid_year != year:
             continue
         if isinstance(policy.coverage, LongTermCareCoverage) and limits is not None:
-            # §213(d)(10): the attained age before the close of the tax year.
-            attained = person.age_in(year)
+            # §213(d)(10): the insured's attained age before the close of the tax year, or by a death in it.
+            insured: Person = getattr(policy, "premium_paid_for", None) or person
+            attained = age_at_year_end(insured, year)
             cap = next((row.limit for row in limits if attained <= row.max_age), limits[-1].limit)
             total += min(in_dollars(person.model, premium, getattr(policy, "currency", None)), cap)
     return total
