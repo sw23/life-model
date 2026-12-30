@@ -1101,10 +1101,9 @@ class USFilingUnit:
         remains offsets ordinary income up to the return's annual limit, and anything still left carries forward on
         the members.
 
-        Both members' carryforwards are applied to the joint netting, but a *new* carryforward is
-        attributed to members in proportion to the loss each of them personally realized. That
-        attribution is what makes the spouse-death case come out right without a special case: the
-        survivor keeps only the share they generated, and the decedent's share dies with them.
+        Both members' carryforwards are applied to the joint netting, and each keeps their own part of what is left
+        (:meth:`_own_parts_of_loss`). At a death the deceased's part can still be used on the return of the year, and
+        ends with it (Rev. Rul. 74-175): it stays on their own record.
 
         **Simplification:** a carryforward is a single netted figure with no short/long
         character, and it is applied against short-term (ordinary-rate) gains before long-term
@@ -1113,7 +1112,8 @@ class USFilingUnit:
         """
         gains_by_member = {m.unique_id: self._capital_gain_totals(m) for m in self.members}
         raw_net = sum(sum(g.values()) for g in gains_by_member.values())
-        carryforward = sum(us_profile(m).capital_loss_carryforward for m in self.members)
+        carried = {m.unique_id: us_profile(m).capital_loss_carryforward for m in self.members}
+        carryforward = sum(carried.values())
 
         net = raw_net - carryforward
         if net >= 0:
@@ -1126,8 +1126,9 @@ class USFilingUnit:
                 self._reduce_gains(gains_by_member, carryforward)
             return
 
-        for member in self.members:
-            us_profile(member).capital_loss_carryforward = 0.0
+        by_id = {m.unique_id: us_profile(m) for m in self.members}
+        for profile in by_id.values():
+            profile.capital_loss_carryforward = 0.0
 
         # Everything nets to a loss. Every capital entry leaves the gain bases — the gains are
         # consumed by the loss and the loss itself is recognized only through the allowance below.
@@ -1144,19 +1145,36 @@ class USFilingUnit:
                 IncomeType.ORDINARY, -offset, source=CAPITAL_LOSS_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
             )
 
-        remaining = loss - offset
-        if remaining <= 0:
+        if loss - offset <= 0:
             return
-        member_losses = {m.unique_id: max(0.0, -sum(gains_by_member[m.unique_id].values())) for m in self.members}
-        total_member_loss = sum(member_losses.values())
-        for member in self.members:
-            if total_member_loss > 0:
-                share = member_losses[member.unique_id] / total_member_loss
-            else:
-                # Only reachable when the whole remaining loss came from prior-year carryforwards
-                # that nobody realized this year; keep it with the head.
-                share = 1.0 if member is self.members[0] else 0.0
-            us_profile(member).capital_loss_carryforward = remaining * share
+        for key, part in self._own_parts_of_loss(gains_by_member, carried, offset).items():
+            by_id[key].capital_loss_carryforward = part
+
+    @staticmethod
+    def _own_parts_of_loss(
+        gains_by_member: "dict[int, dict[IncomeType, float]]", carried: "dict[int, float]", deducted: float
+    ) -> "dict[int, float]":
+        """Each member's part of the loss a return carries forward, after the ``deducted`` part: what is left of the
+        return's net short-term loss, and of its net long-term loss, goes to the spouses in proportion to their own net
+        losses of that term (26 CFR §1.1212-1(c)(1)(iv)). A loss ``carried`` in is a loss of the year it is carried to
+        (IRC §1212(b)(1)), here a short-term one. What is deducted comes off the short-term loss first (§1212(b)(2))."""
+        short, long = IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN
+        own = {
+            short: {key: gains[short] - carried[key] for key, gains in gains_by_member.items()},
+            long: {key: gains[long] for key, gains in gains_by_member.items()},
+        }
+        net = {term: sum(amounts.values()) for term, amounts in own.items()}
+        parts = dict.fromkeys(gains_by_member, 0.0)
+        for term, other in ((short, long), (long, short)):
+            left = max(0.0, -net[term] - max(0.0, net[other]))
+            used = min(left, deducted)
+            deducted -= used
+            losses = {key: max(0.0, -amount) for key, amount in own[term].items()}
+            total = sum(losses.values())
+            for key, amount in losses.items():
+                if left > used:
+                    parts[key] += (left - used) * (amount / total)
+        return parts
 
     def _net_terms(self, gains_by_member: "dict[int, dict[IncomeType, float]]") -> None:
         """Set a net loss of one term against the other term's net gain, on the members' ledgers and in
