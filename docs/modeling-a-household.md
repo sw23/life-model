@@ -230,6 +230,12 @@ too much.
   joint return with a surviving spouse, or their final return. So do the final medical costs the estate pays (IRC §213(c)),
   unless the estate owes federal estate tax, which they lower already. The funeral is not deductible.
 
+### The last return of a household
+
+When the last person dies, or one with nobody left in the household to inherit, no return is made for that year: the tax
+on the income of its months (or the refund of tax withheld) is in no total, and the estate that leaves the books has not
+paid it. The year's `Taxes` are 0, whatever the income was.
+
 ### Accounts left to someone other than a spouse
 
 A surviving spouse takes the 401(k)s, IRAs and HSAs over as their own. Anyone else (a child, a sibling, an unmarried
