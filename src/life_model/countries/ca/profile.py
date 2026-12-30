@@ -29,8 +29,9 @@ The pool's rules are the neutral :class:`~life_model.cross_border.PoolBasis`'s (
 transaction's rate, by value) and the superficial-loss rule, which the pools add: a loss is denied for the part sold
 that the person or their spouse also bought within 30 days before or after the sale and still holds, and the denied
 loss is added to the cost of what was bought. The model has months, not days: a purchase in the month of the sale, the
-one before or the one after counts. A purchase in January cannot deny a loss of the December before, whose year is
-settled.
+one before or the one after counts. The part is by value, where the CRA counts units (its administrative position, document
+2023-0972451E5): the two differ when the price moved between the sale and the purchase in another month. A purchase in
+January cannot deny a loss of the December before, whose year is settled.
 """
 
 from dataclasses import dataclass, field

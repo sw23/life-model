@@ -1457,9 +1457,15 @@ another country) cannot be told apart.
   income that a couple splits stays with the spouse who received it. Instalments follow the prior-year option.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
 - *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
-- *Homes.* Every home is taken to be lived in. The home sold first takes the years it needs for the principal residence
-  exemption. Homes that pass together at a death to someone other than the spouse, or to nobody, have the years where they
-  exempt the most gain. A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
+  The part of a loss it denies is by value, what was bought over what was sold, where the CRA counts units. The two are
+  the same at a steady price or within a month. After a fall in the price since the sale too little is denied, after a rise
+  too much, and the other way round for a purchase in the month before the sale.
+- *Homes.* Every home is taken to be lived in. A couple's joint home is half each spouse's, and each reports half of the gain
+  (`joint: false` for a home of one of them). The home sold first takes the years it needs for the principal residence
+  exemption, and a home sold when no year is left has none. That is so for homes sold in the same year too, where the
+  owner may choose on the return and could do better by giving the years to the home that gained more a year. Homes that
+  pass together at a death to someone other than the spouse, or to nobody, have the years where they exempt the most gain.
+  A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
   That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
   `cost_basis`. Prepaid property tax and the costs of the mortgage are no cost of the home, so leave them out of the closing
