@@ -11,6 +11,7 @@ import { YearDetail } from "./components/YearDetail";
 import { type EngineStatus, startBrowserEngine } from "./engine/browser";
 import type { Catalog, Engine, WarmStart } from "./engine/types";
 import { same } from "./history";
+import { householdCountry } from "./household/countries";
 import { newHousehold } from "./household/edit";
 import { type Before, loadBefore, loadResults, loadSaved, save, saveBefore, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
@@ -45,7 +46,7 @@ function useEngine() {
 
 export function App() {
   const { engine, status, retry } = useEngine();
-  const [catalog, setCatalog] = useState<Catalog>({ examples: [], states: [], flatStateRate: 0, rates: {} });
+  const [catalog, setCatalog] = useState<Catalog>({ examples: [], regions: {}, flatRates: {}, rates: {} });
   const history = useHistory<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
   const household = history.value;
   // The household as it was opened: while it is unchanged, opening another one loses nothing.
@@ -151,7 +152,7 @@ export function App() {
   const mayReplace = () =>
     (opened.current === household && (before === null || before.household === household)) ||
     confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
-  const say = (message: string) => setNotice({ message });
+  const say = (message: string, undo?: Household) => setNotice({ message, undo });
   const attemptTo = async (action: (engine: Engine) => Promise<void>) => {
     if (!engine) return;
     try {
@@ -164,7 +165,7 @@ export function App() {
   const startFrom = (choice: string) =>
     attemptTo(async (engine) => {
       if (!mayReplace()) return;
-      open(choice === NEW ? newHousehold(new Date().getFullYear()) : await engine.example(choice));
+      open(choice === NEW ? newHousehold(new Date().getFullYear(), householdCountry(household)) : await engine.example(choice));
     });
   const openFile = (picked: File) =>
     attemptTo(async (engine) => {

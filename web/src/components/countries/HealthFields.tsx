@@ -10,19 +10,12 @@ import {
   setMedicare,
   setOwnInsurance,
   setPayrollPremium,
-} from "../household/edit";
-import type { Household } from "../household/types";
-import { NumberField, SelectField } from "./fields";
-
-interface Props {
-  household: Household;
-  index: number;
-  onChange(household: Household): void;
-  onEditText(): void;
-}
+} from "../../household/countries/us";
+import { NumberField, SelectField } from "../fields";
+import type { PersonProps } from "./fields";
 
 /** What a person pays for care and health insurance: from an employer, their own until Medicare, and Medicare. */
-export function HealthFields({ household, index, onChange, onEditText }: Props) {
+export function HealthFields({ household, index, onChange, onEditText }: PersonProps) {
   const person = household.people[index];
   const costs = medicalCosts(person);
   const own = ownInsurance(person);
@@ -48,7 +41,7 @@ export function HealthFields({ household, index, onChange, onEditText }: Props) 
         {typeof costs === "number" && (
           <NumberField
             label="Amount a year"
-            prefix="$"
+            money
             value={costs}
             onChange={(amount) => onChange(setMedicalCosts(household, index, amount))}
           />
@@ -57,7 +50,7 @@ export function HealthFields({ household, index, onChange, onEditText }: Props) 
       {hasEmployer(person) && (
         <NumberField
           label="Insurance taken out of their pay"
-          prefix="$"
+          money
           suffix="a month"
           value={payrollPremium(person)}
           placeholder="Nothing"
@@ -76,7 +69,7 @@ export function HealthFields({ household, index, onChange, onEditText }: Props) 
         <>
           <NumberField
             label={`Their own insurance ${from === undefined ? "until" : `from ${from} to`} 65, at today's price`}
-            prefix="$"
+            money
             suffix="a year"
             value={own?.premium_annual}
             placeholder="Nothing"
@@ -105,7 +98,7 @@ export function HealthFields({ household, index, onChange, onEditText }: Props) 
                 <>
                   <NumberField
                     label="Benchmark plan"
-                    prefix="$"
+                    money
                     suffix="a month"
                     value={own.marketplace.slcsp_monthly}
                     onChange={(monthly) => onChange(setMarketplace(household, index, monthly))}

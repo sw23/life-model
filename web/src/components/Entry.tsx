@@ -18,7 +18,7 @@ export function Entry(props: { title: string; detail: string; onRemove(): void; 
 }
 
 /** A menu that adds what is picked and goes back to its label. */
-export function AddMenu<T extends string>(props: { label: string; choices: Record<T, string>; onAdd(choice: T): void }) {
+export function AddMenu<T extends string>(props: { label: string; choices: Partial<Record<T, string>>; onAdd(choice: T): void }) {
   return (
     <select className="link" aria-label={props.label} value="" onChange={({ target }) => props.onAdd(target.value as T)}>
       <option value="" disabled>

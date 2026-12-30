@@ -32,7 +32,14 @@ import yaml
 
 from ..account.registered import RegisteredAccount
 from ..api import build
-from ..countries import RegionFieldError, get_country, known_countries, parse_jurisdiction, require_supported
+from ..countries import (
+    RegionFieldError,
+    UnknownRegionError,
+    get_country,
+    known_countries,
+    parse_jurisdiction,
+    require_supported,
+)
 from ..countries.ca import features
 from ..countries.ca.calendar import CA_TAX_CALENDAR, benefit_year_months
 from ..countries.ca.config import CAConfigModel, CATaxYear
@@ -119,6 +126,14 @@ class TestRegistration(unittest.TestCase):
         self.assertEqual(parse_jurisdiction("CA", province="ON").region, "ON")
         with self.assertRaisesRegex(RegionFieldError, "uses 'province', not 'state'"):
             parse_jurisdiction("CA", state="ON")
+
+    def test_a_person_can_live_only_in_a_province_with_a_tax_pack(self):
+        model = LifeModel(start_year=2026, end_year=2026)
+        check = get_country("CA").check_region
+        check(model, "ON")
+        for code in sorted(PROVINCE_CODES - {"ON"}):
+            with self.subTest(code), self.assertRaisesRegex(UnknownRegionError, "no tax pack"):
+                check(model, code)
 
     def test_the_structural_rules(self):
         self.assertEqual((CA_TAX_CALENDAR.settlement_month, CA_TAX_CALENDAR.settlement_day), (4, 30))

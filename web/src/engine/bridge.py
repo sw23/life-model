@@ -13,7 +13,9 @@ import yaml
 
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
+from life_model.countries import Country, known_countries
 from life_model.countries.us.config import DEFAULT_STATE_KEY
+from life_model.model import LifeModel
 from life_model.spec import SpecValidationError, dumps, json_schema
 from life_model.spec.io import to_data
 from life_model.spec.migrate import MigrationError, migrate_data, outdated
@@ -40,8 +42,15 @@ def _findings(household: Any) -> list[dict[str, Any]]:
 def _summary(result: Any) -> dict[str, Any]:
     """The package's summary, with each year's ``Benefits``: its ``Income`` is only pay. They come from the ledger
     because the model frame has no column for some countries' pensions, and are left out for a household with more
-    than one currency, whose ledger amounts cannot be added up."""
+    than one currency, whose ledger amounts cannot be added up.
+
+    ``Taxes`` is a U.S. column. The frame of a household elsewhere has neutral ones, which together count the same."""
     summary = api.summarize(result)
+    frame = result.model_frame
+    if "Income Tax" in frame:
+        taxes = dict(zip(frame["Year"], frame["Income Tax"] + frame["Payroll Contributions"]))
+        for row in summary["yearly"]:
+            row["Taxes"] = round(float(taxes[row["Year"]]), 2)
     ledger = result.ledger
     if "currency" in ledger:
         return summary
@@ -57,17 +66,32 @@ def _deaths(result: Any) -> list[dict[str, Any]]:
     return [{"year": int(year), "message": message} for year, message in zip(died["year"], died["message"])]
 
 
+def _simulated_regions(country: Country, model: LifeModel) -> list[str]:
+    """The states, provinces and the like of a country that a person can live in: those its pack does not refuse."""
+
+    def accepted(region: str) -> bool:
+        try:
+            if country.check_region is not None:
+                country.check_region(model, region)
+        except ValueError:
+            return False
+        return region != DEFAULT_STATE_KEY  # stands for every state without a pack
+
+    return sorted(filter(accepted, country.regions))
+
+
 def catalog() -> dict[str, Any]:
-    """What the editor offers: the example households, the states with tax data and the usual growth rates."""
+    """What the editor offers: the example households, the regions of each country and the usual growth rates."""
     config = FinancialConfig()
-    states = sorted(code for code in config.tax.state.packs if code != DEFAULT_STATE_KEY)
+    model = LifeModel(start_year=2026, end_year=2026)  # what a pack's check of a region takes
+    regions = {country.code: _simulated_regions(country, model) for country in known_countries() if country.simulated}
     examples = [
         {key: row[key] for key in ("name", "title", "description")} for row in api.list_examples() if row["runnable"]
     ]
-    # The rate for a person whose state has no data.
-    flat_rate = config.tax.state.packs[DEFAULT_STATE_KEY].flat_rate
+    # By country, the rate for a person whose region has no data, where the country has one.
+    flat_rates = {"US": config.tax.state.packs[DEFAULT_STATE_KEY].flat_rate}
     rates = {name: getattr(config.economy, name) for name in _RATES}
-    return {"examples": examples, "states": states, "flatStateRate": flat_rate, "rates": rates}
+    return {"examples": examples, "regions": regions, "flatRates": flat_rates, "rates": rates}
 
 
 def example(name: str) -> dict[str, Any]:

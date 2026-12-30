@@ -44,7 +44,7 @@ The page offers tools to an AI agent in the browser through [WebMCP](https://dev
 | `explain_year` | What happened in a year |
 | `get_household_format` | The fields of a household or of one of its sections |
 | `change_household` | Apply a JSON merge patch, and return the new results |
-| `replace_household` | Start from YAML, an example or a new household |
+| `replace_household` | Start from YAML, an example or a new household in any country the form knows |
 
 A change that the simulator would refuse is not made, and the page offers to undo one that is. The tools are only for
 agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
@@ -55,13 +55,30 @@ browsers show the page as usual, without the tools.
 
 ## How it fits together
 
-- `src/household/` holds a household spec and the edits the form makes to it. The form covers people, jobs, common
+- `src/household/` holds a household spec and the edits the form makes to it. `countries/` has all
+  that is particular to a country, one file each, and `country.ts` moves a household from one to another. The form covers people, jobs, common
   accounts and what goes into them, loans and credit cards, health costs, housing, children, common events and growth
   rates; everything else in a spec is kept as it is, and can be edited as YAML.
 - `src/engine/types.ts` is the interface to the simulator. `browser.ts` implements it with a Web Worker (`worker.ts`)
   that runs Pyodide and calls `bridge.py`, a thin layer over `life_model.api`.
-- `src/components/` is the interface.
+- `src/components/` is the interface. `countries/` in it has the fields that one country's people have.
 - `src/agentTools.ts` has the tools for AI agents, and `src/useAgentTools.ts` offers them to the browser.
+
+## Add a country
+
+The form treats every country alike, the U.S. included. For one that has a [country pack](../docs/countries.md) in the
+simulator:
+
+1. Describe it in `src/household/countries/<code>.ts`: a `CountryForm` (`form.ts` explains each part), and the edits that only its
+   fields make. List it in `index.ts`.
+2. Put its fields for pensions, health and the like in `src/components/countries/<code>.tsx`, and list them in the `index.ts` there.
+3. Add the edits its fields make to `countryEdits` in `web/tests/form_edits.mjs`.
+4. Describe its fields in [Using the web app](../docs/web-app.md).
+
+The type check fails until steps 1 and 2 are both done. The menus, the move to and from every other country, the currency, the
+tools for AI agents, the warm start and most tests read the list, so they need no change. `test_countries.py` checks the
+description against the pack, so it also fails when a pack gains an account or an event that the form does not know about. A
+region that the pack learns to simulate appears in the form by itself.
 
 ## How it starts
 

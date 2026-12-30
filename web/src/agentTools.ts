@@ -1,5 +1,6 @@
 import type { Engine, Finding, RunOutcome } from "./engine/types";
 import { yearRanges } from "./format";
+import { COUNTRIES, COUNTRY_CODES, householdCountry, isCountry } from "./household/countries";
 import { newHousehold } from "./household/edit";
 import type { Household } from "./household/types";
 import { ruinYear } from "./outlook";
@@ -157,10 +158,15 @@ export function agentTools(host: AgentHost): AgentTool[] {
         properties: {
           yaml: { type: "string", description: "The new household, as YAML or JSON text." },
           start_from: { type: "string", description: "Instead of yaml: new, or an example such as married_homeowners." },
+          country: {
+            type: "string",
+            enum: COUNTRY_CODES,
+            description: `Where a new household lives: ${COUNTRY_CODES.map((code) => `${code} for ${COUNTRIES[code].inText}`).join(", ")}. The page's country unless given.`,
+          },
         },
       },
       annotations: { consequentialHint: true, untrustedContentHint: true },
-      execute: async ({ yaml, start_from }, { signal } = {}) => {
+      execute: async ({ yaml, start_from, country }, { signal } = {}) => {
         if ((yaml === undefined) === (start_from === undefined)) throw new Error("Give either yaml or start_from.");
         await host.outcome().catch(() => {});
         const before = host.household();
@@ -168,7 +174,9 @@ export function agentTools(host: AgentHost): AgentTool[] {
           const { household, findings } = await host.engine().parse(String(yaml));
           return household ? show(before, household, signal) : { changed: false, errors: errorsIn(findings) };
         }
-        if (start_from === "new") return show(before, newHousehold(new Date().getFullYear()), signal);
+        if (country !== undefined && !isCountry(country)) throw new Error(`country must be one of ${COUNTRY_CODES.join(", ")}.`);
+        if (start_from === "new")
+          return show(before, newHousehold(new Date().getFullYear(), country ?? householdCountry(before)), signal);
         const names = (await host.engine().catalog()).examples.map(({ name }) => name);
         if (!names.includes(String(start_from))) throw new Error(`start_from must be new, ${names.join(", ")}.`);
         return show(before, await host.engine().example(String(start_from)), signal);

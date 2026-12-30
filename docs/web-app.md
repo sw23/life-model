@@ -18,11 +18,11 @@ The page starts in light colors. **Dark**, at the top, switches to dark ones, an
 
 ## 2. Fill in the form
 
-**Household** has the years to simulate, and **Yearly growth**: how fast investments, prices, pay and home values rise.
-Small changes to these rates make a large difference over decades.
+**Household** has the years to simulate, the [**Country**](#if-you-live-outside-the-us), and **Yearly growth**: how
+fast investments, prices, pay and home values rise. Small changes to these rates make a large difference over decades.
 
 Each person has a card of their own. Use **+ Add a person** for a spouse or partner, then tick the box under Household
-if they are married, since that changes their taxes. These fields are easy to get wrong:
+if they are married, since that changes their taxes. These fields are easy to get wrong, and some are for the U.S. only:
 
 | Field | What to enter |
 |---|---|
@@ -39,6 +39,34 @@ reload the page.
 
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
+
+(if-you-live-outside-the-us)=
+
+### If you live outside the U.S.
+
+Set **Country**, under Household. The simulation then uses that country's taxes, public pensions and accounts, and amounts
+are in its currency. The form shows the fields that the country has, and each person's **State** becomes the country's own, such
+as **Province**. The menu lists the regions that can be simulated.
+
+Do this first. Changing the country keeps people, jobs, homes, debts and bank accounts with the same numbers, but it does not
+convert them, and it removes what the simulator does not have for the new country, such as a 401(k) outside the U.S. A message
+says what went, and **Undo** brings it back.
+
+#### Canada
+
+Ontario is the only province so far, and the first year must be 2026 or later. These fields are Canada's own:
+
+| Field | What to enter |
+|---|---|
+| **Years in Canada since 18** | Old Age Security is paid on these: 40 years for all of it, and at least 10 for any. |
+| **CPP at 65, from their statement** | The monthly amount in your [My Service Canada Account](https://www.canada.ca/en/employment-social-development/services/my-account.html). The 1,000 it starts with is only an example. Someone who gets CPP already enters what they are paid. It does not change with the pay or retirement age you enter. |
+| **Room for the first year** | What you can still put into an RRSP or a TFSA this year, from the CRA's My Account. |
+| **Yearly cost to 18**, **Yearly college cost** | The amounts it starts with are only examples, since there are no official ones. Enter 0 if your spending has them already. |
+
+Health costs are not simulated for Canada, so include drugs, dental care and the like in **Yearly spending**. The first year and
+a half has no family benefits unless the household has your last tax returns. [Edit as text](#go-beyond-the-form) can add those, a
+First Home Savings Account, the Home Buyers' Plan, or a first-time buyer's refund. [Canada](countries.md#canada) lists what is
+simulated and what is not.
 
 ## 3. Read the results
 

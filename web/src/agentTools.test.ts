@@ -31,7 +31,7 @@ function page() {
   const shown: Household[] = [];
   const outcome = (): RunOutcome => ({ findings: [], nominal: summary(household), real: summary(household), deaths: [] });
   const engine = {
-    catalog: async () => ({ examples: [{ name: "couple", title: "", description: "" }], states: [], flatStateRate: 5, rates: {} }),
+    catalog: async () => ({ examples: [{ name: "couple", title: "", description: "" }], regions: {}, flatRates: { US: 5 }, rates: {} }),
     change: async (before, patch) => ({ household: updatePerson(before, 0, patch), findings: [] }),
     explain: async (year) => `# ${year}`,
     parse: async () => ({ household: null, findings: [error("no")] }),
@@ -53,6 +53,15 @@ function page() {
 }
 
 describe("the tools for AI agents", () => {
+  it("start a new household in the page's country, or another", async () => {
+    const { call, shown } = page();
+    await call("replace_household", { start_from: "new" });
+    await call("replace_household", { start_from: "new", country: "CA" });
+    await call("replace_household", { start_from: "new" });
+    expect(shown.map(({ meta }) => meta.default_country)).toEqual([undefined, "CA", "CA"]);
+    expect(await call("replace_household", { start_from: "new", country: "FR" })).toEqual({ errors: [expect.stringContaining("country must be one of US, ")] });
+  });
+
   it("say what the household comes to", async () => {
     expect(await page().call("get_results")).toEqual({
       money: "2026 USD, without inflation",

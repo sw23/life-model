@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { startPython } from "../src/engine/python.ts";
+import { COUNTRY_CODES, DEFAULT_COUNTRY } from "../src/household/countries/index.ts";
 import { newHousehold } from "../src/household/edit.ts";
 
 const WEB = new URL("..", import.meta.url).pathname;
@@ -57,6 +58,10 @@ const runs = [year, year + 1].map((startYear) => {
   return { household, outcome };
 });
 ask(first.call, "explain", year + 1); // and what it imports
+for (const country of COUNTRY_CODES.filter((code) => code !== DEFAULT_COUNTRY)) {
+  const { findings } = ask(first.call, "run", newHousehold(year, country)); // imports the country's rules
+  if (findings.length > 0) throw new Error(`A new household in ${country} has findings: ${JSON.stringify(findings)}`);
+}
 const bytecode = first.python.runPython(COMPILE).toJs();
 
 const second = await start(bytecode.slice().buffer);

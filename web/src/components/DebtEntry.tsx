@@ -1,8 +1,7 @@
 import { cardPayment, loanChange, loanTerms, monthlyInterest, NEW_DEBTS, neverPaidOff } from "../household/edit";
 import type { Debt } from "../household/types";
-import { money } from "../format";
 import { Entry } from "./Entry";
-import { NumberField, SelectField, TextField } from "./fields";
+import { NumberField, SelectField, TextField, useMoney } from "./fields";
 
 interface Props {
   debt: Debt;
@@ -13,6 +12,7 @@ interface Props {
 
 /** A car or student loan, or a credit card. */
 export function DebtEntry({ debt, onChange, onRemove, onEditText }: Props) {
+  const money = useMoney();
   const nameField = debt.kind === "student" ? "school" : "name";
   const title = debt[nameField] || NEW_DEBTS[debt.kind as keyof typeof NEW_DEBTS];
   const terms = loanTerms(debt);
@@ -46,7 +46,7 @@ function LoanFields({ debt, onChange }: FieldsProps) {
   return (
     <>
       <div className="row">
-        <NumberField label="Still owed" prefix="$" value={debt.balance} onChange={(balance) => onChange({ balance })} />
+        <NumberField label="Still owed" money value={debt.balance} onChange={(balance) => onChange({ balance })} />
         <NumberField
           label="Interest rate"
           suffix="%"
@@ -57,7 +57,7 @@ function LoanFields({ debt, onChange }: FieldsProps) {
       </div>
       <NumberField
         label="Monthly payment"
-        prefix="$"
+        money
         // The simulator does not take a payment that never pays the loan off.
         min={Math.floor(monthlyInterest(debt) * 100 + 1) / 100}
         value={debt.payment_monthly}
@@ -68,11 +68,12 @@ function LoanFields({ debt, onChange }: FieldsProps) {
 }
 
 function CardFields({ debt, onChange }: FieldsProps) {
+  const money = useMoney();
   const strategy = debt.payment_strategy ?? "minimum";
   return (
     <>
       <div className="row">
-        <NumberField label="Owed now" prefix="$" value={debt.balance ?? 0} onChange={(balance) => onChange({ balance })} />
+        <NumberField label="Owed now" money value={debt.balance ?? 0} onChange={(balance) => onChange({ balance })} />
         <NumberField
           label="Interest rate"
           suffix="%"
@@ -85,7 +86,7 @@ function CardFields({ debt, onChange }: FieldsProps) {
       </div>
       <NumberField
         label="Credit limit"
-        prefix="$"
+        money
         value={debt.credit_limit}
         onChange={(credit_limit) => onChange({ credit_limit })}
       />
@@ -103,7 +104,7 @@ function CardFields({ debt, onChange }: FieldsProps) {
         {strategy === "fixed" && (
           <NumberField
             label="Amount a month"
-            prefix="$"
+            money
             value={debt.payment_monthly ?? 0}
             onChange={(payment_monthly) => onChange({ payment_monthly })}
           />

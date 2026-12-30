@@ -1,4 +1,4 @@
-import type { Rate } from "../household/edit";
+import type { Rate, Regions } from "../household/edit";
 import type { Household } from "../household/types";
 
 export interface Finding {
@@ -58,9 +58,10 @@ export interface Example {
 
 export interface Catalog {
   examples: Example[];
-  states: string[];
-  /** Percent, for a person in a state that is not in `states`. */
-  flatStateRate: number;
+  /** The states, provinces and the like that can be simulated, by country. */
+  regions: Regions;
+  /** Percent, by country, for a person in a region that is not in `regions`; a country may have none. */
+  flatRates: Partial<Record<string, number>>;
   /** The usual growth rates, in percent a year. */
   rates: Partial<Record<Rate, number>>;
 }

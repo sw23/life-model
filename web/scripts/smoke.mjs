@@ -1,7 +1,7 @@
 // Runs the built app (npm run build) in the installed Chrome: it must show results before the simulator has started,
 // start Pyodide, simulate an example and explain the year tapped on a chart, as on a phone. Its tools for AI agents
 // must work too, a reload must show the last results at once, a change must be compared with what was before,
-// and undo must bring back what was typed over, in one step.
+// undo must bring back what was typed over, in one step, and the household must be able to live in another country.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
 
@@ -58,6 +58,16 @@ try {
   console.log(typeof changed === "string" ? changed.slice(0, 100) : JSON.stringify(changed).slice(0, 100));
   if (JSON.stringify(changed).includes("errors")) throw new Error(JSON.stringify(changed));
   await page.getByText("Changed by an agent").or(page.locator('input[value="Changed by an agent"]')).first().waitFor();
+  await page.locator('.output[aria-busy="false"]').waitFor({ timeout: 30_000 });
+  await page.getByLabel("Country").selectOption("CA");
+  await page.getByText("for Canada: 401(k), 529 plan").waitFor();
+  await page.locator(".tiles").getByText("CA$").first().waitFor({ timeout: 30_000 });
+  if (/NaN|undefined/.test(await tiles.innerText())) throw new Error(`Canada lacks a figure: ${await tiles.innerText()}`);
+  await page.getByLabel("CPP at 65, from their statement").first().waitFor();
+  if ((await page.getByLabel("Province").first().inputValue()) !== "ON") throw new Error("Canada has no province");
+  if ((await page.getByLabel(/Social Security|^State$|Medicare/).count()) > 0) throw new Error("Canada has U.S. fields");
+  await page.locator(".notice").getByRole("button", { name: "Undo" }).tap();
+  await page.locator(".tiles").getByText("CA$").first().waitFor({ state: "detached", timeout: 30_000 });
   await page.locator('.output[aria-busy="false"]').waitFor({ timeout: 30_000 });
   const last = await tiles.innerText();
   await page.reload();

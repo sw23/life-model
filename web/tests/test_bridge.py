@@ -12,8 +12,36 @@ from pathlib import Path
 
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
+from life_model.countries import known_countries
 
 BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
+
+
+#: Someone in Ontario, with a CPP pension of 900 a month and OAS.
+CANADIAN = {
+    "spec_version": 2,
+    "meta": {"name": "Test", "start_year": 2026, "end_year": 2028, "default_country": "CA"},
+    "people": [
+        {
+            "id": "pat",
+            "name": "Pat",
+            "age": 70,
+            "birth": "1956-01",
+            "retirement_age": 65,
+            "residency": [{"country": "CA", "province": "ON"}],
+            "prior_residence": [{"country": "CA", "years": 52}],
+            "spending": {"amount_annual": 30000, "growth_pct": "economy"},
+            "accounts": [
+                {"kind": "bank", "balance": 10000},
+                {"kind": "rrsp", "country": "CA", "balance": 400000},
+            ],
+            "public_pensions": [
+                {"program": "ca_cpp", "claim_age": 65, "pension_paid_monthly": 900},
+                {"program": "ca_oas", "claim_age": 65},
+            ],
+        }
+    ],
+}
 
 
 def load_bridge():
@@ -49,6 +77,13 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(rates["equity_return"], varying.equity_mean)
         for name in ("inflation", "wage_growth", "home_appreciation", "cash_yield"):
             self.assertEqual(rates[name], getattr(varying, f"{name}_mean"), name)
+
+    def test_the_regions_are_those_that_can_be_simulated(self):
+        regions = self.call("catalog")["value"]["regions"]
+        self.assertEqual(set(regions), {country.code for country in known_countries() if country.simulated})
+        self.assertEqual(regions["CA"], ["ON"])
+        self.assertIn("NY", regions["US"])
+        self.assertNotIn("DEFAULT", regions["US"])
 
     def test_deaths(self):
         household = self.call("example", "retiree_couple")["value"]
@@ -88,6 +123,23 @@ class TestBridge(unittest.TestCase):
                 changed = self.call("change", household, patch)["value"]
                 self.assertIsNone(changed["household"])
                 self.assertIn(message, changed["findings"][0]["message"])
+
+    def test_a_canadian_household_has_its_pensions_and_currency(self):
+        household = json.loads(json.dumps(CANADIAN))
+        outcome = self.call("run", household)["value"]
+        self.assertEqual(outcome["findings"], [])
+        self.assertEqual(outcome["real"]["currency"], "CAD")
+        self.assertGreater(outcome["real"]["yearly"][-1]["Benefits"], 12 * 900)
+
+    def test_canadian_taxes_are_those_of_the_golden_household(self):
+        golden = BRIDGE.parents[3] / "src/life_model/tests/goldens/households/ca_employee_2026"
+        household = self.call("parse", (golden / "spec.yaml").read_text())["value"]["household"]
+        outcome = self.call("run", household)["value"]
+        payable = json.loads((golden / "expected.json").read_text())["lines"]["pat"]["T1:43500"]
+        contributions = 3519.45 + 711 + 216 + 1123.07  # CPP, CPP2 and EI, from its worksheet.md
+        self.assertAlmostEqual(outcome["nominal"]["yearly"][0]["Taxes"], payable + contributions, delta=0.02)
+        american = self.call("run", self.call("example", "single_renter")["value"])["value"]
+        self.assertEqual(set(outcome["real"]["yearly"][0]), set(american["real"]["yearly"][0]))
 
     def test_the_household_format(self):
         top = self.call("householdFormat", None)["value"]
