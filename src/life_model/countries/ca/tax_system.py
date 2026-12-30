@@ -388,8 +388,9 @@ class CATaxSystem(TaxSystemDefaults):
         withheld from a business's profit, which is not asked about.)"""
         return not job.self_employed
 
-    def _contributions(self, job: Any, pay: Any, wages: float, earlier_wages: float) -> Contributions:
-        """The employee's contributions on ``wages`` in CAD of ``pay``, after ``earlier_wages`` this year."""
+    def _contributions(self, job: Any, pay: Any, rate: float) -> tuple[Contributions, PaidEarlier]:
+        """The employee's contributions on ``pay`` at ``rate`` CAD, and what the employer paid and withheld on earlier in
+        the year."""
         model, owner = job.model, job.owner
         law = year_law(owner, model.year).payroll
         payments = ca_profile(owner).payments_for(model.year)
@@ -397,14 +398,18 @@ class CATaxSystem(TaxSystemDefaults):
         beside = pay.separate and pay.month_regular + pay.month_supplemental > 0
         # The month's paycheque is figured again at a true-up: what it withheld is not "earlier" for it.
         before = range(1, model.month + 1 if pay.separate else model.month)
-        earlier = PaidEarlier(earlier_wages, payments.employer_wages(job.employer_pay, CPP, before), beside)
-        return contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
+        earlier = PaidEarlier(
+            pay.prior_payroll_wages * rate, payments.employer_wages(job.employer_pay, CPP, before), beside
+        )
+        wages = pay.payroll_wages * rate
+        found = contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
+        return found, earlier
 
     def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
         """CPP, CPP2 and EI on one payment by a job in Canada, with the employer's share: the same for CPP and CPP2, a
         multiple for EI (:func:`~life_model.countries.ca.payroll.contributions_on`)."""
         rate = self._cad_rate(job.model, pay.currency)
-        found = self._contributions(job, pay, pay.payroll_wages * rate, pay.prior_payroll_wages * rate)
+        found, _ = self._contributions(job, pay, rate)
         multiple = year_law(job.owner, job.model.year).payroll.ei_employer_multiple
 
         def item(name: str, label: str, program: str, amount: float, wages: float, employer: float) -> PayrollItem:
@@ -440,18 +445,16 @@ class CATaxSystem(TaxSystemDefaults):
         require_pack(owner.residence.region)
         law = year_law(owner, model.year)
         rate = self._cad_rate(model, pay.currency)
-        found = self._contributions(job, pay, pay.payroll_wages * rate, pay.prior_payroll_wages * rate)
-        taxable = pay.regular + pay.supplemental
+        paid, earlier = self._contributions(job, pay, rate)
         # A payment beside the paycheque is taxed like a bonus on top of the month's pay.
-        bonus = taxable if pay.separate else pay.supplemental
-        share = bonus / taxable if taxable > 0 else 0.0
+        bonus = pay.regular + pay.supplemental if pay.separate else pay.supplemental
         federal, ontario = paycheque_tax(
             age=owner.age_in(model.year),
             regular=(pay.month_regular if pay.separate else pay.regular) * rate,
             bonus=bonus * rate,
             earlier_bonuses=pay.prior_supplemental * rate,
-            regular_enhanced=found.enhanced * (1 - share),
-            bonus_enhanced=found.enhanced * share,
+            paid=paid,
+            earlier=earlier,
             law=law,
             beside=pay.separate,
             months=len(pensionable_months(owner.birth_year, owner.birth_month, model.year, law.payroll)),
