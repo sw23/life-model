@@ -137,11 +137,6 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 
 ### Known problems in 0.7.0
 
-- **Spouses in the U.S. who file separately and sell a joint home** have the whole gain, and one exclusion of $250,000, on
-  the return of the spouse who lists the home. Each should have half the gain and an exclusion of their own. A home is
-  joint unless it says `joint: false`. In an example with a gain of $400,000, a couple pays $27,645 of tax that they do not
-  owe. Until it is fixed, enter the home as two homes of half the value, price and costs, one under each spouse with
-  `joint: false`, and sell both. Joint returns are right.
 - **A U.S. citizen in Canada whose accounts are all in Canadian dollars** has their U.S. tax in the ledger in U.S. dollars
   marked as Canadian ones. The bank pays the right amount, but the ledger does not add up, so a run with
   `--checks strict` stops with a `conservation` error. An account in U.S. dollars, even a small one, avoids it.
@@ -150,6 +145,10 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 
 ### Corrected rules in 0.7.0
 
+- **Spouses in the U.S. who file separately and sell a joint home** each have half of the gain, less an exclusion of
+  $250,000 of their own. All of it was on the return of the spouse who lists the home, less one exclusion. A home is joint
+  unless it says `joint: false`. In an example with a gain of $400,000, the couple pays $27,645 less. A joint return is as it was. The money
+  from the sale still goes to the spouse who lists the home, so the other pays their part of the tax from their own accounts.
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
   both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
   buyer's retirement account, with tax and a penalty, while the spouse had cash.

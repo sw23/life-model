@@ -150,9 +150,9 @@ In the year of a purchase or a sale, the U.S. return deducts the mortgage intere
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.
 
-**If spouses file separately in the U.S. and sell a joint home** (homes are joint unless you say `joint: false`), the gain is
-taxed wrongly: all of it is on the return of the spouse who lists the home. Enter two homes of half the value, price, loan
-and costs instead, one under each spouse with `joint: false`, and sell both.
+**If spouses file separately in the U.S. and sell a joint home** (homes are joint unless you say `joint: false`), each has half
+of the gain, less an exclusion of their own. The money goes to the spouse who lists the home. A `joint: true` bank account
+lets both pay their tax from it.
 
 The U.S. return deducts mortgage interest on two homes at most, the main home and one other. **With more than two homes,
 list the main one first** in `housing`, even when it has no mortgage: the first home is taken as the main one, and the other

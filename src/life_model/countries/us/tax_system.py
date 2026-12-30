@@ -49,6 +49,7 @@ from .tax.return_record import TaxReturn, build_tax_return
 from .tax.tax import TaxesDue
 
 if TYPE_CHECKING:
+    from ...property_rules import HomeSaleShare
     from ...tax_system import CoveredEarnings, RegionPack
     from .filing_unit import USFilingUnit
 
@@ -616,6 +617,15 @@ class USTaxSystem(TaxSystemDefaults):
         from .property import us_housing_items
 
         return us_housing_items(home, person, year)
+
+    def home_sale_shares(self, home: Any, gain: float, year: int) -> "list[HomeSaleShare]":
+        """The ``gain`` on the seller's return, less the §121 exclusion; for a couple's joint home when they elect separate
+        returns, half on each spouse's return, each less an exclusion of their own (§121(b)(1))
+        (:func:`~life_model.countries.us.property.separate_home_sale_shares`)."""
+        from .property import separate_home_sale_shares
+
+        shares = separate_home_sale_shares(home, gain)
+        return super().home_sale_shares(home, gain, year) if shares is None else shares
 
     def dependent_income_limit(self, dependent: Any, year: int) -> float | None:
         """The §152(d)(1)(B) exemption amount: the year's ``qualifying_relative_income_limit``, projected past the

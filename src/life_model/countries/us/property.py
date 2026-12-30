@@ -18,12 +18,13 @@ The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.UST
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
 (:func:`~life_model.housing.home.qualified_residence_interest`), the deduction of the PMI premiums from 2026
 (:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`) and the §121 exclusion
-(:func:`section_121_exclusion`).
+(:func:`section_121_exclusion`), and its
+:meth:`~life_model.countries.us.tax_system.USTaxSystem.home_sale_shares` (:func:`separate_home_sale_shares`).
 """
 
 from typing import Any
 
-from ...property_rules import HousingItems, PropertyRulesDefaults
+from ...property_rules import HomeSaleShare, HousingItems, PropertyRulesDefaults
 from .profile import us_profile
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "USPropertyRules",
     "mortgage_grandfathered_cap",
     "section_121_exclusion",
+    "separate_home_sale_shares",
     "set_mortgage_grandfathered_cap",
     "us_housing_items",
 ]
@@ -118,6 +120,26 @@ def section_121_exclusion(home: Any, person: Any) -> float:
         if months_between(home.purchase_period, (model.year, model.month)) < 24:
             return 0.0
     return exclusion
+
+
+def separate_home_sale_shares(home: Any, gain: float) -> list[HomeSaleShare] | None:
+    """Both owners' parts of the ``gain`` on a joint ``home`` sold now by spouses who elect separate returns: half each, each
+    less their own §121 exclusion. (A non-resident spouse is taxed on their half only for a home in the U.S., like any
+    income of theirs.) None for any other sale."""
+    from .tax.federal import FilingStatus
+
+    seller, spouse = home.person, home.person.spouse
+    if spouse is None or home.share_of(spouse) <= 0:
+        return None
+    if us_profile(seller).filing_status != FilingStatus.MARRIED_FILING_SEPARATELY:
+        return None
+    shares = []
+    for owner in (seller, spouse):
+        exclusion = section_121_exclusion(home, owner)
+        if home.currency != US_PROPERTY_RULES.currency:
+            exclusion = home.model.fx.convert(exclusion, US_PROPERTY_RULES.currency, home.currency)
+        shares.append(HomeSaleShare(owner, gain * home.share_of(owner), exclusion))
+    return shares
 
 
 def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:
