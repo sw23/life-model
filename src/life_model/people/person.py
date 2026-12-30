@@ -9,7 +9,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..countries import get_country, on_register, region_field_country
-from ..death import PaidInLastYear
+from ..death import PaidWhileOwned
 from ..frame_columns import reports_country_stats
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
@@ -331,7 +331,9 @@ class Person(LifeModelAgent):
         #: estate settles it at the death).
         self.settled_by: Person | None = None
         #: Set at the person's death: the homes and debts that passed to their inheritor, for their own last return.
-        self.paid_in_last_year = PaidInLastYear()
+        self.paid_in_last_year = PaidWhileOwned()
+        #: The homes this person sold this year, with the loans repaid from their price, for the return of the year.
+        self.paid_on_sold_homes = PaidWhileOwned()
         self.debt = unpaid_bills_debt
         if self.debt:
             self.model.ledger.name_label(debt_label(self), f"{self.name}'s unpaid-bills debt")
@@ -1685,6 +1687,7 @@ class Person(LifeModelAgent):
             self._widowed_year = None
         self.deceased_spouse_this_year = None
         self.final_returns = []
+        self.paid_on_sold_homes = PaidWhileOwned()
 
     def pre_step(self):
         if self.is_deceased:

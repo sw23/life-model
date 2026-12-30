@@ -44,8 +44,8 @@ class HomeLien:
             home: The home (None until the home adopts its mortgage).
         """
         self.home = home
-        #: The balance at the start of each month so far this year.
-        self.month_start_balances: list[float] = []
+        #: ``(month, balance)`` at the start of each month so far this year in which something was owed.
+        self.month_starts: list[tuple[int, float]] = []
 
     def attach(self, debt: Any) -> "Self":
         """Make this the lien securing ``debt`` (a lien belongs to one debt)."""
@@ -54,19 +54,19 @@ class HomeLien:
 
     def start_year(self) -> None:
         """A new year begins."""
-        self.month_start_balances = []
+        self.month_starts = []
 
     def start_month(self) -> None:
         """Note the balance before the month's payment."""
         if self.debt.principal > 0:
-            self.month_start_balances.append(self.debt.principal)
+            self.month_starts.append((self.debt.model.month, self.debt.principal))
 
     @property
     def average_balance_this_year(self) -> float:
         """The year's average balance (of the month-start balances so far; today's before the first): the average-balance
         method of the U.S. debt limit's worksheet (IRS Pub. 936)."""
-        balances = self.month_start_balances
-        return sum(balances) / len(balances) if balances else self.debt.principal
+        starts = self.month_starts
+        return sum(balance for _, balance in starts) / len(starts) if starts else self.debt.principal
 
     def acquisition_split(self, country: str | None = None) -> tuple[float, float]:
         """``(acquisition, grandfathered)`` average balances this year, in the debt's currency: the part of the average

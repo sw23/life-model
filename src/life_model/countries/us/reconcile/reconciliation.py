@@ -789,7 +789,7 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
         return {"3": (benefits, ""), "4": (0.0, ""), "5": (benefits, ""), "6": (None, "timing")}
     if form == "1098":
         mortgage = getattr(agent, "mortgage", None) if agent is not None else None
-        tax = getattr(agent, "property_tax_for_year", None) if agent is not None else None
+        tax = getattr(agent, "property_tax_while_owned", None) if agent is not None else None
         return {
             "1": (mortgage.interest_paid_this_year if mortgage is not None else None, "missing_input"),
             "10": (tax, "missing_input"),

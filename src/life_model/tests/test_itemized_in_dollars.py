@@ -14,10 +14,17 @@ foreign home's property tax and mortgage interest. ZZD converts at 4 a dollar.
 import unittest
 
 from ..account.bank import BankAccount
+from ..account.brokerage import BrokerageAccount, Lot
 from ..charity.daf import DonorAdvisedFund
-from ..charity.donation import Donation
+from ..charity.donation import Donation, DonationType
 from ..countries.us.person_rules import charitable_deductions, unreimbursed_medical_expenses
-from ..countries.us.tax.deductions import deductible_insurance_premiums
+from ..countries.us.profile import us_profile
+from ..countries.us.tax.deductions import (
+    charitable_deduction,
+    deductible_insurance_premiums,
+    settle_property_carryforwards,
+)
+from ..countries.us.tax.federal import FilingStatus
 from ..healthcare.long_term_care import LongTermCare
 from ..healthcare.medical_costs import MedicalCosts
 from ..insurance.general_insurance import Insurance, InsuranceType
@@ -101,6 +108,21 @@ class TestCharityInDollars(unittest.TestCase):
         fund.contribute(8_000)
         self.assertEqual(fund.contributions_by_currency, {"ZZD": 8_000})
         self.assertAlmostEqual(charitable_deductions(self.abe), 2_000, places=6)
+
+    def test_what_is_left_of_a_gift_of_zzd_shares_is_carried_in_dollars(self):
+        """400,000 ZZD of shares are $100,000. With $100,000 of income, $30,000 (30%) is deducted in 2026, less the floor
+        of $500, and $70,000 is carried, with the floor (IRC §170(b)(1)(C), (d)(1)(C))."""
+        shares = Lot(400_000, 100_000, 2015)
+        BrokerageAccount(self.abe, company="Broker", lots=[shares], growth_pct=0, dividend_yield_pct=0, currency="ZZD")
+        gift = Donation(self.abe, "Charity", 400_000, donation_type=DonationType.STOCK)
+        gift.make_donation()
+        self.assertEqual(gift.property_by_currency, {"ZZD": 400_000})
+        config = self.abe.model.config_for_year(2026)
+        found = charitable_deduction([self.abe], 100_000, FilingStatus.SINGLE, config)
+        self.assertAlmostEqual(found.property_allowed, 30_000)
+        settle_property_carryforwards([self.abe], found.property_allowed, 2026, config, floor_disallowed=500)
+        ((year, carried),) = us_profile(self.abe).charitable_property_carryforwards
+        self.assertEqual((year, round(carried, 2)), (2026, 70_500))
 
 
 class TestOneCurrency(unittest.TestCase):
