@@ -33,7 +33,16 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-__all__ = ["Charge", "Estate", "EstateInCountry", "death_tax_systems", "pay_charge", "situs_estate_systems"]
+__all__ = [
+    "Charge",
+    "Estate",
+    "EstateInCountry",
+    "PaidInLastYear",
+    "PaidThrough",
+    "death_tax_systems",
+    "pay_charge",
+    "situs_estate_systems",
+]
 
 #: ``(year, month)``.
 YearMonth = tuple[int, int]
@@ -109,6 +118,26 @@ class EstateInCountry:
     estate: Estate
     country: str
     value: float
+
+
+@dataclass(frozen=True)
+class PaidThrough:
+    """How far the year's payments on a home or a debt had come when ``owner`` died and somebody took it over: the
+    ``amount`` paid so far this year (a home's property tax, a debt's interest), over ``months`` monthly payments."""
+
+    owner: Any
+    amount: float
+    months: int = 0
+
+
+@dataclass
+class PaidInLastYear:
+    """The homes and debts that passed from somebody to their inheritor, each as it stood at the death
+    (``Home.pass_on``, ``Debt.pass_on``): what they had paid on them that year is a cost of their own last return."""
+
+    homes: list = field(default_factory=list)
+    home_equity_lines: list = field(default_factory=list)
+    student_loans: list = field(default_factory=list)
 
 
 def death_tax_systems(person: Any, year: int, month: int) -> list:

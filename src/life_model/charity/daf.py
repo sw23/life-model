@@ -2,6 +2,7 @@
 #
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
+import copy
 import html
 from typing import TYPE_CHECKING, cast
 
@@ -99,6 +100,25 @@ class DonorAdvisedFund(Investment):
 
     #: The fund's money has been given to the sponsoring charity: it is not the household's.
     IN_NET_WORTH = False
+
+    def settle_donor_death(self, successor: "Person | None") -> None:
+        """Go on with ``successor`` (the surviving spouse, or whoever inherits) as the fund's adviser: the money is the
+        sponsoring charity's (IRC §4966(d)(2)(A)(ii)), so it passes outside the estate. With nobody to advise it, the
+        fund leaves the simulation.
+
+        What was contributed this year stays registered to the donor, for the return of the year: the joint one, or
+        their own.
+        """
+        if successor is None:
+            self.remove()
+            return
+        donor, funds = self.person, cast(LifeModel, self.person.model).registries.donor_advised_funds
+        funds.unregister(donor, self)
+        funds.register(donor, copy.copy(self))
+        self.person = successor
+        self.stat_contributions_this_year = 0
+        self.contributions_by_currency = {}
+        funds.register(successor, self)
 
     def contribute(self, amount: float) -> float:
         """Contribute to DAF from person's bank account (creates tax deduction)

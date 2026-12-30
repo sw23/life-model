@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
+import copy
 import html
 import math
 from calendar import monthrange
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from ..base_classes import Loan
 from ..countries import get_country
 from ..currency import format_amount
+from ..death import PaidThrough
 from ..debt.interest import MonthlyInterest
 from ..debt.lien import PurchaseLien
 from ..debt.terms import MortgageRateCompounding, parse_origination, scheduled_balance
@@ -172,6 +174,8 @@ class Home(LifeModelAgent):
         self.year_payment: dict[str, float] = {}
         #: The property tax paid with this year's monthly payments so far.
         self.property_tax_paid_this_year = 0.0
+        #: How far the year's payments had come at the death of each owner it passed from this year.
+        self.paid_through: list[PaidThrough] = []
 
         # Bind the mortgage to this owner (a Mortgage is constructed before its Home, so it defers
         # agent registration until the Home adopts it).
@@ -497,6 +501,16 @@ class Home(LifeModelAgent):
         self.community_property = None
         self.purchase_period = (self.model.year, self.model.month)
 
+    def pass_on(self) -> "Home":
+        """The owner has died and somebody takes the home over: return it as it stands, with the property tax and the
+        mortgage interest the owner paid this year, and note here how far that came. The copy is only to read."""
+        as_it_stood = copy.copy(self)
+        as_it_stood.paid_through = list(self.paid_through)
+        if self.mortgage is not None:
+            as_it_stood.mortgage = self.mortgage.pass_on()
+        self.paid_through.append(PaidThrough(self.person, self.property_tax_paid_this_year))
+        return as_it_stood
+
     def make_monthly_payment(self) -> float:
         """Pay this month's housing costs: a twelfth of the year's home expenses and PMI, and one
         mortgage payment (PMI and the mortgage from the month after the loan is made). Improvement spending accrues to the cost basis. ``year_payment`` holds the
@@ -526,6 +540,7 @@ class Home(LifeModelAgent):
 
     def on_year_start(self):
         self.property_tax_paid_this_year = 0.0
+        self.paid_through = []
 
     def make_yearly_payment(self, extra_to_principal: float = 0) -> float:
         """Pay a year of housing costs at once: home expenses, PMI, and the mortgage (twelve

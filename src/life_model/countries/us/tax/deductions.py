@@ -22,6 +22,8 @@ from ..profile import us_profile
 from .federal import FilingStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ....config.financial_config import FinancialConfig
     from ....model import LifeModel
     from ....people.person import Person
@@ -276,28 +278,13 @@ def settle_property_carryforwards(
     gifts first, then carryforwards oldest first; the excess carries five years. From 2026, property
     disallowed by the 0.5% floor carries over only when the year already has a property carryover
     (§170(d)(1)(C))."""
-    cfg = config.tax.federal.charitable
     current = sum(
         getattr(d, "get_property_deduction_amount", lambda: 0.0)() for member in members for d in member.donations
     )
-    room = allowed
-    used_current = min(current, room)
-    room -= used_current
-    remaining = []
-    for member in members:
-        entries = _property_carryforwards(member)
-        for entry_year, amount in sorted(entries):
-            if not _usable(entry_year, year, config):
-                continue
-            take = min(amount, room)
-            room -= take
-            if amount - take > 0 and year - entry_year < cfg.carryforward_years:
-                remaining.append((entry_year, amount - take))
-        entries.clear()
-    excess = current - used_current
-    if excess > 0 and cfg.carryforward_years > 0:
-        remaining.append((year, excess + floor_disallowed))
-    _property_carryforwards(members[0]).extend(remaining)
+    entries = [_property_carryforwards(member) for member in members]
+    kept = _settle_carryforwards(members, entries, current, allowed, year, config, floor_disallowed, _property_excess)
+    for member, remaining in zip(members, kept, strict=True):
+        us_profile(member).charitable_property_carryforwards = remaining
 
 
 def settle_charitable_carryforwards(
@@ -308,28 +295,90 @@ def settle_charitable_carryforwards(
     Current-year gifts are deducted first, then carryforwards oldest first (Treas. Reg. 1.170A-10).
     Carryforwards are used up even in a year the return takes the standard deduction, as the
     regulations require. The excess of this year's gifts over the cap carries to the next
-    ``carryforward_years`` years; older entries expire. The pooled carryforward lives on the first
-    member (the return's head); a carryforward does not survive its holder's death. Cash disallowed by
-    the 2026+ 0.5% floor (``floor_disallowed``) joins the carryover only in a year that has one
-    (§170(d)(1)(C)).
+    ``carryforward_years`` years; older entries expire. Spouses on a joint return pool their
+    carryforwards, and each keeps their own part of what is left (:func:`_shares_of_excess`): it goes with
+    them to a separate return after a divorce, and ends with them at a death, after the return of that year
+    (Treas. Reg. 1.170A-10(d)(4)). Cash disallowed by the 2026+ 0.5% floor (``floor_disallowed``) joins the
+    carryover only in a year that has one (§170(d)(1)(C)).
     """
-    cfg = config.tax.federal.charitable
-    room = charitable_cap(agi, config)
     current = sum(_charitable_deductions(member) for member in members)
+    entries = [us_profile(member).charitable_carryforwards for member in members]
+    room = charitable_cap(agi, config)
+    kept = _settle_carryforwards(members, entries, current, room, year, config, floor_disallowed, _cash_excess)
+    for member, remaining in zip(members, kept, strict=True):
+        us_profile(member).charitable_carryforwards = remaining
+
+
+def _settle_carryforwards(
+    members: "list[Person]",
+    entries: "list[list[tuple[int, float]]]",
+    current: float,
+    room: float,
+    year: int,
+    config: "FinancialConfig",
+    floor_disallowed: float,
+    excess_of: "Callable[[CharitableDeduction], tuple[float, float]]",
+) -> "list[list[tuple[int, float]]]":
+    """What each member still carries after a return that could deduct ``room``: this year's ``current`` gifts use it
+    first, then the members' ``entries`` ``[(year given, amount), ...]``, oldest first. What a year's gifts give up is
+    taken from the spouses in proportion, so the ratio between their parts stays that of the year of the gift."""
+    keep_years = config.tax.federal.charitable.carryforward_years
     used_current = min(current, room)
     room -= used_current
-
-    remaining = []
-    for member in members:
-        for entry_year, amount in sorted(us_profile(member).charitable_carryforwards):
-            if not _usable(entry_year, year, config):
-                continue  # expired before this year
-            take = min(amount, room)
-            room -= take
-            if amount - take > 0 and year - entry_year < cfg.carryforward_years:
-                remaining.append((entry_year, amount - take))
-        us_profile(member).charitable_carryforwards = []
+    kept: list[list[tuple[int, float]]] = [[] for _ in members]
+    for entry_year in sorted({y for own in entries for y, _ in own if _usable(y, year, config)}):
+        amounts = [sum(amount for y, amount in own if y == entry_year) for own in entries]
+        total = sum(amounts)
+        if total <= 0:
+            continue
+        take = min(total, room)
+        room -= take
+        if total - take <= 0 or year - entry_year >= keep_years:
+            continue
+        for remaining, amount in zip(kept, amounts, strict=True):
+            if amount > 0:
+                remaining.append((entry_year, amount - take * (amount / total)))
     excess = current - used_current
-    if excess > 0 and cfg.carryforward_years > 0:
-        remaining.append((year, excess + floor_disallowed))
-    us_profile(members[0]).charitable_carryforwards = remaining
+    if excess > 0 and keep_years > 0:
+        shares = _shares_of_excess(members, config, excess_of)
+        for remaining, share in zip(kept, shares, strict=True):
+            if share > 0:
+                remaining.append((year, (excess + floor_disallowed) * share))
+    return kept
+
+
+def _shares_of_excess(
+    members: "list[Person]",
+    config: "FinancialConfig",
+    excess_of: "Callable[[CharitableDeduction], tuple[float, float]]",
+) -> list[float]:
+    """Each member's share of a return's excess contributions: in proportion to the excess each spouse would have had
+    on a separate return (Treas. Reg. 1.170A-10(d)(4)(i)), or to what each gave when neither would have had one."""
+    if len(members) == 1:
+        return [1.0]
+    from ..person_rules import agi
+
+    alone = [
+        excess_of(charitable_deduction([member], agi(member), FilingStatus.MARRIED_FILING_SEPARATELY, config))
+        for member in members
+    ]
+    for parts in zip(*alone, strict=True):
+        total = sum(parts)
+        if total > 0:
+            return [part / total for part in parts]
+    return [1.0] + [0.0] * (len(members) - 1)
+
+
+def _cash_excess(alone: CharitableDeduction) -> tuple[float, float]:
+    """``(excess, given)`` of a year's cash gifts on one person's own return."""
+    return _excess(alone.cash_given, alone.cash_allowed, alone.floor_cash), alone.cash_given
+
+
+def _property_excess(alone: CharitableDeduction) -> tuple[float, float]:
+    """``(excess, given)`` of a year's gifts of property on one person's own return."""
+    return _excess(alone.property_given, alone.property_allowed, alone.floor_property), alone.property_given
+
+
+def _excess(given: float, allowed: float, floor: float) -> float:
+    """The part of a year's gifts over its limit, with what the floor took when there is one (§170(d)(1)(C))."""
+    return given - allowed + floor if given > allowed else 0.0

@@ -9,6 +9,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ..countries import get_country, on_register, region_field_country
+from ..death import PaidInLastYear
 from ..frame_columns import reports_country_stats
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..ledger import FlowKind, cash_label, debt_label
@@ -329,6 +330,8 @@ class Person(LifeModelAgent):
         #: Who settles this person's final return (set at death), or None: alive, or with no one to inherit (their
         #: estate settles it at the death).
         self.settled_by: Person | None = None
+        #: Set at the person's death: the homes and debts that passed to their inheritor, for their own last return.
+        self.paid_in_last_year = PaidInLastYear()
         self.debt = unpaid_bills_debt
         if self.debt:
             self.model.ledger.name_label(debt_label(self), f"{self.name}'s unpaid-bills debt")
@@ -1762,8 +1765,12 @@ class Person(LifeModelAgent):
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
           * Recurring gifts end with the giver, or go on with a surviving spouse, never with another heir
             (:meth:`~life_model.charity.donation.Donation.settle_donor_death`).
+          * A donor-advised fund goes on with the inheritor as its adviser, outside the estate
+            (:meth:`~life_model.charity.daf.DonorAdvisedFund.settle_donor_death`).
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
+          * Mortgage and student loan interest and property tax paid before the death are deducted on the deceased's own
+            return of the year, what is paid after it on the inheritor's (:meth:`_keep_what_was_paid`).
           * A federal student loan is discharged; every other debt, a private student loan included, passes to the heir
             with the estate (the law gives a lender a claim on the estate, not on the heir).
           * The deceased's living budget ends with them, except the ``Spending.survivor_pct`` share that joins a
@@ -1809,6 +1816,10 @@ class Person(LifeModelAgent):
         # Recurring gifts end, or go on with a surviving spouse; the year's stay on the decedent's return.
         for donation in list(self.donations):
             donation.settle_donor_death(spouse)
+
+        # A donor-advised fund is the sponsoring charity's: the inheritor advises it, the year's contributions stay here.
+        for fund in list(self.donor_advised_funds):
+            fund.settle_donor_death(inheritor)
 
         # 3d. Settle pensions: a survivor election continues a reduced stream to a surviving
         #     spouse; otherwise the pension terminates. Done BEFORE the estate transfer (so the
@@ -2052,10 +2063,15 @@ class Person(LifeModelAgent):
                 pension.end_at_death()
 
     def _owned_financial_agents(self) -> list["LifeModelAgent"]:
-        """All balance-holding accounts (bank, brokerage, IRAs, HSA, 401k) owned by this person."""
+        """All balance-holding accounts (bank, brokerage, IRAs, HSA, 401k) owned by this person. A donor-advised fund,
+        whose money is the sponsoring charity's, is none."""
         from ..base_classes import FinancialAccount
 
-        return [a for a in self.model.agents if isinstance(a, FinancialAccount) and getattr(a, "person", None) is self]
+        return [
+            a
+            for a in self.model.agents
+            if isinstance(a, FinancialAccount) and a.IN_NET_WORTH and getattr(a, "person", None) is self
+        ]
 
     def _death_tax_systems(self) -> list:
         """The tax systems whose death rules apply: those taxing the person as a resident or citizen this month
@@ -2131,6 +2147,7 @@ class Person(LifeModelAgent):
             for home in self.homes:
                 home.pass_to_heir()
 
+        self._keep_what_was_paid()
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
 
@@ -2279,6 +2296,16 @@ class Person(LifeModelAgent):
                 by_country.setdefault(country, []).append(account)
         found = [(get_country(country).tax_system, group) for country, group in by_country.items()]
         return [(system, group) for system, group in found if system is not None]
+
+    def _keep_what_was_paid(self) -> None:
+        """Keep the homes and the home and student loans about to pass on as they stand: what this person paid on them
+        this year (mortgage interest, property tax) is a cost of their own last return, not of the inheritor's."""
+        if self.model.current_stage is None and self.model.period == 0:
+            return  # before the first month: nothing has been paid
+        kept = self.paid_in_last_year
+        kept.homes = [home.pass_on() for home in self.homes]
+        kept.home_equity_lines = [line.pass_on() for line in self.home_equity_lines]
+        kept.student_loans = [loan.pass_on() for loan in self.student_loans]
 
     def _reassign_owned_agents(self, inheritor: "Person"):
         """Reassign ownership of every owned agent (accounts, homes, jobs, insurance, debts) to

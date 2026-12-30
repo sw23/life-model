@@ -125,6 +125,20 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
   of income, a gift of $40,000 and a death in July, a single person's last federal tax for 2026 is $11,718 in place of
   $16,393. A surviving spouse still goes on with the gifts; if the couple files separately, that year's gift is now on the
   return of the one who gave it.
+- **A contribution to a donor-advised fund** in the year of the giver's death is deducted on the giver's own return, unless a
+  spouse files jointly with them. The heir's return had it. With $120,000 of income, a contribution of $40,000 and a death
+  in July, a single person's last federal tax for 2026 is $11,718 in place of $16,393. The fund's balance is no longer in the
+  estate: $500,000 in a fund could cost the heir up to $200,000 of estate tax. The heir advises the fund, as before.
+- **Charitable gifts above the yearly limit** are carried forward by the spouse whose they are. After a joint return one spouse
+  had all of them, so a surviving spouse deducted $128,600 of a gift of $200,000 by the deceased in later years. The
+  deceased's part now ends with the return of the year of the death, and each spouse keeps their own after a divorce.
+- **Mortgage interest and property tax in the year of a death** are deducted by whoever paid them. An heir deducted all of the
+  year's, and so did a surviving spouse who filed separately. With $120,000 of income, a mortgage of $600,000 at 6% and
+  $12,000 of property tax, the last federal tax of somebody who dies in July 2026 is $15,165 in place of $16,393.
+- **Student loan interest** is deducted only for the person who took out the loan. An heir or a surviving spouse who went on
+  paying a private loan deducted up to $2,500 a year, and an heir also what the deceased had paid.
+- **An `end_rental` event** ends a rental that passed to somebody else at a death, also when it names the person who died. The
+  rent went on to the end of the run.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country

@@ -54,6 +54,8 @@ from .tax.federal import FilingStatus, get_federal_standard_deduction
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from ...death import PaidInLastYear, PaidThrough
+    from ...debt.base import Debt
     from ...housing.home import Home
     from ...people.family import Family
     from ...people.payment_unit import PaymentUnit
@@ -170,14 +172,47 @@ def medical_expense_deduction(person: "Person") -> float:
 def salt_paid(person: "Person", state_income_tax_paid: float = 0.0) -> float:
     """State and local taxes paid this year before the cap: property tax on the person's homes
     (:func:`_property_tax_in_dollars`) plus ``state_income_tax_paid``."""
-    return state_income_tax_paid + sum(_property_tax_in_dollars(home) for home in person.homes)
+    return state_income_tax_paid + sum(_property_tax_in_dollars(home, person) for home in _homes(person))
 
 
-def _property_tax_in_dollars(home: "Home") -> float:
-    """``home``'s property tax for the year in dollars: a home in another currency has it converted at the year's
-    average rate (the rate the qualified residence interest converts a debt's interest at). The last return of an owner
-    with no one to inherit has what they paid before the death."""
-    tax = home.property_tax_paid_this_year if home.person.is_deceased else home.property_tax_for_year
+def _joint_decedent(person: "Person") -> "Person | None":
+    """The spouse who died this year and is on a joint return with ``person``."""
+    if person.spouse is not None or us_profile(person).filing_status != FilingStatus.MARRIED_FILING_JOINTLY:
+        return None
+    return getattr(person, "deceased_spouse_this_year", None)
+
+
+def _left_on_own_return(person: "Person") -> "PaidInLastYear | None":
+    """What passed from ``person`` at their death this year, when their last return is their own: what they paid on it is
+    deducted there. None on a joint return with the survivor, where the survivor's figures are the whole year's."""
+    survivor = person.spouse
+    if not person.is_deceased or (survivor is not None and _joint_decedent(survivor) is person):
+        return None
+    return person.paid_in_last_year
+
+
+def _homes(person: "Person") -> "list[Home]":
+    """The homes whose costs this year are on ``person``'s return."""
+    left = _left_on_own_return(person)
+    return person.homes if left is None else [*person.homes, *left.homes]
+
+
+def _paid_by_others(person: "Person", item: "Home | Debt") -> "PaidThrough | None":
+    """How far the year's payments on ``item`` had come when ``person`` took it over from somebody who died this year:
+    the part on another return (IRC §§163(a), 164(a) and 691(b): whoever pays, deducts). None when all of the year is on
+    this return."""
+    partner = _joint_decedent(person)
+    return next((paid for paid in reversed(item.paid_through) if paid.owner is not partner), None)
+
+
+def _property_tax_in_dollars(home: "Home", person: "Person") -> float:
+    """``home``'s property tax for the year on the return of ``person`` in dollars: a home in another currency has it
+    converted at the year's average rate (the rate the qualified residence interest converts a debt's interest at).
+    Somebody who died has what they paid before the death, and whoever took their home over the rest."""
+    tax = home.property_tax_paid_this_year if person.is_deceased else home.property_tax_for_year
+    before = _paid_by_others(person, home)
+    if before is not None:
+        tax -= before.amount
     currency = getattr(home, "currency", US_TAX_CURRENCY)
     if currency == US_TAX_CURRENCY:
         return tax
@@ -229,14 +264,12 @@ def itemized_deductions(
     # acquisition-debt limits (IRC §163(h)(3); a separate return gets half of the limits).
     itemized += qualified_residence_interest(person)
     itemized += unrecovered_annuity_basis(person)
-    salt_paid = state_income_tax_paid
-    for home in person.homes:
-        salt_paid += _property_tax_in_dollars(home)
+    paid = salt_paid(person, state_income_tax_paid)
 
     if include_salt:
         # SALT deduction (property tax + state income tax) is capped (the year's cap and phase-down).
         cap = salt_cap(us_profile(person).filing_status, agi(person, additional_income), person.model.year_config)
-        itemized += min(salt_paid, cap)
+        itemized += min(paid, cap)
 
     return itemized
 
@@ -249,13 +282,10 @@ def itemized_deduction_components(
     on the person's own AGI) and ``unrecovered_annuity_basis``. Charity is added per return (it is capped at the return's
     AGI)."""
     mortgage_interest = qualified_residence_interest(person)
-    salt_paid = state_income_tax_paid
-    for home in person.homes:
-        salt_paid += _property_tax_in_dollars(home)
     cap = salt_cap(us_profile(person).filing_status, agi(person, additional_income), person.model.year_config)
     return {
         "mortgage_interest": mortgage_interest,
-        "salt": min(salt_paid, cap),
+        "salt": min(salt_paid(person, state_income_tax_paid), cap),
         "medical": medical_expense_deduction_with(person, additional_income),
         "unrecovered_annuity_basis": unrecovered_annuity_basis(person),
     }
@@ -340,6 +370,14 @@ def _spouse_itemizes_separately(person: "Person") -> bool:
         return False
     own_standard = get_federal_standard_deduction(us_profile(spouse).filing_status, spouse.model.year_config)
     return total_itemized_deductions(spouse) > own_standard
+
+
+def student_loan_interest(person: "Person") -> float:
+    """The student loan interest ``person`` paid this year on loans they took out themselves (IRC §221(d)(1)): the
+    deduction is for somebody with a legal obligation to pay it (26 CFR §1.221-1(b)(1)), which an inheritor who goes on
+    paying the loan does not have. Somebody who died has what they paid before the death."""
+    loans = [*person.student_loans, *person.paid_in_last_year.student_loans]
+    return sum(loan.interest_paid_this_year for loan in loans if loan.borrower is person)
 
 
 def remaining_401k_elective_room(person: "Person") -> float:
@@ -709,12 +747,19 @@ def qualified_residence_interest(person: "Person", home: "Home | None" = None) -
     With ``home``, the part of it on that home's mortgage and lines (the limit is still figured over every debt).
     This is the U.S. rule behind ``USTaxSystem.housing_items``. The result is in dollars: a debt in another
     currency has its interest and balances converted at the year's average rate before the dollar limits apply.
+
+    In the year of a death, interest paid before it is on the last return of whoever died and interest paid after it on
+    that of whoever took the loan over with the home, each with the average balance of their own months. A joint return
+    has all of it.
     """
     model = person.model
     federal = model.year_config.tax.federal
     share = 0.5 if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY else 1.0
-    debts = [home.mortgage for home in person.homes if getattr(home, "mortgage", None) is not None]
-    debts += [line for line in person.home_equity_lines if line.lien.tracks_use]
+    debts: list[Debt] = [home.mortgage for home in _homes(person) if home.mortgage is not None]
+    left = _left_on_own_return(person)
+    lines = person.home_equity_lines if left is None else [*person.home_equity_lines, *left.home_equity_lines]
+    debts += [line for line in lines if line.lien.tracks_use]
+    debts = [debt.paid_since(_paid_by_others(person, debt)) for debt in debts]
     interest = acquisition = grandfathered = 0.0
     own = 0.0
     for debt in debts:
