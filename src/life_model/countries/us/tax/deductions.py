@@ -278,9 +278,7 @@ def settle_property_carryforwards(
     gifts first, then carryforwards oldest first; the excess carries five years. From 2026, property
     disallowed by the 0.5% floor carries over only when the year already has a property carryover
     (§170(d)(1)(C))."""
-    current = sum(
-        getattr(d, "get_property_deduction_amount", lambda: 0.0)() for member in members for d in member.donations
-    )
+    _, _, current = _gifts(members)
     entries = [_property_carryforwards(member) for member in members]
     kept = _settle_carryforwards(members, entries, current, allowed, year, config, floor_disallowed, _property_excess)
     for member, remaining in zip(members, kept, strict=True):
