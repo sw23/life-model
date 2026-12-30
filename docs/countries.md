@@ -1434,7 +1434,8 @@ What is real today:
   `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
-  block with the people's returns from before the run (`canada.earlier_returns`). What an owner did with a first-home plan
+  block with the people's returns from before the run (`canada.earlier_returns`) and what the principal residence exemption
+  needs from then (`canada.designated_years`, `canada.home_purchases`). What an owner did with a first-home plan
   before the run is in the account's `canada` block. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1520,13 +1521,19 @@ of both spouses:
 - *Homes.* Every home is taken to be lived in. A couple's joint home is half each spouse's, and each reports half of the gain
   (`joint: false` for a home of one of them). The home sold first takes the years it needs for the principal residence
   exemption, and a home sold when no year is left has none. That is so for homes sold in the same year too, where the
-  owner may choose on the return and could do better by giving the years to the home that gained more a year. Homes that
+  owner may choose on the return and could do better by giving the years to the home that gained more a year. A couple
+  shares the years they were married throughout, so the years up to and including that of a marriage in the run stay each
+  one's own. A marriage from before the run is taken to have lasted throughout, and so is one of the run in a household
+  saved after it. A home without a `purchase_year` counts from the first year of the run, also of one saved and run on. Homes that
   pass together at a death to someone other than the spouse, or to nobody, have the years where they exempt the most gain.
   A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
   transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
   That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
-  `cost_basis`. Prepaid property tax and the costs of the mortgage are no cost of the home, so leave them out of the closing
-  costs; the mortgage insurance premium is not counted.
+  `cost_basis` or the U.S. taxes the buyer too: a home has one cost, and for a U.S. citizen in Canada it is the price, so
+  Canada's gain is too large by those costs. Prepaid property tax and the costs of the mortgage are no cost of the home, so
+  leave them out of the closing costs; the mortgage insurance premium is not counted. The years that homes sold before the run used, and the month a
+  home was bought in when that was in the twelve months before it, are in the household's `canada` block
+  (`designated_years`, `home_purchases`). A household saved during a run has them, a home without an `id` left out.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. Every estate pays the Estate Administration Tax on what passes by the will, which includes a
   registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is owed on its

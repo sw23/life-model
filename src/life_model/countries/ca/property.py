@@ -10,13 +10,14 @@
 * :func:`insurance_premium`: the CMHC premium on a mortgage above the uninsured loan-to-value, which is added to the
   principal. Ontario's retail sales tax on the premium, paid in cash at closing, is not charged.
 * :func:`exempt_gain`: the principal residence exemption (Income Tax Folio S1-F3-C2). For each year a family (a person
-  and their spouse) owned more than one home, only one can be designated: the home sold first takes the years it needs,
-  and a later one what is left (with none left, nothing is exempt). An owned home is taken to be lived in. A home owned before
-  the run with no purchase year counts from the run's first year.
+  and their spouse, for the years they were married throughout) owned more than one home, only one can be designated: the
+  home sold first takes the years it needs, and a later one what is left (with none left, nothing is exempt). An owned
+  home is taken to be lived in. A home owned before the run with no purchase year counts from the run's first year.
 * :func:`designate_at_death`: the same exemption for the homes deemed sold together at a death, whose years go where they
   exempt the most.
 * The owners of a joint home each report their share of the gain, less the exemption on it (S1-F3-C2, 2.27). What was paid to buy a
-  home, land transfer tax and closing costs, is in its cost (``CATaxSystem.home_costs_in_basis``).
+  home, land transfer tax and closing costs, is in its cost (``CATaxSystem.home_costs_in_basis``), except for a buyer the U.S.
+  taxes too: a home has one cost, and the U.S. rule makes it the price.
 * :func:`is_flipped`: a home sold within twelve months of its purchase has no exemption, and its profit is income in
   full. The exceptions for a life event (a move for work, a separation, a birth) are not modeled, nor are CPP
   contributions on that profit.
@@ -43,6 +44,7 @@ __all__ = [
     "minimum_down_payment",
     "pass_on_designations",
     "share_at_death",
+    "years_used",
 ]
 
 _MONTHS = 12
@@ -109,14 +111,30 @@ def _share(designated: Collection[int], owned: Collection[int]) -> float:
     return min(1.0, (1 + len(designated)) / len(owned)) if designated else 0.0
 
 
-def _years_used(person: Any, *homes: Any) -> set[int]:
-    """The years ``person``'s family has designated for homes other than ``homes``, once each was sold."""
-    family = [who for who in (person, person.spouse) if who is not None and "CA" in who.profiles]
-    taken: set[int] = set()
-    for who in family:
+def _of_the_marriage(person: Any, years: Collection[int]) -> set[int]:
+    """Those of ``years`` that ``person`` and their spouse were married all of: every one for a marriage from before the run,
+    and those after the calendar year of one in it (``CAProfile.married_in``). Only then are they a family with one principal
+    residence between them (S1-F3-C2, 2.13)."""
+    married = person.profile("CA").married_in if "CA" in person.profiles else None
+    return {year for year in years if married is None or year > married}
+
+
+def years_used(person: Any, *homes: Any) -> set[int]:
+    """The years that no other home of ``person``'s can be designated for: those ``person`` has designated for homes other than
+    ``homes``, once each was sold, or before the run (``CAProfile.designated_before``), and those of their spouse's sales in
+    the years they were married throughout. What a spouse designated before the run is in ``person``'s own record."""
+
+    def sold(who: Any) -> set[int]:
+        taken: set[int] = set()
         for other, years, settled in who.profile("CA").residences.values():
             if not any(other is home for home in homes) and (settled or other.sold):
                 taken |= years
+        return taken
+
+    taken = set(person.profile("CA").designated_before) | sold(person) if "CA" in person.profiles else set()
+    spouse = person.spouse
+    if spouse is not None and "CA" in spouse.profiles:
+        taken |= _of_the_marriage(person, sold(spouse))
     return taken
 
 
@@ -149,7 +167,7 @@ def exempt_share(home: Any, person: Any, year: int) -> float:
     from .profile import ca_profile
 
     owned = _years_owned(home, year)
-    (designated,) = designate_years([(owned, 0.0)], _years_used(person, home))
+    (designated,) = designate_years([(owned, 0.0)], years_used(person, home))
     ca_profile(person).residences[id(home)] = (home, designated, False)
     return _share(designated, owned)
 
@@ -165,7 +183,7 @@ def designate_at_death(person: Any, homes: Sequence[Any]) -> None:
         gain = (home.home_value - home.cost_basis - home.total_improvements) * home.share_of(person)
         owned.append(_years_owned(home, model.year))
         gains.append(max(0.0, model.fx.convert(gain, home.currency, "CAD")))
-    designated = designate_years(list(zip(owned, gains, strict=True)), _years_used(person, *homes))
+    designated = designate_years(list(zip(owned, gains, strict=True)), years_used(person, *homes))
     for home, years in zip(homes, designated, strict=True):
         ca_profile(person).residences[id(home)] = (home, years, True)
 
@@ -180,14 +198,15 @@ def share_at_death(home: Any, person: Any) -> float:
 
 
 def pass_on_designations(person: Any, spouse: Any) -> None:
-    """Keep the years ``person``, who died, had designated for homes sold before with the surviving ``spouse``: they were
-    the couple's, so no other home of the spouse's can have them."""
+    """Keep the years ``person``, who died, had designated for homes sold before with the surviving ``spouse``: those of the
+    marriage were the couple's, so no other home of the spouse's can have them."""
     from .profile import ca_profile
 
     kept = ca_profile(spouse).residences
     for key, (home, years, settled) in ca_profile(person).residences.items():
         if settled or home.sold:
-            kept.setdefault(key, (home, years, True))
+            theirs = kept[key][1] if key in kept else frozenset()
+            kept[key] = (home, theirs | _of_the_marriage(person, years), True)
 
 
 def exempt_gain(home: Any, person: Any, gain: float, year: int) -> float:

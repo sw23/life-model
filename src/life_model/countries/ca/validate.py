@@ -311,6 +311,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
     for k, one in enumerate(spec.canada.earlier_returns if spec.canada is not None else ()):
         if one.person not in residents and any(person.id == one.person for person in spec.people):
             need("cross_border", f"canada.earlier_returns[{k}]", "a non-resident's Canadian return")
+    for k, one in enumerate((spec.canada.designated_years or ()) if spec.canada is not None else ()):
+        if one.person not in residents and any(person.id == one.person for person in spec.people):
+            need("cross_border", f"canada.designated_years[{k}]", "a non-resident's principal residence")
     if "fhsa" in needs and "death" in needs:
         for i, person in enumerate(spec.people):
             if person.id not in residents:
@@ -365,6 +368,7 @@ def check_spec(spec, config) -> list:
 
     findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
     findings += [*_purchase_findings(spec, config), *_child_findings(spec, config), *_earlier_return_findings(spec)]
+    findings += _home_history_findings(spec)
     findings += _cpp_findings(spec, config)
     findings += _oas_findings(spec, config)
     for code, uses in needed_features(spec, config).items():
@@ -572,6 +576,45 @@ def _earlier_return_findings(spec) -> Iterator:
             "assessment).",
             "earlier_returns_not_given",
         )
+
+
+def _home_history_findings(spec) -> Iterator:
+    """What the household says of homes sold or bought before the run: about a person and a home of the spec, once each, and
+    in a year that fits."""
+    from ...spec import schema as s
+    from ...spec.validate import ERROR, Finding
+
+    if spec.canada is None:
+        return
+    first, _ = _run_months(spec)
+    known = {person.id for person in spec.people}
+    seen: set[str] = set()
+    for k, one in enumerate(spec.canada.designated_years or ()):
+        path = f"canada.designated_years[{k}]"
+        if one.person not in known:
+            message, fix = f"{one.person!r} is not a person of the household.", "name a person by their id."
+            yield Finding(ERROR, f"{path}.person", message, fix, "unknown_reference")
+        if one.person in seen or any(year > first // 12 for year in one.years):
+            message = f"{one.person}'s years are given twice, or one is after the run's first year."
+            fix = "give one entry for each person, with years up to the start."
+            yield Finding(ERROR, f"{path}.years", message, fix, "designated_year")
+        seen.add(one.person)
+    homes = {home.id: home for person in spec.people for home in person.housing if isinstance(home, s.Home) and home.id}
+    named: set[str] = set()
+    for k, one in enumerate(spec.canada.home_purchases or ()):
+        path = f"canada.home_purchases[{k}]"
+        if one.home not in homes:
+            message, fix = f"{one.home!r} is not a home of the start.", "name a home of people[].housing by its id."
+            yield Finding(ERROR, f"{path}.home", message, fix, "unknown_reference")
+            continue
+        year, month = map(int, one.month.split("-"))
+        if one.home in named or homes[one.home].purchase_year not in (None, year) or year * 12 + month - 1 > first:
+            message = (
+                f"the month {one.home} was bought is given twice, is not in its purchase_year or is after the start."
+            )
+            fix = "give one month for the home, in its purchase_year."
+            yield Finding(ERROR, f"{path}.month", message, fix, "purchase_month")
+        named.add(one.home)
 
 
 def _packaged_child_end() -> int:

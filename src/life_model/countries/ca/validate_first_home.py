@@ -112,9 +112,13 @@ class _Checks:
         from ...spec import schema as s
 
         homes = []
+        block = self.spec.canada
+        bought = {one.home: one.month for one in (block.home_purchases or ())} if block is not None else {}
         for home in self.people[owner].housing if owner in self.people else ():
             if isinstance(home, s.Home):
                 since = None if home.purchase_year is None else month_number(home.purchase_year, 1)
+                if home.id in bought:
+                    since = month_number(*map(int, bought[home.id].split("-")))
                 homes.append((home, since))
         homes += [
             (event.home, month)
