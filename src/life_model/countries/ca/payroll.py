@@ -146,7 +146,7 @@ def settle_contributions(
 ) -> ReturnContributions:
     """Schedule 8 and the EI overpayment: ``slips`` are each employer's pensionable (and insurable) wages for the year,
     ``cpp``, ``cpp2`` and ``ei`` what was withheld, and ``profit`` the net business income. For a year CPP applies to in
-    part (``months``), the wages and profit are prorated."""
+    part (``months``), the wages and profit are prorated. EI premiums on small earnings are refunded (Form T2204)."""
     share = months / MONTHS
     ympe, yampe = law.cpp_ympe * share, law.cpp2_yampe * share
     exemption = law.cpp_basic_exemption * share
@@ -178,7 +178,8 @@ def settle_contributions(
 
     insurable = min(law.ei_max_insurable_earnings, sum(slips))
     ei_required = insurable * pct(law.ei_employee_rate_pct)
-    ei_refund = max(0.0, ei - ei_required)
+    # Form T2204: what is above the required premium, or above the earnings over the refund level if that is more.
+    ei_refund = min(ei, max(0.0, ei - ei_required, ei - max(0.0, insurable - law.ei_refund_earnings)))
     return ReturnContributions(
         cpp_credit_base=base,
         ei_credit_base=ei - ei_refund,

@@ -169,6 +169,9 @@ class CAPayrollYear(StrictModel):
     cpp_last_age: int | None = _field("CPP is contributed through the month of this birthday.")
     ei_max_insurable_earnings: float | None = _field("EI's maximum insurable earnings.")
     ei_employee_rate_pct: float | None = _field("The employee's EI premium rate (outside Quebec).")
+    ei_refund_earnings: float | None = _field(
+        "The year's insurable earnings up to which EI premiums are refunded in full; just above, in part (Form T2204)."
+    )
     ei_employer_multiple: float | None = _field("The employer's premium as a multiple of the employee's.")
     lump_sum_withholding: list[BracketRow] | None = _field(
         "Withholding on a lump sum from a pension plan, an RRSP or a RRIF (outside Quebec): the rate its row gives, on "

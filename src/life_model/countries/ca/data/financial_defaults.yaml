@@ -144,6 +144,7 @@ tax_years:
       cpp_last_age: 70
       ei_max_insurable_earnings: 68900
       ei_employee_rate_pct: 1.63
+      ei_refund_earnings: 2000  # Form T2204 (2025), lines 7 and 8; not indexed
       ei_employer_multiple: 1.4
       lump_sum_withholding:
         - [0, 5000, 10.0]
@@ -312,7 +313,7 @@ tax_years:
       amt_pct_of_federal: 24.63
     # vintage: 2027, source: CRA, T4127 (124th edition, Tables 8.3 to 8.7: CPP, CPP2 and EI rates and maximums); Schedule 8
     #   (5000-S8, 2025), Part 2: the ages; Guide RC4157: lump sums; CRA, "Required tax instalments": the threshold.
-    #   The lower CPP base rate from 2027 is announced and in the CRA's formulas, but not enacted yet.
+    #   The lower CPP base rate from 2027 is law: Canada Gazette, Part II, November 18, 2026, SI/2026-62.
     payroll:
       cpp_basic_exemption: 3500
       cpp_ympe: 76700
@@ -324,6 +325,7 @@ tax_years:
       cpp_last_age: 70
       ei_max_insurable_earnings: 70800
       ei_employee_rate_pct: 1.64
+      ei_refund_earnings: 2000  # Form T2204 (2025), lines 7 and 8; not indexed
       ei_employer_multiple: 1.4
       lump_sum_withholding:
         - [0, 5000, 10.0]

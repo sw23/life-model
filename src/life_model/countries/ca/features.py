@@ -115,9 +115,9 @@ FEATURES: tuple[Feature, ...] = (
         "payroll",
         "Payroll contributions and withholding",
         "CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of "
-        "over-contributions on the return, self-employed CPP, income tax withholding (the T4127 formulas, with "
-        "the credits a person claims from their own age and income), the payer's withholding on a pension and a lump "
-        "sum, and instalments (the prior-year option).",
+        "over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax "
+        "withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's "
+        "withholding on a pension and a lump sum, and instalments (the prior-year option).",
         "A Canadian resident with a job, self-employment or a pension paid in Canada.",
         ("tax_years.<year>.payroll",),
         (

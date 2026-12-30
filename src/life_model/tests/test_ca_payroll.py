@@ -91,6 +91,19 @@ class TestTheReturn(unittest.TestCase):
         self.assertAlmostEqual(found.enhanced_deduction, 711 + 416, places=6)
         self.assertAlmostEqual(found.ei_credit_base, 1123.07, places=6)
 
+    def test_ei_on_small_earnings_is_refunded(self):
+        # Form T2204: all but the earnings above 2,000 come back (line 8), and at most those are credited (line 16).
+        # 1.63% of 1,800 is 29.34; of 2,010, 32.763, less 10; of 2,040, 33.252, below 40. Two employers count together.
+        cases = (((1800,), 29.34, 29.34), ((2010,), 32.763, 22.763), ((2040,), 33.252, 0), ((900, 950), 30.155, 30.155))
+        for slips, paid, refund in cases:
+            with self.subTest(slips=slips):
+                found = settle_contributions(slips=slips, cpp=0, cpp2=0, ei=paid, profit=0, law=LAW.payroll)
+                self.assertAlmostEqual(found.ei_refund, refund, places=6)
+                self.assertAlmostEqual(found.ei_credit_base, paid - refund, places=6)
+        # Less withheld than required, 652 on 40,000: nothing back, and nothing more to pay.
+        found = settle_contributions(slips=(40000,), cpp=0, cpp2=0, ei=647, profit=0, law=LAW.payroll)
+        self.assertEqual((found.ei_refund, found.ei_credit_base), (0, 647))
+
     def test_part_of_a_year_refunds_the_unused_exemption(self):
         # Six months of 5,000 had half the exemption: (30,000 - 1,750) x 5.95% = 1,680.875; required
         # (30,000 - 3,500) x 5.95% = 1,576.75.
