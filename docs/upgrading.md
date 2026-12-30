@@ -176,6 +176,22 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **Capital losses carried forward** stay with the spouse whose they are for as long as they last. After a second joint return
   the first spouse on it had all of them. Of a loss of $50,000 in 2026 by somebody who dies in 2027, the surviving spouse
   could still deduct $44,000 from 2028 on. That is now nothing, and a survivor keeps all of their own.
+- **The minimum tax credit** stays with the spouse whose incentive stock options it comes from. After a joint return the first
+  spouse on it had all of it. Of a credit of $50,000 of somebody who dies in 2025, a surviving spouse with $200,000 of
+  income could still use $8,160 in 2026. Their federal tax for that year is now $36,734 in place of $28,574, and a survivor
+  keeps all of their own.
+- **Life insurance paid to an heir** counts in the federal estate of the person who was insured. With an estate of
+  $14,000,000 and a policy of $3,000,000 for a child, the estate tax is $800,000 in place of $0. What a spouse gets is
+  deducted. Cash held outside a bank account counts too.
+- **A household saved after a death** (`spec_from_model`) can be loaded again when an event still to come, a life insurance
+  policy or a joint annuity names the person who died. It was refused as an "unknown person", or could not be saved. The
+  events the rest of the run would skip are left out, and one on a home, a loan or a bank account names whoever has it now.
+- **Events of somebody who has died** no longer change what the living have. A `convert_to_roth` with a `source` emptied the
+  heir's IRA into the account of the deceased. A marriage dated after the death gave the survivor joint tax brackets: with
+  $70,000 a year, $9,741 of federal tax for 2032 in place of $12,393. A `change_contribution` stopped the run. All are
+  skipped now.
+- **A joint annuity whose second person dies before the payments begin** pays for the owner's life alone. The run stopped with
+  an error.
 - **Shares in another currency given to charity**: what is above the yearly limit is carried forward in dollars. The gift
   was counted in its own currency, so of shares worth $100,000 in a currency at four to the dollar, $370,000 was carried in
   place of $70,000 (with an income of $100,000).

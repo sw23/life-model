@@ -3783,6 +3783,10 @@ class Relationships(SpecModel):
 class EventBase(SpecModel):
     """Common event fields."""
 
+    #: The field with the id of the item the event acts on, when it does so for whoever has the item by then, after its
+    #: person's death too. None: the event is its person's own act, and nothing happens after their death.
+    ACTS_ON: ClassVar[str | None] = None
+
     id: Identifier | None = spec_field(None, description="Event id (needed to anchor relative events).")
     at: At = spec_field(description="When the event happens: {year}, {age} or {relative: {after, years}}.")
     person: Identifier = spec_field(description="Person the event applies to.")
@@ -3910,6 +3914,8 @@ class BuyHomeEvent(EventBase):
 class SellHomeEvent(EventBase):
     """Sell a home: pay off the mortgage, realize the equity, tax the gain above the exclusion."""
 
+    ACTS_ON: ClassVar[str | None] = "home"
+
     action: Literal["sell_home"]
     home: Identifier = spec_field(description="Id of the home.")
     selling_cost_pct: NonNegativePercent | None = spec_field(
@@ -3926,6 +3932,8 @@ class StartRentalEvent(EventBase):
 
 class EndRentalEvent(EventBase):
     """Stop renting a home."""
+
+    ACTS_ON: ClassVar[str | None] = "rental"
 
     action: Literal["end_rental"]
     rental: Identifier = spec_field(description="Id of the rental that ends.")
@@ -3982,6 +3990,8 @@ class AddAccountEvent(EventBase):
 
 class ReserveCashEvent(EventBase):
     """Move cash from an owned bank into an earmark until its scheduled release."""
+
+    ACTS_ON: ClassVar[str | None] = "bank"
 
     action: Literal["reserve_cash"]
     bank: Identifier = spec_field(description="Id of the owner's funding bank.")
@@ -4105,6 +4115,8 @@ class RefinanceEvent(EventBase):
 
     _OMIT_WHEN_NONE = ("rate_pct", "pmi")
 
+    ACTS_ON: ClassVar[str | None] = "debt"
+
     action: Literal["refinance"]
     debt: Identifier = spec_field(description="Id of the home (its mortgage) or of the car / student loan.")
     rate_pct: NonNegativePercent | None = spec_field(
@@ -4144,6 +4156,8 @@ class RefinanceEvent(EventBase):
 class MortgageRenewalEvent(EventBase):
     """Renew a mortgage before the specified month's payment, with no new borrowing or fees."""
 
+    ACTS_ON: ClassVar[str | None] = "home"
+
     action: Literal["renew_mortgage"]
     at: At = spec_field(description="Effective month as YYYY-MM or {year, month, day: 1}.")
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
@@ -4182,6 +4196,8 @@ class MortgageMaturityEvent(EventBase):
     The engine accepts the supplied date and bypasses prepayment caps and fees. Any funding gap becomes unpaid-bills debt.
     """
 
+    ACTS_ON: ClassVar[str | None] = "home"
+
     action: Literal["pay_mortgage_at_maturity"]
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
     interest_due: NonNegativeMoney = spec_field(
@@ -4204,6 +4220,8 @@ class MortgageMaturityEvent(EventBase):
 class MortgagePrepaymentEvent(EventBase):
     """Apply surplus bank cash to mortgage principal after bills, reserving cash for taxes."""
 
+    ACTS_ON: ClassVar[str | None] = "home"
+
     action: Literal["prepay_mortgage"]
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
     cash_fraction: float = spec_field(
@@ -4224,6 +4242,8 @@ class MortgagePrepaymentEvent(EventBase):
 class HelocDrawEvent(EventBase):
     """Draw on a home equity line: to the bank, or spent on improvements to the home securing it."""
 
+    ACTS_ON: ClassVar[str | None] = "heloc"
+
     action: Literal["heloc_draw"]
     heloc: Identifier = spec_field(description="Id of the home equity line (a 'heloc' debt).")
     amount: NonNegativeMoney = spec_field(description="Amount drawn (up to the available credit).", unit="money")
@@ -4233,6 +4253,8 @@ class HelocDrawEvent(EventBase):
 
 
 class BridgeEvent(EventBase):
+    ACTS_ON: ClassVar[str | None] = "bridge"
+
     bridge: Identifier = spec_field(description="Id of the borrower's approved bridge line.")
 
     @model_validator(mode="after")

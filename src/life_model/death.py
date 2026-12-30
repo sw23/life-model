@@ -31,7 +31,7 @@ What the estate cannot pay is never paid. There is no estate tax.
 """
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
@@ -68,19 +68,22 @@ class Estate:
     """A decedent's estate, valued before anything is transferred.
 
     * ``inheritor``: who the rest of the estate passes to, or None for nobody;
-    * ``gross_value``: account balances, home equity, revocable trusts and what annuities pay others after the death
-      (``Annuity.value_after_owner_death``), each converted into ``currency`` at the death month's rate before it is
-      summed. A pension's survivor benefit and life insurance are left out;
+    * ``gross_value``: account balances, cash, home equity, revocable trusts, and what annuities
+      (``Annuity.value_after_owner_death``) and the decedent's own life insurance pay others after the death, each
+      converted into ``currency`` at the death month's rate before it is summed. A pension's survivor benefit is left
+      out;
     * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
       the decedent's debts, in ``currency``: what an estate tax applies to (:meth:`taxable_base_in` gives it in a
       tax system's currency);
     * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
-      order first found;
+      order first found. Cash held outside a bank and life insurance paid to somebody have none;
     * ``currency``: the currency ``gross_value`` and ``taxable_base`` are in (the reporting currency; None: the
       currency of whoever reads them);
     * ``marital_share`` and ``deductions``: the parts of ``taxable_base``'s reduction, in ``currency``: the value
       passing to a surviving spouse, and the unpaid final expenses and debts (a system that allows no marital
-      deduction reads :meth:`base_without_marital_share_in`).
+      deduction reads :meth:`base_without_marital_share_in`);
+    * ``insurance`` and ``insurance_to_spouse``: the life insurance in ``gross_value``, and its part in
+      ``marital_share``, in ``currency`` (:meth:`without_insurance`).
     """
 
     decedent: Any
@@ -93,9 +96,26 @@ class Estate:
     currency: str | None = None
     marital_share: float = 0.0
     deductions: float = 0.0
+    insurance: float = 0.0
+    insurance_to_spouse: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_country", MappingProxyType(dict(self.by_country)))
+
+    def without_insurance(self) -> "Estate":
+        """The estate without the decedent's life insurance."""
+        if not self.insurance:
+            return self
+        gross = self.gross_value - self.insurance
+        marital = self.marital_share - self.insurance_to_spouse
+        return replace(
+            self,
+            gross_value=gross,
+            taxable_base=max(0.0, gross - marital - self.deductions),
+            marital_share=marital,
+            insurance=0.0,
+            insurance_to_spouse=0.0,
+        )
 
     def taxable_base_in(self, currency: str) -> float:
         """``taxable_base`` in ``currency``, at the death month's rate (the base itself when it is already in
