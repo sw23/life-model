@@ -30,7 +30,13 @@ from ..countries.us.tax.payments import (
     underpayment_penalty,
     withholding_table,
 )
-from ..countries.us.tax.ptc import MarketplaceCoverage, applicable_figure, estimated_advance_monthly, premium_tax_credit
+from ..countries.us.tax.ptc import (
+    MarketplaceCoverage,
+    applicable_figure,
+    estimated_advance_monthly,
+    fpl_percent,
+    premium_tax_credit,
+)
 from ..countries.us.tax_unit import TaxUnit
 from ..dependents.child import Child
 from ..dependents.dependent import Dependent
@@ -359,6 +365,21 @@ class TestPremiumTaxCredit(unittest.TestCase):
         out = premium_tax_credit(90000, 2, [(1500.0, 1400.0, 500.0)] * 12, FilingStatus.MARRIED_FILING_JOINTLY, params)
         self.assertEqual(out["fpl_percent"], 401)
         self.assertEqual((out["allowed"], out["repayment"]), (0.0, 6000.0))
+
+    def test_a_contribution_that_ends_in_50_cents(self):
+        # Line 8a goes to the nearest dollar, 50 cents up. 2027, single, under 133% of $15,960: 2.15%.
+        params = _view(2027).tax.federal.premium_tax_credit
+        for income, contribution in ((17_000, 366), (19_000, 409), (17_100, 368)):  # 365.50, 408.50 and 367.65
+            with self.subTest(income=income):
+                out = premium_tax_credit(income, 1, [(800.0, 750.0, 0.0)] * 12, FilingStatus.SINGLE, params)
+                self.assertEqual((out["contribution"], out["allowed"]), (contribution, 9_000 - contribution))
+
+    def test_an_income_of_a_whole_percent_of_the_poverty_line(self):
+        # 2027: 106% of $15,960 is $16,917.60, and 207% of it $33,037.20. A cent less is one percent less.
+        params = _view(2027).tax.federal.premium_tax_credit
+        for income, percent in ((16_917.60, 106), (16_917.59, 105), (33_037.20, 207), (33_037.19, 206)):
+            with self.subTest(income=income):
+                self.assertEqual(fpl_percent(income, 1, params), percent)
 
     def test_repayment_limit_2025(self):
         params = _view(2025).tax.federal.premium_tax_credit

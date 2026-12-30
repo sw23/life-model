@@ -561,6 +561,9 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **The premium tax credit under the poverty line** is allowed when part of it was paid in advance. A household whose
   income ended the year below 100% of the line lost the whole credit and repaid the advance: with $13,000 of income in
   2026 and $600 a month in advance, it now gets $1,200 where it owed $7,200. Without an advance there is still no credit.
+- **The premium tax credit** is no longer $1 too high when the household's contribution ends in exactly 50 cents: with
+  $17,000 of income in 2027 the contribution is $366 (2.15% is $365.50), not $365. An income of exactly a whole percent of
+  the poverty line, such as $33,037.20 (207%), is no longer taken as one percent less.
 - **The saver's credit** counts contributions less the distributions that Form 8880 lists. Pensions, Roth withdrawals and
   other untaxed withdrawals now reduce it: a worker of 62 who defers $900 and draws a $6,000 pension gets nothing in place
   of $450. Roth conversions and inherited accounts no longer do: converting $1,500 leaves a $575 credit where it left
