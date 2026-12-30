@@ -1268,7 +1268,7 @@ Opt-in healthcare cost agents.
 
 ## Donation
 
-A recurring charitable donation.
+A recurring charitable donation. It ends when the person dies, or goes on with a surviving spouse.
 
 Builds: `Donation`.
 

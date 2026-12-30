@@ -230,6 +230,16 @@ too much.
   joint return with a surviving spouse, or their final return. So do the final medical costs the estate pays (IRC §213(c)),
   unless the estate owes federal estate tax, which they lower already. The funeral is not deductible.
 
+### Recurring gifts at a death
+
+- **A person's recurring gifts** (`giving`) end when they die, whether they go to a charity or, with
+  `qualified_charity: false`, to anybody else. Whoever else inherits takes over none of them.
+- **A surviving spouse goes on with them**, as the couple's giving, for the same amount. Unlike the living budget, no share
+  of it can be set (`spending.survivor_pct` does not apply). To end or lower it at a death planned for a known year, give
+  `end_year`, and a second gift of the lower amount with a `start_year`.
+- **What was given that year before the death** counts on the return of the year: the joint return with a surviving spouse,
+  or the person's own.
+
 ### The last return of a household
 
 When the last person dies, or one with nobody left in the household to inherit, no return is made for that year: the tax

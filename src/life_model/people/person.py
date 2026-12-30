@@ -1756,6 +1756,8 @@ class Person(LifeModelAgent):
             to inherit no return is made, and it goes untaxed.
           * Insurance on the deceased's own health, care or pay ends; a policy on property or liability goes on for the
             inheritor (:meth:`~life_model.insurance.general_insurance.Insurance.settle_owner_death`).
+          * Recurring gifts end with the giver, or go on with a surviving spouse, never with another heir
+            (:meth:`~life_model.charity.donation.Donation.settle_donor_death`).
           * Pensions with a survivor election continue a reduced stream to a surviving spouse;
             single-life pensions and life-only annuities simply stop; no state estate taxes.
           * A federal student loan is discharged; every other debt, a private student loan included, passes to the heir
@@ -1799,6 +1801,10 @@ class Person(LifeModelAgent):
         #     one on what passes to the inheritor (a car, a home) goes on.
         for policy in list(self.model.registries.general_insurance_policies.get_items(self)):
             policy.settle_owner_death(inheritor, is_spouse=spouse is not None)
+
+        # Recurring gifts end, or go on with a surviving spouse; the year's stay on the decedent's return.
+        for donation in list(self.donations):
+            donation.settle_donor_death(spouse)
 
         # 3d. Settle pensions: a survivor election continues a reduced stream to a surviving
         #     spouse; otherwise the pension terminates. Done BEFORE the estate transfer (so the

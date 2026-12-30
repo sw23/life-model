@@ -3093,7 +3093,7 @@ class Healthcare(SpecModel):
 
 
 class Donation(SpecModel):
-    """A recurring charitable donation."""
+    """A recurring charitable donation. It ends when the person dies, or goes on with a surviving spouse."""
 
     CORE_CLASS = "Donation"
 

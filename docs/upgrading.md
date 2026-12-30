@@ -120,6 +120,11 @@ The [web app](https://sw23.github.io/life-model/) replaces `dashboard/app.py`, w
 - **Medical costs in the year of a death** count toward the itemized deduction: what the person paid before it, and the
   final costs the estate pays, unless it owes estate tax. They were lost. With $120,000 of income, $50,000 a year of costs
   and a death in July, a couple's federal tax for 2026 is $1,700 in place of $8,204.
+- **Recurring gifts** (`giving`) end when the giver dies and somebody other than a spouse inherits. The heir went on giving
+  every year, and the gift of the year of the death was deducted on the heir's return, not on the deceased's. With $120,000
+  of income, a gift of $40,000 and a death in July, a single person's last federal tax for 2026 is $11,718 in place of
+  $16,393. A surviving spouse still goes on with the gifts; if the couple files separately, that year's gift is now on the
+  return of the one who gave it.
 - **The minimum tax credit with a foreign tax credit** compares the regular tax and the tentative minimum tax after the
   foreign tax credit against each. Before, a U.S. citizen abroad could seldom use the credit ($0 in place of $312.91 in our
   test), and got too much of one for a year with incentive stock options ($43,688 in place of $24,349). Only a country
