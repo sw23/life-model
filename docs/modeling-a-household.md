@@ -357,7 +357,7 @@ The account of one year: income by source and person, investment growth, every b
 how the bills were paid (cash on hand, then the household waterfall's brokerage sales and pre-tax
 withdrawals, each with its cause), savings moves, each tax return line by line (income,
 adjustments, AGI, deduction, taxable income, federal, state, payroll, marginal and effective rate),
-the change in net worth and the year's events. Explain the years where something happens:
+an estate that nobody inherits, the change in net worth and the year's events. Explain the years where something happens:
 retirement, a home purchase, college, the first required minimum distribution.
 
 ## 5. Compare a decision

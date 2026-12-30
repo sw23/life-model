@@ -202,6 +202,10 @@ class TestWhen(_Case):
         self.assertAlmostEqual(self.taxes(YEAR + 1), second.total_tax, places=2)
         # January's return is a refund, which stays with the estate.
         self.assertAlmostEqual(self.paid(), first.amount_owed, delta=0.02)
+        self.assertIn(
+            f"- last year's balance due, in what the estate owed: ${first.amount_owed:,.0f}\n",
+            self.result.explain(YEAR + 1),
+        )
 
 
 class TestWithheld(_Case):
@@ -246,7 +250,8 @@ class TestWhatPays(_Case):
         self.assertIn("it could not pay $25,209 more", " ".join(self.messages()))
         story = self.result.explain(YEAR)
         self.assertIn(
-            "- tax due, paid by the estate: $11,000\n- tax due that the estate could not pay: $25,209\n", story
+            "- tax due that the estate paid, counted above: $11,000\n- tax due that the estate could not pay: $25,209\n",
+            story,
         )
         self.assertNotIn("payable next April", story)
 
@@ -293,11 +298,6 @@ class TestWhatPays(_Case):
         self.assertAlmostEqual(self.paid(), 300_000 - lender, places=2)
 
 
-class TestWhatTheReturnHas(_Case):
-    def test_an_hsa_left_to_the_estate(self):
-        # §223(f)(8)(B)(i)(II): income of the last return, without the 20% additional tax. 24% of 30,000 more.
-        sam = self.person("Sam", 200_000)
-        HealthSavingsAccount(sam, balance=30_000, growth_pct=0)
 class TestAccountsLeftToSomebody(_Case):
     """Sam dies with no heir in the household, but accounts name Lee, of another one in the model. A designation passes an
     account outside the estate, by the same rules as beside an heir."""
@@ -401,6 +401,11 @@ class TestAccountsLeftToSomebody(_Case):
         self.assertEqual((stocks.person, stocks.balance), (lee, 100_000))
 
 
+class TestWhatTheReturnHas(_Case):
+    def test_an_hsa_left_to_the_estate(self):
+        # §223(f)(8)(B)(i)(II): income of the last return, without the 20% additional tax. 24% of 30,000 more.
+        sam = self.person("Sam", 200_000)
+        HealthSavingsAccount(sam, balance=30_000, growth_pct=0)
         self.dies(sam, 9)
         self.run_model()
         (filed,) = self.returns().values()

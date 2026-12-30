@@ -2350,7 +2350,7 @@ class Person(LifeModelAgent):
         decedent still holds leaves the household: assets are dissolved and debts, unpaid tax included, discharged
         (posted so the books still balance)."""
         from ..base_classes import FinancialAccount
-        from ..ledger import owned_lines
+        from ..ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, owned_lines
 
         cause = f"estate of {self.name} dissolved (no beneficiary)"
         self._pay_tax_from_estate()
@@ -2358,14 +2358,14 @@ class Person(LifeModelAgent):
             value = snap_money(value - self._estate_paid.get(label, 0.0))
             if value > 0:
                 self.model.ledger.post(
-                    value, FlowKind.FORFEIT, from_account=label, sink="dissolved estate", cause=cause, agent=self
+                    value, FlowKind.FORFEIT, from_account=label, sink=DISSOLVED_ESTATE, cause=cause, agent=self
                 )
             elif value < 0:
                 self.model.ledger.post(
                     -value,
                     FlowKind.FORFEIT,
                     to_account=label,
-                    source="debts discharged with the estate",
+                    source=DISCHARGED_DEBTS,
                     cause=cause,
                     agent=self,
                 )
@@ -2397,7 +2397,7 @@ class Person(LifeModelAgent):
         """
         from ..account.bank import BankAccount
         from ..housing.home import Home
-        from ..ledger import owned_lines
+        from ..ledger import account_label, describe_account, owned_lines
 
         ledger = self.model.ledger
         target = to_label or cash_label(self)
@@ -2408,11 +2408,13 @@ class Person(LifeModelAgent):
             if isinstance(agent, Home):
                 rank = 2
                 value += sum(v for _, v, debt in lines if getattr(getattr(debt, "lien", None), "home", None) is agent)
-            assets.append((rank, label, value - self._estate_paid.get(label, 0.0)))
-        for _, label, value in sorted(assets, key=lambda asset: asset[0]):
+            assets.append((rank, label, value - self._estate_paid.get(label, 0.0), agent))
+        for _, label, value, agent in sorted(assets, key=lambda asset: asset[0]):
             taken = min(value, ledger.source_amount_for(amount, label, target))
             if taken < 0.005:
                 continue
+            if label == account_label(agent):
+                ledger.name_label(label, describe_account(agent))
             arrived = ledger.received_for(taken, label, target)
             ledger.post_transfer(taken, label, to_label, kind, sink=sink, cause=cause, agent=self)
             self._estate_paid[label] = self._estate_paid.get(label, 0.0) + taken
@@ -2631,6 +2633,7 @@ class Person(LifeModelAgent):
         flows = self.model._flow_stat_names()
         for name in self.STATS_OWNED - flows:
             setattr(self, name, 0)
+        self.model.deceased_people.append(self)
         self.remove()
 
     def collect_stats(self):
@@ -2646,7 +2649,6 @@ class Person(LifeModelAgent):
         self.stat_brokerage_balance = self.brokerage_balance
 
     def in_reporting(self, amount: float, currency: str | None) -> float:
-        self.model.deceased_people.append(self)
         """``amount`` of ``currency`` (None: the reporting currency) in the reporting currency at this month's rate:
         how the person's stats are kept (``amount`` itself in a one-currency model)."""
         model = self.model

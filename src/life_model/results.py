@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from .currency import format_money, unit_name
-from .ledger import LEDGER_COLUMNS
+from .ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, LEDGER_COLUMNS
 from .tax_returns import TaxReturns, legacy_return_system
 from .tax_system import TaxResult, neutral_explain_section, tax_result_from_dict, tax_result_to_dict
 
@@ -757,6 +757,10 @@ class RunResult:
         def money(value: float) -> str:
             return format_money(value, currency)
 
+        # What a death with no one to inherit takes off the books is neither income nor a bill: it has its own section.
+        dissolved = rows[(rows["kind"] == "forfeit") & (rows["sink"] == DISSOLVED_ESTATE)]
+        discharged = rows[(rows["kind"] == "forfeit") & (rows["source"] == DISCHARGED_DEBTS)]
+        rows = rows.drop([*dissolved.index, *discharged.index])
         inflows = rows[rows["from_account"].isna() & rows["to_account"].notna()]
         outflows = rows[rows["from_account"].notna() & rows["to_account"].isna()]
         transfers = rows[rows["from_account"].notna() & rows["to_account"].notna()]
@@ -849,30 +853,45 @@ class RunResult:
             (transfers["kind"] == "tax") & transfers["from_account"].fillna("").str.startswith("TaxRefund:")
         ]
         # With no one to inherit, the estate closes the balances of the last return at the death.
-        to_label, from_label = (rows[column].fillna("") for column in ("to_account", "from_account"))
-        paid_by_estate = rows[(rows["kind"] == "transfer") & to_label.str.startswith("TaxDue:")]
-        written_off = rows[(rows["kind"] == "forfeit") & to_label.str.startswith("TaxDue:")]
-        left_to_estate = rows[(rows["kind"] == "forfeit") & from_label.str.startswith("TaxRefund:")]
+        paid_by_estate = rows[(rows["kind"] == "transfer") & rows["to_account"].fillna("").str.startswith("TaxDue:")]
+        written_off = discharged[discharged["to_account"].str.startswith("TaxDue:")]
+        left_to_estate = dissolved[dissolved["from_account"].str.startswith("TaxRefund:")]
         closed = {*paid_by_estate["to_account"], *written_off["to_account"], *left_to_estate["from_account"]}
+        closed |= set(paid_by_estate["from_account"])  # a refund that paid another balance
+        # What it owed beyond this year's returns is last year's balance due, which April had not come to.
+        owed = pd.concat([paid_by_estate, written_off])
+        owed_now = accrued_rows[accrued_rows["from_account"].isin(owed["to_account"])]["amount"].sum()
+        owed_before = round(owed["amount"].sum() - owed_now, 2)
         accrued = accrued_rows["amount"].sum()
         settled = settled_rows["amount"].sum()
         by_estate = paid_by_estate["amount"].sum()
         paid_total = (
             bills["amount"].sum() + taxes["amount"].sum() + principal["amount"].sum() - accrued + settled + by_estate
         )
+        # What paid without passing through a bank: a gift straight from an account, the estate's accounts, the charges an
+        # account or a loan takes itself. Interest on unpaid bills is added to them.
+        paid = pd.concat([bills, principal, taxes.drop(accrued_rows.index), paid_by_estate])
+        payer = paid["from_account"].str.split(":").str[0]
+        interest = paid[payer == "Debt"]["amount"].sum()
+        direct = paid[~payer.isin(["BankAccount", "Cash", "Annuity", "Debt"])]
+        for source, amount in grouped(direct.assign(_from=name_of(direct, "from_name")), ["_from"]):
+            drawn += amount
+            lines.append(f"- directly from {source}: {money(amount)}")
         accrued_rows = accrued_rows[~accrued_rows["from_account"].isin(closed)]
-        new_debt = borrowed["amount"].sum()
-        cash = paid_total - drawn - new_debt
+        new_debt = borrowed["amount"].sum() + interest
+        cash = round(paid_total - drawn - new_debt, 2) + 0.0  # never -$0
         lines.append(f"- from cash on hand (income and bank balances): {money(cash)}")
         if new_debt:
             lines.append(f"- carried as new debt: {money(new_debt)}")
         for what, closing in (
-            ("tax due, paid by the estate", paid_by_estate),
+            ("tax due that the estate paid, counted above", paid_by_estate),
             ("tax due that the estate could not pay", written_off),
             ("tax refund, left to the estate", left_to_estate),
         ):
             if not closing.empty:
                 lines.append(f"- {what}: {money(closing['amount'].sum())}")
+        if owed_before > 0:
+            lines.append(f"- last year's balance due, in what the estate owed: {money(owed_before)}")
         by_system = {
             "accrued": _sum_by_system(accrued_rows, "from_account"),
             "settled": _sum_by_system(settled_rows, "to_account"),
@@ -913,6 +932,15 @@ class RunResult:
             for kind, cause, target, amount in grouped(contributions, ["kind", "cause", "_to"]):
                 label = cause or ("required minimum distribution" if kind == "rmd" else "contribution")
                 lines.append(f"- {kind}: {label} → {target}: {money(amount)}")
+
+        # The tax the estate could not pay is among the bills, above.
+        debts = discharged.drop(written_off.index)
+        if not (dissolved.empty and debts.empty):
+            lines += ["", "## The dissolved estate"]
+            if not dissolved.empty:
+                lines.append(f"- what was left, with no one to inherit it: {money(dissolved['amount'].sum())}")
+            if not debts.empty:
+                lines.append(f"- its debts, which nobody pays: {money(debts['amount'].sum())}")
 
         lines += ["", "## Tax returns"]
         # Every return of the year, in the record's order (the system with the two-part keys first, then the others
