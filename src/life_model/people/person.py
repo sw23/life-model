@@ -1857,16 +1857,28 @@ class Person(LifeModelAgent):
         """With no one to inherit, figure this person's last return now, with those of the people they were settling
         for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it).
 
-        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first, then its rule for the
-        accounts left to the estate (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes
-        them has no last return yet (``TaxSystem.last_return_at_death``), no system's return is made.
+        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first. Then the accounts that name
+        a surviving beneficiary (somebody of another family) pass to them outside the estate, as beside an heir, and pay
+        none of its bills or tax: whether a creditor can reach them is for the law of each state (Commissioner v. Stern,
+        357 U.S. 39), which is not modeled. Then comes each system's rule for the accounts left to the estate
+        (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes them has no last return yet
+        (``TaxSystem.last_return_at_death``), no system's return is made.
         """
         from .payment_unit import PaymentUnit
 
         members = [self, *self.final_returns]
         self.final_returns = []
         systems = PaymentUnit(members, household=self.family).coordinator.systems()
-        if not all(getattr(system, "last_return_at_death", True) for system in systems):
+        returns = all(getattr(system, "last_return_at_death", True) for system in systems)
+        designated = self._designated_accounts()
+        if returns or designated:
+            for system in self._death_tax_systems():
+                system.on_death(self, (self.model.year, self.model.month))
+        steps = None
+        for account, _ in designated:
+            steps = self._step_up_basis(account, 1.0, steps)
+        self._transfer_designated_accounts()
+        if not returns:
             return
         # The estate's other assets pay the end-of-life costs the bank could not. A medical cost they cannot pay either is
         # no cost of the year (the funeral is paid first).
@@ -1880,8 +1892,6 @@ class Person(LifeModelAgent):
             left = min(cost, unpaid)
             medical.final_cost = (cost - left, currency)
             unpaid -= left
-        for system in self._death_tax_systems():
-            system.on_death(self, (self.model.year, self.model.month))
         for system, accounts in self._accounts_by_system(self._owned_financial_agents()):
             system.end_deferred(self, accounts)
         # A new unit: the death rules may have booked income that brings in another system.
@@ -2163,10 +2173,7 @@ class Person(LifeModelAgent):
             passing_outside_residual += value
             if recipient is spouse:
                 share += value
-        for acct in self._owned_financial_agents():
-            beneficiary = self._designated_beneficiary(acct)
-            if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
-                continue
+        for acct, beneficiary in self._designated_accounts():
             balance = self._estate_value(getattr(acct, "balance", 0.0), acct)
             passing_outside_residual += balance
             if beneficiary is spouse:
@@ -2193,6 +2200,15 @@ class Person(LifeModelAgent):
         beneficiary = getattr(account, "beneficiary", None)
         return beneficiary if isinstance(beneficiary, Person) else None
 
+    def _designated_accounts(self) -> "list[tuple[Any, Person]]":
+        """The accounts that pass to a designated beneficiary who has survived this person, each with that person."""
+        found = []
+        for account in self._owned_financial_agents():
+            person = self._designated_beneficiary(account)
+            if person is not None and person is not self and not person.is_deceased:
+                found.append((account, person))
+        return found
+
     def _transfer_designated_accounts(self):
         """Route each account with a designated surviving beneficiary directly to that person.
 
@@ -2202,10 +2218,7 @@ class Person(LifeModelAgent):
         rollover. A predeceased beneficiary is skipped, so the account falls through to the residual-estate path.
         """
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
-        for acct in self._owned_financial_agents():
-            beneficiary = self._designated_beneficiary(acct)
-            if beneficiary is None or beneficiary.is_deceased or beneficiary is self:
-                continue
+        for acct, beneficiary in self._designated_accounts():
             balance = acct.balance
             if beneficiary is not spouse:
                 self._inherit_deferred(beneficiary, [acct])

@@ -251,6 +251,9 @@ death, and the estate pays it (or takes the refund) before it leaves the books. 
   person owned has its value at the death as its basis.
 - **What the estate cannot pay** is never paid. It still counts in `Taxes`, and an event says how much it was, but it is no
   unpaid bill of the household: it does not lower the success rate of a Monte Carlo run.
+- **An account that names a beneficiary** is not part of the estate. It goes to that person, and none of it pays the
+  funeral, the tax or the debts, though some states let creditors claim it when the estate is too small. In a household
+  spec everybody alive is an heir, so this only matters in Python, for a beneficiary from another `Family`.
 - **An HSA** left to nobody is income of the last return, without the 20% tax (IRC §223(f)(8)(B) and (f)(4)(B)).
 - **Not modeled**: the income tax that an estate, or whoever takes from it, owes on 401(k)s, traditional IRAs and savings
   bond interest left to nobody, and federal estate tax when nobody inherits.

@@ -22,12 +22,14 @@ import warnings
 from unittest import mock
 
 from ..account.bank import BankAccount
-from ..account.brokerage import BrokerageAccount
+from ..account.brokerage import BrokerageAccount, Lot
 from ..api import montecarlo_summary
 from ..charity.donation import Donation
 from ..config.financial_config import FinancialConfig
 from ..countries import get_country
 from ..countries.us.agents.hsa import HealthSavingsAccount
+from ..countries.us.agents.inherited import InheritedPretaxAccount, InheritedRothAccount
+from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.payroll_deductions import PayrollDeductions
 from ..countries.us.person_rules import withdraw_from_pretax_accounts
@@ -296,6 +298,109 @@ class TestWhatTheReturnHas(_Case):
         # §223(f)(8)(B)(i)(II): income of the last return, without the 20% additional tax. 24% of 30,000 more.
         sam = self.person("Sam", 200_000)
         HealthSavingsAccount(sam, balance=30_000, growth_pct=0)
+class TestAccountsLeftToSomebody(_Case):
+    """Sam dies with no heir in the household, but accounts name Lee, of another one in the model. A designation passes an
+    account outside the estate, by the same rules as beside an heir."""
+
+    def start(self, **options):
+        super().start(**options)
+        self.other = Family(self.model)
+
+    def lee(self):
+        lee = Person(self.other, "Lee", 40, 100, Spending(self.model, 0), state="TX")
+        BankAccount(lee, company="Bank", balance=0, interest_pct=0)
+        return lee
+
+    def leave(self, kind, sam, lee, **more):
+        account = kind(sam, balance=100_000, growth_pct=0, **more)
+        account.beneficiary = lee
+        return account
+
+    def finish(self):
+        LifeEvents(self.model, self.events)
+        self.result = self.model.run()
+        self.frame = self.result.model_frame.set_index("Year")
+        self.assertTrue(all(record.ok for record in self.result.conservation()))
+
+    def test_retirement_accounts(self):
+        # A tenth of the IRA each year from the one after the death (IRC §401(a)(9)(B)(ii), over ten years); none is Sam's income.
+        sam, lee = self.person("Sam", 200_000), self.lee()
+        self.leave(TraditionalIRA, sam, lee)
+        self.leave(RothIRA, sam, lee)
+        TraditionalIRA(sam, balance=70_000, growth_pct=0)
+        self.dies(sam, 9)
+        self.finish()
+        self.assertAlmostEqual(self.returns()[("Sam",)].total_tax, ALONE, places=2)
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), 720_000 - ALONE, places=2)
+        kinds = (InheritedPretaxAccount, InheritedRothAccount)
+        (pretax,), (roth,) = ([a for a in self.model.agents if isinstance(a, kind)] for kind in kinds)
+        self.assertEqual((pretax.person, roth.person), (lee, lee))
+        self.assertAlmostEqual(pretax.balance + roth.balance + lee.bank_account_balance, 200_000, places=2)
+        self.assertAlmostEqual(self.returns(YEAR + 1)[("Lee",)].agi, 10_000, places=2)
+
+    def test_the_rest_of_the_years_minimum(self):
+        # 246,000 / 24.6 at 75 is due that year. Kim had January's twelfth; Lee takes the rest (Treas. Reg. §1.408-8(e)(4)).
+        kim, lee = self.person("Kim", age=75), self.lee()
+        ira = TraditionalIRA(kim, balance=246_000, growth_pct=0)
+        ira.beneficiary = lee
+        self.dies(kim, 0)
+        self.finish()
+        self.assertAlmostEqual(self.returns()[("Lee",)].agi, 10_000 * 11 / 12, places=2)
+
+    def test_an_hsa_is_the_beneficiarys_income(self):
+        # IRC §223(f)(8)(B)(i)(I), where one left to the estate is income of the last return.
+        sam, lee = self.person("Sam", 200_000), self.lee()
+        self.leave(HealthSavingsAccount, sam, lee)
+        self.dies(sam, 9)
+        self.finish()
+        returns = self.returns()
+        self.assertAlmostEqual(returns[("Sam",)].total_tax, ALONE, places=2)
+        self.assertAlmostEqual(returns[("Lee",)].other_income_by_source["hsa"], 100_000, places=2)
+
+    def test_stocks_have_their_value_as_basis(self):
+        sam, lee = self.person("Sam", 200_000), self.lee()
+        stocks = BrokerageAccount(sam, company="Broker", growth_pct=0, lots=[Lot(100_000, 20_000, 2010)])
+        stocks.beneficiary = lee
+        self.dies(sam, 9)
+        self.finish()
+        self.assertEqual((stocks.person, stocks.balance, stocks.cost_basis), (lee, 100_000, 100_000))
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), 650_000 - ALONE, places=2)
+
+    def test_a_bank_account(self):
+        sam, lee = self.person("Sam", 200_000), self.lee()
+        pod = BankAccount(sam, company="Payable on death", balance=30_000, interest_pct=0)
+        pod.beneficiary = lee
+        self.dies(sam, 9)
+        self.finish()
+        self.assertIs(pod.person, lee)
+        self.assertEqual(sorted(a.balance for a in lee.bank_accounts), [0, 30_000])
+
+    def test_it_pays_none_of_the_estates_bills(self):
+        # As in test_an_estate_too_small: 11,000 of the 36,209 is paid, whatever the account named for Lee holds.
+        sam, lee = self.person("Sam", 200_000, bank=10_000, spending=149_000 * 12 / 9), self.lee()
+        stocks = self.leave(BrokerageAccount, sam, lee, company="Broker", dividend_yield_pct=0)
+        self.dies(sam, 9)
+        self.finish()
+        self.assertAlmostEqual(self.paid(), 11_000, places=2)
+        self.assertEqual((stocks.person, stocks.balance), (lee, 100_000))
+
+    def test_a_beneficiary_who_died_first(self):
+        sam, lee = self.person("Sam", 200_000), self.lee()
+        self.leave(TraditionalIRA, sam, lee)
+        self.dies(lee, 3)
+        self.dies(sam, 9)
+        self.finish()
+        self.assertAlmostEqual(self.flows(sink="dissolved estate"), 750_000 - ALONE, places=2)
+
+    def test_without_a_last_return(self):
+        sam, lee = self.person("Sam", 200_000), self.lee()
+        stocks = self.leave(BrokerageAccount, sam, lee, company="Broker", dividend_yield_pct=0)
+        self.dies(sam, 9)
+        with mock.patch.object(USTaxSystem, "last_return_at_death", False):
+            self.finish()
+        self.assertEqual((stocks.person, stocks.balance), (lee, 100_000))
+
+
         self.dies(sam, 9)
         self.run_model()
         (filed,) = self.returns().values()
