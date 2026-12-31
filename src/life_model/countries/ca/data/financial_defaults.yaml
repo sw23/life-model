@@ -80,6 +80,9 @@ earlier_years:
       sales_tax_credit_senior_family_threshold: 36497
       sales_tax_credit_reduction_pct: 4.0
       child_age: 19
+      # CRA, "Ontario tax information for 2025" (5006-PC), the eligibility for the two credits.
+      sales_tax_credit_adult_age: 19
+      property_credit_adult_age: 18
       senior_age: 64
       energy_amount: 285
       property_tax_pct: 10.0
@@ -135,6 +138,9 @@ earlier_years:
       sales_tax_credit_senior_family_threshold: 37273
       sales_tax_credit_reduction_pct: 4.0
       child_age: 19
+      # CRA, "Ontario tax information for 2025" (5006-PC), the eligibility for the two credits.
+      sales_tax_credit_adult_age: 19
+      property_credit_adult_age: 18
       senior_age: 64
       energy_amount: 290
       property_tax_pct: 10.0

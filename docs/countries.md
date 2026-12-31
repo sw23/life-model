@@ -1487,6 +1487,8 @@ of both spouses:
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
   then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
   to the heir, who has their benefits from the next month.
+- Without a spouse or a child, the Ontario sales tax credit is for the months that begin after the 19th birthday, and the energy
+  and property tax credit for those after the 18th.
 - A small benefit is paid at once: less than $240 a year of the Canada Child Benefit, less than $50 a quarter of the credit, or
   at most $500 a year of the Ontario Trillium Benefit ($360 to June 2026). That is in July, or in the first month with an amount when
   the family begins to have it later: a first child is born, or somebody turns 19. The CRA says "or at a later date" for the child

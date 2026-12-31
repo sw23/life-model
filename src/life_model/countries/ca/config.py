@@ -427,6 +427,10 @@ class CAOntarioBenefitsYear(StrictModel):
     sales_tax_credit_senior_family_threshold: float | None = _field("The same with a senior in the couple.")
     sales_tax_credit_reduction_pct: float | None = _field("Its reduction, percent of the income above the threshold.")
     child_age: int | None = _field("The age under which a child counts for the two credits.")
+    sales_tax_credit_adult_age: int | None = _field(
+        "The age, at the start of a month, from which a person without a spouse or a child has the sales tax credit for it,"
+    )
+    property_credit_adult_age: int | None = _field("and the energy and property tax credit.")
     senior_age: int | None = _field("The age, on December 31 of the tax year, of the seniors' amounts.")
     energy_amount: float | None = _field("The most of the energy part of the energy and property tax credit.")
     property_tax_pct: float | None = _field("Its property tax part: this percent of the occupancy cost, to a maximum,")
