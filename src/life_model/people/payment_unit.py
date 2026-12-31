@@ -45,7 +45,7 @@ from ..account.classes import (
 from ..ledger import FlowKind, cash_label, debt_label
 from ..model import Event, EventKind, round_money, snap_money
 from ..tax.income import IncomeEntry, IncomeType, preserved_income
-from ..tax_coordinator import TaxCoordinator, registered_tax_systems
+from ..tax_coordinator import TaxCoordinator, involved_tax_systems, registered_tax_systems
 from ..tax_returns import legacy_return_system
 from ..tax_system import TREATMENT_CLASSES
 from .country_profile import accepts_aliases
@@ -1565,7 +1565,7 @@ class PaymentUnit:
         bank (converted when the bank is in another currency)."""
         model = self.members[0].model
         month = model.month
-        for system in registered_tax_systems():
+        for system in involved_tax_systems(model):
             if system.calendar.settlement_month != month:
                 continue
             for member in self.living_members:
@@ -1632,7 +1632,7 @@ class PaymentUnit:
         year, month = model.year, model.month
         lines: list[BillLine] = []
         total = 0.0
-        systems = registered_tax_systems()
+        systems = involved_tax_systems(model)
         for system in systems:
             if system.calendar.settlement_month != month:
                 continue
