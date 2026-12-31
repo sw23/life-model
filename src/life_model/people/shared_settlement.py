@@ -162,7 +162,7 @@ def _draw_order(units: "list[PaymentUnit]", source: str) -> "list[tuple[Any, flo
 def _share(units: "list[PaymentUnit]", source: str, needs: list[float]) -> None:
     """Give each of ``units`` its share of the accounts they can all use at the ``source`` step, for ``needs`` (in the
     first one's payment currency)."""
-    accounts = [entry for entry in _draw_order(units, source)]
+    accounts = _draw_order(units, source)
     values = {id(account): value for account, value, _ in accounts}
     for unit, shares in zip(units, share_out(needs, accounts), strict=True):
         for account, fraction in shares.items():

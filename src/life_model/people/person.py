@@ -2005,6 +2005,7 @@ class Person(LifeModelAgent):
             self._transfer_estate(inheritor, is_spouse=inheritor is spouse)
             self._settle_unpaid_final_expenses(inheritor)
         else:
+            has_last_return = self._last_death_rules()
             estate = self._value_estate(None, is_spouse=False)
             self.model.event_log.add(Event(f"{self.name}'s estate had no beneficiary; assets dissolved"))
 
@@ -2015,7 +2016,7 @@ class Person(LifeModelAgent):
         self._settle_trusts_on_death(inheritor)
 
         if inheritor is None:
-            self._settle_last_returns()
+            self._settle_last_returns(has_last_return)
             self._dissolve_estate(estate)
 
         if spouse is not None:
@@ -2034,29 +2035,36 @@ class Person(LifeModelAgent):
             inheritor.final_returns.append(decedent)
         self.final_returns = []
 
-    def _settle_last_returns(self) -> None:
-        """With no one to inherit, figure this person's last return now, with those of the people they were settling
-        for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it).
+    def _last_death_rules(self) -> bool:
+        """With no one to inherit, run each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death`, when there
+        is a last return or an account that passes by name for it to act on. Returns whether there is a last return: when
+        a system that taxes the person has none yet (``TaxSystem.last_return_at_death``), no system's is made."""
+        from .payment_unit import PaymentUnit
 
-        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first. Then the accounts that name
+        systems = PaymentUnit([self, *self.final_returns], household=self.family).coordinator.systems()
+        returns = all(getattr(system, "last_return_at_death", True) for system in systems)
+        if returns or self._designated_accounts():
+            for system in self._death_tax_systems():
+                system.on_death(self, (self.model.year, self.model.month))
+        return returns
+
+    def _settle_last_returns(self, returns: bool) -> None:
+        """With no one to inherit, figure this person's last return now, with those of the people they were settling
+        for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it). ``returns``: whether
+        there is one (:meth:`_last_death_rules`, which ran each system's death rules).
+
+        First the accounts that name
         a surviving beneficiary (somebody of another family) pass to them outside the estate, as beside an heir, and pay
         none of its bills or tax: whether a creditor can reach them is for the law of each state (Commissioner v. Stern,
         357 U.S. 39), which is not modeled. Then comes each system's rule for the accounts left to the estate
-        (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes them has no last return yet
-        (``TaxSystem.last_return_at_death``), no system's return is made.
+        (:meth:`~life_model.tax_system.TaxSystem.end_deferred`).
         """
         from .payment_unit import PaymentUnit
 
         members = [self, *self.final_returns]
         self.final_returns = []
-        systems = PaymentUnit(members, household=self.family).coordinator.systems()
-        returns = all(getattr(system, "last_return_at_death", True) for system in systems)
-        designated = self._designated_accounts()
-        if returns or designated:
-            for system in self._death_tax_systems():
-                system.on_death(self, (self.model.year, self.model.month))
         steps = None
-        for account, _ in designated:
+        for account, _ in self._designated_accounts():
             steps = self._step_up_basis(account, 1.0, steps)
         self._transfer_designated_accounts()
         if not returns:
@@ -2300,9 +2308,9 @@ class Person(LifeModelAgent):
         Documented simplification: the tax is *charged* to the residual inheritor (no
         per-beneficiary apportionment of who pays), even when a designation created the liability.
         """
-        estate = self._value_estate(inheritor, is_spouse)
-
+        # The death rules first: what they make the estate repay is off its value, what they leave it owing is a debt.
         self._step_up_taxable_basis()
+        estate = self._value_estate(inheritor, is_spouse)
         self._transfer_designated_accounts()
 
         if not is_spouse:
