@@ -3905,8 +3905,7 @@ class Person(SpecModel):
     )
     tax_history: TaxHistory | None = spec_field(
         None,
-        description="What the person's tax returns from before the run leave for it, by country, such as "
-        "{us: {ira_deducted_after_70_half: 7000}}.",
+        description="What the person's tax returns from before the run leave for it, in a block for each country.",
     )
 
     @model_validator(mode="before")
