@@ -1640,8 +1640,12 @@ class USFilingUnit:
         capped per return and phased out by MAGI; countries/us/tax/household.py).
 
         A couple filing separately then chooses its deductions for the year, before the withdrawal that pays the first
-        return's tax: the return figured second has to follow the first."""
+        return's tax: the return figured second has to follow the first. The choice is of the lower tax on both, so the
+        spouse's adjustments are made before it; their own turn makes them again."""
         post_year_end_adjustments(self)
+        spouse = self._separate_spouse()
+        if spouse is not None and self._recorded_choice() is None:
+            post_year_end_adjustments(USFilingUnit([spouse], FilingStatus.MARRIED_FILING_SEPARATELY))
         self._choose_deductions()
 
     def _choose_deductions(self) -> None:
