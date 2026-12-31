@@ -296,7 +296,7 @@ claude mcp add life-model -- life-model mcp       # Claude Code; or python -m li
 | `compare_change` | Base vs changed run (`change` merge patch and/or `sets`), deltas, optional `montecarlo`. |
 | `explain_year` | The markdown account of one year. |
 | `reconcile_household` | A simulated year against the actual records (`actuals` / `actuals_path`, or the spec's). |
-| `get_schema` | The household spec JSON Schema in parts (see [`schema`](#schema)): without arguments the index (`sections`), with `section` one of them, and with `section: "all"` the whole schema, several hundred thousand characters. |
+| `get_schema` | The household spec JSON Schema in parts (those of `life-model schema`, above): without arguments the index (`sections`), with `section` one of them, and with `section: "all"` the whole schema, several hundred thousand characters. |
 | `list_examples` | The example specs (`include_spec` for their YAML) and the scenarios. |
 
 Each tool takes the household as exactly one of `spec` (an object or YAML/JSON text), `spec_path`
