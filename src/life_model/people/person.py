@@ -1494,7 +1494,7 @@ class Person(LifeModelAgent):
     def _redemption_order(self, reserve: bool) -> list:
         return sorted(
             (h for h in self.fixed_income_holdings if h.reserve == reserve and h.redeemable > 0),
-            key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id),
+            key=lambda h: (h.maturity or (9999, 12), h.name),
         )
 
     def preview_redemption(

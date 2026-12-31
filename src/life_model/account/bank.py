@@ -123,6 +123,11 @@ class BankAccount(FinancialAccount):
         self._interest_rate_override = value
 
     @property
+    def stated_rate_pct(self) -> float | None:
+        """What a year at the account's own rate earns (APY, percent); None when it earns the economy's cash yield."""
+        return None if self._interest_rate_override is None else self.annual_yield
+
+    @property
     def annual_yield(self) -> float:
         """What a year at this rate earns (APY, percent)."""
         if self._interest_rate_override is None or self.compound_rate == 1:

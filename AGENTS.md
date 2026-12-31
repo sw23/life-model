@@ -108,7 +108,10 @@ match looks harmless, ask the owner.
   from the treatments of every system taxing its owner, the most-taxed winning (`account/classes.py`; the U.S. 59.5
   rule is the Roth treatment's `roth_qualified`). Within a class each member's accounts are drawn by their kinds'
   `draw_rank` (`class_draws`, from each account type's `waterfall_draws`; unranked kinds after the ranked ones), and
-  the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats; optional household-wide
+  the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats. A person's like accounts
+  (two IRAs, two cards) go by registry order: the canonical order for a spec-built model, else the stable order the first
+  month puts them in (`ModelRegistries.put_in_order`: `account/draw_order.py`, lowest stated rate first, then name), so
+  build order decides nothing but which one money without a named destination goes to (`PersonRegistry.first`); optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
   unaffected. An unpaid gap becomes debt (`shortfall_debt` events). In December, payment units whose sale can book a

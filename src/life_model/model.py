@@ -965,6 +965,8 @@ class LifeModel(mesa.Model):
             self.running = False
             return
 
+        if self.period == 0:
+            self._put_like_accounts_in_order()
         checking = self.checks != "off"
         track = self.datacollector is not None or checking or self.collect_positions
         if self._fx_marks:
@@ -1064,6 +1066,15 @@ class LifeModel(mesa.Model):
             self.year += 1
         else:
             self.month += 1
+
+    def _put_like_accounts_in_order(self) -> None:
+        """Before the first month, put each person's like accounts and debts in the order they are drawn or charged in
+        (:meth:`ModelRegistries.put_in_order <life_model.registry.ModelRegistries.put_in_order>`), and have them act in that
+        order within each stage too."""
+        places = self.registries.put_in_order()
+        if places:
+            turns = {agent: turn for turn, agent in enumerate(self.agents)}
+            self.agents.sort(lambda agent: turns[places.get(agent, agent)], ascending=True, inplace=True)
 
     def _run_stages(self, stages, *, year_end: bool = False) -> None:
         """Run ``stages`` over every agent in priority order.
