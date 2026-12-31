@@ -22,8 +22,10 @@ interface About {
 let known: string | null = null;
 let origin = newOrigin();
 
+/** A label that no other household's origin has: it only tells households apart. */
 function newOrigin(): string {
-  return `${Date.now()}-${Math.random()}`;
+  const parts = crypto.getRandomValues(new Uint32Array(2));
+  return `${Date.now()}-${parts[0].toString(36)}${parts[1].toString(36)}`;
 }
 
 /** What is said of the stored household; null when that is nothing. */
