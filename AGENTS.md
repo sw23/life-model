@@ -121,7 +121,8 @@ match looks harmless, ask the owner.
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent
   care benefits, IRA and Roth phase-outs, student loan interest), `returned_contributions.py` (an IRA contribution over
-  the year's limit, taken out with its net income), `credits.py` (an ordered registry:
+  the year's limit, taken out with its net income; what each person contributed, the year's IRA distributions and the Form
+  8606 they are taxed by at the year end are `countries/us/ira_year.py`), `credits.py` (an ordered registry:
   EITC, dependent care, elderly, education, saver's, CTC/ODC with Schedule 8812 Part II, prior-year minimum
   tax credit; nonrefundable before refundable, each limited to the tax the earlier ones left),
   `amt.py`, `qbi.py`, `self_employment.py`, `deductions.py`, `ptc.py` (the ACA premium tax credit, Form
