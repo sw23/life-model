@@ -29,7 +29,7 @@ TYPED = [
     ("new in US: unchanged", "people.0.age", 67),
     ("new in US: unchanged", "people.0.public_pensions.0.claim_age", 60),
     ("new in US: unchanged", "meta.end_year", 2020),
-    ("new in US: inflation 2.5%", "economy.inflation_pct", 0.5),
+    ("new in US: inflation 2.5%", "economy.inflation_pct", 0.025),
     ("new in US: add recurring_expense", "events.0.at.year", 2190),
     ("new in US: add recurring_expense", "events.0.at.year", 2010),
     ("new in US: add recurring_expense", "events.0.until", {"year": 2030}),
