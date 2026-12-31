@@ -2352,6 +2352,15 @@ class _SpecChecker:
             parts = [("conversion_basis", account.balance)]
             if converted <= account.balance:
                 parts.append(("contribution_basis", account.balance - converted))
+            recent = sum(lot.amount for lot in account.recent_conversions or ())
+            if recent > converted + 0.005:
+                self.error(
+                    f"{path}.recent_conversions",
+                    f"the recent conversions, {format_money(recent, currency, cents=True)}, are more than conversion_basis, "
+                    f"{format_money(converted, currency, cents=True)}, which they are a part of.",
+                    "enter in conversion_basis all that was converted and is still in the account.",
+                    "recent_conversions_over_basis",
+                )
         elif isinstance(account, s.TraditionalIRA):
             parts = [("nondeductible_basis", account.balance)]
         elif isinstance(account, s.Job401k):

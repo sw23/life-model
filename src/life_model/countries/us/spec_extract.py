@@ -246,6 +246,16 @@ def match_tiers(account: Any) -> Any:
     return None if tiers is None else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in tiers]
 
 
+def recent_conversions(roth: Any, year: int) -> "list | None":
+    """The conversions still in a Roth IRA that are less than five years old in ``year``."""
+    from ...spec import schema as s
+
+    lots = roth.conversions.recent(year)
+    return [
+        s.RothConversionLot(year=lot.year, amount=lot.amount, taxable=_none_if(lot.taxable, lot.amount)) for lot in lots
+    ] or None
+
+
 def elections_and_match(account: Any) -> dict[str, Any]:
     """The part of a 401(k) that comes from the job offering it: the deferral elections, what counts as plan pay, and the
     employer match with its vesting."""
@@ -315,6 +325,7 @@ def accounts(context: Any) -> list:
                 if abs(account.contribution_basis + account.conversion_basis - account.balance) < 0.005
                 else account.contribution_basis,
                 conversion_basis=account.conversion_basis or None,
+                recent_conversions=recent_conversions(account, extractor.start),
                 **invest(account),
                 **situs(account),
             )

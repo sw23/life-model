@@ -91,9 +91,13 @@ def build_traditional_ira(context: Any) -> Any:
 
 def build_roth_ira(context: Any) -> Any:
     """A Roth IRA (``kind: roth_ira``)."""
-    from .agents.roth_ira import RothIRA
+    from .agents.roth_ira import ConversionLot, RothIRA
 
     account = context.account
+    recent = [
+        ConversionLot(lot.amount, lot.year, lot.amount if lot.taxable is None else lot.taxable)
+        for lot in account.recent_conversions or ()
+    ]
     return RothIRA(
         context.person,
         balance=account.balance,
@@ -101,6 +105,7 @@ def build_roth_ira(context: Any) -> Any:
         contribution_limit_annual=account.contribution_limit_annual,
         contribution_basis=account.contribution_basis,
         conversion_basis=account.conversion_basis or 0.0,
+        recent_conversions=recent,
         **context.investment,
         **context.situs(account),
     )

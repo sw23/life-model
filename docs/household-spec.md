@@ -661,11 +661,24 @@ Builds: `RothIRA`.
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RothIRA.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `RothIRA.contribution_limit` | Override of the annual contribution limit (shared across IRAs). |
 | `contribution_basis` | number (optional) | USD | — | `RothIRA.contribution_basis` | Regular contributions in the balance (withdrawable tax- and penalty-free any time). Unset: the whole balance less conversion_basis (no earnings). |
-| `conversion_basis` | number (optional) | USD | — | `RothIRA.conversion_basis` | Converted amounts in the balance (assumed more than five years old: tax- and penalty-free). |
+| `conversion_basis` | number (optional) | USD | — | `RothIRA.conversion_basis` | Converted amounts in the balance (assumed more than five years old, so tax- and penalty-free, but for recent_conversions). |
+| `recent_conversions` | list[[RothConversionLot](#rothconversionlot)] (optional) |  | — | `RothIRA.recent_conversions` | The part of conversion_basis converted in the last five years, by year: before 59.5 the taxable part of one that comes out within five years carries the 10% additional tax, e.g. [{year: 2024, amount: 20000}]. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+
+## RothConversionLot
+
+What is left in a Roth IRA of the money converted in one year.
+
+Builds: `ConversionLot`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `year` | integer | year | **required** | `ConversionLot.year` | The year of the conversion. |
+| `amount` | number | USD | **required** | `ConversionLot.amount` | What is left of it in the account. |
+| `taxable` | number (optional) | USD | — | `ConversionLot.taxable` | The part of amount that was taxed when it was converted (Form 8606 line 18). Unset: all of it. |
 
 ## HealthSavingsAccount
 

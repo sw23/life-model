@@ -1412,11 +1412,37 @@ class TraditionalIRA(SpecModel):
     )
 
 
+class RothConversionLot(SpecModel):
+    """What is left in a Roth IRA of the money converted in one year."""
+
+    CORE_CLASS = "ConversionLot"
+
+    year: Year = spec_field(description="The year of the conversion.", unit="year", core="ConversionLot.year")
+    amount: NonNegativeMoney = spec_field(
+        description="What is left of it in the account.", unit="money", core="ConversionLot.amount"
+    )
+    taxable: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of amount that was taxed when it was converted (Form 8606 line 18). Unset: all of it.",
+        unit="money",
+        core="ConversionLot.taxable",
+    )
+
+    _OMIT_WHEN_NONE = ("taxable",)
+
+    @model_validator(mode="after")
+    def _part(self) -> "RothConversionLot":
+        if self.taxable is not None and self.taxable > self.amount + 0.005:
+            raise ValueError("taxable is a part of amount")
+        return self
+
+
 @situs_fields("account")
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
     CORE_CLASS = "RothIRA"
+    _OMIT_WHEN_NONE = ("recent_conversions",)
 
     kind: Literal["roth_ira"]
     id: Identifier | None = _id_field("account")
@@ -1443,9 +1469,16 @@ class RothIRA(SpecModel):
     )
     conversion_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Converted amounts in the balance (assumed more than five years old: tax- and penalty-free).",
+        description="Converted amounts in the balance (assumed more than five years old, so tax- and penalty-free, but for "
+        "recent_conversions).",
         unit="money",
         core="RothIRA.conversion_basis",
+    )
+    recent_conversions: list[RothConversionLot] | None = spec_field(
+        None,
+        description="The part of conversion_basis converted in the last five years, by year: before 59.5 the taxable part of "
+        "one that comes out within five years carries the 10% additional tax, e.g. [{year: 2024, amount: 20000}].",
+        core="RothIRA.recent_conversions",
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
