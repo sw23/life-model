@@ -13,6 +13,9 @@ An account holds the rule its withdrawals follow as a part:
   plan, the Roth and after-tax money of a 401(k)).
 
 A :class:`Bucket` is a balance with its own :class:`ProRata` basis, for an account that keeps several.
+
+After a loss the basis is more than the balance. Nothing that comes out is then earnings, each withdrawal takes as much of
+the basis as it is, and what is left of it covers later growth. The loss itself is never recovered.
 """
 
 from ..model import snap_money
@@ -21,15 +24,16 @@ __all__ = ["Bucket", "ContributionsFirst", "ProRata", "opening_basis"]
 
 
 def opening_basis(balance: float, basis: float | None, name: str = "basis") -> float:
-    """The basis of an account opened with ``balance``: ``basis``, or the whole balance when None (no earnings).
+    """The basis of an account opened with ``balance``: ``basis``, or the whole balance when None (no earnings). It can be
+    more than the balance, after a loss.
 
     Raises:
-        ValueError: ``basis`` (called ``name`` in the message) is outside 0 to the balance.
+        ValueError: ``basis`` (called ``name`` in the message) is negative.
     """
     if basis is None:
         return float(balance)
-    if not 0 <= basis <= balance + 1e-9:
-        raise ValueError(f"{name} {basis:,.2f} must be between 0 and the balance {balance:,.2f}")
+    if not basis >= 0:
+        raise ValueError(f"{name} {basis:,.2f} must not be negative")
     return float(basis)
 
 
@@ -75,12 +79,17 @@ class ProRata:
         return max(0.0, 1 - self.amount / balance)
 
     def withdraw(self, amount: float, balance: float) -> float:
-        """Take a withdrawal of ``amount`` out of ``balance`` (before it). Returns the earnings in it."""
+        """Take a withdrawal of ``amount`` out of ``balance`` (before it). Returns the earnings in it. The rest of it is
+        basis (Form 1099-Q, box 3 is box 1 less box 2; IRC §72(e)(6) for a 401(k)): all of it after a loss. One of the whole
+        balance ends the basis with it."""
         if amount <= 0 or balance <= 0:
             return 0.0
         earnings = amount * self.earnings_share(balance)
         if self.amount is not None:
-            self.amount = max(0.0, self.amount * (1 - amount / balance))
+            if self.amount > balance > amount:
+                self.amount -= amount
+            else:
+                self.amount = max(0.0, self.amount * (1 - amount / balance))
         return earnings
 
 

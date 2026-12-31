@@ -159,6 +159,10 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         """Contribution room left this year."""
         return max(0.0, self.annual_contribution_limit() - self.counted_contributions())
 
+    def shares_room_with(self, other) -> bool:
+        """The owner's other HSAs, unless the account has an override of its own."""
+        return self is other or (self.own_override is None and super().shares_room_with(other))
+
     @property
     def is_family(self) -> bool:
         """Whether the HDHP covers a family."""

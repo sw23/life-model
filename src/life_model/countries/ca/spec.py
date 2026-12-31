@@ -197,7 +197,7 @@ def fragment() -> Any:
     from .spec_builders import PERSON_BUILDERS
     from .spec_extract import account_fields, public_pensions
     from .spec_models import models
-    from .validate import check_spec
+    from .validate import EVENT_ACCOUNTS, WARNING_CODES, check_spec
     from .validate_accounts import check_accounts, spent_events
     from .validate_first_home import check_first_home
     from .year_so_far import year_to_date
@@ -232,10 +232,12 @@ def fragment() -> Any:
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,
+        event_accounts={action: tuple(fields) for action, fields in EVENT_ACCOUNTS.items()},
         elections=(m.PensionSplitElection, m.RrifSpouseAgeElection, m.HbpRepaymentElection, m.FhsaDeductionElection),
         public_pensions=(m.CanadaCPP, m.CanadaOAS),
         pay_items=CAGroupPlan.ITEMS,
         employer_pay_items=("ca_employer",),
         checks=(check_spec,),
         check_points={"run:countries": check_run},
+        warning_codes=WARNING_CODES,
     )

@@ -23,6 +23,7 @@ from pydantic.fields import FieldInfo
 
 from ..tax.income import IncomeType
 from .schema import (
+    MAX_MONTHS,
     Identifier,
     NonNegativeMoney,
     SpecModel,
@@ -409,7 +410,7 @@ class EndedInsurance(YearToDate):
     kind: UpfrontInsuranceKind | None = spec_field(
         None, description="As mortgage.upfront_insurance_kind.", core="UpfrontInsurance.months"
     )
-    term_months: Annotated[int, Field(ge=1)] | None = spec_field(
+    term_months: Annotated[int, Field(ge=1, le=MAX_MONTHS)] | None = spec_field(
         None, description="The term of the loan it was paid for.", unit="months", core="UpfrontInsurance.term_months"
     )
 
@@ -449,7 +450,7 @@ class SoldHomeLoan(HomeLoanYearToDate):
     upfront_insurance_kind: UpfrontInsuranceKind | None = spec_field(
         None, description="As mortgage.upfront_insurance_kind.", core="UpfrontInsurance.months"
     )
-    term_months: Annotated[int, Field(ge=1)] | None = spec_field(
+    term_months: Annotated[int, Field(ge=1, le=MAX_MONTHS)] | None = spec_field(
         None, description="The loan's term, for upfront_insurance.", unit="months", core="Mortgage.term_months"
     )
     ended_insurance: list[EndedInsurance] | None = spec_field(
@@ -592,7 +593,7 @@ class HealthcareYearToDate(YearToDate):
         unit="money",
         core="MedicalCosts.final_cost",
     )
-    care_months: dict[Annotated[int, Field(ge=1)], NonNegativeMoney] | None = spec_field(
+    care_months: dict[Annotated[int, Field(ge=1, le=MAX_MONTHS)], NonNegativeMoney] | None = spec_field(
         None,
         description="What the person was charged for each long-term care month of the year, by its number over every episode "
         "(healthcare.care.months_so_far is the last one): claimed against an ltc policy in December.",

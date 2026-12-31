@@ -121,7 +121,7 @@ def fragment() -> Any:
     """The U.S. :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
-    from .checks import CHECK_POINTS
+    from .checks import CHECK_POINTS, WARNING_CODES
     from .employer_plans import US401kPlan
     from .payroll_deductions import USPayrollBenefits
     from .reconcile.actuals import models as documents
@@ -145,6 +145,7 @@ def fragment() -> Any:
         ),
         events=(s.ConvertToRothEvent, s.ClaimSocialSecurityEvent, expatriate_event()),
         event_builders={**EVENT_BUILDERS, "expatriate": _build_expatriate},
+        event_accounts={"convert_to_roth": ("source", "target")},
         account_builders=ACCOUNT_BUILDERS,
         person_builders=PERSON_BUILDERS,
         extractors=EXTRACTORS,
@@ -157,6 +158,7 @@ def fragment() -> Any:
         employer_pay_items=("match", "hsa_employer"),
         checks=(_check_spec,),
         check_points=CHECK_POINTS,
+        warning_codes=WARNING_CODES,
     )
 
 

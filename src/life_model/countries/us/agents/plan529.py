@@ -110,6 +110,19 @@ class Plan529(KindedAccount, Investment):
         """The part of the balance that is not contributions (negative after a loss)."""
         return self.balance - self.total_contributions
 
+    def remaining_contribution_room(self) -> float:
+        """The room left under the annual and the lifetime limit (the kind's ``AnnualAndLifetime`` room)."""
+        return self.rules.room.available(
+            self.annual_contribution_limit,
+            self.contributions_this_year,
+            self.lifetime_contribution_limit,
+            self.total_contributions,
+        )
+
+    def shares_room_with(self, other) -> bool:
+        """Each plan has limits of its own."""
+        return self is other
+
     def contribute(
         self, amount: float, *, from_account=None, source: str = "contribution from outside the model"
     ) -> float:
@@ -126,13 +139,7 @@ class Plan529(KindedAccount, Investment):
         if amount <= 0:
             return 0.0
 
-        # The room left under the annual and the lifetime limit (the kind's AnnualAndLifetime room)
-        available = self.rules.room.available(
-            self.annual_contribution_limit,
-            self.contributions_this_year,
-            self.lifetime_contribution_limit,
-            self.total_contributions,
-        )
+        available = self.remaining_contribution_room()
         actual_contribution = min(amount, available)
         ledger = self.model.ledger
         if ledger.converts(from_account, self):

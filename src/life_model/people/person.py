@@ -2239,7 +2239,8 @@ class Person(LifeModelAgent):
         """Continue survivor pensions to a surviving spouse; terminate the rest.
 
         A pension with ``survivor_percent > 0`` and a surviving spouse transfers to that spouse at
-        ``benefit x survivor_percent/100`` (a real single-life-vs-survivor modeling lever). Without
+        ``benefit x survivor_percent/100`` (a real single-life-vs-survivor modeling lever), and so does the
+        lump sum its plan states, if it is still to be paid. Without
         a survivor election or a surviving spouse the pension terminates.
 
         This runs before the estate transfer, so terminated pensions are removed from the registry
@@ -2251,6 +2252,8 @@ class Person(LifeModelAgent):
             paid_out = getattr(pension, "paid_out", False)  # a lump sum leaves nothing to continue
             if spouse is not None and getattr(pension, "survivor_percent", 0) > 0 and not paid_out:
                 pension.benefit_amount *= pension.survivor_percent / 100.0
+                if pension.lump_sum_amount is not None:
+                    pension.lump_sum_amount *= pension.survivor_percent / 100.0
                 # The continued stream is single-life on the survivor (no further survivor split).
                 pension.survivor_percent = 0.0
                 # The survivor annuity is in pay immediately: eligibility must not re-evaluate

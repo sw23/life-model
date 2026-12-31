@@ -133,7 +133,7 @@ class RegisteredAccount(KindedAccount, Investment):
         Raises:
             UnknownAccountKindError: ``kind`` is not a kind of its country.
             ValueError: the jurisdiction is another country than the kind's, the currency is not one the kind may
-                hold, or ``basis`` is outside 0 to the balance.
+                hold, or ``basis`` is negative.
         """
         kind = _resolve_kind(owner, kind, country, jurisdiction)
         situs_country = jurisdiction if isinstance(jurisdiction, str) else getattr(jurisdiction, "country", None)
@@ -234,6 +234,10 @@ class RegisteredAccount(KindedAccount, Investment):
         if state is None:
             return math.inf
         return self.rules.room.remaining(state, self.person, self.model.year)  # type: ignore[union-attr]
+
+    def planned_room(self, planned=()) -> float:
+        """See :meth:`KindedAccount.planned_room`: nothing while the owner may not contribute (:meth:`eligibility`)."""
+        return super().planned_room(planned) if self.eligibility() else 0.0
 
     def annual_contribution_limit(self) -> float:
         """What this account can take this year in all: its contributions so far plus the room left (a

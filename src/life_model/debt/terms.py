@@ -99,6 +99,18 @@ def mortgage_rate_on_monthly_basis(rate_pct: float, compounding: MortgageRateCom
     return 1200.0 * math.expm1(math.log1p(rate_pct / 200.0) / 6.0)
 
 
+#: A growth of a debt over its months past which a payment is all interest, to the last digit.
+_ENDLESS = 1e100
+
+
+def _growth(rate: float, months: int) -> float:
+    """What 1 grows to in ``months`` at the monthly ``rate`` (infinite past what a float holds)."""
+    try:
+        return (1 + rate) ** months
+    except OverflowError:
+        return math.inf
+
+
 def amortizing_payment(principal: float, rate_pct: float, months: int) -> float:
     """The level monthly payment that pays ``principal`` off in ``months`` payments."""
     if months <= 0:
@@ -106,8 +118,8 @@ def amortizing_payment(principal: float, rate_pct: float, months: int) -> float:
     i = monthly_rate(rate_pct)
     if i == 0:
         return principal / months
-    growth = (1 + i) ** months
-    return principal * i * growth / (growth - 1)
+    growth = _growth(i, months)
+    return principal * i if growth > _ENDLESS else principal * i * growth / (growth - 1)
 
 
 def scheduled_balance(original: float, rate_pct: float, payment: float, payments_made: int) -> float:
@@ -115,7 +127,12 @@ def scheduled_balance(original: float, rate_pct: float, payment: float, payments
     i = monthly_rate(rate_pct)
     if i == 0:
         return max(0.0, original - payment * payments_made)
-    growth = (1 + i) ** payments_made
+    growth = _growth(i, payments_made)
+    if (
+        growth > _ENDLESS
+    ):  # what the payment leaves of the interest compounds without end, or it paid the loan off long ago
+        beyond = original - payment / i
+        return original if math.isclose(payment, original * i) else math.inf if beyond > 0 else 0.0
     return max(0.0, original * growth - payment * (growth - 1) / i)
 
 

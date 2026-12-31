@@ -34,8 +34,9 @@ reads one back; `python -m life_model.spec schema` prints the JSON Schema and
 in `life_model/spec/examples/` (`life_model.spec.load_example(name)`). Real household files belong
 in `my-models/`, which git ignores.
 
-**Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value in (0, 1) on
-a field marked *typically > 1* warns "did you mean 4.5?". Every flow states its period
+**Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value between
+-1 and 1 on a field marked *typically > 1* warns "did you mean 4.5?", and so does one up to the limit of a field
+marked *warns up to*. Every flow states its period
 (`_annual` or `_monthly`); balances and prices are amounts at the as-of date and never negative
 (debts are positive balances). A `money` unit is an amount in its holder's currency (the reporting
 currency unless the item names another); a field of a model a country owns (see Countries) shows that
@@ -45,9 +46,10 @@ varies under stochastic and path economies. Unknown keys are errors.
 **Not yet supported.** Fields and kinds marked *not yet supported* are declared so statements can
 be written down now; the validator rejects a spec that sets one, saying what the engine does not model.
 
-**Construction order.** The builder does not use the order lists are written in, except for a person's
-homes, whose first is the main one. It sorts every other list (kind, `primary` bank first, then id and
-content) and builds model, family, people, bank
+**Construction order.** The builder does not use the order lists are written in, with two exceptions: a
+person's homes, whose first is the main one, and their `contribution_plans`, which are paid each month in the
+order listed while its cash and a yearly limit they share last. It sorts every other list (kind, `primary` bank
+first, then id and content) and builds model, family, people, bank
 accounts, jobs, 401ks, stock plans, other accounts, debts, housing, insurance, children, 529s,
 healthcare, Social Security, giving, marriages, then events. The head of a married tax unit is the
 first spouse listed in `relationships.marriages`; that is a modeling choice, since the household
@@ -392,8 +394,23 @@ def _countries_section() -> list[str]:
     return lines
 
 
+def _warning_codes_section() -> list[str]:
+    """The codes that ``meta.accepted_warnings`` can name."""
+    from .validate import WARNING_CODES
+
+    def listed(codes: Any) -> str:
+        return ", ".join(f"`{code}`" for code in sorted(codes))
+
+    lines = ["**Codes of the warnings** (`accepted_warnings`; any other is an error):", ""]
+    lines.append(f"- {listed(WARNING_CODES)}.")
+    for fragment in fragments.fragments():
+        if fragment.country is not None and fragment.warning_codes:
+            lines.append(f"- {get_country(fragment.country).name}: {listed(fragment.warning_codes)}.")
+    return [*lines, ""]
+
+
 #: Generated sections appended after a model's table.
-_EXTRA_SECTIONS = {"Child": _child_bands_section}
+_EXTRA_SECTIONS = {"Child": _child_bands_section, "Meta": _warning_codes_section}
 
 
 def render_markdown() -> str:
@@ -422,6 +439,8 @@ def render_markdown() -> str:
             unit = _unit_label(str(extra.get(s.UNIT_KEY, "")), field_currencies.get((model, name), currency))
             if extra.get(s.ABOVE_ONE_KEY):
                 unit = f"{unit} (typically > 1)"
+            elif (limit := extra.get(s.FRACTION_LIMIT_KEY)) is not None:
+                unit = f"{unit or 'percent'} (warns up to {limit:g})"
             core_arg = str(extra.get(s.CORE_KEY, ""))
             description = info.description or ""
             row = [

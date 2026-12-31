@@ -43,8 +43,8 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Bank statements | `accounts[]` `kind: bank`: `balance`, `interest_pct` (APR; `compounding: annual` for an APY; **a checking account that pays nothing needs `interest_pct: 0`**, because an account without a rate earns the economy's 3%), one `primary: true`; a joint account once, under either spouse, with `joint: true` (the other spouse then needs no bank account); an emergency fund as its own `reserve: true` account |
 | 401k statement | `kind: 401k`, `job:` (the job's `id`), `pretax_balance`, `roth_balance`, `pretax_contrib_pct`, `roth_contrib_pct`, `match_tiers` |
 | Brokerage statement | `kind: brokerage` with `lots` (`value`, `cost_basis`, `acquired_year`, `acquired_month`: the oldest lot is sold first) or a single `balance`; separate stock and bond funds as one account per fund (see "Funds in a taxable account" below); `joint: true` for a joint account. No lot can be dated after the month the account enters the run (`acquired_after_start`). At the first death half of a joint account's `cost_basis` moves to its value, or all of it in a community property state (AZ, CA, ID, LA, NV, NM, TX, WA, WI); set `community_property` when the state the couple lived in at the start does not tell. An account in one name is taken as that person's separate property in every state: list community property as `joint: true` |
-| Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events |
-| IRA / HSA / 529 statements | `kind: traditional_ira`, `roth_ira`, `hsa`, `529` |
+| Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events. List the most important first: each month they are paid in the order listed, while the month's cash lasts and what is left of a yearly limit that two of them share (a traditional and a Roth IRA). Two spouses whose cash cannot pay for all their plans each use their own money first and divide a joint account in proportion to what each still wants and its account can take, whoever is listed first. Plans leave the cash that the year's tax still owed needs, and when that is not enough for both spouses' plans, both get the same part of what they would have had. Plans use any other spendable cash, savings too: money to be kept from them goes in a bank account with `reserve: true`. One plan an account: a later change is an event |
+| IRA / HSA / 529 statements | `kind: traditional_ira` (`nondeductible_basis`: line 14 of the last Form 8606), `roth_ira` (`contribution_basis`, `conversion_basis`), `hsa`, `529` (`basis`: what was put in). After a loss the basis is more than the balance: enter both as the statement has them. What comes out is then free of tax, the basis that is left covers later growth, and the loss is never deducted |
 | Mortgage statement | `housing[]` `kind: home`, the main home first: `purchase_price`, `current_value`, `cost_basis`, `purchase_year` (`2016`, or the month, `2024-11`, of a home bought in the last few years), `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
 | Lease | `kind: rental`: `rent_monthly`, `rent_growth_pct`; `kept_by_heir` if an heir lives there |
 | Loan statements | `debts[]` `kind: car`, `student`, `credit_card`, `heloc`: `rate_pct` (APR), then the statement's terms (`original_amount` with `term_months`/`term_years` and `origination`, or the current `balance` with `remaining_months`), `extra_principal_monthly`; `schedule: statement` when the balance is above what the original terms leave (late payments, a deferral); a student loan's `loan_type` (leave it unset when the statement does not say); a student loan's `deferment_until` and `qualifying_payments`; a card's `spending_charged_pct`; a HELOC's `home`, `improvement_balance` |
@@ -56,7 +56,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Late life (retirees, or a run that reaches old age) | `mortality: stochastic` with `healthcare: {medical_costs: true, medicare: true, long_term_care: true}`: out-of-pocket medical costs by age, Medicare premiums, a long-term-care hazard (home care, assisted living or a nursing home), and the funeral and final-year medical costs at death (charged only with a `healthcare` block). An `ltc` policy (`coverage_amount` is the yearly benefit; `elimination_months`, `benefit_growth_pct` for an inflation rider, `lifetime_benefit_max`) pays only with `long_term_care: true`. Add `medicaid: true` when Medicaid should pay care once savings are spent down; otherwise an unpaid care cost becomes debt |
 | Term life policy | `kind: life`, `policy: term`, `issue_year` and `issue_month` (premiums on the anniversary; coverage ends at the last anniversary) |
 | Tax elections (separate returns, Form 2555, a joint return with a non-resident spouse) | `tax_elections[]`: `election`, `person`, and `from` / `until` when it is not for the whole run |
-| Marriage | `relationships.marriages[]`: `spouses` (the first is the tax-unit head). They file jointly unless one has a `married_filing_separately` entry in `tax_elections` |
+| Marriage | `relationships.marriages[]`: `spouses` (the first is the tax-unit head); a wedding to come is a `marry` event. Nobody marries while their spouse is alive (`married_twice`). They file jointly unless one has a `married_filing_separately` entry in `tax_elections` |
 | Plans | `events[]`: `at: {year}` / `{age}` / `{relative: {after, years}}`, `person`, `action` (`retire`, `change_job`, `move`, `buy_home`, `sell_home`, `start_rental`, `end_rental`, `one_time_expense`, `recurring_expense`, `change_spending`, `contribute`, `convert_to_roth`, `claim_social_security`, `refinance`, `renew_mortgage`, `heloc_draw`, `disability`, ...) |
 
 Schedule `renew_mortgage` with the borrower's `person`, the `home` id, and an effective month such as
@@ -127,11 +127,11 @@ sale of the collateral clears the bridge through the sale date before depositing
 Set `maturity` to the date the lender must be repaid: everything owed is then paid from spendable cash,
 any gap is carried like a `repay_bridge` event's, and the line closes. A bridge that is drawn with no
 `maturity`, `repay_bridge` or sale of the home after the last draw gets a `bridge_without_repayment` warning.
-A `contribute`, `change_contribution`, `stop_contribution`, `convert_to_roth`, `reserve_cash` or `change_job` event that
-names an account or a job which another event of the same day adds fires after it, and so does the `add_account` event of a
-401(k) or a pension, so one month can open an account and contribute to it. For other same-day events that rely on one
-another, such as the purchase and sale of a home or a country's own events (`convert_rrsp_to_rrif`, `fhsa_transfer`), give
-them IDs that sort in the intended order.
+An event that names an account or a job which another event of the same day adds fires after it: `contribute`,
+`change_contribution`, `stop_contribution`, `reserve_cash`, `change_job`, a country's own events (`convert_to_roth`,
+`convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`), and the `add_account` event of a 401(k) or a
+pension. So one month can open an account and contribute to it. For other same-day events that rely on one another, such as
+the purchase and sale of a home, give them IDs that sort in the intended order.
 
 To set cash aside for a later date, such as a deposit held for a closing, schedule `reserve_cash`
 with the funding `bank` (an account the person owns), the `amount` and a `release_on` date in a
@@ -260,8 +260,12 @@ The defaults that most often change a long-run answer, and that the validator wa
 child's configured cost bands added on top of spending, no health coverage between an early
 retirement and Medicare (and no Medicare premiums), surplus cash left in a low-yield bank without a
 `savings_policy`, and an SSA estimate without its earnings record. Fix each one, or keep it on purpose
-by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`) and report it
-as an assumption.
+by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`; a misspelled code is an
+error, and [docs/household-spec.md](household-spec.md) lists them all) and report it
+as an assumption. `code@path` accepts one place's warning and leaves the others: the path as `life-model validate` shows it
+(`fraction_percent@people[0].jobs[1].raise_pct`), or with ids, which stay right when a list changes
+(`fraction_percent@people[alex].jobs[main].raise_pct`; an id counts before a number, and a saved household has the ids). A
+path that leads nowhere is itself a warning (`unmatched_accepted_warning`). An error cannot be accepted.
 
 ### Starting in the middle of a year
 
@@ -578,7 +582,9 @@ life-model validate my-models/household.yaml
 The validator prints every finding as `[error|warning] path: message Fix: ...` and exits 2 while
 errors remain. Errors are things the builder refuses (a schema mismatch, an unknown state, an event
 before the start year, a field the engine cannot simulate yet); warnings are likely mistakes (0%
-spending growth, a percent typed as a fraction, an event after the end year). Fix errors; fix each
+spending growth, a percent typed as a fraction, an event after the end year, a field that another field
+makes useless, such as a `death_age` without `mortality: fixed_age` or an `economy.paths` without
+`mode: path`). Fix errors; fix each
 warning or keep it on purpose and say so.
 
 ## 3. Run

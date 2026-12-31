@@ -133,6 +133,9 @@ tax:
 LifeModel(scenario="high_tax")
 ```
 
+A scenario that changes the federal brackets or deductions gives them for `single`, `married_filing_jointly` and
+`head_of_household`: a status it leaves out keeps the published figures.
+
 The packaged scenarios:
 
 - `conservative` - lower equity returns (5%)
@@ -142,7 +145,9 @@ The packaged scenarios:
 - `high_inflation` - 8% inflation, wages lagging, lower real returns
 - `deflation` - falling prices with depressed returns
 - `stochastic` - random, correlated equity/bond/inflation draws each year (for Monte Carlo)
-- `high_tax`, `low_tax`, `tax_reform` - alternative federal brackets, deductions, state and payroll rates
+- `high_tax`, `low_tax`, `tax_reform` - alternative federal brackets, deductions, state and payroll rates, for every
+  filing status: a head of household's figures keep the published ratio to a single person's, a separate return has half
+  the joint ones, and a qualifying surviving spouse the joint ones
 
 `life_model.config.scenarios.list_scenarios()` (or `life-model examples`) lists them, user
 scenarios included.

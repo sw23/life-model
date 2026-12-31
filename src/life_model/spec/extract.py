@@ -47,6 +47,7 @@ from ..property_rules import is_community_property, property_rules_for
 from ..tax.income import IncomeEntry, IncomeType, added, like, same
 from . import fragments
 from . import schema as s
+from .accepted import with_ids
 from .builder import (
     ACCOUNT_KIND_ORDER,
     COVERAGE_TERMS,
@@ -158,7 +159,8 @@ class _Extractor:
         #: The neutral sections, read without loading a country's tree.
         self.base = model.base_config
         household = getattr(model, "household", None)
-        self.source_meta: s.Meta | None = household.spec.meta if household is not None else None
+        self.source: s.HouseholdSpec | None = household.spec if household is not None else None
+        self.source_meta: s.Meta | None = self.source.meta if self.source is not None else None
         # After the model has stepped, the spec describes the current state as a fresh start: the
         # start year is the next year to simulate, and the build-time events are already part of the
         # people's state (fixed death age, claiming age).
@@ -440,10 +442,12 @@ class _Extractor:
         )
         household = self.without_gone_payers(household)
         self.warn_of_what_is_lost(people)
-        if not self.stepped or not household.events:
-            return household
-        spent = self.fragment_items("events", household=household)
-        return household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
+        if self.stepped and household.events:
+            spent = self.fragment_items("events", household=household)
+            household = (
+                household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
+            )
+        return household if self.source is None else with_ids(self.source, household)
 
     def warn_of_what_is_lost(self, people) -> None:
         """Warn of what the household has that the spec has no field for (the list in docs/household-spec.md)."""

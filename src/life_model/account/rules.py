@@ -38,7 +38,7 @@ their rules (:mod:`life_model.countries.us.accounts`).
 This module is neutral: it reaches a country only through the registry (:func:`account_kinds`).
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
@@ -683,6 +683,21 @@ class KindedAccount:
     def contributed_so_far(self) -> float:
         """What went into the account this year."""
         return getattr(self, "contributions_ytd", 0.0)
+
+    def shares_room_with(self, other: Any) -> bool:
+        """Whether what ``other`` takes uses this account's contribution room: the owner's accounts under one room key do."""
+        kind, theirs = self.kind, getattr(other, "kind", None)
+        return (
+            theirs is not None
+            and other.person is self.person  # type: ignore[attr-defined]
+            and (kind.country, kind.room_key()) == (theirs.country, theirs.room_key())  # type: ignore[union-attr]
+        )
+
+    def planned_room(self, planned: "Iterable[tuple[Any, float]]" = ()) -> float:
+        """What the account can take now from its owner's contribution plan, in its currency, once the amounts ``planned``
+        (``(account, amount)``) are in the accounts they are for."""
+        used = sum(amount for account, amount in planned if self.shares_room_with(account))
+        return max(0.0, self.remaining_contribution_room() - used)  # type: ignore[attr-defined]
 
     def treatment(self, year: int | None = None) -> Any:
         """How the kind's country taxes this account for its owner in ``year`` (this year when None): an

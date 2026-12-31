@@ -8,8 +8,10 @@
 The builder owns construction order. Mesa agents step in construction order within a
 stage priority, and several results depend on it (``bank_accounts[0]`` receives income, the first
 family member heads the tax unit, same-priority agents run in insertion order). So the builder does not
-use the order the user wrote things in, except for a person's homes, whose first is the main one: :func:`canonical`
-sorts every other list into a fixed order and the builder then constructs, for all people at each step:
+use the order the user wrote things in, with two exceptions: a person's homes, whose first is the main one, and their
+``contribution_plans``, paid each month in the order listed while its cash and a yearly limit they share last. (Which of
+two spouses is first does not count: :mod:`life_model.policies` divides their cash when it is short.) :func:`canonical` sorts
+every other list into a fixed order and the builder then constructs, for all people at each step:
 
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);
@@ -36,7 +38,8 @@ other public pension claims, the standing Roth conversion after the savings poli
 marriage.
 
 Within one step, items are ordered by ``(id, canonical JSON)``, so two items without ids still have
-a deterministic order. Shuffling any list in a spec but a person's homes therefore yields an identical model.
+a deterministic order. Shuffling any list in a spec but a person's homes and contribution plans therefore yields an
+identical model.
 
 Opening balances go through documented constructor arguments rather than adjustments after
 construction: brokerage tax lots through ``BrokerageAccount(lots=)``, and a loan in progress through
@@ -67,6 +70,7 @@ from ..model import LifeModel, LifeModelAgent, month_index
 from ..people.family import Family
 from . import fragments
 from . import schema as s
+from .accepted import with_ids
 from .residence import default_region_country, residence_country, residences, residences_since
 from .year_to_date import blocks_of, contributed_by_plan
 
@@ -281,8 +285,10 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
     ``dump(canonical(spec))`` is what :func:`~life_model.spec.extract.spec_from_model` reproduces
     for a freshly built model, and two specs that differ only in list order canonicalize equally.
     Collections of entities are sorted; ordered values keep their order (vesting schedules, trust
-    beneficiaries, marriage spouses, a person's homes: :func:`sorted_housing`), except brokerage lots, which are sold
+    beneficiaries, marriage spouses, a person's contribution plans, whose order is the owner's priority, and their homes:
+    :func:`sorted_housing`), except brokerage lots, which are sold
     FIFO and so are put in the order they were acquired in (year and month; lots of one month keep their order).
+    An accepted warning of one place names it by ids (:func:`~life_model.spec.accepted.with_ids`).
     """
     from ..account.brokerage import acquisition_date
     from .residence import start_month
@@ -315,7 +321,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
                 }
             )
         )
-    return spec.model_copy(
+    ordered = spec.model_copy(
         update={
             "people": people,
             "tax_elections": sorted_elections(spec.tax_elections),
@@ -325,6 +331,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
             "events": _sorted(spec.events),
         }
     )
+    return with_ids(spec, ordered)
 
 
 # --- Model creation ------------------------------------------------------------------------------
