@@ -104,23 +104,31 @@ def household_block(extract: Any) -> dict[str, Any]:
 def home_history(extract: Any) -> dict[str, Any]:
     """The years each person has designated a sold home for (their spouse's of the marriage too), and the year of the last sale
     of a home of theirs."""
-    from .first_home import owned_homes
     from .property import years_used
     from .spec_models import models
 
     m = models()
     residents = [person for person in extract.people if "CA" in person.profiles]
     years = [(extract.extractor.pid(person), sorted(years_used(person))) for person in residents]
-    sold = [
-        (extract.extractor.pid(person), max(until))
-        for person in residents
-        if (until := [home.until for home in owned_homes(person) if home.own and home.until is not None])
-    ]
+    sold = [(extract.extractor.pid(person), max(until)) for person in residents if (until := _months_sold(person))]
     found = {
         "designated_years": [m.DesignatedYears(person=person, years=taken) for person, taken in years if taken],
         "last_lived_in_own_home": [m.LastOwnHome(person=person, year=month // 12) for person, month in sold],
     }
     return {name: items for name, items in found.items() if items}
+
+
+def _months_sold(person: Any) -> list[int]:
+    """The month (``first_home.month_number``) of each sale of a home of ``person``'s. Their record of a late spouse's homes
+    ends at the death; a joint one they still have was not sold."""
+    from .first_home import owned_homes
+
+    homes = [home for home in owned_homes(person) if home.own]
+    deaths = {died for died, _ in person.profile("CA").late_spouses_homes}
+    kept = {home.since for home in homes if home.until is None}
+    return [
+        home.until for home in homes if home.until is not None and not (home.until in deaths and home.since in kept)
+    ]
 
 
 def earlier_returns(extract: Any) -> dict[str, Any]:
