@@ -438,9 +438,12 @@ notes go in the git-ignored `CLAUDE.local.md`.
   in the parent, an object that cannot be pickled) every trial runs again in the parent with a `RuntimeWarning`.
 - In a multi-currency model a person's `stat_*` values are kept in the reporting currency (`Person.in_reporting`
   at each tally; `STATS_IN_REPORTING_CURRENCY`; a figure of the year's U.S. return at the year's average rate, like the
-  neutral columns), while another agent's stats are in its own currency, or without one its job's or person's
-  (`LifeModel.stat_currency`), and `MoneyStat` converts them when it sums. A new person-level tally must convert the
-  same way; a one-currency model never converts, so its floats do not move.
+  neutral columns), and so are those of a child, a dependent and the health agents, whose costs are charged in the
+  spending's currency, which a move changes; what a U.S. return deducts it reads from the agent's record by currency
+  (`costs_by_currency`, `property_by_currency`), never from the stat. Another agent's stats are in its own currency, or
+  without one its job's or person's (`LifeModel.stat_currency`, also the agent frame's `Currency`), and `MoneyStat`
+  converts them when it sums. A new tally must do one or the other; a one-currency model never converts, so its floats
+  do not move.
 - A dated `residency` entry that changes the country is a move: it converts the budget and ends jobs in its month,
   so the model needs the exchange rate and series a `move` event would (the validator checks both). Same-country
   entries and entries at the first month only change the timeline. Married spouses in different countries are an

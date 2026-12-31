@@ -1249,8 +1249,8 @@ records hold (`SpecFragment.documents`; the household's default country when the
 - **Itemized deductions in other currencies.** The U.S. return converts its inputs into dollars at the year's
   average rate: a foreign home's mortgage interest and property tax, and the medical costs, cash and property gifts,
   donor-advised fund contributions and long-term-care premiums by the currency each agent booked them in (a move can
-  split a year's costs between currencies). A long-term-care policy's payout comes off the care costs in the
-  spending's currency, and HSA reimbursements are taken to be in dollars.
+  split a year's costs between currencies). A long-term-care policy's payout comes off the care costs booked in its
+  own currency first, then off the others, and HSA reimbursements are taken to be in dollars.
 - **A renewed mortgage** carries one grandfathered balance in its renewal state (the largest of the caps of the
   systems taxing the borrower), and a loan resumed from it gives that balance to every system with a grandfather
   month.
@@ -1258,8 +1258,7 @@ records hold (`SpecFragment.documents`; the household's default country when the
   [moving-between-countries.md](moving-between-countries.md), with the U.S. side (citizens abroad, dual-status
   years, non-resident aliens, Form 1116 and Form 2555, foreign accounts and PFICs, §988, estates, Medicare abroad)
   in its "The United States" section.
-- **Currencies.** A person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger
-  sections add amounts in their own currencies. The cost bands of children and long-term care and the end-of-life
+- **Currencies.** The cost bands of children and long-term care and the end-of-life
   costs are the residence country's cost levels, in its currency, which is the spending's (an entered cost is the
   spending's); medical cost bands are in the health system's currency and insurance premiums in the policy's, both
   converted. Inheritances are converted: a
