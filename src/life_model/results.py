@@ -724,7 +724,9 @@ class RunResult:
 
     @classmethod
     def load(cls, directory: "str | os.PathLike") -> "RunResult":
-        """Read a result written by :meth:`to_parquet` (or, best effort, :meth:`to_csv`)."""
+        """Read a result written by :meth:`to_parquet` (or, best effort, :meth:`to_csv`). One that a later version wrote,
+        with a field that this one does not know on a tax return, raises
+        :class:`~life_model.saved_records.LaterVersionError` (a ``ValueError``)."""
         directory = Path(directory)
         meta = json.loads((directory / "meta.json").read_text())
         parquet = (directory / "ledger.parquet").exists()

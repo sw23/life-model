@@ -35,6 +35,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from typing import TYPE_CHECKING, Any
 
 from ....account.rules import KindedAccount
+from ....saved_records import rebuild
 from ....tax.income import UNTAXED_PENSION_PAYMENTS, IncomeEntry, IncomeType
 from ....tax_returns import TaxReturns  # noqa: F401  (importable from here too)
 from ..accounts import US_401K
@@ -133,7 +134,7 @@ class StateReturn:
         data = dict(data)
         data["brackets"] = tuple(tuple(row) for row in data["brackets"])
         data["parts"] = tuple(cls.from_dict(part) for part in data.get("parts", ()))
-        return cls(**data)
+        return rebuild(cls, data)
 
     def scaled(self, divisor: float) -> "StateReturn":
         def money(value: float) -> float:
@@ -294,11 +295,11 @@ class TaxReturn:
         data["member_ids"] = tuple(data["member_ids"])
         data["member_names"] = tuple(data["member_names"])
         data["ordinary_brackets"] = tuple(tuple(row) for row in data["ordinary_brackets"])
-        data["fica"] = tuple(FicaLine(**line) for line in data["fica"])
+        data["fica"] = tuple(rebuild(FicaLine, line) for line in data["fica"])
         state = data.get("state_return")
         if state is not None:
             data["state_return"] = StateReturn.from_dict(state)
-        return cls(**data)
+        return rebuild(cls, data)
 
     def summary_row(self) -> dict[str, Any]:
         """The scalar lines as one flat row (for tables and exports)."""

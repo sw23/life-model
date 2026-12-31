@@ -49,6 +49,8 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from .saved_records import rebuild
+
 if TYPE_CHECKING:
     from .death import Charge, Estate
     from .property_rules import HomeSaleShare, HousingItems
@@ -370,7 +372,7 @@ def tax_result_from_dict(data: dict[str, Any]) -> TaxResult:
     lines = data.pop("detail_lines", None)
     if lines is not None:
         data["detail"] = DetailLines(tuple(lines), data.get("detail"))
-    return TaxResult(**data)
+    return rebuild(TaxResult, data)
 
 
 _RESULT_MAPPINGS = ("by_member", "foreign_tax_paid_out", "detail", "taxed_by_source")
