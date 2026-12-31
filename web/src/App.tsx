@@ -209,17 +209,18 @@ export function App() {
     (opened.current === household && (before === null || before.household === household)) ||
     confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
   /** Show what another tab saved, which `show` puts in the place of this page's. */
-  const load = (show: (next: Household) => void) => {
+  const load = (show: (next: Household) => void): Household => {
     const [next, itsBefore] = [loadSaved() ?? newHousehold(new Date().getFullYear()), loadBefore()];
     loaded.current = next;
     show(next);
     setBefore(itsBefore);
     setUpgraded(false); // the other tab may run another version of the page
+    return next;
   };
   const loadOther = () => {
     draft.current?.finish();
     comparisons.current.set(household, before);
-    load(history.set);
+    setPutOff(load(history.set)); // the question is answered
     setYear(null);
     setNotice({ message: "This is the household from the other tab.", undo: household });
   };
