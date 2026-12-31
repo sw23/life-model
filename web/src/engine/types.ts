@@ -7,6 +7,8 @@ export interface Finding {
   message: string;
   fix: string | null;
   code: string;
+  /** What the page's own text for some codes names, such as a year. */
+  details?: Record<string, string>;
 }
 
 export interface YearRow {
