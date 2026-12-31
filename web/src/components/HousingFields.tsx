@@ -1,4 +1,5 @@
-import { merge } from "../household/edit";
+import { useState } from "react";
+import { downPayment, financed, merge, owedOn, paidFromBank } from "../household/edit";
 import type { HomeExpenses, Housing, LifeEvent, Mortgage } from "../household/types";
 import { NumberField, TextField } from "./fields";
 
@@ -9,12 +10,17 @@ interface Props {
   onChange(change: Partial<Housing>): void;
 }
 
-export function RentalFields({ item, onChange }: Props) {
+interface OwnedHomeProps extends Props {
+  onEditText(): void;
+}
+
+/** The rental's rent when it starts: now, or in the money that `when` names. */
+export function RentalFields({ item, when, onChange }: Props & { when?: string }) {
   return (
     <div className="row">
       <TextField label="Rental name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
       <NumberField
-        label="Monthly rent"
+        label={when ? `Monthly rent ${when}` : "Monthly rent"}
         money
         value={item.rent_monthly}
         onChange={(rent_monthly) => onChange({ rent_monthly })}
@@ -24,8 +30,9 @@ export function RentalFields({ item, onChange }: Props) {
 }
 
 /** A home someone has when the simulation starts. */
-export function OwnedHomeFields({ item, fees, onChange }: Props) {
+export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeProps) {
   const { mortgage } = item;
+  const owed = mortgage && owedOn(mortgage);
   const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
   return (
     <>
@@ -60,13 +67,21 @@ export function OwnedHomeFields({ item, fees, onChange }: Props) {
         />
         Has a mortgage
       </label>
-      {mortgage && (
+      {mortgage && owed === undefined && (
+        <p className="note">
+          This mortgage has its own terms.{" "}
+          <button type="button" className="link" onClick={onEditText}>
+            Edit as text
+          </button>
+        </p>
+      )}
+      {mortgage && owed !== undefined && (
         <>
           <div className="row">
             <NumberField
               label="Still owed"
               money
-              value={mortgage.balance ?? mortgage.original_amount}
+              value={owed}
               onChange={(balance) => setMortgage({ balance })}
             />
             <NumberField
@@ -79,7 +94,7 @@ export function OwnedHomeFields({ item, fees, onChange }: Props) {
           {mortgage.remaining_months !== undefined && (
             <NumberField
               label="Years left"
-              value={mortgage.remaining_months / 12}
+              value={Math.round((mortgage.remaining_months / 12) * 100) / 100}
               min={1 / 12}
               onChange={(years) => setMortgage({ remaining_months: Math.max(1, Math.round(years * 12)) })}
             />
@@ -97,26 +112,39 @@ interface PurchaseProps {
   home: Housing;
   /** What its shared costs are called where it is. */
   fees?: string;
+  /** Whose money the amounts are in, such as "in 2031 money". */
+  when: string;
   onChange(change: Partial<LifeEvent>): void;
 }
 
-/** The purchase of a home. The loan is whatever the down payment does not cover. */
-export function PurchaseFields({ event, home, fees, onChange: onChangeEvent }: PurchaseProps) {
+/** The purchase of a home. */
+export function PurchaseFields({ event, home, fees, when, onChange: onChangeEvent }: PurchaseProps) {
   const { mortgage, purchase_price: price = 0 } = home;
-  const { down_payment: down = 0 } = event;
+  const down = downPayment(event);
   const onChange = (change: Partial<Housing>) => onChangeEvent({ home: merge(home, change) });
-  const finance = (purchase_price: number, down_payment: number) => {
-    const loan = Math.max(0, purchase_price - down_payment);
-    const terms = mortgage ?? { rate_pct: 6, term_years: 30 };
-    const financed = { purchase_price, mortgage: loan > 0 ? { ...terms, original_amount: loan } : undefined };
-    onChangeEvent({ down_payment, home: merge(home, financed) });
+  /** The terms of the loan that a price and a down payment have left no need for, in case another price needs one. */
+  const [unused, setUnused] = useState<{ price: number; down: number | undefined; terms: Mortgage } | null>(null);
+  const kept = unused?.price === price && unused.down === down ? unused.terms : { rate_pct: 6, term_years: 30 };
+  const finance = (change: { purchase_price?: number; down_payment?: number }) => {
+    const next = financed(event, change, kept);
+    const { purchase_price = 0, mortgage: loan } = next.home as Housing;
+    if (loan === undefined) setUnused({ price: purchase_price, down: next.down_payment, terms: mortgage ?? kept });
+    onChangeEvent(next);
   };
   return (
     <>
       <TextField label="Home" value={home.name ?? ""} onChange={(name) => onChange({ name })} />
       <div className="row">
-        <NumberField label="Price" money value={price} onChange={(value) => finance(value, down)} />
-        <NumberField label="Down payment" money value={down} onChange={(value) => finance(price, value)} />
+        <NumberField label={`Price ${when}`} money value={price} onChange={(purchase_price) => finance({ purchase_price })} />
+        {!paidFromBank(event) && (
+          <NumberField
+            label={`Down payment ${when}`}
+            money
+            value={down}
+            placeholder="The rest"
+            onChange={(down_payment) => finance({ down_payment })}
+          />
+        )}
       </div>
       {mortgage && (
         <div className="row">

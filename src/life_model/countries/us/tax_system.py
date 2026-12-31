@@ -19,10 +19,10 @@ afterwards, as the waterfall does. ``compute`` does not net capital gains and lo
 step (:meth:`USTaxSystem.realize_gains`); ``preview`` nets them as settlement will, a previewed sale's included.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from ...tax.income import IncomeType
+from ...tax.income import IncomeType, entry_in
 from ...tax_system import (
     NONRESIDENT,
     RESIDENT,
@@ -190,6 +190,7 @@ class USTaxSystem(TaxSystemDefaults):
         previews have none) and no ``TaxReturn``.
         """
         tax_unit = self._tax_unit(unit, year)
+        inputs = self._in_dollars(inputs)
         self._check_inputs(inputs, tax_unit)
         additions = self._additions(tax_unit, inputs)
         taxes = tax_unit.get_income_taxes_due(**additions)
@@ -291,6 +292,7 @@ class USTaxSystem(TaxSystemDefaults):
         year's gains and losses, a previewed sale's included, are netted as settlement will net them
         (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in :meth:`us_return`."""
         tax_unit = self._tax_unit(unit, year)
+        inputs = self._in_dollars(inputs)
         self._check_inputs(inputs, tax_unit)
         sale = [(member, entry) for member, entry in inputs.hypothetical if entry.income_type in _SALE_TYPES]
         additions = self._additions(tax_unit, inputs)
@@ -319,6 +321,13 @@ class USTaxSystem(TaxSystemDefaults):
         (``USFilingUnit.expected_unpaid_tax``). It leaves the ledgers as the projection recorded them: the
         coordinator, which asks, decides whether they are put back."""
         return self._tax_unit(unit, year).expected_unpaid_tax(refresh_ledger=True)
+
+    def _in_dollars(self, inputs: TaxInputs) -> TaxInputs:
+        """``inputs`` with the hypothetical entries in dollars (the payment unit gives them in its own currency)."""
+        if all(entry.currency in (None, self.currency) for _, entry in inputs.hypothetical):
+            return inputs
+        entries = tuple((who, entry_in(entry, self.currency, who.model.fx)) for who, entry in inputs.hypothetical)
+        return replace(inputs, hypothetical=entries)
 
     @staticmethod
     def _check_inputs(inputs: TaxInputs, tax_unit: "USFilingUnit | None" = None) -> None:

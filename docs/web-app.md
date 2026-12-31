@@ -3,7 +3,7 @@
 The [web app](https://sw23.github.io/life-model/) builds a household in a form and simulates it as you type. There is
 nothing to install and no account to make: the simulation runs in your browser, and your household is never uploaded.
 
-The first visit downloads about 22 MB, so the simulator takes a moment to start. You can edit the household meanwhile.
+The first visit downloads about 26 MB, so the simulator takes a moment to start. You can edit the household meanwhile.
 
 ![The web app, with a household's form beside charts of its net worth, income and costs](../img/web-app.png)
 
@@ -33,12 +33,23 @@ if they are married, since that changes their taxes. These fields are easy to ge
 | **Spare cash goes to** | Where money that is not spent goes. In the bank it hardly grows. |
 | **Their own insurance** | What health insurance costs between retirement and Medicare at 65. Without it, an early retirement looks better than it is. |
 
+Write decimals with a point, as in 6.5, and thousands as 70,000 or 70000. A point between thousands, as in 70.000, is
+refused. A number that a field cannot take stays in it with the reason, and the simulation goes on with the number from before.
+
 The arrows beside **Edit as text**, or at the bottom of a phone's screen, are **Undo** and **Redo**. Ctrl+Z and Ctrl+Y work
 too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, opening another one included, until you close or
 reload the page.
 
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
+
+The amounts of an event are in the money of its year, not today's, so prices will have risen by then. The label names the year,
+and a note says what $10,000 of today comes to. Two kinds need care:
+
+- **Yearly expense** stays the same every year, so it buys less as prices rise.
+- **Salary changes** starts from what the job would pay in that year with its usual raises. Until you enter another amount, it
+  changes nothing: it follows the job's salary, the growth of **Pay**, and the event to another year. An amount that is exactly
+  what the job would pay counts as not entered, also in a file that you open. Only **Edit as text** leaves every amount as it is.
 
 (if-you-live-outside-the-us)=
 
@@ -62,6 +73,10 @@ Ontario is the only province so far, and the first year must be 2026 or later. T
 | **CPP at 65, from their statement** | The monthly amount in your [My Service Canada Account](https://www.canada.ca/en/employment-social-development/services/my-account.html). The 1,000 it starts with is only an example. Someone who gets CPP already enters what they are paid. It does not change with the pay or retirement age you enter. |
 | **Room for the first year** | What you can still put into an RRSP or a TFSA this year, from the CRA's My Account. |
 | **Yearly cost to 18**, **Yearly college cost** | The amounts it starts with are only examples, since there are no official ones. Enter 0 if your spending has them already. |
+
+The Guaranteed Income Supplement is not paid. If the household's income is ever low enough for it, the
+[assumptions to check](#3-read-the-results) say so. They do for a new Canadian household too,
+since someone who lives on savings can have a low income.
 
 Health costs are not simulated for Canada, so include drugs, dental care and the like in **Yearly spending**. The first year and
 a half has no family benefits unless the household has your last tax returns. [Edit as text](#go-beyond-the-form) can add those, a
@@ -132,5 +147,7 @@ The app opens files made for older versions too, and converts them.
 ## Use it with an AI agent
 
 In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent that you run can read the household
-and its results, explain a year, and make changes, which you can undo. What the agent reads goes to its provider.
+and its results, explain a year, and make changes. It can also put another household in the place of yours, which ends a
+comparison. It changes nothing while you are typing a number. You can undo what it does until you close or reload the page,
+so save a household you want to keep to a file first. What the agent reads goes to its provider.
 [More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).

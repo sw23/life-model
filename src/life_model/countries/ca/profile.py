@@ -62,18 +62,21 @@ __all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "O
 @dataclass
 class _Loss:
     """A sale at a loss, while a purchase can still deny part of it: its month (counted from year 0), what of the value
-    sold is not matched with a purchase yet, the loss for each dollar of it, and the account."""
+    sold is not matched with a purchase yet, the loss for each dollar of it, the account and its owners."""
 
     month: int
     value: float
     rate: float
     account: Any
+    #: Whose loss it is, with their shares (``FinancialAccount.income_owners`` at the sale).
+    owners: list[tuple[Any, float]]
 
 
 class ACBPools(PoolBasis):
     """A person's adjusted cost base by security, in CAD (see the module docstring): a
     :class:`~life_model.cross_border.PoolBasis` pooled by security across the person's accounts. ``gains`` keeps
-    each disposition's gain by year for the return (``gains_by_source``)."""
+    each disposition's gain by year for the return (``gains_by_source``). A couple's joint account is in the pools of the
+    spouse it is titled to, and half of its gains (and of a denied loss) is in the other's ``gains``."""
 
     def __init__(self) -> None:
         super().__init__("CAD", by_security=True)
@@ -88,34 +91,42 @@ class ACBPools(PoolBasis):
         """The accounts sharing ``account``'s pool, without those that left it at the owner's death."""
         return [other for other in super()._members(account) if other is account or id(other) not in self._passed]
 
-    def record(self, change: Any) -> None:
+    def _seed(self, account: Any, basis: float, month: "tuple[int, int] | None") -> float:
+        """The account's cost when it is first seen: the household's figure (``accounts[].canada.adjusted_cost_base``), else its
+        lots'."""
+        from .. import item_block
+
+        block = item_block(account, "CA")
+        given = None if block is None else block.adjusted_cost_base
+        return super()._seed(account, basis, month) if given is None else given
+
+    def record(self, change: Any) -> float | None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
         rule), a gift to a charity (no gain: listed securities) and a step-up."""
         account = change.account
         if id(account) in self._passed:
-            return  # the step-up at the death: the heir's pools have the new cost
+            return None  # the step-up at the death: the heir's pools have the new cost
         year, m = change.month
         month = year * 12 + m
         cad = _convert(account, 1.0, "CAD", change.month)
-        booked = self.gains.get((account.person.unique_id, year), [])
-        before = len(booked)
-        super().record(change)
+        gain = super().record(change)
         if change.kind == ACQUIRED:
             self._deny_earlier_losses(account, change.amount * cad, month)
-        elif change.kind == DISPOSED:
-            booked = self.gains.get((account.person.unique_id, year), [])
-            loss = -booked[-1][1] if len(booked) > before else 0.0
-            if loss > 0:
-                self._deny_loss(account, change, change.amount * cad, loss, month, cad)
+        elif change.kind == DISPOSED and gain is not None and gain < 0:
+            self._deny_loss(account, change, change.amount * cad, -gain, month, cad)
+        return gain
+
+    def _gains_of(self, person: Any) -> "dict[tuple[int, int], list[tuple[int, float, str | None]]]":
+        return person.profile("CA").acb_pools.gains if "CA" in person.profiles else self.gains
 
     def _deny_loss(self, account: Any, change: Any, sold: float, loss: float, month: int, cad: float) -> None:
         """Deny the part of a ``loss`` on ``sold`` matched by earlier purchases still held, and keep the rest open for
         purchases to come."""
-        open_loss = _Loss(month, sold, loss / sold, account)
+        open_loss = _Loss(month, sold, loss / sold, account, account.income_owners())
         for pools, key, holder in self._affiliated(account):
             if pools is self:
-                held = self._value(account, change.value_before - change.amount) * cad
+                held = self._value(account, change.value_before - change.amount, change.month) * cad
             else:
                 held = _convert(holder, holder.balance, "CAD", change.month)
             for purchase in pools._bought.get(key, ()):
@@ -147,7 +158,7 @@ class ACBPools(PoolBasis):
             return
         loss.value -= matched
         denied = matched * loss.rate
-        self._book(loss.account, ((loss.month - 1) // 12, (loss.month - 1) % 12 + 1), denied)
+        self._book(loss.account, ((loss.month - 1) // 12, (loss.month - 1) % 12 + 1), denied, loss.owners)
         buyer.pools[key][1] += denied
 
     def pass_on(self, account: Any, heir: Any, month: tuple[int, int], *, sold: bool) -> None:
@@ -175,6 +186,7 @@ class ACBPools(PoolBasis):
             same = [other for other in heir.brokerage_accounts if other.security == security and other is not account]
             self.pools[key] = self._pool(same[0], same[0].cost_basis, month) if same else [account, 0.0]
         self.pools[key][1] += cost
+        self._counted.setdefault(key, {})[id(account)] = account
 
     def _affiliated(self, account: Any) -> "list[tuple[ACBPools, Any, Any]]":
         """``(pools, pool key, account)`` of the holders whose purchases of ``account``'s security count: the owner, and a
@@ -192,10 +204,11 @@ class ACBPools(PoolBasis):
 
 @dataclass(frozen=True)
 class Withheld:
-    """One contribution an employer withheld (``employer``: the record its jobs share), in CAD: its item ``name``, the
-    ``month``, the ``amount`` and the ``wages`` it was figured on."""
+    """One contribution an employer withheld (``employer``: the record its jobs share) from a payment for ``job``, in CAD: its
+    item ``name``, the ``month``, the ``amount`` and the ``wages`` it was figured on."""
 
     employer: Any
+    job: Any
     month: int
     name: str
     amount: float
@@ -218,6 +231,24 @@ class CAPayments:
     def employer_wages(self, employer: Any, name: str, months: range) -> float:
         """The wages ``employer`` withheld the contribution ``name`` on in ``months``."""
         return sum(w.wages for w in self.by_employer if w.employer is employer and w.name == name and w.month in months)
+
+    def wages(self, model: Any, year: int) -> list[dict[int, float]]:
+        """What each employer that withheld a contribution paid in ``year``, the current one: its payroll wages by month, in
+        CAD at the rate of each month. A job counts when something was withheld from its pay for this person, so whoever
+        inherits the job of somebody who dies has none of its wages."""
+        if year != model.year:
+            return []
+        jobs = {id(one.job) for one in self.by_employer}
+        paid = []
+        for employer in {id(one.employer): one.employer for one in self.by_employer}.values():
+            by_month: dict[int, float] = {}
+            for payment in employer.payments:
+                if id(payment.job) in jobs:
+                    month = model.month - (model.period - payment.period)
+                    wages = model.fx.convert(payment.payroll_wages, payment.job.currency, "CAD", when=(year, month))
+                    by_month[month] = by_month.get(month, 0.0) + wages
+            paid.append(by_month)
+        return paid
 
 
 @dataclass
@@ -290,6 +321,8 @@ class CAProfile(CountryProfile):
         self.designated_before: frozenset[int] = frozenset()
         #: The year the person married their spouse, None for a marriage from before the run.
         self.married_in: int | None = None
+        #: The year and month of that marriage, None for one from before the run.
+        self.married_on: tuple[int, int] | None = None
         #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.
         self.cpp = CPPStanding()
         #: Old Age Security: the years stated and the pension awarded.
@@ -304,6 +337,13 @@ class CAProfile(CountryProfile):
         self.probate_value: float | None = None
         #: The children the person left to an heir, for their last return (``children.leave_children``).
         self.children_left: tuple[Any, ...] = ()
+        #: What the household had paid for the care of each of its children in the year by the person's death, for the
+        #: same.
+        self.care_paid: tuple[tuple[Any, float], ...] = ()
+        #: The homes of spouses who died, with the month of the death (``first_home.keep_homes``).
+        self.late_spouses_homes: tuple[tuple[int, Any], ...] = ()
+        #: Which payer was given the person's personal amounts on Form TD1, ``(month, {id(payer): whether it was})``.
+        self.td1: tuple[int, dict[int, bool]] = (-1, {})
         #: Returns from before the run, by year (:meth:`add_earlier_return`).
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
@@ -321,10 +361,13 @@ class CAProfile(CountryProfile):
         return self._hbp
 
     def on_year_end(self) -> None:
-        """The FHSAs that have to close by now become RRSPs or RRIFs."""
+        """The FHSAs that have to close by now become RRSPs or RRIFs, and nothing goes on being saved into an RRSP that became a
+        RRIF."""
+        from .accounts import stop_saving_into_rrifs
         from .fhsa import close_ended
 
         close_ended(self.person)
+        stop_saving_into_rrifs(self.person)
 
     def carried_into(self, year: int) -> Carryforwards:
         """The gifts, capital losses and minimum tax that returns before ``year`` left it."""
@@ -363,7 +406,8 @@ class CAProfile(CountryProfile):
         """Keep the year of a marriage in the run. The couple's benefits are figured on both incomes from the next month (once
         both are married: the engine tells each in turn)."""
         model = self.person.model
-        self.married_in = model.year if has_started(model) else None
+        self.married_on = (model.year, model.month) if has_started(model) else None
+        self.married_in = None if self.married_on is None else self.married_on[0]
         if spouse.spouse is self.person and self.country in spouse.profiles:
             refigure(family_of(self.person))
 

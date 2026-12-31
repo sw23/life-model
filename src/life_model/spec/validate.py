@@ -12,10 +12,11 @@ so households written in Python get them as well.
 
 Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 
-Errors (the builder refuses to build): schema errors, unknown state pack, person without a bank
-account, negative balance, event before the start year, ``retirement_age < age`` for a person who
-still has a job, Social Security claim age below 62, a ``not_yet_supported`` field set, duplicate
-ids and dangling references.
+Errors (the builder refuses to build): schema errors, a key given twice in the text of a file, unknown state pack,
+person without a bank account, negative balance, a tax basis above its balance, a home purchase whose price the mortgage
+and the down payment do not cover, event before the start year or before the event that adds what it names, a run, a job
+or a contribution plan that ends before it starts, ``retirement_age < age`` for a person who still has a job, Social
+Security claim age below 62, a ``not_yet_supported`` field set, duplicate ids and dangling references.
 
 Warnings: fraction-looking percent, two unmarried adults in one family, every investment account
 on fixed growth (Monte Carlo becomes a no-op for them), mortgage term/origination/balance
@@ -26,11 +27,12 @@ limit (the child's own return is not modeled).
 """
 
 import functools
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -54,6 +56,7 @@ from ..currency import UnknownCurrencyError, format_amount, format_money, get_cu
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
+from .firing import ADDED, FiringOrder, account_targets, event_items, event_targets
 from .residence import (
     SpecResidence,
     ambiguous_region,
@@ -62,6 +65,10 @@ from .residence import (
     residence_country,
     residences,
 )
+from .text import DuplicateKeyError, read_text
+
+if TYPE_CHECKING:
+    from ..debt.terms import LoanTerms
 
 Level = Literal["error", "warning"]
 ERROR: Level = "error"
@@ -88,6 +95,8 @@ ADULT_AGE = 18
 MORTGAGE_BALANCE_TOLERANCE = 0.15
 #: Relative difference between an entered payment and the computed P&I payment that warns.
 MORTGAGE_PAYMENT_TOLERANCE = 0.05
+#: How far, in units of the home's currency, a mortgage and a stated down payment may be from the price (cents left out).
+PURCHASE_PRICE_TOLERANCE = 1.0
 #: Bank account names/types that look like a stand-in for a fixed-income holding.
 _BOND_LIKE = re.compile(r"\b(bonds?|treasur(y|ies)|t-?bills?|cds?|certificates?|i-?bonds?)\b", re.IGNORECASE)
 #: The core account kinds a savings sweep moves cash into (a country's kind takes a sweep when its rules take cash
@@ -259,12 +268,19 @@ def _schema_findings(error: ValidationError) -> list[Finding]:
     return findings
 
 
+def duplicate_key(error: DuplicateKeyError) -> Finding:
+    """The finding for a key that the text of a spec gives twice."""
+    fix = "give both in one: <<: [*a, *b]." if error.key == "<<" else "keep one, or join what they hold."
+    return Finding(ERROR, error.path, f"{error}.", fix, "duplicate_key")
+
+
 def validate_spec(
     spec: s.HouseholdSpec | dict | str,
     *,
     config: FinancialConfig | None = None,
     include_accepted: bool = False,
     include_assumptions: bool = False,
+    live_events: int = 0,
 ) -> list[Finding]:
     """Validate a spec (a ``HouseholdSpec``, a dict, or JSON text); returns every finding.
 
@@ -272,8 +288,16 @@ def validate_spec(
     spec). ``config`` supplies the state packs and Social Security ages (packaged defaults when
     None). Warnings whose code is in ``meta.accepted_warnings`` are dropped unless
     ``include_accepted``; the assumption warnings (:data:`ASSUMPTION_CODES`) are returned only with
-    ``include_assumptions``.
+    ``include_assumptions``. The last ``live_events`` of the events are those applied to a running model
+    (:mod:`life_model.spec.live`): of the events of one day they fire last, in the order listed.
     """
+    if isinstance(spec, str):
+        try:
+            read_text(spec, "json")
+        except DuplicateKeyError as error:
+            return [duplicate_key(error)]
+        except ValueError:
+            pass  # not JSON: a schema error below
     if not isinstance(spec, s.HouseholdSpec):
         try:
             spec = (
@@ -287,7 +311,7 @@ def validate_spec(
     findings: list[Finding] = []
     findings += not_yet_supported_findings(spec)
     findings += fraction_percent_findings(spec)
-    findings += _SpecChecker(spec, config).run()
+    findings += _SpecChecker(spec, config, live_events).run()
     if not include_assumptions:
         findings = [f for f in findings if f.code not in ASSUMPTION_CODES]
     if not include_accepted:
@@ -330,9 +354,11 @@ class _ResidencyMove:
 
 
 class _SpecChecker:
-    def __init__(self, spec: s.HouseholdSpec, config: FinancialConfig):
+    def __init__(self, spec: s.HouseholdSpec, config: FinancialConfig, live_events: int = 0):
         self.spec = spec
         self.config = config
+        #: The place of each event applied to a running model among them (by ``id()``).
+        self.live = {id(event): k for k, event in enumerate(spec.events[len(spec.events) - live_events :])}
         self.findings: list[Finding] = []
         self.start = spec.meta.start_year
         #: The first simulated month (meta.start's month; January when unset).
@@ -355,6 +381,8 @@ class _SpecChecker:
     def run(self) -> list[Finding]:
         self.check_ids()
         self.check_start()
+        if self.end < self.start:
+            return self.findings  # there are no months to check the rest against
         self.check_countries()
         self.at("run:countries")
         self.check_residence()
@@ -672,6 +700,13 @@ class _SpecChecker:
                 f"use start: {self.start}-MM, or change start_year.",
                 "start_mismatch",
             )
+        if self.end < self.start:
+            self.error(
+                "meta.end_year",
+                f"end_year {self.end} is before start_year {self.start}: the run has no months.",
+                f"set end_year to {self.start} or later.",
+                "end_before_start",
+            )
 
     def check_births(self) -> None:
         import calendar
@@ -715,7 +750,7 @@ class _SpecChecker:
                     if item.id is not None:
                         ids.setdefault(item.id, (p.id, collection, item))
         for event in self.spec.events:
-            for collection, item in _event_items(event):
+            for collection, item in event_items(event):
                 if item.id is not None:
                     ids.setdefault(item.id, (event.person, collection, item))
         return ids
@@ -738,7 +773,7 @@ class _SpecChecker:
                     claim(item.id, f"people[{i}].{collection}[{j}].id")
         for i, event in enumerate(self.spec.events):
             claim(event.id, f"events[{i}].id")
-            for collection, item in _event_items(event):
+            for collection, item in event_items(event):
                 claim(item.id, f"events[{i}].{collection}.id")
 
     def check_countries(self) -> None:
@@ -848,7 +883,7 @@ class _SpecChecker:
                     if type(item).__name__ in s.SITUS_MODELS:
                         yield f"people[{i}].{collection}[{k}]", item, owners[p.id]
         for i, event in enumerate(self.spec.events):
-            for name in ("account", "home"):
+            for name in ("account", "home", "new_job", "rental"):
                 item = getattr(event, name, None)
                 if item is not None and type(item).__name__ in s.SITUS_MODELS:
                     yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), self.default_country)
@@ -1227,6 +1262,10 @@ class _SpecChecker:
                 added = cast(s.AddAccountEvent, event)
                 entered.append((f"events[{i}].account", added.person, added.account, (year, month)))
         return entered
+
+    def accounts_of(self, person: s.Person) -> list[tuple[str, Any, tuple[int, int]]]:
+        """``person``'s accounts of :meth:`_accounts_entered`: the path, the account and the month it enters the run in."""
+        return [(path, account, month) for path, pid, account, month in self._accounts_entered() if pid == person.id]
 
     def check_acquired(self) -> None:
         """What an account holds was acquired by the month the account enters the run in: the first simulated month, or
@@ -1742,6 +1781,11 @@ class _SpecChecker:
     def _month(self, year: int, month: int) -> int:
         return year * 12 + month - 1
 
+    def event_date(self, event: s.EventBase) -> tuple[int, int] | None:
+        """The year and month ``event`` fires in (None when its timing cannot be resolved)."""
+        index = self._event_index(event, {e.id: e for e in self.spec.events if e.id is not None})
+        return None if index is None else (index // 12, index % 12 + 1)
+
     def _event_index(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """The month index an event fires in (None when its timing cannot be resolved)."""
         year = self.resolve(event.at, event.person, by_id)
@@ -1833,10 +1877,10 @@ class _SpecChecker:
                 for a in (spouse.accounts if spouse is not None else [])
                 if a.kind == "bank" and a.joint and not a.reserve
             ]
-            for j, account in enumerate(p.accounts):
+            for where, account, _ in self.accounts_of(p):
                 if getattr(account, "joint", False) and p.id not in spouse_at_start:
                     self.error(
-                        f"{path}.accounts[{j}].joint",
+                        f"{where}.joint",
                         f"a joint account needs {p.name}'s spouse: a marriage in relationships.marriages in effect at "
                         f"the start ({self.start} or earlier).",
                         "add the marriage, or remove joint and list the account under its owner.",
@@ -1929,21 +1973,28 @@ class _SpecChecker:
                         "set raise_pct: economy (follows wage growth) or a percentage.",
                         "zero_growth",
                     )
-            job_ids = {job.id for job in p.jobs if job.id is not None} | {
-                e.new_job.id
-                for e in self.spec.events
-                if isinstance(e, s.ChangeJobEvent) and e.person == p.id and e.new_job is not None and e.new_job.id
-            }
+            by_id = {e.id: e for e in self.spec.events if e.id is not None}
+            new_jobs = [
+                (f"events[{k}].new_job", e.new_job, self._event_index(e, by_id))
+                for k, e in enumerate(self.spec.events)
+                if isinstance(e, s.ChangeJobEvent) and e.person == p.id and e.new_job is not None
+            ]
+            opening = self._month(self.start, self.start_month)
+            for where, job, entered in [
+                *((f"{path}.jobs[{j}]", job, opening) for j, job in p.wage_jobs),
+                *new_jobs,
+            ]:
+                self.check_order_of_dates(where, "end_year", job.start_year, job.end_year)
+                if entered is not None and entered <= self._month(self.end, 12):
+                    self.check_grants(job, where, entered)
+            job_ids = {job.id for job in (*p.jobs, *(new for _, new, _ in new_jobs)) if job.id is not None}
             child_ids = {c.id for c in p.children if c.id is not None}
-            for j, account in enumerate(p.accounts):
-                apath = f"{path}.accounts[{j}]"
-                self.check_account_refs(account, apath, job_ids, child_ids)
-                self.check_account_rules(account, apath)
+            for where, account, entered in self.accounts_of(p):
+                self.check_account_refs(account, where, job_ids, child_ids)
+                self.check_account_rules(account, where, entered)
+                self.check_basis(account, where, self.item_currency(account, p))
             self.check_policies(p, path)
             self.at("person:policies", i, p, path)
-            for e_index, event in enumerate(self.spec.events):
-                if isinstance(event, s.AddAccountEvent) and event.person == p.id:
-                    self.check_account_refs(event.account, f"events[{e_index}].account", job_ids, child_ids)
             for j, item in enumerate(p.housing):
                 if isinstance(item, s.Rental) and "rent_growth_pct" not in item.model_fields_set:
                     self.warn(
@@ -2014,8 +2065,9 @@ class _SpecChecker:
                     )
             self.check_annuities_pensions_and_benefits(i, p, path)
 
-    def check_pension_start(self, pension: s.Pension, p: s.Person, path: str) -> None:
-        """A pension's ``payout_start`` against the run, the person and the pension's other terms."""
+    def check_pension_start(self, pension: s.Pension, p: s.Person, path: str, entered: tuple[int, int]) -> None:
+        """A pension's ``payout_start`` against the month the pension enters the run in, the person and the pension's
+        other terms."""
         from ..account.pension import Pension
         from ..model import month_index, parse_year_month
 
@@ -2029,7 +2081,7 @@ class _SpecChecker:
                 "payout_start is for a pension that pays monthly, not for a lump sum.",
                 "Leave out a lump sum already paid, or use start_age for one to come.",
             )
-        elif first > month_index(self.start, self.start_month):
+        elif first > month_index(*entered):
             self.error(
                 f"{path}.payout_start",
                 f"payout_start {start} is after the start of the run.",
@@ -2050,14 +2102,85 @@ class _SpecChecker:
                 "Leave start_age out: payout_start dates the start.",
             )
 
+    def spouse_since(self, p: s.Person) -> tuple | None:
+        """When ``p`` first has a spouse in the run, as a :meth:`firing_order`: ``()`` for a marriage in effect at the
+        start, None without a marriage. The run skips a wedding with somebody who has died."""
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        found: list[tuple] = []
+
+        def weds(spouses: tuple[str, str], order: tuple) -> None:
+            other = spouses[1] if spouses[0] == p.id else spouses[0]
+            if not order or not self.dies_by(other, order[:2], by_id):
+                found.append(order)
+
+        for marriage in self.spec.relationships.marriages:
+            if p.id in marriage.spouses:
+                year = marriage.year
+                # (A later one is compiled as the first event of its year.)
+                weds(marriage.spouses, () if year is None or year <= self.start else (year, 1, 0))
+        for event in self.spec.events:
+            if isinstance(event, s.MarryEvent) and p.id in (event.person, event.spouse):
+                order = self.firing_order(event)
+                if order is not None:
+                    weds((event.person, event.spouse), order)
+        return min(found, default=None)
+
+    def check_second_life(self, account: s.Annuity, p: s.Person, path: str, entered: tuple[int, int]) -> None:
+        """A joint_and_survivor annuity without a ``joint_annuitant`` pays for the life of the owner's spouse too: the one
+        they have when its payments begin or, already in payout, when it enters the run in the month ``entered``
+        (``no_joint_annuitant``). A widowed person's contract that has not begun to pay, or that an event opens, then pays
+        for one life."""
+        if account.payout_type != "joint_and_survivor" or account.joint_annuitant is not None or entered[0] > self.end:
+            return
+        since = self.spouse_since(p)
+        widowed = any(gone.person == p.id for gone in self.spec.relationships.widowed or ())
+        begins: tuple[int, int] | None = entered
+        opened = next((e for e in self.spec.events if getattr(e, "account", None) is account), None)
+        if account.in_payout:
+            order = () if opened is None else self.firing_order(opened)
+            covered = since == () or (since is not None and order is not None and since < order)
+            covered = covered or (widowed and opened is not None)
+        elif widowed:
+            return
+        else:
+            age = account.payout_start_age
+            if age is None and account.annuity_type == "deferred":
+                age = self.config.base.insurance.annuity.default_payout_start_age
+            if age is not None:
+                year, month = self._birth(p)
+                begins = max(entered, (year + age, month))
+            elif account.annuity_type != "immediate":
+                begins = None  # it stays in accumulation
+            covered = since is not None and (begins is None or begins[0] > self.end or since[:2] < begins)
+            # (A month's payments come before its events, so an account that an event opens is paid from the next month.)
+            covered = covered or (opened is not None and since is not None and since[:2] == begins == entered)
+        if covered:
+            return
+        if since is not None and begins is not None:
+            message = (
+                f"{p.name} has no spouse yet when it {'enters the run in payout' if account.in_payout else 'starts to pay'}"
+                f", in {begins[0]}-{begins[1]:02d}: the marriage is in {since[0]}-{since[1]:02d}."
+            )
+        elif widowed:
+            message = f"{p.name}'s spouse has died: one already in payout then pays for one life."
+        else:
+            message = f"{p.name} never has a spouse."
+        self.error(
+            f"{path}.joint_annuitant",
+            f"a joint_and_survivor annuity pays for two lives, and {message}",
+            "name the joint_annuitant, or set payout_type: life_only.",
+            "no_joint_annuitant",
+        )
+
     def check_annuities_pensions_and_benefits(self, index: int, p: s.Person, path: str) -> None:
         """Cross-field checks of annuities in payout and pension rollovers, the country checks at
         ``person:pensions``, then disability."""
         from ..model import parse_year_month
 
-        ira_ids = {a.id for a in p.accounts if a.kind == "traditional_ira" and a.id is not None}
-        for j, account in enumerate(p.accounts):
-            apath = f"{path}.accounts[{j}]"
+        ira_ids = {pid for pid, a in self._person_accounts(p).items() if a.kind == "traditional_ira"}
+        for apath, account, entered in self.accounts_of(p):
+            if isinstance(account, s.Annuity):
+                self.check_second_life(account, p, apath, entered)
             if isinstance(account, s.Annuity) and account.in_payout:
                 if not account.payout_monthly:
                     self.error(f"{apath}.payout_monthly", "an annuity in payout needs its payout_monthly.")
@@ -2085,10 +2208,12 @@ class _SpecChecker:
                         "payout_start is for an annuity in payout whose annuitant is alive.",
                         "For payments that begin later use payout_start_age; for an heir, give the basis that is left.",
                     )
-                elif (year, month) > (self.start, self.start_month):
+                elif (year, month) > entered:
                     self.error(
                         f"{apath}.payout_start",
-                        f"payout_start {account.payout_start} is after the start of the run.",
+                        f"payout_start {account.payout_start} is after the start of the run."
+                        if entered == (self.start, self.start_month)
+                        else f"payout_start {account.payout_start} is after the annuity enters the run.",
                         "For payments that begin later leave in_payout out and use payout_start_age.",
                     )
                 elif (year, month) < self._birth(p):
@@ -2104,7 +2229,7 @@ class _SpecChecker:
             if isinstance(account, s.Annuity) and account.qualified and account.basis:
                 self.error(f"{apath}.basis", "a qualified annuity has no after-tax basis.")
             if isinstance(account, s.Pension) and account.payout_start is not None:
-                self.check_pension_start(account, p, apath)
+                self.check_pension_start(account, p, apath, entered)
             if isinstance(account, s.Pension) and account.rollover_account is not None:
                 if account.rollover_account not in ira_ids:
                     self.error(
@@ -2141,13 +2266,88 @@ class _SpecChecker:
                 code="release_after_run",
             )
 
-    def check_account_rules(self, account, path: str) -> None:
+    def check_order_of_dates(self, path: str, field: str, start: Any, end: Any) -> None:
+        """``end`` (the value of ``field``) is not before ``start``: each a year or ``YYYY-MM``, a first year from its
+        January and a last one through its December."""
+        if start is None or end is None:
+            return
+        first, last = str(start), str(end)
+        if last < first[: len(last)]:
+            self.error(
+                f"{path}.{field}",
+                f"{field.removesuffix('_year')} {end} is before the start, {start}.",
+                f"set {field} to {start} or later, or leave it out.",
+                "end_before_start",
+            )
+
+    def check_grants(self, job: s.Job, path: str, entered: int) -> None:
+        """An existing stock grant with an ``unvested_value`` has shares left to vest when the job enters the run, in the
+        month ``entered`` (a month index), and a value they had."""
+        plan = job.stock_plan
+        now = (entered - 1) // 12  # the last year whose vest, in January, is past
+        for k, grant in enumerate((plan.existing_grants if plan is not None else None) or ()):
+            if grant.unvested_value is None:
+                continue
+            left = 100 - sum(grant.vesting_schedule_pct[: max(0, now - grant.grant_year)])
+            field = "value" if not grant.value else "unvested_value"
+            if not grant.value or not grant.unvested_value or left < 1e-4:
+                self.error(
+                    f"{path}.stock_plan.existing_grants[{k}].{field}",
+                    "the grant has no value at grant to revalue."
+                    if not grant.value
+                    else "the shares left to vest are worth nothing."
+                    if left >= 1e-4
+                    else "the grant has vested in full before it enters the run.",
+                    "enter the award's value at grant."
+                    if not grant.value
+                    else "enter what they are worth, or remove the grant when nothing is left to vest.",
+                    "grant_without_value",
+                )
+
+    def check_basis(self, account, path: str, currency: str | None) -> None:
+        """The after-tax money in an account is part of its balance (``basis_over_balance``): the model keeps no loss."""
+        parts: list[tuple[str, float]] = []  # each basis field, and the most it can be
+        if isinstance(account, s.RothIRA):
+            converted = account.conversion_basis or 0.0
+            parts = [("conversion_basis", account.balance)]
+            if converted <= account.balance:
+                parts.append(("contribution_basis", account.balance - converted))
+        elif isinstance(account, s.TraditionalIRA):
+            parts = [("nondeductible_basis", account.balance)]
+        elif isinstance(account, s.Job401k):
+            parts = [("roth_basis", account.roth_balance), ("after_tax_basis", account.after_tax_balance or 0.0)]
+        elif isinstance(account, s.Plan529 | s.HealthSavingsAccount | s.RegisteredAccount):
+            parts = [("basis", account.balance)]
+        for field, most in parts:
+            basis = getattr(account, field)
+            if basis is None or basis <= most + 1e-9:
+                continue
+            whole = "the balance" if field != "contribution_basis" else "the balance less conversion_basis"
+            # Written to the cent and rounded down, so that what the fix says to enter is not above the balance.
+            scale = 10 ** (2 if currency is None else get_currency(currency).decimals)
+            enter = format_money(math.floor(most * scale + 1e-6) / scale, currency, cents=True)
+            self.error(
+                f"{path}.{field}",
+                f"{field} {format_money(basis, currency, cents=True)} is more than {whole}, {enter}: the model does not keep a "
+                "loss.",
+                f"after a loss enter {enter} (nothing in the account is then taxed as earnings); "
+                "otherwise check both against the statement.",
+                "basis_over_balance",
+            )
+
+    def check_account_rules(self, account, path: str, entered: tuple[int, int]) -> None:
         """Account rules: a standalone 401k takes no contributions or match; an allocation sums to 100 and
-        needs growth to follow the economy."""
+        needs growth to follow the economy; earmarked cash is released after it is there, in the month ``entered``."""
         if isinstance(account, s.CashReserveAccount):
             release = account.release_on
-            if (release.year, release.month) < (self.start, self.start_month):
-                self.error(f"{path}.release_on", "Release date precedes the first simulated month.")
+            if (release.year, release.month) < entered:
+                first = entered == (self.start, self.start_month)
+                self.error(
+                    f"{path}.release_on",
+                    "Release date precedes the first simulated month."
+                    if first
+                    else f"Release date precedes the month the cash is set aside, {entered[0]}-{entered[1]:02d}.",
+                )
             self.check_release_in_run(release, f"{path}.release_on")
         if isinstance(account, s.Job401k) and account.job is None:
             if account.pretax_contrib_pct or account.roth_contrib_pct or account.after_tax_contrib_pct:
@@ -2206,6 +2406,7 @@ class _SpecChecker:
                 )
                 continue
             kind = account.kind
+            self.check_order_of_dates(ppath, "end", plan.start, plan.end)
             if plan.profit_pct is not None:
                 if p.business is None:
                     self.error(
@@ -2292,6 +2493,13 @@ class _SpecChecker:
                 f"unknown job {account.job!r} (must be one of this person's job ids)",
                 code="unknown_reference",
             )
+        if isinstance(account, s.Pension) and account.job is not None and account.job not in job_ids:
+            self.error(
+                f"{path}.job",
+                f"unknown job {account.job!r} (must be one of this person's job ids)",
+                "name the job that earns the pension, or leave job out for one that has ended.",
+                code="unknown_reference",
+            )
         if isinstance(account, s.Plan529) and account.beneficiary is not None and account.beneficiary not in child_ids:
             self.error(
                 f"{path}.beneficiary",
@@ -2306,9 +2514,10 @@ class _SpecChecker:
 
     def item_currency(self, item: Any, p: s.Person) -> str | None:
         """The currency of person ``p``'s spec item ``item``: its ``currency``, else that of its ``country`` or of
-        ``p``'s first residence; None when that names no registered country (the situs checks report it)."""
-        if getattr(item, "currency", None) is not None:
-            return item.currency
+        ``p``'s first residence; None for a currency or a country that is not registered (the situs checks report it)."""
+        given = getattr(item, "currency", None)
+        if given is not None:
+            return given if any(given == unit.code for unit in known_currencies()) else None
         try:
             return get_country(getattr(item, "country", None) or self.first_country(p)).currency.code
         except UnknownCountryError:
@@ -2320,50 +2529,30 @@ class _SpecChecker:
         path: str,
         *,
         as_of: tuple[int, int] | None = None,
-        rate_pct: float | None = None,
         currency: str | None = None,
-    ) -> bool:
+    ) -> "LoanTerms | None":
         """Resolve a loan's statement inputs like the builder does; an inconsistency is an error naming the
-        field, with its amounts in ``currency`` (the loan's). Returns True when the loan resolved."""
-        from ..debt.terms import LoanTermsError, resolve_loan_terms
+        field, with its amounts in ``currency`` (the loan's). Returns the terms, or None after an error."""
+        from ..debt.terms import LoanTermsError
+        from .loans import loan_terms
 
-        payment = m.payment_monthly
         escrow = getattr(m, "escrow_monthly", None)
-        if escrow is not None and payment is not None:
-            if escrow > payment:
-                self.error(
-                    f"{path}.escrow_monthly", "escrow is larger than the payment it is part of.", code="loan_terms"
-                )
-                return False
-            payment -= escrow
-        term = m.term_months if m.term_months is not None else (None if m.term_years is None else m.term_years * 12)
+        if escrow is not None and m.payment_monthly is not None and escrow > m.payment_monthly:
+            self.error(f"{path}.escrow_monthly", "escrow is larger than the payment it is part of.", code="loan_terms")
+            return None
         try:
-            resolve_loan_terms(
-                rate_pct=m.rate_pct if rate_pct is None else rate_pct,
-                as_of=as_of or (self.start, self.start_month),
-                original_amount=m.original_amount,
-                term_months=term,
-                origination=m.origination,
-                payments_made=m.payments_made,
-                remaining_months=m.remaining_months,
-                current_balance=m.balance,
-                monthly_payment=payment,
-                names=_LOAN_FIELD_NAMES,
-                schedule=m.schedule,
-                currency=currency,
-            )
+            return loan_terms(m, as_of or (self.start, self.start_month), currency=currency)
         except LoanTermsError as exc:
             field = exc.field
             message = str(exc).split(": ", 1)[-1]
             self.error(f"{path}.{field}", message, _loan_fix(field, message, m), "loan_terms")
-            return False
-        return True
+            return None
 
     def check_mortgage(
         self, m: s.Mortgage, path: str, *, as_of: tuple[int, int] | None = None, currency: str | None = None
-    ) -> None:
-        """Check a mortgage's terms (:meth:`check_loan`) and whether its payment and balance agree with them; amounts
-        are written in ``currency`` (the mortgage's)."""
+    ) -> "LoanTerms | None":
+        """Check a mortgage's terms (:meth:`check_loan`, which this returns) and whether its payment and balance agree
+        with them; amounts are written in ``currency`` (the mortgage's)."""
         from datetime import date
 
         from ..debt.terms import mortgage_rate_on_monthly_basis
@@ -2379,11 +2568,10 @@ class _SpecChecker:
             except ValueError as error:
                 self.error(f"{path}.prepayment_privilege", str(error))
 
+        terms = self.check_loan(m, path, as_of=as_of, currency=currency)
+        if terms is None or m.original_amount is None or m.term_years is None or m.origination is not None:
+            return terms  # statement inputs: resolved (and checked) above
         rate_pct = mortgage_rate_on_monthly_basis(m.rate_pct, m.rate_compounding)
-        if not self.check_loan(m, path, as_of=as_of, rate_pct=rate_pct, currency=currency):
-            return
-        if m.original_amount is None or m.term_years is None or m.origination is not None:
-            return  # statement inputs: resolved (and checked) above
         # A new loan: its payment is the amortized one, unless the statement's includes escrow.
         payment = _amortized_payment(m.original_amount, rate_pct, m.term_years)
         payment_off = m.payment_monthly is not None and payment > 0 and abs(m.payment_monthly - payment) / payment
@@ -2396,6 +2584,97 @@ class _SpecChecker:
                 "enter principal and interest only, give escrow_monthly, or leave payment_monthly unset.",
                 "mortgage_inconsistent",
             )
+        return terms
+
+    def country_in(self, p: s.Person, month: int) -> str:
+        """The country ``p`` lives in in ``month`` (``model.month_index``), after their dated ``residency`` entries and the
+        ``move`` events of the two spouses. Before the run it is the first one."""
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        moves = [(place.month, place.country) for place in self.residences(p)]
+        household = {p.id, self.start_spouses().get(p.id)}
+        for event in self.spec.events:
+            if isinstance(event, s.MoveEvent) and event.person in household:
+                moved, country = self._event_index(event, by_id), self.move_country(event)
+                if moved is not None and country is not None:
+                    moves.append((moved, country))
+        lived = [country for _, country in sorted((m for m in moves if m[0] <= month), key=lambda m: m[0])]
+        return lived[-1] if lived else self.first_country(p)
+
+    def check_purchase(self, event: s.BuyHomeEvent, path: str, as_of: tuple[int, int]) -> None:
+        """The terms of the mortgage a home is bought with in the month ``as_of``, and that the mortgage and a stated down
+        payment add up to the price (``purchase_price_not_covered``). A new loan can be larger by a fee that it pays
+        (``PropertyRules.financed_fee_pct`` of the home's country), which is a warning (``financed_fee``). Bank cash
+        (``cash_funding``) sizes the loan and the down payment itself."""
+        from ..model import month_index
+        from ..property_rules import adds_premium
+
+        if event.cash_funding is not None:
+            return
+        person, price = self.people.get(event.person), event.home.purchase_price
+        currency = None if person is None else self.item_currency(event.home, person)
+        owed, new = 0.0, False
+        if event.home.mortgage is not None:
+            terms = self.check_mortgage(event.home.mortgage, f"{path}.home.mortgage", as_of=as_of, currency=currency)
+            if terms is None:
+                return
+            owed = terms.current_balance
+            new = owed > terms.original_amount - PURCHASE_PRICE_TOLERANCE  # (one taken over has been paid down)
+
+        def money(amount: float) -> str:
+            return format_amount(amount, currency)
+
+        down = event.down_payment or 0.0
+        gap = price - owed - down
+        if abs(gap) <= PURCHASE_PRICE_TOLERANCE or (gap > 0 and event.down_payment is None):
+            return
+        try:
+            place = event.home.country or (None if person is None else self.country_in(person, month_index(*as_of)))
+            rules = None if place is None else get_country(place).property_rules
+        except UnknownCountryError:
+            return  # (reported by the situs checks)
+        loan = f"{path}.home.mortgage"
+        parts = f"the down payment of {money(down)} and the mortgage of {money(owed)} are" if down and owed else ""
+        fee_pct = rules.financed_fee_pct if rules is not None and new else 0.0
+        if 0 < -gap <= (price - down) * fee_pct / 100 + PURCHASE_PRICE_TOLERANCE:
+            self.warn(
+                loan,
+                f"{parts or f'the mortgage of {money(owed)} is'} {money(-gap)} more than the price of {money(price)}: taken "
+                "as a fee that the loan pays (an upfront insurance premium, a guarantee or funding fee).",
+                "accept the warning if the loan has the fee; otherwise "
+                + (
+                    f"lower the mortgage to {money(price - down)}."
+                    if owed >= price
+                    else f"set down_payment to {money(price - owed)}, or lower the mortgage to {money(price - down)}."
+                ),
+                "financed_fee",
+            )
+            return
+        note = fix = ""
+        if gap < 0 and owed:
+            if adds_premium(rules):
+                note = (
+                    " The run adds the premium of the mortgage's insurance itself, so the loan is entered without it."
+                )
+                if price > down:
+                    fix = f"enter the mortgage without the premium, {money(price - down)}. Otherwise "
+            elif fee_pct:
+                fix = f"a fee that the loan pays can be up to {fee_pct:g}% of the rest of the loan. Otherwise "
+        if owed > price + PURCHASE_PRICE_TOLERANCE:
+            self.error(
+                loan,
+                f"the mortgage of {money(owed)} is more than the price of the home, {money(price)}.{note}",
+                f"{fix}lower the mortgage's original_amount (or balance), or correct purchase_price.",
+                "purchase_price_not_covered",
+            )
+            return
+        self.error(
+            f"{path}.down_payment",
+            f"{parts or f'the down payment of {money(down)} is'} {money(abs(gap))} {'less' if gap > 0 else 'more'} than "
+            f"the price of {money(price)}{'' if owed else ', and the home has no mortgage'}.{note}",
+            f"{fix}set down_payment to {money(price - owed)}, or leave it out: it is then the price less the mortgage"
+            + (f". Or give the home a mortgage of {money(price - down)}." if down < price else "."),
+            "purchase_price_not_covered",
+        )
 
     # --- marriages and events ---
 
@@ -2537,30 +2816,50 @@ class _SpecChecker:
                 return self.event_day(anchor, by_id, (*stack, relative.after))
         return None
 
-    def firing_order(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], position: int) -> tuple | None:
-        """A sort key matching the engine's firing order: the month an event is due, its stage, its day,
-        then the compiled order (undated before dated, anchors before dependents, canonical position).
-        None when the date does not resolve."""
+    @functools.cached_property
+    def positions(self) -> dict[int, int]:
+        """The place of each event (by its ``id()``) in the builder's canonical order."""
+        from .builder import _sorted
+
+        return {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
+
+    @functools.cached_property
+    def _firing(self) -> FiringOrder:
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        return FiringOrder(self.spec.events, lambda event: self._natural_order(event, by_id))
+
+    def firing_order(self, event: s.EventBase, *_: Any) -> tuple | None:
+        """A sort key matching the engine's firing order: the month an event is due, its stage, its day, then the
+        compiled order (:class:`~life_model.spec.firing.FiringOrder`). None when the date does not resolve. (The events by
+        id and the canonical position, which a caller may pass, are the checker's own.)"""
+        return self._firing.key(event)
+
+    def _natural_order(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> tuple[tuple, tuple] | None:
+        """The month, stage and day of ``event``, and its key by these, then undated before dated, anchors before
+        dependents, canonical position. An event applied to a running model comes after the others of its day."""
         from ..lifeevents import LIFE_EVENT_STAGES
         from .events import ACTION_STAGES
 
         year = self.resolve(event.at, event.person, by_id)
         if year is None:
             return None
-        month = self.event_month(event, by_id)
+        month, day = self.event_month(event, by_id), self.event_day(event, by_id) or 1
+        if isinstance(event, s.ConvertToRothEvent) and event.fill_bracket_pct is not None and month != 12:
+            month, day = 12, 1  # (it waits for the year's income)
         due = month if month is not None else (self.start_month if year == self.start else 1)
         depth, at, seen = 0, event.at, set()
         while at.relative is not None and at.relative.after in by_id and at.relative.after not in seen:
             seen.add(at.relative.after)
             depth, at = depth + 1, by_id[at.relative.after].at
-        stage = LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events"))
-        return (year, due, stage, self.event_day(event, by_id) or 1, month or 0, depth, position)
+        when = (year, due, LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events")), day)
+        position = self.positions[id(event)]
+        if id(event) in self.live:
+            return when, (*when, 13, self.live[id(event)], position)
+        return when, (*when, month or 0, depth, position)
 
     def check_bridges(self, by_id: Mapping[str, s.EventBase]) -> None:
         """A bridge is drawn before it matures, and one with no maturity is repaid after its last draw: by a repayment, or
         by the sale of the home securing it."""
-        from .builder import _sorted
-
         lines = [
             (f"people[{i}].debts[{j}]", debt)
             for i, person in enumerate(self.spec.people)
@@ -2569,10 +2868,7 @@ class _SpecChecker:
         ]
         if not lines:
             return
-        position = {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
-        dated = [
-            (i, event, self.firing_order(event, by_id, position[id(event)])) for i, event in enumerate(self.spec.events)
-        ]
+        dated = [(i, event, self.firing_order(event)) for i, event in enumerate(self.spec.events)]
         for path, debt in lines:
             due = debt.maturity
             # When each draw fires (an opening balance: before every event), and each event that pays the line off.
@@ -2599,31 +2895,59 @@ class _SpecChecker:
                     "bridge_without_repayment",
                 )
 
-    def check_event_order(self, by_id: Mapping[str, s.EventBase]) -> None:
-        """An event acting on a home added by another event must fire after it."""
-        from .builder import _sorted
+    def dies_by(self, person_id: str, month: tuple, by_id: Mapping[str, s.EventBase]) -> bool:
+        """Whether the person has died by the events of ``month`` (year, month), by a ``die`` event or, without one, at a
+        fixed age."""
+        deaths = [e for e in self.spec.events if isinstance(e, s.DieEvent) and e.person == person_id]
+        if deaths:
+            orders = [self.firing_order(event) for event in deaths]
+            return any(order is not None and order[:2] <= month for order in orders)
+        person = self.people.get(person_id)
+        if person is None or person.mortality != "fixed_age" or person.death_age is None:
+            return False
+        born, birth_month = self._birth(person)
+        return (born + person.death_age, birth_month) <= month
 
+    def check_event_order(self, by_id: Mapping[str, s.EventBase]) -> None:
+        """An event acting on a home, an account or a job that another event adds must fire after it, and what a person
+        has from the start cannot name one. One dated after the run, or after its person has died (when they do nothing with
+        an account or a job), has no order to keep."""
         added_by = {
-            item.id: event
+            item.id: (event, ADDED[collection])
             for event in self.spec.events
-            for collection, item in _event_items(event)
-            if collection == "housing" and item.id is not None
+            for collection, item in event_items(event)
+            if item.id is not None
         }
         if not added_by:
             return
-        position = {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
+        for i, person in enumerate(self.spec.people):
+            for path, target in _opening_targets(person):
+                if target in added_by:
+                    source, noun = added_by[target]
+                    self.error(
+                        f"people[{i}].{path}",
+                        f"an event ('{source.action}') adds {target!r}, so the {noun} would not exist yet when the run "
+                        "starts.",
+                        "add the account with an add_account event after the job starts."
+                        if noun == "job"
+                        else "list the account in the person's accounts with a balance of 0, or start with an event "
+                        "(change_contribution, convert_to_roth) after it opens.",
+                        "event_order",
+                    )
         for i, event in enumerate(self.spec.events):
-            for field, target in _home_targets(event):
-                source = added_by.get(target)
-                if source is None or source is event:
+            for field, target in event_targets(event):
+                if target not in added_by:
                     continue
-                mine = self.firing_order(event, by_id, position[id(event)])
-                theirs = self.firing_order(source, by_id, position[id(source)])
-                if mine is not None and theirs is not None and mine < theirs:
+                source, noun = added_by[target]
+                mine = self.firing_order(event)
+                theirs = self.firing_order(source)
+                if mine is None or theirs is None or mine > theirs or mine[0] > self.end:
+                    continue
+                if noun == "home" or not self.dies_by(event.person, mine[:2], by_id):
                     self.error(
                         f"events[{i}].{field}",
                         f"'{event.action}' fires before the '{source.action}' event that adds {target!r}, so the "
-                        "home would not exist yet.",
+                        f"{noun} would not exist yet.",
                         "date it after that event, or time it relative to that event's id.",
                         "event_order",
                     )
@@ -2687,6 +3011,9 @@ class _SpecChecker:
                 )
             if isinstance(event, s.MarryEvent):
                 self.check_person_ref(event.spouse, f"{path}.spouse")
+            if isinstance(event, s.BuyHomeEvent) and year is not None:
+                first = self.start_month if year == self.start else 1
+                self.check_purchase(event, path, (year, self.event_month(event, by_id) or first))
             if isinstance(event, s.ChangeJobEvent):
                 if event.job is not None and item_ids.get(event.job, (None, None))[1] != "jobs":
                     self.error(f"{path}.job", f"unknown job {event.job!r}", code="unknown_reference")
@@ -2960,44 +3287,20 @@ def _loan_fix(field: str, message: str, loan) -> str:
     return "recheck it against the statement (see docs/units-and-conventions.md, loans)."
 
 
-#: Core argument names (as :func:`~life_model.debt.terms.resolve_loan_terms` reports them) to spec fields.
-_LOAN_FIELD_NAMES = {
-    "original_amount": "original_amount",
-    "current_balance": "balance",
-    "monthly_payment": "payment_monthly",
-    "rate_pct": "rate_pct",
-    "term_months": "term_months",
-    "origination": "origination",
-    "payments_made": "payments_made",
-    "remaining_months": "remaining_months",
-}
-
-
-def _event_items(event) -> list[tuple[str, Any]]:
-    """Items an event creates (with the collection they join)."""
-    items: list[tuple[str, Any]] = []
-    if isinstance(event, s.ChangeJobEvent) and event.new_job is not None:
-        items.append(("jobs", event.new_job))
-    if isinstance(event, s.StartRentalEvent):
-        items.append(("housing", event.rental))
-    if isinstance(event, s.BuyHomeEvent):
-        items.append(("housing", event.home))
-    if isinstance(event, s.AddAccountEvent):
-        items.append(("accounts", event.account))
-    return items
-
-
-def _home_targets(event) -> list[tuple[str, str]]:
-    """(field, home id) pairs an event acts on."""
-    if isinstance(
-        event, s.MortgageRenewalEvent | s.MortgageMaturityEvent | s.MortgagePrepaymentEvent | s.SellHomeEvent
-    ):
-        return [("home", event.home)]
-    if isinstance(event, s.RefinanceEvent):
-        return [("debt", event.debt)]
-    if isinstance(event, s.EndRentalEvent):
-        return [("rental", event.rental)]
-    return []
+def _opening_targets(person: s.Person) -> list[tuple[str, str]]:
+    """The path under ``person`` and the id of each account and job that what they have from the start names."""
+    found = [
+        (f"accounts[{k}].{field}", target)
+        for k, account in enumerate(person.accounts)
+        for field, target in account_targets(account)
+    ]
+    found += [
+        (f"contribution_plans[{k}].account", plan.account) for k, plan in enumerate(person.contribution_plans or ())
+    ]
+    conversion = person.roth_conversion
+    if conversion is not None:
+        found += [("roth_conversion.source", conversion.source), ("roth_conversion.target", conversion.target)]
+    return [(path, target) for path, target in found if target is not None]
 
 
 def _amortized_payment(principal: float, rate_pct: float, years: int) -> float:

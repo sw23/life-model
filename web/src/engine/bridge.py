@@ -6,11 +6,14 @@
 """The web app's calls into life-model. Each takes and returns JSON text; the simulation stays in the package."""
 
 import json
+import re
 import warnings
+from pathlib import Path
 from typing import Any
 
 import yaml
 
+import life_model
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
 from life_model.countries import Country, known_countries
@@ -26,17 +29,55 @@ DEFAULT_SEED = 1
 #: The growth rates the editor shows.
 _RATES = ("equity_return", "inflation", "wage_growth", "home_appreciation", "cash_yield")
 
+#: What the package warns of that has no code there: the page's code for it, and the names that its text needs.
+_CODES = {
+    "event_after_end": r"'\w+' resolves to (?P<year>\d+), after end_year (?P<end>\d+); it never fires\.",
+    "event_out_of_run": r"Life event .* is dated \d+, after the simulation's end year \d+; it will not fire\.",
+    "spouses_in_different_regions": r"TaxUnit members declare .* taxed in the head's state '(?P<region>[^']*)'\. .*",
+    "supplement_not_paid": r"(?P<names>.*)'s income is low enough in at least one year for (?P<benefit>.*), which the "
+    r"model does not pay: .*",
+}
+
 _last_result: Any = None
 
 
+def _coded(finding: dict[str, Any]) -> dict[str, Any]:
+    """The finding with a code for the page to have its own text, and the ``details`` that the text names."""
+    for code, pattern in _CODES.items():
+        if match := re.fullmatch(pattern, finding["message"], re.DOTALL):
+            return {**finding, "code": code, "details": match.groupdict()}
+    return finding
+
+
 def _findings(household: Any) -> list[dict[str, Any]]:
-    findings = [api.finding_dict(finding) for finding in api.validate(household)]
-    meta = household.get("meta") or {}
+    findings = [_coded(api.finding_dict(finding)) for finding in api.validate(household)]
+    meta = household.get("meta")
+    if not isinstance(meta, dict):  # the findings say so
+        return findings
     start, end = meta.get("start_year"), meta.get("end_year")
     if isinstance(start, int) and isinstance(end, int) and end < start:  # the package runs no years, and then fails
         message = f"The last year ({end}) is before the first year ({start})."
         findings.append({"level": "error", "path": "meta.end_year", "message": message, "fix": None, "code": "years"})
     return findings
+
+
+def _found_running(caught: list[warnings.WarningMessage]) -> list[dict[str, Any]]:
+    """What the package warned of while it ran a household, but for what the findings have already: the validator's
+    warnings, which have a class of their own, and an event outside the run.
+
+    The simulator's checks of itself have classes of their own too. That money adds up is in ``conservation_failures``.
+    The others (``InvariantWarning``) are left out: they also find differences of a few dollars, as in a new Canadian
+    household, and there is nothing for a visitor to do about them."""
+    package = str(Path(life_model.__file__).parent)
+    ours = [item for item in caught if item.category is UserWarning and item.filename.startswith(package)]
+    found = [
+        _coded({"level": "warning", "path": "", "message": text, "fix": None, "code": "run"})
+        for text in dict.fromkeys(str(item.message) for item in ours)
+    ]
+    for finding in found:
+        if finding["code"] == "spouses_in_different_regions" and finding["details"]["region"] == DEFAULT_STATE_KEY:
+            finding["details"]["region"] = "Other"  # as the form calls it
+    return [finding for finding in found if finding["code"] != "event_out_of_run"]
 
 
 def _summary(result: Any) -> dict[str, Any]:
@@ -136,13 +177,13 @@ def run(household: dict[str, Any], remember: bool = True) -> dict[str, Any]:
     if any(finding["level"] == "error" for finding in findings):
         return {"findings": findings, "nominal": None, "real": None, "deaths": []}
     seed = (household.get("meta") or {}).get("seed")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # the findings and the summary's conservation_failures carry them
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         result = api.run(household, seed=DEFAULT_SEED if seed is None else seed)
         summaries = {"nominal": _summary(result), "real": _summary(result.real_terms())}
     if remember:
         _last_result = result
-    return {"findings": findings, **summaries, "deaths": _deaths(result)}
+    return {"findings": findings + _found_running(caught), **summaries, "deaths": _deaths(result)}
 
 
 def explain(year: int) -> str:

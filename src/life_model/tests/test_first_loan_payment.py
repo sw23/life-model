@@ -38,7 +38,7 @@ def _home(price: float = 300_000, **mortgage) -> dict:
     }
 
 
-def _buy(at: str, down: float = 60_000, price: float = 300_000, **mortgage) -> dict:
+def _buy(at: str, down: float | None = 60_000, price: float = 300_000, **mortgage) -> dict:
     home = _home(price, **mortgage)
     return {"action": "buy_home", "person": "alex", "at": at, "home": home, "down_payment": down, "closing_cost_pct": 0}
 
@@ -203,8 +203,10 @@ class TestAHomePurchase(unittest.TestCase):
             self.assertEqual(months, list(range(4, 13)))
 
     def test_a_loan_taken_over_from_the_seller_keeps_its_schedule(self):
-        # Originated in 2024-03 it has made 35 payments by the purchase; the 36th is due then.
-        built = _run_to(_household("2027-01", 2027, events=[_buy("2027-03", origination="2024-03")]), 2027, 3)
+        # Originated in 2024-03 it has made 35 payments by the purchase; the 36th is due then. The buyer pays the price
+        # less what is still owed.
+        events = [_buy("2027-03", down=None, origination="2024-03")]
+        built = _run_to(_household("2027-01", 2027, events=events), 2027, 3)
         self.assertEqual(list(_paid(built, "mortgage on House")), [(2027, 3)])
         self.assertEqual(built.items["house"].mortgage.payments_made, 36)
 

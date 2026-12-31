@@ -49,8 +49,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``extractors``: the inverse of ``person_builders``, by extraction stage (:data:`EXTRACT_STAGES`): each is called
   with a :class:`~life_model.spec.extract.PersonExtract` when :func:`life_model.spec.spec_from_model` reads a model
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
-  ``GeneralInsurance``, ``RegisteredAccount``, ``Healthcare``, ``Person`` or ``Marriage`` being written, or the person's account entries of
-  the country's kinds), so the neutral extractor never names a country's fields;
+  ``GeneralInsurance``, ``BrokerageAccount``, ``RegisteredAccount``, ``Healthcare``, ``Person`` or ``Marriage`` being written, the person's account entries of
+  the country's kinds, or the events that have nothing left to do), so the neutral extractor never names a country's fields;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
@@ -145,15 +145,18 @@ BUILD_STAGES = (
 #: * ``job``: extra ``Job`` fields of each of the person's jobs written to ``jobs[]`` (``item``: the job);
 #: * ``work``: the person's other work, entries of ``jobs[]`` written after the W-2 jobs;
 #: * ``accounts``: the person's account entries of the country's kinds (sorted with the others by kind);
-#: * ``account``: extra fields of each of the person's registered accounts (``item``: the account); they replace what the
-#:   extractor has, the country's block the account was built with included;
+#: * ``account``: extra fields of each of the person's brokerage and registered accounts (``item``: the account); they
+#:   replace what the extractor has, the country's block the account was built with included;
 #: * ``insurance``: extra fields of each of the person's non-life policies (``item``: the policy);
 #: * ``healthcare``: extra ``Healthcare`` fields (the block is written when any field is set);
 #: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
 #:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
 #: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
-#: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written).
+#: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written);
+#: * ``events``: the events still to come (``household.events``) that by now do nothing, on an account that has changed, say,
+#:   which are left out (``person`` is None; ``household``: the whole spec written). Called last, for a household saved during
+#:   a run with events to come.
 EXTRACT_STAGES = (
     "meta",
     "policy_accounts",
@@ -167,6 +170,7 @@ EXTRACT_STAGES = (
     "person",
     "marriage",
     "household",
+    "events",
 )
 
 #: The places in the validator where a fragment's ``check_points`` run, in run order, with what each function is

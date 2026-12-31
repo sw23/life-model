@@ -108,6 +108,8 @@ class T1Facts:
     cpp_credit_base: float = 0.0
     self_employed_cpp_credit_base: float = 0.0
     ei_credit_base: float = 0.0
+    #: The home buyers' amount this person could claim alone, for a first home bought in the year (line 31270).
+    home_buyers_amount: float = 0.0
     #: Gifts to registered charities that may be claimed this year, unclaimed earlier ones included.
     gifts: float = 0.0
     #: Net capital losses of earlier years, before the inclusion rate.
@@ -118,12 +120,14 @@ class T1Facts:
     dependants: int = 0
     #: The net income of the child who can be claimed as an eligible dependant (line 30400); None without one.
     eligible_dependant_income: float | None = None
-    #: What the household paid for child care, and the most its children allow (Form T778, Parts A and B).
+    #: What the household paid for child care that this return may claim, and the most the children allow (Form T778,
+    #: Parts A and B). A last return's is what was paid by the death.
     child_care_expenses: float = 0.0
     child_care_limit: float = 0.0
     #: Whether this is the return of the year of death.
     final: bool = False
-    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18).
+    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18;
+    #: Income Tax Act, s.60.03(1), "split-pension amount").
     split_share: float = 1.0
     #: Whether the person's spouse died in the year.
     widowed: bool = False
@@ -144,14 +148,24 @@ class CoupleTerms:
     #: The spouse's unused age and pension amounts: federal (line 32600) and Ontario (Form ON428, line 34).
     transferred: float = 0.0
     ontario_transferred: float = 0.0
-    #: The spouse's net income, for a test on the couple's; None for a single person.
+    #: The spouse's net income, for a test on the couple's (Ontario's low-income and child care credits); None for a single
+    #: person, and for both of a couple in the year one of them dies.
     spouse_net_income: float | None = None
-    #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple).
+    #: The OAS pension that spouse repays (line 23500), which the child care credit's test adds to their net income.
+    spouse_repayment: float = 0.0
+    #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple; one of
+    #: the two in the year of a death).
     claims_dependants: bool = True
     #: Whether this person claims a child as an eligible dependant (a person without a spouse).
     claims_eligible_dependant: bool = True
-    #: Whether this person deducts the household's child care expenses (the lower net income of a couple).
+    #: Whether this person deducts the household's child care expenses (the lower net income of a couple; both of them
+    #: in the year one dies).
     claims_child_care: bool = True
+    #: The most of those expenses this person can claim, in the year of a death: what the other's return leaves. None:
+    #: all.
+    child_care_left: float | None = None
+    #: What this person claims of the home buyers' amount, which a couple shares; None: all they could.
+    home_buyers_claim: float | None = None
 
 
 #: The terms of a single person.
@@ -274,7 +288,10 @@ def federal_return(
     child_care = 0.0
     if terms.claims_child_care:
         earned = facts.employment + max(0.0, facts.self_employment)
-        child_care = child_care_deduction(facts.child_care_expenses, facts.child_care_limit, earned, law)
+        expenses = facts.child_care_expenses
+        if terms.child_care_left is not None:
+            expenses = min(expenses, terms.child_care_left)
+        child_care = child_care_deduction(expenses, facts.child_care_limit, earned, law)
     deductions = {
         "20800": facts.rrsp_deduction,
         "20805": facts.fhsa_deduction,
@@ -314,6 +331,7 @@ def federal_return(
         "31000": facts.self_employed_cpp_credit_base,
         "31200": facts.ei_credit_base,
         "31260": employment_amount,
+        "31270": facts.home_buyers_amount if terms.home_buyers_claim is None else terms.home_buyers_claim,
         "31400": pension_amount,
         "32600": terms.transferred,
     }
@@ -332,7 +350,7 @@ def federal_return(
     minimum = _minimum_amount(
         taxable_income,
         untaxed_gains=max(0.0, facts.capital_gains) * (1 - inclusion),
-        deductions=facts.self_employed_cpp_deduction + facts.enhanced_cpp_deduction,
+        deductions=child_care + facts.self_employed_cpp_deduction + facts.enhanced_cpp_deduction,
         gross_ups=eligible_dividends - facts.eligible_dividends + other_dividends - facts.other_dividends,
         amount_credit=amount_credit,
         gift_credit=gift_credit,
@@ -432,7 +450,8 @@ def _minimum_amount(
     law: CAFederalYear,
 ) -> float:
     """The minimum amount (Form T691, Part 1): a flat rate on adjusted taxable income above the exemption, less part of
-    the credits. Capital gains count in full, dividends as paid, and part of the listed deductions is added back."""
+    the credits. Capital gains count in full, dividends as paid, and part of the listed ``deductions`` (child care and
+    CPP: lines 21400, 22200 and 22215 of the return) is added back."""
     adjusted = taxable_income + untaxed_gains + pct(law.amt_deduction_disallowed_pct) * deductions - gross_ups
     tax = pct(law.amt_rate_pct) * max(0.0, adjusted - law.amt_exemption)
     credits = pct(law.amt_credit_pct) * amount_credit + pct(law.amt_charitable_credit_pct) * gift_credit

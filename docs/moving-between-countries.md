@@ -164,7 +164,8 @@ A system that keeps its own basis (`keeps_basis`) holds a basis record, in its o
 
 - `LotBasis`: the engine's lots, with the system's own basis for the lots it has reset (the rest keep the engine's);
 - `PoolBasis`: one average-cost pool per account, starting at the engine's basis of its lots; with `by_security`, one
-  pool per owner and security across the owner's accounts that name the same `security` (identical property).
+  pool per owner and security across the owner's accounts that name the same `security` (identical property), whose
+  values are added in one currency when the accounts are in several.
 
 A lot's cost in another currency is converted at the rate of the month it was acquired (the run's first month for a
 lot acquired before the run), and a purchase or a value at the month it is recorded. Both are told of every purchase,
@@ -292,10 +293,12 @@ U.S. profile; the income a treaty re-sources is foreign-source in a separate cat
 IRC §904(d)(6), so the excess tax on other foreign income does not shelter it); it is the first nonrefundable credit. The
 foreign earned income exclusion is Form 2555 (`tax_elections`, `election: foreign_earned_income_exclusion`): foreign wages and self-employment income of the
 months abroad up to the year's limit (`tax_years.<year>.foreign_earned_income_exclusion`), prorated by those
-months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and an IRA contribution is
-limited to the U.S.-taxable compensation (on a joint return, a spouse with less may use the couple's, less the other
-spouse's own IRA contributions: IRC §219(c)); the excess is returned at the year end. Without an exclusion the
-compensation test is not applied, as in a U.S.-only model. The excluded income is added back to every modified AGI
+months, with §911(f) stacking; the foreign tax on the excluded part is not creditable, and the excluded pay is not
+compensation for an IRA. As on any U.S. return, IRA contributions are limited to the year's U.S.-taxable compensation (on a
+joint return, a spouse with less may use the couple's, less the other spouse's own IRA contributions: IRC §219(c)), and the
+excess is returned at the year end with its net income. Without an exclusion, the year a run starts within is not held to
+that limit. A non-resident alien's pay for work outside the U.S. is no compensation either (it is not in their gross
+income: §872(a)), so a U.S. IRA of theirs takes nothing for it. The excluded income is added back to every modified AGI
 that names §911: the net investment income tax's (§1411(d)), Social Security's provisional income (§86(b)(2)(A)), the
 IRA deduction and Roth phase-outs (§219(g)(3)(A)(ii), §408A(c)(3)(B)(i)), the premium tax credit's household income
 (§36B(d)(2)(B)), and the child tax, saver's and education credits (§24(b)(1), §25B(e), §25A(d)(2)). The earned

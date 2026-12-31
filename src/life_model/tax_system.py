@@ -262,6 +262,7 @@ class TaxResult:
     system: str
     year: int
     currency: str
+    #: Income tax before the credits below.
     income_tax_national: float = 0.0
     income_tax_regional: float = 0.0
     #: Payroll contributions settled on the return (not those withheld from pay).
@@ -639,7 +640,10 @@ class Pay:
     * ``prior_supplemental``: this employer's supplemental wages earlier in the year;
     * ``separate``: whether the payment is made beside the month's paycheck (a vest) and is not the paycheck itself;
     * ``month_regular`` / ``month_supplemental``: for a separate payment, the taxable regular and supplemental wages the
-      job has paid earlier in the month (its paycheck).
+      job has paid earlier in the month (its paycheck);
+    * ``employer_month_regular`` / ``employer_month_supplemental`` / ``employer_month_payroll_wages``: what this employer
+      paid the worker earlier in this month, for whichever job (the paycheck of another job, a vest), for a system that
+      figures a month's withholding on all of the employer's pay.
     """
 
     regular: float
@@ -651,6 +655,9 @@ class Pay:
     separate: bool = False
     month_regular: float = 0.0
     month_supplemental: float = 0.0
+    employer_month_regular: float = 0.0
+    employer_month_supplemental: float = 0.0
+    employer_month_payroll_wages: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -1054,6 +1061,12 @@ class TaxSystem(Protocol):
         (``change.account.model``), never on the system, which every model in the process shares."""
         ...
 
+    def prospective_gain(self, account: Any, amount: float) -> float | None:
+        """The gain a sale of ``amount`` from ``account`` now would have by the system's own basis record, in its currency
+        (asked only of a system whose ``keeps_basis`` is True, while the waterfall sizes a sale). Default None: the engine's
+        gain."""
+        ...
+
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
         """The tax withheld from a withdrawal of ``amount`` (gross, in the account's currency) from ``account``, an
         account of one of this system's country's kinds: a source country's final tax on a non-resident, a lump-sum
@@ -1394,6 +1407,9 @@ class TaxSystemDefaults:
 
     def return_household(self, person: Any, year: int) -> ReturnHousehold:
         return ReturnHousehold((person,))
+
+    def prospective_gain(self, account: Any, amount: float) -> float | None:
+        return None
 
     def record_basis(self, change: BasisChange) -> None:
         return None

@@ -16,6 +16,8 @@ situs). They cover:
   closing cash includes it, :func:`~life_model.housing.closing.closing_transfer_tax`);
 * :meth:`~PropertyRules.financed_premium`: a mortgage default insurance premium charged once at a purchase and added to
   the mortgage's principal (a Canadian CMHC premium), as a :class:`~life_model.death.Charge`;
+* :attr:`~PropertyRules.financed_fee_pct`: how large a fee of its own a new mortgage can lend with the price (the U.S.:
+  an FHA upfront premium, a VA funding fee), which a household gives as part of the loan;
 * :meth:`~PropertyRules.probate`: a probate fee or estate administration tax on the part of an estate in the country
   (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death, to the inheritor or, when
   there is none, to the estate;
@@ -39,6 +41,7 @@ __all__ = [
     "HousingItems",
     "PropertyRules",
     "PropertyRulesDefaults",
+    "adds_premium",
     "is_community_property",
     "property_rules_for",
 ]
@@ -76,6 +79,9 @@ class PropertyRules(Protocol):
     #: The country code and the currency its charges are in.
     country: str
     currency: str
+    #: The most that a fee added to a new mortgage by its lender can be, in percent of the rest of the loan. 0: the
+    #: country's loans have none, or :meth:`financed_premium` adds it.
+    financed_fee_pct: float
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         """The year's mortgage default insurance premium on ``home`` (a twelfth is paid each month)."""
@@ -108,7 +114,9 @@ class PropertyRules(Protocol):
 
 class PropertyRulesDefaults:
     """The protocol's defaults, for a property-rules class to inherit: no insurance (nor a loan-to-value that ends
-    it), transfer tax, financed premium, probate or community property."""
+    it), transfer tax, financed premium or fee, probate or community property."""
+
+    financed_fee_pct = 0.0
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         return 0.0
@@ -127,6 +135,11 @@ class PropertyRulesDefaults:
 
     def community_property(self, region: str | None) -> bool:
         return False
+
+
+def adds_premium(rules: "PropertyRules | None") -> bool:
+    """Whether the ``rules`` add a premium to a new mortgage themselves (:meth:`PropertyRules.financed_premium`)."""
+    return rules is not None and type(rules).financed_premium is not PropertyRulesDefaults.financed_premium
 
 
 def property_rules_for(country: str) -> "PropertyRules | None":

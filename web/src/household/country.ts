@@ -24,7 +24,7 @@ export function foreignTo(home: CountryForm, others: CountryForm[]) {
     insurance: only("insurance"),
     fields: only("fields"),
     isAccount: ({ kind }: Account) =>
-      (!(kind in home.accounts) && others.some(({ accounts }) => kind in accounts)) ||
+      (!Object.hasOwn(home.accounts, kind) && others.some(({ accounts }) => Object.hasOwn(accounts, kind))) ||
       (!home.lifeTable && accountKind(kind)?.needsLifeTable === true),
   };
 }
@@ -53,10 +53,9 @@ export function setCountry(household: Household, country: Country): { household:
       ...inCountry(person, country, foreign),
       ...termsIn(meta, country, person.age),
     })),
-    events: household.events?.filter((event) => !goes(event)).map((event) => {
-      const { home } = event;
-      return without(typeof home === "object" ? { ...event, home: without(home, foreign.fields) } : event, foreign.fields);
-    }),
+    events: household.events
+      ?.filter((event) => !goes(event))
+      .map((event) => without(withParts(event, (part) => without(part, [...foreign.fields, ...PLACE])), foreign.fields)),
     // Each is a choice on one country's tax return.
     tax_elections: undefined,
   });
@@ -70,19 +69,34 @@ export function setCountry(household: Household, country: Country): { household:
 const without = <T extends object>(item: T, fields: string[]): T =>
   merge(item, Object.fromEntries(fields.map((field) => [field, undefined])) as Partial<T>);
 
-/** A person without what only other countries have, and where they lived. */
+/** Where an item is and its currency, when a household says so. Without them, an item is where its owner lives. */
+const PLACE = ["country", "currency"];
+
+/** An event with `change` made to what it brings, such as a home. */
+const withParts = (event: LifeEvent, change: (part: object) => object): LifeEvent => ({
+  ...event,
+  ...Object.fromEntries(
+    Object.entries(event).flatMap(([field, part]) =>
+      typeof part === "object" && part !== null && !Array.isArray(part) ? [[field, change(part)]] : [],
+    ),
+  ),
+});
+
+/** A person without what only other countries have, and where they and what they have were. */
 function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
-  const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind));
+  const here = <T extends object>(item: T) => without(item, [...foreign.fields, ...PLACE]);
+  const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind)).map(here);
   return merge(without(person, foreign.fields), {
     residency: undefined,
     prior_residence: undefined,
     public_pensions: undefined,
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
-    accounts: person.accounts?.filter((account) => !foreign.isAccount(account)),
+    accounts: person.accounts?.filter((account) => !foreign.isAccount(account)).map(here),
     insurance: insurance?.length ? insurance : undefined,
-    jobs: person.jobs?.map((job) => without(job, foreign.fields)),
-    housing: person.housing?.map((home) => without(home, foreign.fields)),
+    jobs: person.jobs?.map(here),
+    debts: person.debts?.map(here),
+    housing: person.housing?.map(here),
     children: person.children?.map((child) => ({ ...childCosts, ...child })),
   });
 }

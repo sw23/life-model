@@ -91,10 +91,11 @@ FEATURES: tuple[Feature, ...] = (
         "federal_tax",
         "Federal income tax (T1)",
         "Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal "
-        "amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, CPP and EI), the "
-        "deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion "
-        "rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and "
-        "pension amounts, pension splitting) and the alternative minimum tax with its carryover.",
+        "amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, home buyers, "
+        "CPP and EI), the deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax "
+        "credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried "
+        "forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) "
+        "and the alternative minimum tax with its carryover.",
         "Every Canadian resident.",
         ("tax_years.<year>.federal",),
         ("CATaxSystem.federal_tax", "CATaxSystem.household_pass"),
@@ -381,7 +382,7 @@ FEATURES: tuple[Feature, ...] = (
         "plans, and the foreign tax credit.",
         "A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a "
         "move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or "
-        "ca_oas.",
+        "ca_oas; an event that opens, buys or starts any of these.",
         (),
         (
             "CATaxSystem.connections (non-resident months)",

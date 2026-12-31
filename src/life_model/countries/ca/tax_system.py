@@ -63,7 +63,7 @@ from .benefits import after_death, ccb_payments, family_of, gst_payments, housin
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS
 from .children import leave_children, require_costs
 from .config import CATaxYear
-from .couple import settle_couple
+from .couple import settle_after_remarriage, settle_couple
 from .estate import (
     CRA,
     designate_homes,
@@ -81,6 +81,7 @@ from .estate import (
 )
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import missing
+from .first_home import keep_homes
 from .on428 import ontario_return
 from .payroll import (
     CPP,
@@ -102,6 +103,7 @@ from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
 from .spousal import settle_at_death, settle_attribution
 from .supplements import warn_missed
 from .t1 import SINGLE, federal_return
+from .td1 import withholding_law
 
 __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem"]
 
@@ -255,8 +257,8 @@ class CATaxSystem(TaxSystemDefaults):
             self.country,
             year,
             self.currency,
-            income_tax_national=federal.tax,
-            income_tax_regional=provincial.tax,
+            income_tax_national=federal.tax + federal.credits_nonrefundable,
+            income_tax_regional=provincial.tax + provincial.credits_nonrefundable,
             payroll_employee=payroll.total,
             credits_nonrefundable_used=sum(part.credits_nonrefundable for part in parts),
             credits_refundable=sum(part.credits_refundable for part in parts),
@@ -399,18 +401,36 @@ class CATaxSystem(TaxSystemDefaults):
         age and pension amounts to a spouse, pension income splitting by the members' ``pension_split`` election for
         the year (``auto``: the split giving the lowest combined tax), and the spouse amount. Each return's answer is
         its :class:`~life_model.countries.ca.t1.CoupleTerms`, as ``{"terms": terms}``
-        (:func:`~life_model.countries.ca.couple.settle_couple`)."""
+        (:func:`~life_model.countries.ca.couple.settle_couple`), and None for somebody who had no spouse in the year. A
+        couple is two people married to each other, or one who died in the year and their surviving spouse. When that
+        one has married again, the couple is the new one
+        (:func:`~life_model.countries.ca.couple.settle_after_remarriage`)."""
         members = [unit.members[0] for unit in units]
-        if len(members) != 2 or not (members[0].spouse is members[1] or members[1].spouse is members[0]):
+        couples, remarried = _couples(members)
+        if not couples:
             return None
         law = year_law(members[0], year)
-        facts = [
-            t1_facts(who, year, self.income(who, year, asked), law, ca_profile(who).carried_into(year))
-            for who, asked in zip(members, inputs, strict=True)
-        ]
-        elections = tuple(ca_profile(who).election("pension_split", year, "auto") for who in members)
-        settled = settle_couple((facts[0], facts[1]), elections, law)
-        return [{"terms": terms} for terms in settled.terms]
+
+        def facts(i: int):
+            who = members[i]
+            return t1_facts(who, year, self.income(who, year, inputs[i]), law, ca_profile(who).carried_into(year))
+
+        found: list[Any] = [None] * len(members)
+        for couple in couples:
+            elections = tuple(ca_profile(members[i]).election("pension_split", year, "auto") for i in couple)
+            pair = (facts(couple[0]), facts(couple[1]))
+            earlier = [remarried.get(i) for i in couple]
+            if earlier == [None, None]:
+                settled = settle_couple(pair, elections, law)
+            else:
+                died = [None if i is None else facts(i) for i in earlier]
+                lasts, settled = settle_after_remarriage((died[0], died[1]), pair, elections, law)
+                for i, last in zip(earlier, lasts, strict=True):
+                    if i is not None:
+                        found[i] = {"terms": last}
+            for i, terms in zip(couple, settled.terms, strict=True):
+                found[i] = {"terms": terms}
+        return found
 
     def expected_unpaid(self, unit: FilingUnit, year: int, inputs: TaxInputs | None = None) -> float:
         """The year's tax on the income so far, less what was withheld and paid in instalments (never negative)."""
@@ -434,28 +454,56 @@ class CATaxSystem(TaxSystemDefaults):
         withheld from a business's profit, which is not asked about.)"""
         return not job.self_employed
 
-    def _contributions(self, job: Any, pay: Any, rate: float) -> tuple[Contributions, PaidEarlier]:
-        """The employee's contributions on ``pay`` at ``rate`` CAD, and what the employer paid and withheld on earlier in
-        the year."""
+    def _contributions(self, job: Any, wages: float, earlier: PaidEarlier) -> Contributions:
+        """The employee's contributions on ``wages`` in CAD, after what the employer paid and withheld ``earlier``."""
         model, owner = job.model, job.owner
         law = year_law(owner, model.year).payroll
-        payments = ca_profile(owner).payments_for(model.year)
         months = pensionable_months(owner.birth_year, owner.birth_month, model.year, law)
-        beside = pay.separate and pay.month_regular + pay.month_supplemental > 0
-        # The month's paycheque is figured again at a true-up: what it withheld is not "earlier" for it.
-        before = range(1, model.month + 1 if pay.separate else model.month)
-        earlier = PaidEarlier(
-            pay.prior_payroll_wages * rate, payments.employer_wages(job.employer_pay, CPP, before), beside
+        return contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
+
+    def _contributed(self, job: Any, through: int) -> float:
+        """The wages the employer of ``job`` withheld CPP on this year, through the month ``through``."""
+        payments = ca_profile(job.owner).payments_for(job.model.year)
+        return payments.employer_wages(job.employer_pay, CPP, range(1, through + 1))
+
+    def _pensionable_before(self, job: Any) -> float:
+        """What the employer of ``job`` paid in the earlier months of the year that CPP applies to, in CAD."""
+        model, owner = job.model, job.owner
+        law = year_law(owner, model.year).payroll
+        months = pensionable_months(owner.birth_year, owner.birth_month, model.year, law)
+        return sum(
+            payment.payroll_wages * self._cad_rate(model, payment.job.currency)
+            for payment in job.employer_pay.payments
+            if payment.period < model.period and model.month - (model.period - payment.period) in months
         )
-        wages = pay.payroll_wages * rate
-        found = contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
-        return found, earlier
+
+    def _before_month(self, job: Any, pay: Any, rate: float) -> PaidEarlier:
+        """What the employer paid and withheld in the year before this month, in CAD."""
+        wages = (pay.prior_payroll_wages - pay.employer_month_payroll_wages) * rate
+        return PaidEarlier(
+            wages, self._contributed(job, job.model.month - 1), pensionable_wages=self._pensionable_before(job)
+        )
+
+    def _earlier(self, job: Any, pay: Any, rate: float) -> PaidEarlier:
+        """What the employer paid and withheld in the year before ``pay``, in CAD."""
+        before, month = pay.prior_payroll_wages * rate, pay.employer_month_payroll_wages * rate
+        pensionable = self._pensionable_before(job) + month  # read only in a month that is pensionable
+        if pay.separate:
+            contributed = self._contributed(job, job.model.month)
+            return PaidEarlier(before, contributed, exemption_used=month > 0, pensionable_wages=pensionable)
+        # The month's paycheque is figured again at a true-up, so what the month's earlier payments contributed on is figured
+        # with it. What this paycheque withheld is not "earlier" for it.
+        start = self._before_month(job, pay, rate)
+        cpp_wages = start.cpp_wages
+        if month:
+            cpp_wages += self._contributions(job, month, start).cpp_wages
+        return PaidEarlier(before, cpp_wages, month_wages=month, pensionable_wages=pensionable)
 
     def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
         """CPP, CPP2 and EI on one payment by a job in Canada, with the employer's share: the same for CPP and CPP2, a
         multiple for EI (:func:`~life_model.countries.ca.payroll.contributions_on`)."""
         rate = self._cad_rate(job.model, pay.currency)
-        found, _ = self._contributions(job, pay, rate)
+        found = self._contributions(job, pay.payroll_wages * rate, self._earlier(job, pay, rate))
         multiple = year_law(job.owner, job.model.year).payroll.ei_employer_multiple
 
         def item(name: str, label: str, program: str, amount: float, wages: float, employer: float) -> PayrollItem:
@@ -479,7 +527,9 @@ class CATaxSystem(TaxSystemDefaults):
 
     def withholding(self, job: Any, pay: Any) -> WithheldTax:
         """The federal and Ontario income tax withheld from one payment to a Canadian resident by a Canadian employer
-        (:func:`~life_model.countries.ca.payroll.paycheque_tax`).
+        (:func:`~life_model.countries.ca.payroll.paycheque_tax`). The formulas take all that the employer pays in the pay
+        period (T4127, factor I), so the paycheque of a second job at the same employer has the tax that it adds to the
+        month's. A second employer withholds without the personal amounts (:mod:`~life_model.countries.ca.td1`).
 
         Raises:
             CountryFeatureMissing: the employer is in another country (``cross_border``).
@@ -489,22 +539,43 @@ class CATaxSystem(TaxSystemDefaults):
         if job.jurisdiction.country != self.country:
             raise missing("cross_border")
         require_pack(owner.residence.region)
-        law = year_law(owner, model.year)
+        law = withholding_law(owner, job.employer_pay, year_law(owner, model.year))
         rate = self._cad_rate(model, pay.currency)
-        paid, earlier = self._contributions(job, pay, rate)
-        # A payment beside the paycheque is taxed like a bonus on top of the month's pay.
-        bonus = pay.regular + pay.supplemental if pay.separate else pay.supplemental
-        federal, ontario = paycheque_tax(
-            age=owner.age_in(model.year),
-            regular=(pay.month_regular if pay.separate else pay.regular) * rate,
-            bonus=bonus * rate,
-            earlier_bonuses=pay.prior_supplemental * rate,
-            paid=paid,
-            earlier=earlier,
-            law=law,
-            beside=pay.separate,
-            months=len(pensionable_months(owner.birth_year, owner.birth_month, model.year, law.payroll)),
-        )
+        months = len(pensionable_months(owner.birth_year, owner.birth_month, model.year, law.payroll))
+
+        def tax(regular: float, bonus: float, earlier_bonuses: float, wages: float, earlier: PaidEarlier):
+            return paycheque_tax(
+                age=owner.age_in(model.year),
+                regular=regular * rate,
+                bonus=bonus * rate,
+                earlier_bonuses=earlier_bonuses * rate,
+                paid=self._contributions(job, wages * rate, earlier),
+                earlier=earlier,
+                law=law,
+                beside=pay.separate,
+                months=months,
+            )
+
+        month_regular, month_bonus = pay.employer_month_regular, pay.employer_month_supplemental
+        month_wages = pay.employer_month_payroll_wages
+        if pay.separate:
+            # A payment beside the paycheque is taxed like a bonus on top of the month's pay.
+            bonus = pay.regular + pay.supplemental
+            federal, ontario = tax(
+                month_regular, bonus, pay.prior_supplemental, pay.payroll_wages, self._earlier(job, pay, rate)
+            )
+        else:
+            start, bonuses = self._before_month(job, pay, rate), pay.prior_supplemental - month_bonus
+            federal, ontario = tax(
+                month_regular + pay.regular,
+                month_bonus + pay.supplemental,
+                bonuses,
+                month_wages + pay.payroll_wages,
+                start,
+            )
+            if month_wages:
+                before = tax(month_regular, month_bonus, bonuses, month_wages, start)
+                federal, ontario = max(0.0, federal - before[0]), max(0.0, ontario - before[1])
 
         def item(name: str, label: str, amount: float) -> PayrollItem:
             return PayrollItem(name, amount / rate, system=self.country, sink=_CRA, description=label)
@@ -549,7 +620,7 @@ class CATaxSystem(TaxSystemDefaults):
                     item.wages
                 )
                 payments.by_employer.append(
-                    Withheld(job.employer_pay, model.month, item.name, cad(item.employee), cad(item.wages))
+                    Withheld(job.employer_pay, job, model.month, item.name, cad(item.employee), cad(item.wages))
                 )
 
     def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:
@@ -559,9 +630,10 @@ class CATaxSystem(TaxSystemDefaults):
 
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> list[PayrollItem]:
         """What a Canadian payer withholds from a payment to ``person``: a pension plan withholds income tax from each
-        monthly payment as if it were the person's only income, with the age and pension amounts they qualify for
-        (:func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum. From the OAS pension
-        the recovery tax is withheld, by an earlier year's return
+        monthly payment as if it were the person's only income, with the age and pension amounts they qualify for unless
+        a larger payer has them (:mod:`~life_model.countries.ca.td1`,
+        :func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum. From the OAS
+        pension the recovery tax is withheld, by an earlier year's return
         (:meth:`~life_model.countries.ca.pensions.OldAgeSecurity.recovery_withheld`).
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a non-resident (the non-resident tax
@@ -578,6 +650,7 @@ class CATaxSystem(TaxSystemDefaults):
         law = year_law(person, model.year)
         if category == "pension_lump_sum":
             return self._lump_sum_items(payer, person, amount, law, record=True)
+        law = withholding_law(person, payer, law)
         federal, ontario = pension_tax(age=person.age_in(model.year), amount=amount * rate, law=law)
         return [
             PayrollItem("income_tax", amount / rate, system=self.country, sink=_CRA, description=label)
@@ -712,6 +785,11 @@ class CATaxSystem(TaxSystemDefaults):
         pools. Asked only for an owner Canada is connected to that year."""
         ca_profile(change.account.person).acb_pools.record(change)
 
+    def prospective_gain(self, account: Any, amount: float) -> float:
+        """The gain on a sale of ``amount`` from ``account`` now over its share of the owner's ACB pool, in CAD (a superficial
+        loss is not foreseen)."""
+        return ca_profile(account.person).acb_pools.prospective_gain(account, amount)
+
     def capital_gain(self, disposition: Any, person: Any):
         """The gain on ``disposition`` (a deemed disposition at departure or death) over the person's ACB pool."""
         return ca_profile(person).acb_pools.gain(disposition, person)
@@ -807,7 +885,8 @@ class CATaxSystem(TaxSystemDefaults):
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), settle the
         years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
-        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over.
+        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over
+        and the homes the two had.
         The deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
         nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
         plans and a TFSA's excess pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`,
@@ -823,6 +902,7 @@ class CATaxSystem(TaxSystemDefaults):
         settle_cpp_at_death(person)
         heir = heir_of(person)
         leave_children(person)
+        keep_homes(person)
         after_death(person, heir)
         if heir is None:
             leave_holdings(person)
@@ -862,6 +942,30 @@ class CATaxSystem(TaxSystemDefaults):
         """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``cross_border`` feature
         is filled in."""
         raise missing("cross_border")
+
+
+def _couples(members: "list[Any]") -> "tuple[list[tuple[int, int]], dict[int, int]]":
+    """The couples among ``members``, by index: those married to each other, then somebody who died and their survivor
+    (the last to die when a survivor lost two). And for a survivor who is in a later marriage, the index of the spouse
+    who died before it."""
+
+    def spouse_of(i: int) -> "int | None":
+        return next((j for j, other in enumerate(members) if members[i].spouse is other), None)
+
+    couples = [(i, j) for i in range(len(members)) if (j := spouse_of(i)) is not None and i < j and spouse_of(j) == i]
+    taken = {i for couple in couples for i in couple}
+    remarried: dict[int, int] = {}
+    dead = [i for i, who in enumerate(members) if who.is_deceased and i not in taken]
+    for i in sorted(dead, key=lambda i: members[i].death_period, reverse=True):
+        survivor = spouse_of(i)
+        if survivor is None or i in taken:
+            continue
+        if survivor in taken:
+            remarried.setdefault(survivor, i)
+        else:
+            couples.append((min(i, survivor), max(i, survivor)))
+            taken |= {i, survivor}
+    return couples, remarried
 
 
 def _net_tax_owing(result: TaxResult) -> float:

@@ -103,11 +103,19 @@ class _BasisRecord:
                 found[source] = found.get(source, 0.0) + amount
         return found
 
-    def _book(self, account: Any, month: YearMonth, amount: float) -> None:
+    def _book(self, account: Any, month: YearMonth, amount: float, owners: "Iterable | None" = None) -> None:
+        """Keep ``amount`` of ``account`` for the returns of its owners, each their share (``owners``: ``(person, share)``
+        pairs; the account's own ``income_owners`` when None, half each for a couple's joint account)."""
         year, m = month
         place = getattr(account, "jurisdiction", None)
         source = None if place is None else place.country
-        self.gains.setdefault((account.person.unique_id, year), []).append((m, amount, source))
+        for person, share in account.income_owners() if owners is None else owners:
+            self._gains_of(person).setdefault((person.unique_id, year), []).append((m, amount * share, source))
+
+    def _gains_of(self, person: Any) -> "dict[tuple[int, int], list[tuple[int, float, str | None]]]":
+        """The :attr:`gains` that ``person``'s return reads: this record's, or another's for a system that keeps one for
+        each person."""
+        return self.gains
 
     def gain(self, disposition: Disposition, person: Any) -> Gain:
         """The system's gain on ``disposition`` of an account it records: the proceeds at the disposal month's rate
@@ -124,7 +132,7 @@ class LotBasis(_BasisRecord):
     """A system's basis on the engine's lots: its own basis for the lots it reset (``held``), the engine's for the
     rest (at the rate of each lot's acquisition month, for an account in another currency). A sale's gain adjustment
     (the system's gain less the engine's, which the engine's income entries carry at the sale month's rate) is kept by
-    seller and year."""
+    owner and year, half each for a joint account."""
 
     def __init__(self, currency: str):
         super().__init__(currency)
@@ -185,11 +193,12 @@ class LotBasis(_BasisRecord):
 class PoolBasis(_BasisRecord):
     """A system's average-cost pool per account: a sale of ``x`` from an account worth ``V`` with pool cost ``C``
     uses ``C x / V``. A pool starts at the engine's basis of the account's lots when the account is first seen, each
-    lot's at the rate of its acquisition month. Each sale's gain is kept by seller and year.
+    lot's at the rate of its acquisition month. Each sale's gain is kept by owner and year, half each for a joint account
+    (whose pool is with the one it is titled to).
 
     With ``by_security``, an account that names its ``security`` shares one pool with the owner's other accounts of
-    the same security (identical property pooled across accounts): ``V`` is the value of all of them and a pool
-    starts at the engine's basis of all of them when the first is seen. An account without a security is its own
+    the same security (identical property pooled across accounts): ``V`` is the value of all of them, in one currency, and a pool
+    has the engine's basis of each from when it is first seen. An account without a security is its own
     pool."""
 
     def __init__(self, currency: str, *, by_security: bool = False):
@@ -199,6 +208,8 @@ class PoolBasis(_BasisRecord):
         #: pool key -> ``[account, cost]``, the cost in the system's currency (the key is ``id(account)``, or
         #: ``(owner id, security)`` for a pooled security; the account is the first one seen).
         self.pools: dict[Any, list] = {}
+        #: key of a shared pool -> ``id(account) -> account``: the accounts whose cost is in it.
+        self._counted: dict[Any, dict[int, Any]] = {}
 
     def _members(self, account: Any) -> list:
         """The accounts sharing ``account``'s pool (itself alone unless pooled by security)."""
@@ -212,22 +223,28 @@ class PoolBasis(_BasisRecord):
         return id(account) if security is None else (account.person.unique_id, security)
 
     def _pool(self, account: Any, basis: float, month: "YearMonth | None") -> list:
+        """``account``'s pool. The cost of an account that shares one joins it when the account is first seen, which can be
+        after the pool was started (an account opened later)."""
         key = self._key(account)
         pool = self.pools.get(key)
+        if key == id(account):
+            if pool is None:
+                pool = self.pools[key] = [account, self._seed(account, basis, month)]
+            return pool
         if pool is None:
-            members = self._members(account)
-            if len(members) == 1:
-                cost = self._seed(account, basis, month)
-            else:
-                cost = sum(self._seed(member, member.cost_basis, month) for member in members)
-            pool = self.pools[key] = [account, cost]
+            pool = self.pools[key] = [account, 0.0]
+        counted = self._counted.setdefault(key, {})
+        for member in self._members(account):
+            if id(member) not in counted:
+                counted[id(member)] = member
+                pool[1] += self._seed(member, member.cost_basis, month)
         return pool
 
-    def _value(self, account: Any, value: float) -> float:
-        """The value a sale from ``account`` is a fraction of: ``value`` (the account's, before the change) plus the
-        other accounts sharing its pool."""
+    def _value(self, account: Any, value: float, month: "YearMonth | None" = None) -> float:
+        """The value a sale from ``account`` is a fraction of, in its currency: ``value`` (the account's, before the
+        change) plus the other accounts sharing its pool (at ``month``'s rate)."""
         others = [member for member in self._members(account) if member is not account]
-        return value + sum(other.balance for other in others)
+        return value + sum(_convert(other, other.balance, account.currency, month) for other in others)
 
     def _seed(self, account: Any, basis: float, month: "YearMonth | None") -> float:
         """The account's engine basis in the system's currency: its lots' at the rate of each one's acquisition month
@@ -256,11 +273,19 @@ class PoolBasis(_BasisRecord):
         """The account's share of its pool's cost (the engine's basis when first seen): all of it for an account with
         its own pool, else the part its value is of the pool's."""
         cost = self._pool(account, account.cost_basis, month)[1]
-        total = self._value(account, account.balance)
+        total = self._value(account, account.balance, month)
         return cost if total <= 0 or total == account.balance else cost * account.balance / total
 
-    def record(self, change: Any) -> None:
-        """Keep the account's pool through a purchase, a step-up, a sale or a gift."""
+    def prospective_gain(self, account: Any, amount: float) -> float:
+        """The gain a sale of ``amount`` from ``account`` would have now, in the system's currency (the answer to
+        :meth:`~life_model.tax_system.TaxSystem.prospective_gain`)."""
+        now = (account.model.year, account.model.month)
+        used = self.cost(account, now) * amount / account.balance
+        return _convert(account, amount, self.currency, now) - used
+
+    def record(self, change: Any) -> float | None:
+        """Keep the account's pool through a purchase, a step-up, a sale or a gift. Returns the gain on a sale (None for
+        anything else), in the system's currency."""
         account = change.account
         pool = self._pool(account, change.basis_before, change.month)
         if change.kind == "acquired":
@@ -270,10 +295,13 @@ class PoolBasis(_BasisRecord):
             share = self.cost(account, change.month)
             pool[1] += (value - share) * change.fraction
         elif change.value_before > 0:
-            used = pool[1] * change.amount / self._value(account, change.value_before)
+            used = pool[1] * change.amount / self._value(account, change.value_before, change.month)
             pool[1] -= used
             if change.kind == "disposed":
-                self._book(account, change.month, _convert(account, change.amount, self.currency, change.month) - used)
+                gain = _convert(account, change.amount, self.currency, change.month) - used
+                self._book(account, change.month, gain)
+                return gain
+        return None
 
 
 def situated_in(country: str) -> Predicate:
