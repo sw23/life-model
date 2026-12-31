@@ -215,17 +215,17 @@ class TestAHomeSold(_Saved):
             with self.subTest(owner=owner, joint=joint):
                 self.assertEqual(self.refused(self.spec(owner, joint)), (expected, expected))
 
-    def test_nobody_to_hold_it_is_a_warning(self):
+    def test_somebody_without_an_account(self):
         spec = self.spec("pat", False)
         spec["people"][0]["accounts"] = [BANK]
         model = build(yaml.safe_dump(spec), seed=1)
         run_on(model, 2026, 2026, {})
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            spec_from_model(model)
-        said = [str(one.message) for one in caught if one.category is SpecWarning]
-        self.assertEqual(len(said), 1)
-        self.assertIn("Pat has no registered account that can hold when they last lived in a home", said[0])
+            again = spec_from_model(model)
+        self.assertEqual([str(one.message) for one in caught if one.category is SpecWarning], [])
+        said = [(one.person, one.year) for one in again.canada.last_lived_in_own_home]
+        self.assertEqual(said, [("pat", 2026)])
 
 
 class TestTheBlock(unittest.TestCase):

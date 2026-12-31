@@ -324,5 +324,8 @@ class TestAChargeAndARefundInOneCurrency(unittest.TestCase):
         self.assertAlmostEqual(zy.settled[(2030, ann.unique_id)][0].balance_due, 6_000.0, places=6)
         self.assertAlmostEqual(zy.settled[(2030, bo.unique_id)][0].balance_due, -1_500.0, places=6)
         frame = model.ledger.to_frame()
-        settled = frame[(frame.from_account == f"BankAccount:{bank.unique_id}") & (frame.kind == "tax")]
-        self.assertAlmostEqual(settled.amount.sum(), 4_500 / 2 / 0.99, places=6)
+        paid = frame[frame.from_account == f"BankAccount:{bank.unique_id}"]
+        settled = paid[paid.kind == "tax"]
+        self.assertAlmostEqual(settled.amount.sum(), 4_500 / 2, places=6)
+        spread = paid[(paid.kind == "fx_cost") & paid.cause.isin(settled.cause)]
+        self.assertAlmostEqual(spread.amount.sum(), 4_500 / 2 / 0.99 - 4_500 / 2, places=6)

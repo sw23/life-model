@@ -22,7 +22,7 @@ from ..debt.lien import PurchaseLien
 from ..debt.terms import MortgageRateCompounding, parse_origination, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, round_money, snap_money
+from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, parse_year_month, round_money, snap_money
 from ..parts import PartAttribute
 from ..people.country_profile import accepts_aliases
 from ..people.person import Person
@@ -75,6 +75,15 @@ class OriginalSchedule:
     origination: str | None
 
 
+def _purchase_month(value: "int | str | None") -> "tuple[int, int] | None":
+    """The ``(year, month)`` of a year (its January) or a ``"YYYY-MM"`` month."""
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.isdigit():
+        return parse_year_month(value)
+    return int(value), 1
+
+
 class Home(LifeModelAgent):
     """A home: paid for monthly (a twelfth of the year's property tax, insurance, upkeep, HOA and PMI,
     plus one mortgage payment) with the household's bills, appreciated once a year at year end
@@ -96,11 +105,12 @@ class Home(LifeModelAgent):
         purchase: HomePurchase | None = None,
         current_value: float | None = None,
         cost_basis: float | None = None,
-        purchase_year: int | None = None,
+        purchase_year: int | str | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
         joint: bool = True,
         community_property: bool | None = None,
+        inherited_from: Literal["late_spouse", "other"] | None = None,
     ):
         """Home
 
@@ -121,9 +131,10 @@ class Home(LifeModelAgent):
             cost_basis (float, optional): The §121 cost basis (price plus improvements so far).
                 Defaults to ``purchase_price``, plus the costs of buying it now where the buyer's tax system counts them
                 (:attr:`~life_model.tax_system.TaxSystemDefaults.home_costs_in_basis`; the U.S. does not).
-            purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
-                (None) for a home owned before the run passes the test, and counts from the start of the run where
-                the time as a second home matters (§121(b)(5)); a home bought in the run uses its purchase month.
+            purchase_year (int | str, optional): Year bought, or its ``"YYYY-MM"`` month (a year alone is taken as its
+                January), for the §121 two-year ownership test. Unknown (None) for a home owned before the run passes
+                the test, and counts from the start of the run where the time as a second home matters (§121(b)(5)); a
+                home bought in the run uses its purchase month.
             joint (bool, optional): While the owner is married, the home belongs to both spouses, so half of its
                 basis moves to its value when either dies (IRC §1014(b)(9), §2040(b)). False: it is the owner's
                 alone, and all of it moves at the owner's death, none at the spouse's. On separate U.S. returns it also
@@ -131,7 +142,15 @@ class Home(LifeModelAgent):
             community_property (bool, optional): Whether a joint home is community property, whose whole basis moves
                 at the first death (IRC §1014(b)(6)). None: by the law of the state in its ``jurisdiction``
                 (:func:`~life_model.property_rules.is_community_property`).
+            inherited_from (str, optional): Who left it to the owner at their death, so that a gain on it is long-term
+                however soon it is sold (IRC §1223(9)). ``"late_spouse"``: the owner's spouse, whose own it was, or with
+                whom it was community property; ``purchase_year`` is when the couple bought it. ``"other"``: somebody
+                else; ``purchase_year`` is the month of that death. None: the owner bought it.
         """
+        if inherited_from not in (None, "late_spouse", "other"):
+            raise ValueError(f"Home inherited_from must be 'late_spouse', 'other' or None, not {inherited_from!r}")
+        if inherited_from is not None and purchase is not None:
+            raise ValueError("A home that is being bought (purchase=) is not inherited: leave inherited_from out")
         if purchase is not None and not isinstance(purchase, HomePurchase):
             instead = (
                 "for a home already owned, leave it out"
@@ -179,13 +198,13 @@ class Home(LifeModelAgent):
         #: On a copy kept for the return of whoever no longer has it (:meth:`pass_on`), the month it left them.
         self.left_in: int | None = None
         #: ``(year, month)`` the home was bought (None: owned before the run, date unknown).
-        self.purchase_period: tuple[int, int] | None = None if purchase_year is None else (int(purchase_year), 1)
+        self.purchase_period: tuple[int, int] | None = _purchase_month(purchase_year)
         if purchase is not None:
             self.purchase_period = (self.model.year, self.model.month)
-        #: Whether its owner, or their late spouse, inherited it: :attr:`purchase_period` is then the month of that death.
-        self.inherited = False
-        #: Whether all of its basis was set at an owner's death, so that it counts as held for over a year (IRC §1223(9)).
-        self.held_since_a_death = False
+        #: Whose death all of its basis was set at, so that it counts as held for over a year (IRC §1223(9)): the owner's
+        #: spouse's (``"late_spouse"``), or that of somebody they, or their late spouse, inherited it from (``"other"``), whose
+        #: month is then the :attr:`purchase_period`. None: it was bought.
+        self.inherited_from: Literal["late_spouse", "other"] | None = inherited_from
         self.expenses._init_assessment()
 
         #: The last housing payment by line (see :meth:`make_monthly_payment` and
@@ -220,8 +239,9 @@ class Home(LifeModelAgent):
                 self.model.ledger.post_opening(self.mortgage, self.mortgage.principal, liability=True)
 
     def bought_within(self, months: int) -> bool:
-        """Whether the home was bought, not inherited, in the last ``months``."""
-        if self.purchase_period is None or self.inherited:
+        """Whether the home was bought in the last ``months``, by its owner or their late spouse, and not inherited from
+        anybody else."""
+        if self.purchase_period is None or self.inherited_from == "other":
             return False
         return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) <= months
 
@@ -230,7 +250,7 @@ class Home(LifeModelAgent):
         """Whether a gain on a sale now is long-term (IRC §1222): bought twelve months ago or more, as for a tax lot, or from
         a decedent (§1223(9)). A purchase known only by its year counts from January, and one with no date is long ago. A
         surviving spouse who had half of a joint home of their own before the death keeps the date it was bought."""
-        if self.purchase_period is None or self.inherited or self.held_since_a_death:
+        if self.purchase_period is None or self.inherited_from is not None:
             return True
         return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) >= 12
 
@@ -421,6 +441,11 @@ class Home(LifeModelAgent):
             ledger.post_transfer(
                 fee, self.mortgage, None, FlowKind.HOUSING, sink="loan fee", cause=cause, agent=self.person
             )
+            if fee and self.mortgage.upfront_insurance is None and self.property_rules is not None:
+                paid = (self.model.year, self.model.month)
+                months = self.property_rules.upfront_insurance_months(fee, lent, paid)
+                if months is not None:
+                    self.mortgage.upfront_insurance = UpfrontInsurance(fee, paid, months)
             self._finance_premium(self.mortgage, cause)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
         gap = self.home_value - purchase.down_payment - lent
@@ -583,7 +608,8 @@ class Home(LifeModelAgent):
         before = self.cost_basis + self.total_improvements
         self.cost_basis = before + (self.home_value - before) * fraction
         self.total_improvements = 0.0
-        self.held_since_a_death = self.held_since_a_death or fraction >= 1.0
+        if self.inherited_from is None and fraction >= 1.0:
+            self.inherited_from = "late_spouse"
         if self.cost_basis != before:
             whose = "an owner" if decedent is None else decedent.name
             self.model.event_log.add(
@@ -599,7 +625,9 @@ class Home(LifeModelAgent):
         self.joint = False
         self.community_property = None
         self.purchase_period = (self.model.year, self.model.month)
-        self.inherited = True
+        self.inherited_from = "other"
+        if self.mortgage is not None:
+            self.mortgage.end_upfront_insurance()
 
     def pass_on(self) -> "Home":
         """The home is leaving its owner, at their death or a sale: return it as it stands, with the property tax and the
@@ -854,6 +882,42 @@ class HomeExpenses(LifeModelAgent):
             self.assessed_value *= 1 + growth / 100
 
 
+#: What was paid at once for a mortgage's insurance: a premium for the months after it, or a government program's guarantee
+#: fee, which counts when it is paid.
+UpfrontInsuranceKind = Literal["premium", "guarantee_fee"]
+
+
+@dataclass(frozen=True)
+class UpfrontInsurance:
+    """Mortgage insurance paid for at once when a loan was made, in cash or by the loan itself. A tax system can deduct it
+    over the months it is for (the U.S.: :func:`~life_model.countries.us.property.upfront_insurance_premium`)."""
+
+    amount: float
+    #: ``(year, month)`` it was paid (None: when the debt was borrowed, :attr:`Mortgage.borrowed`).
+    paid: "tuple[int, int] | None" = None
+    #: The months it is for, from that one (:meth:`~life_model.property_rules.PropertyRules.upfront_insurance_months` for a
+    #: fee that the loan paid). None: as many as the law spreads a prepaid premium over.
+    months: int | None = None
+    #: The first month it is for nobody any more: the loan was refinanced, or passed to an heir who did not pay it.
+    ended: "tuple[int, int] | None" = None
+    #: The term in months of the loan it was paid for, once that is over (None: the debt's).
+    term_months: int | None = None
+    #: The insurance of the loan that a refinance replaced with this one's.
+    replaced: "UpfrontInsurance | None" = None
+
+
+def _upfront_insurance(
+    amount: float | None, kind: UpfrontInsuranceKind | None = None, paid: "tuple[int, int] | None" = None
+) -> UpfrontInsurance | None:
+    """The insurance of a loan that states the ``amount`` paid at once for it (None: not stated): a premium, or a guarantee fee,
+    which counts when it is paid. An ``amount`` of 0 says that no fee of the loan is for insurance."""
+    if amount is None:
+        if kind is not None:
+            raise ValueError("upfront_insurance_kind needs upfront_insurance, the amount")
+        return None
+    return UpfrontInsurance(float(amount), paid, 1 if kind == "guarantee_fee" else None)
+
+
 # https://www.nerdwallet.com/mortgages/mortgage-calculator/calculate-mortgage-payment
 # https://www.valuepenguin.com/mortgages/mortgage-payments-calculator
 # https://www.investopedia.com/calculate-principal-and-interest-5211981
@@ -916,6 +980,8 @@ class Mortgage(Loan):
         pmi: bool = True,
         pmi_monthly: float | None = None,
         appraised_value: float | None = None,
+        upfront_insurance: float | None = None,
+        upfront_insurance_kind: UpfrontInsuranceKind | None = None,
     ):
         """Mortgage
 
@@ -957,6 +1023,11 @@ class Mortgage(Loan):
                 times the balance.
             appraised_value (float, optional): What the home was appraised at for this loan, when it refinanced an
                 earlier one: PMI is measured against it instead of the purchase price. :meth:`refinance` sets it.
+            upfront_insurance (float, optional): The premium paid at once for the loan's insurance when it was made
+                (:class:`UpfrontInsurance`), in cash or added to the loan. It changes only what a tax return deducts. 0: a
+                fee that the loan pays is a charge of the lender, whatever its rate.
+            upfront_insurance_kind (str, optional): ``"premium"`` (the default) for the months after it, or
+                ``"guarantee_fee"``, a government program's fee that counts in the year it is paid.
         """
         if prepayment_privilege is not None and extra_principal_monthly:
             raise ValueError("A lump-sum privilege cannot be combined with automatic extra principal")
@@ -969,6 +1040,8 @@ class Mortgage(Loan):
         self.pmi = pmi
         self.pmi_monthly = pmi_monthly
         self.appraised_value = appraised_value
+        #: The mortgage insurance paid for at once (:meth:`Home.buy` records a fee that the loan paid).
+        self.upfront_insurance = _upfront_insurance(upfront_insurance, upfront_insurance_kind)
         self.escrow_monthly = escrow_monthly
         if escrow_monthly is not None and payment_monthly is not None:
             if escrow_monthly > payment_monthly:
@@ -1264,13 +1337,18 @@ class Mortgage(Loan):
         cash_out_for_improvements: bool = False,
         rate_compounding: MortgageRateCompounding = "monthly",
         pmi: bool | None = None,
+        upfront_insurance: float | None = None,
+        upfront_insurance_kind: UpfrontInsuranceKind | None = None,
     ) -> float:
         """Refinance (see :meth:`Loan.refinance`). A cash-out beyond the old balance is home-equity
         debt (its interest not deductible after 2017) unless ``cash_out_for_improvements`` (it then
         adds to the home's cost basis as an improvement and is acquisition debt). ``rate_compounding``
         is the new quote's convention; a semiannual quote is converted to the monthly equivalent. The lender's
         appraisal is the home's value now (:attr:`appraised_value`). ``pmi`` is whether the new loan carries mortgage
-        insurance while its loan-to-value calls for it (None: as the old loan did)."""
+        insurance while its loan-to-value calls for it (None: as the old loan did). ``upfront_insurance`` is the part of
+        the ``costs`` paid for the new loan's insurance, of the kind ``upfront_insurance_kind`` (as in the constructor)."""
+        insured = _upfront_insurance(upfront_insurance, upfront_insurance_kind, (self.model.year, self.model.month))
+        old_insurance = self._upfront_insurance_to_now()
         self._cash_out_for_improvements = cash_out_for_improvements
         new_principal = self._refinance(
             MonthlyInterest(rate_pct, rate_compounding),
@@ -1286,9 +1364,22 @@ class Mortgage(Loan):
         if pmi is not None:
             self.pmi = pmi
         self.pmi_monthly = None  # The old loan's premium: the new one's is the configured rate of its balance.
+        self.upfront_insurance = old_insurance if insured is None else replace(insured, replaced=old_insurance)
         if self.home is not None:
             self.appraised_value = self.home.home_value
         return new_principal
+
+    def end_upfront_insurance(self) -> None:
+        """From this month on, what is left of the insurance paid for at once (:attr:`upfront_insurance`) is nobody's."""
+        self.upfront_insurance = self._upfront_insurance_to_now()
+
+    def _upfront_insurance_to_now(self) -> UpfrontInsurance | None:
+        """:attr:`upfront_insurance` as it is when this month ends it."""
+        insurance = self.upfront_insurance
+        if insurance is None or insurance.ended is not None:
+            return insurance
+        now = (self.model.year, self.model.month)
+        return replace(insurance, paid=insurance.paid or self.borrowed, term_months=self.term_months, ended=now)
 
     def _pay_cash_out(self, amount: float, cause: str) -> None:
         home = self.home

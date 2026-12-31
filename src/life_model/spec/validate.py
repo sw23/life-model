@@ -227,14 +227,18 @@ def not_yet_supported_findings(spec: s.HouseholdSpec) -> list[Finding]:
 
 
 def fraction_percent_findings(spec: s.HouseholdSpec) -> list[Finding]:
-    """Warn for ``_pct`` fields holding a fraction where the typical value is above 1."""
+    """Warn for ``_pct`` fields holding a fraction where the typical value is above 1, or 1 where all of something is
+    typical."""
     findings: list[Finding] = []
     for path, model in _walk(spec, ""):
         for name, info in type(model).model_fields.items():
-            if not _extra(info).get(s.ABOVE_ONE_KEY):
+            extra = _extra(info)
+            if not extra.get(s.ABOVE_ONE_KEY):
                 continue
             value = getattr(model, name)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 1:
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                continue
+            if 0 < value < 1 or (value == 1 and extra.get(s.DOUBTFUL_ONE_KEY)):
                 findings.append(_fraction_finding(f"{path}.{name}" if path else name, value))
     return findings
 
@@ -1996,6 +2000,8 @@ class _SpecChecker:
             self.check_policies(p, path)
             self.at("person:policies", i, p, path)
             for j, item in enumerate(p.housing):
+                if isinstance(item, s.Home):
+                    self.check_bought_before(item, f"{path}.housing[{j}]")
                 if isinstance(item, s.Rental) and "rent_growth_pct" not in item.model_fields_set:
                     self.warn(
                         f"{path}.housing[{j}].rent_growth_pct",
@@ -2278,6 +2284,40 @@ class _SpecChecker:
                 f"{field.removesuffix('_year')} {end} is before the start, {start}.",
                 f"set {field} to {start} or later, or leave it out.",
                 "end_before_start",
+            )
+
+    def check_bought_before(self, home: s.Home, path: str) -> None:
+        """A home owned at the start was bought by then (a year alone: by its January)."""
+        first = f"{self.start}-{self.start_month:02d}"
+        if home.purchase_year is not None and str(home.purchase_year) > first:
+            self.error(
+                f"{path}.purchase_year",
+                f"a home owned at the start ({first}) cannot have been bought in {home.purchase_year}.",
+                "correct purchase_year, or buy the home with a buy_home event.",
+                "purchase_after_start",
+            )
+
+    def check_event_home(self, event: s.BuyHomeEvent, path: str) -> None:
+        """The home of a ``buy_home`` event is bought, not inherited, and in the event's month."""
+        given, when = event.home.purchase_year, self.event_date(event)
+        if given is not None:
+            month = None if when is None else f"{when[0]:04d}-{when[1]:02d}"
+            where, code = f"{path}.home.purchase_year", "event_home_purchase_year"
+            if month is None or str(given) in (month, month[:4]):
+                self.warn(where, "the home is bought in the event's month anyway.", "leave purchase_year out.", code)
+            else:
+                self.error(
+                    where,
+                    f"the event buys the home in {month}, not in {given}.",
+                    "leave purchase_year out, and correct the event's date if the home is bought in another month.",
+                    code,
+                )
+        if event.home.inherited_from is not None:
+            self.error(
+                f"{path}.home.inherited_from",
+                "a home that a buy_home event buys is not inherited.",
+                "leave inherited_from out, or list a home inherited before the run in the person's housing.",
+                "bought_and_inherited",
             )
 
     def check_grants(self, job: s.Job, path: str, entered: int) -> None:
@@ -2636,6 +2676,12 @@ class _SpecChecker:
         parts = f"the down payment of {money(down)} and the mortgage of {money(owed)} are" if down and owed else ""
         fee_pct = rules.financed_fee_pct if rules is not None and new else 0.0
         if 0 < -gap <= (price - down) * fee_pct / 100 + PURCHASE_PRICE_TOLERANCE:
+            insured = (
+                rules is not None
+                and event.home.mortgage is not None
+                and event.home.mortgage.upfront_insurance is None
+                and rules.upfront_insurance_months(-gap, price - down, as_of) is not None
+            )
             self.warn(
                 loan,
                 f"{parts or f'the mortgage of {money(owed)} is'} {money(-gap)} more than the price of {money(price)}: taken "
@@ -2645,6 +2691,12 @@ class _SpecChecker:
                     f"lower the mortgage to {money(price - down)}."
                     if owed >= price
                     else f"set down_payment to {money(price - owed)}, or lower the mortgage to {money(price - down)}."
+                )
+                + (
+                    " A fee at the rate of a loan program (in the U.S. FHA, VA or USDA), as this one is, can be deducted as "
+                    "mortgage insurance: give the mortgage upfront_insurance: 0 if it is a charge of the lender."
+                    if insured
+                    else ""
                 ),
                 "financed_fee",
             )
@@ -3026,6 +3078,8 @@ class _SpecChecker:
                 )
             if isinstance(event, s.MarryEvent):
                 self.check_person_ref(event.spouse, f"{path}.spouse")
+            if isinstance(event, s.BuyHomeEvent):
+                self.check_event_home(event, path)
             if isinstance(event, s.BuyHomeEvent) and year is not None:
                 first = self.start_month if year == self.start else 1
                 self.check_purchase(event, path, (year, self.event_month(event, by_id) or first))
@@ -3091,6 +3145,8 @@ class _SpecChecker:
                     self.error(f"{path}.rate_compounding", "Only a mortgage refinance can use a semiannual quote.")
                 elif not isinstance(target, s.Home) and event.pmi is not None:
                     self.error(f"{path}.pmi", "Only a mortgage carries private mortgage insurance.")
+                elif not isinstance(target, s.Home) and event.upfront_insurance is not None:
+                    self.error(f"{path}.upfront_insurance", "Only a mortgage carries mortgage insurance.")
                 elif not isinstance(target, s.Home) and event.rate_pct is None:
                     self.error(
                         f"{path}.rate_pct",

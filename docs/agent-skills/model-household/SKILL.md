@@ -39,7 +39,7 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
    silent 0% core default the validator warns about.
 3. **Start from an example.** `life-model examples` lists them; `life-model examples --copy
    married_homeowners my-models/<name>.yaml` (or `single_renter`, `retiree_couple`) gives the shape.
-   `life-model schema` prints the JSON Schema.
+   `life-model schema --index` lists the parts of the JSON Schema and `life-model schema accounts.roth_ira` prints one.
    An existing file refused with `outdated_spec` is in an earlier format: `life-model migrate
    my-models/<name>.yaml` shows what changes, `--write` applies it and keeps a `.bak`.
 4. **Fill the spec.** Rates are percents (`4.5`, not `0.045`); flows say `_annual` or `_monthly`;

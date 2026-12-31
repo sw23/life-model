@@ -20,6 +20,8 @@ class Family(LifeModelAgent):
     """
 
     STATS_OWNED = frozenset({"stat_debt"})
+    #: The members' debts, each converted from its currency (:meth:`collect_stats`).
+    STATS_IN_REPORTING_CURRENCY = True
 
     def __init__(
         self,

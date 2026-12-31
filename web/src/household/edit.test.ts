@@ -265,6 +265,17 @@ describe("household edits", () => {
     expect(eventIds(next)).toEqual(["trip"]); // a name is not a reference
   });
 
+  it("removes what a country's block says of a removed person", () => {
+    const canada = {
+      last_lived_in_own_home: [{ person: "john", year: 2024 }],
+      designated_years: [{ person: "john", years: [2020] }, { person: "jane", years: [2020] }],
+    };
+    expect(removePerson({ ...couple, canada }, 0).canada).toEqual({ designated_years: [{ person: "jane", years: [2020] }] });
+    const only = { last_lived_in_own_home: canada.last_lived_in_own_home };
+    expect(removePerson({ ...couple, canada: only }, 0)).not.toHaveProperty("canada");
+    expect(removePerson({ ...couple, canada: only }, 1).canada).toEqual(only);
+  });
+
   it("keeps a removed job's 401(k) balance and stops its contributions", () => {
     const next = removeItem(couple, 0, "jobs", 0);
     expect(next.people[0].jobs).toEqual([]);

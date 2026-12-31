@@ -307,6 +307,7 @@ class Job(LifeModelAgent):
         self.company = company
         self.role = role
         self.salary = salary
+        salary.job = self  # (its pay is in the job's currency: LifeModel.stat_currency)
         if getattr(salary, "owner", None) is None:
             salary.owner = owner  # whose salary it is (reporting: the agent frame's Owner column)
         self.payroll = payroll
@@ -970,8 +971,9 @@ class Salary(LifeModelAgent):
         #: the job paying the salary sets it from its owner, company, role and start, so a year's multiplier depends
         #: only on the model seed, the job and the year.
         self.bonus_stream = f"bonus:salary:{self.unique_id}"
-        #: The person paid this salary (set by ``Job``).
+        #: The person paid this salary, and the job that pays it (set by ``Job``).
         self.owner = None
+        self.job: Job | None = None
 
     @property
     def yearly_increase(self) -> float:

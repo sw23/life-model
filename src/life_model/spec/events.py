@@ -598,7 +598,7 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
                 cash_floor=cash_funding.cash_floor,
                 minimum_down_payment=cash_funding.minimum_down_payment,
                 mortgage_limit=cash_funding.mortgage_limit,
-                down_payment_fraction=cash_funding.down_payment_fraction,
+                down_payment_fraction=_share(cash_funding.cash_pct),
                 extra_down_payment=cash_funding.extra_down_payment,
             )
         except ClosingShortfall as gap:
@@ -851,6 +851,8 @@ def _refinance(builder: "_Builder", event: s.RefinanceEvent) -> None:
         kwargs["cash_out_for_improvements"] = event.cash_out_for_improvements
         kwargs["rate_compounding"] = event.rate_compounding
         kwargs["pmi"] = event.pmi
+        kwargs["upfront_insurance"] = event.upfront_insurance
+        kwargs["upfront_insurance_kind"] = event.upfront_insurance_kind
     rate_pct = event.rate_pct
     if rate_pct is None:
         # The validator allows no rate only for a mortgage: the market rate in force this month, as quoted.
@@ -898,6 +900,11 @@ def _pay_mortgage_at_maturity(builder: "_Builder", event: s.MortgageMaturityEven
     home.mortgage.pay_at_maturity(when, interest_due=event.interest_due, cash_floor=event.cash_floor, bridge=bridge)
 
 
+def _share(percent: float) -> Decimal:
+    """``percent`` as a part of one, in decimal: 33.3 is exactly 0.333."""
+    return Decimal(str(percent)) / 100
+
+
 def _prepay_mortgage(builder: "_Builder", person, event: s.MortgagePrepaymentEvent) -> None:
     """Prepay from the home's current living owner (the surviving spouse after the borrower's death),
     with that owner's cash and tax holdback; a sold home, a paid-off mortgage or a home nobody alive
@@ -915,7 +922,7 @@ def _prepay_mortgage(builder: "_Builder", person, event: s.MortgagePrepaymentEve
     if home.person is not person and not person.is_deceased:
         raise ValueError("A mortgage prepayment needs an existing mortgage on the borrower's home")
     when = scheduled_date(event)
-    home.mortgage.prepay_surplus(when, cash_fraction=event.cash_fraction, cash_floor=event.cash_floor)
+    home.mortgage.prepay_surplus(when, cash_fraction=float(_share(event.cash_pct)), cash_floor=event.cash_floor)
 
 
 def _heloc_draw(builder: "_Builder", event: s.HelocDrawEvent) -> None:
