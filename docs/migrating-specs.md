@@ -39,7 +39,8 @@ uses one of the moved fields. A file of a later format than the installed life-m
 upgrade life-model.
 
 A file that gives one key twice in one place, such as two `accounts:` lists for a person, is refused too, by the migration
-and when it is loaded (`duplicate_key`). YAML keeps only the last of the two.
+and when it is loaded (`duplicate_key`). YAML keeps only the last of the two. That includes two merge keys (`<<`) in one mapping: write one with a
+list, `<<: [*a, *b]`.
 
 ## What moves where
 

@@ -38,7 +38,7 @@ def read_text(text: str, fmt: str) -> Any:
         node = loader.get_single_node()
         if node is None:
             return None
-        _check(_yaml_keys(node, "", set()))
+        _check(_yaml_keys(node, "", set(), loader))
         return loader.construct_document(node)
     finally:
         loader.dispose()
@@ -60,21 +60,24 @@ def _field(path: str, key: str) -> str:
     return f"{path}.{key}" if path else key
 
 
-def _yaml_keys(node: yaml.Node, path: str, visited: set[int]) -> "Iterator[_Key]":
-    """The keys of the mappings in ``node`` (an anchored one is read once). A merge key (``<<``) may be repeated, and what
-    it brings in may be given again: neither is lost."""
+def _yaml_keys(node: yaml.Node, path: str, visited: set[int], loader: yaml.SafeLoader) -> "Iterator[_Key]":
+    """The keys of the mappings in ``node`` (an anchored one is read once), each by the value the ``loader`` reads it as:
+    ``1`` and ``1.0`` are one key. A key that a merge (``<<``) brings in may be given beside it, which replaces it; the
+    merge key itself is a key like the others, of which the parser reads the last."""
     if id(node) in visited:
         return
     visited.add(id(node))
     if isinstance(node, yaml.SequenceNode):
         for index, item in enumerate(node.value):
-            yield from _yaml_keys(item, f"{path}[{index}]", visited)
+            yield from _yaml_keys(item, f"{path}[{index}]", visited, loader)
     elif isinstance(node, yaml.MappingNode):
         for key, value in node.value:
             name = key.value if isinstance(key, yaml.ScalarNode) else "?"
-            if isinstance(key, yaml.ScalarNode) and key.tag != "tag:yaml.org,2002:merge":
-                yield id(node), (key.tag, name), _field(path, name), name, key.start_mark.line + 1
-            yield from _yaml_keys(value, _field(path, name), visited)
+            if isinstance(key, yaml.ScalarNode):
+                merge = key.tag == "tag:yaml.org,2002:merge"
+                identity = (merge, name if merge else loader.construct_object(key))
+                yield id(node), identity, _field(path, name), name, key.start_mark.line + 1
+            yield from _yaml_keys(value, _field(path, name), visited, loader)
 
 
 #: The strings and the marks of JSON text; numbers, words and spaces are passed over.

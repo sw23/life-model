@@ -27,6 +27,7 @@ limit (the child's own return is not modeled).
 """
 
 import functools
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -268,7 +269,8 @@ def _schema_findings(error: ValidationError) -> list[Finding]:
 
 def duplicate_key(error: DuplicateKeyError) -> Finding:
     """The finding for a key that the text of a spec gives twice."""
-    return Finding(ERROR, error.path, f"{error}.", "keep one, or join what they hold.", "duplicate_key")
+    fix = "give both in one: <<: [*a, *b]." if error.key == "<<" else "keep one, or join what they hold."
+    return Finding(ERROR, error.path, f"{error}.", fix, "duplicate_key")
 
 
 def validate_spec(
@@ -2300,11 +2302,14 @@ class _SpecChecker:
             if basis is None or basis <= most + 1e-9:
                 continue
             whole = "the balance" if field != "contribution_basis" else "the balance less conversion_basis"
+            # Written to the cent and rounded down, so that what the fix says to enter is not above the balance.
+            scale = 10 ** (2 if currency is None else get_currency(currency).decimals)
+            enter = format_money(math.floor(most * scale + 1e-6) / scale, currency, cents=True)
             self.error(
                 f"{path}.{field}",
-                f"{field} {format_amount(basis, currency)} is more than {whole}, {format_amount(most, currency)}: the "
-                "model does not keep a loss.",
-                f"after a loss enter {format_amount(most, currency)} (nothing in the account is then taxed as earnings); "
+                f"{field} {format_money(basis, currency, cents=True)} is more than {whole}, {enter}: the model does not keep a "
+                "loss.",
+                f"after a loss enter {enter} (nothing in the account is then taxed as earnings); "
                 "otherwise check both against the statement.",
                 "basis_over_balance",
             )
@@ -2488,9 +2493,10 @@ class _SpecChecker:
 
     def item_currency(self, item: Any, p: s.Person) -> str | None:
         """The currency of person ``p``'s spec item ``item``: its ``currency``, else that of its ``country`` or of
-        ``p``'s first residence; None when that names no registered country (the situs checks report it)."""
-        if getattr(item, "currency", None) is not None:
-            return item.currency
+        ``p``'s first residence; None for a currency or a country that is not registered (the situs checks report it)."""
+        given = getattr(item, "currency", None)
+        if given is not None:
+            return given if any(given == unit.code for unit in known_currencies()) else None
         try:
             return get_country(getattr(item, "country", None) or self.first_country(p)).currency.code
         except UnknownCountryError:

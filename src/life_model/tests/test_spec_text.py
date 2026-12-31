@@ -15,6 +15,7 @@ from .. import api
 from ..spec import SpecValidationError, dumps, loads, validate_spec
 from ..spec.migrate import MigrationError, migrate_data, migrate_text, outdated
 from ..spec.text import DuplicateKeyError, read_text
+from ..spec.validate import duplicate_key
 from .spec_helpers import minimal, spec_of
 
 TWICE = """\
@@ -64,6 +65,19 @@ class TestAKeyGivenTwice(unittest.TestCase):
     def test_a_key_that_replaces_a_merged_one_is_not_twice(self):
         text = "x: {y: &a {k: 1, m: 1}}\nz: {q: {w: &b {<<: *a, k: 2}}}\nv: {<<: *b, k: 3}\n"
         self.assertEqual(read_text(text, "yaml")["v"], {"k": 3, "m": 1})
+
+    def test_a_merge_key_given_twice(self):
+        """The parser reads only the last ``<<``. One with a list brings in both."""
+        error = self._error("a: {b: 1,\n <<: {x: 1},\n <<: {y: 2}}")
+        self.assertEqual((error.path, error.first, error.second), ("a.<<", 2, 3))
+        self.assertIn("<<: [*a, *b]", duplicate_key(error).fix or "")
+        self.assertEqual(read_text("a: {<<: [{x: 1}, {y: 2}]}", "yaml"), {"a": {"x": 1, "y": 2}})
+
+    def test_keys_that_read_as_one_value(self):
+        for text in ("{1: a, 1.0: b}", "{yes: a, true: b}", "{1: a, 0x1: b}"):
+            with self.subTest(text=text):
+                self._error(text)
+        self.assertEqual(read_text("{1: a, '1': b}", "yaml"), {1: "a", "1": "b"})
 
     def test_it_reads_what_the_libraries_read(self):
         data = {**minimal(), "events": [{"action": "retire", "person": "alex", "at": {"year": 2027}}]}

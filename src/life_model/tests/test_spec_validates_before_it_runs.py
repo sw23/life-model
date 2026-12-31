@@ -260,6 +260,20 @@ class TestABasisAboveTheBalance(unittest.TestCase):
                     self.assertEqual((finding.code, finding.path), ("basis_over_balance", path))
                     self.assertIn("9,000", finding.fix or "")
 
+    def test_what_it_says_to_enter_is_accepted(self):
+        """To the cent, and never above the balance."""
+        for balance, basis, enter in ((8612.73, 10000, "8,612.73"), (8612.739, 10000, "8,612.73"), (0.3, 0.31, "0.30")):
+            account = {"kind": "roth_ira", "balance": balance, "contribution_basis": basis}
+            with self.subTest(balance=balance):
+                (finding,) = [f for f in validate_spec(_household(accounts=(account,))) if f.level == "error"]
+                self.assertIn(f"${enter}", finding.fix or "")
+                followed = {**account, "contribution_basis": float(enter.replace(",", ""))}
+                self.assertEqual(_errors(_household(accounts=(followed,))), [])
+
+    def test_beside_a_currency_that_does_not_exist(self):
+        account = {"kind": "roth_ira", "balance": 9000, "contribution_basis": 10000, "currency": "XXX"}
+        self.assertIn("unknown_currency", [code for code, _ in _errors(_household(accounts=(account,)))])
+
     def test_the_two_parts_of_a_roth_ira_share_its_balance(self):
         account = {"kind": "roth_ira", "balance": 9000, "contribution_basis": 6000, "conversion_basis": 4000}
         (finding,) = [f for f in validate_spec(_household(accounts=(account,))) if f.level == "error"]
