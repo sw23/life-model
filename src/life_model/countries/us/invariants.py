@@ -13,7 +13,8 @@
   prior year-end pre-tax balance over the Uniform Lifetime Table (or joint life) divisor (from the year-start snapshot
   of the pre-tax balances, :func:`pretax_balances`);
 * ``ira_basis``: the year's Forms 8606 are what the year's records make of them, and the nondeductible contributions left
-  in the IRAs are last year's with the year's, less what those forms left untaxed;
+  in the IRAs are last year's with the year's, less what those forms left untaxed; so are the charitable distributions that
+  the contributions deducted since the age of 70½ tax;
 * ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable credits;
 * ``deduction_choice``: every return deducts the larger of the standard and the itemized deductions, or the smaller
   one where that lowers the total tax (plus the deductions taken on top of either);
@@ -39,7 +40,7 @@ def _contributor(entry: Any, account: Any) -> int | None:
     return getattr(getattr(account, "person", None), "unique_id", None)
 
 
-def _contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
+def contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
     """``{account label: {person_id: dollars}}`` of contributions (employee and employer) this year."""
     from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
@@ -57,13 +58,20 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
     return out
 
 
+def return_compensation(filed: Any) -> float:
+    """The compensation on a return that IRA contributions are held to (IRC §219(b)(1)(B), (c), (f)(1)): wages, and each
+    business's profit less the deductions for half the self-employment tax and the owner's plan."""
+    business = sum(max(0.0, line.self_employment_income) for line in filed.fica)
+    business -= filed.self_employment_tax_deduction + filed.adjustments.get("self_employed_plan", 0.0)
+    return filed.wages + max(0.0, business)
+
+
 def _over_compensation(
     ctx: YearContext, paid_in: "dict[int | None, dict[bool, list[tuple[Any, float]]]]"
 ) -> list[Violation]:
     """The returns whose members put more in IRAs (``paid_in``: by person and whether to a Roth IRA, the accounts with the
     contributions), after what was taken out again at the year end, than
-    their compensation (IRC §219(b)(1)(B), (c)): wages, and each business's profit less the deductions for half the
-    self-employment tax and the owner's plan. Left out are:
+    their compensation (:func:`return_compensation`). Left out are:
 
     * the year a run starts within, whose earlier pay the model does not know;
     * a return that excludes foreign earned income, which does not show the compensation left;
@@ -91,9 +99,7 @@ def _over_compensation(
         )
         if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
             continue
-        business = sum(max(0.0, line.self_employment_income) for line in r.fica)
-        business -= r.self_employment_tax_deduction + r.adjustments.get("self_employed_plan", 0.0)
-        compensation = r.wages + max(0.0, business)
+        compensation = return_compensation(r)
         if kept > compensation + MONEY_TOLERANCE:
             violations.append(
                 Violation(
@@ -185,7 +191,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         labels = labels if label in labels else [*labels, label]
         additions[employer] = (labels, deferrals_there + deferred, others_there + other, worker)
 
-    for label, by_person in _contributions_by(ctx).items():
+    for label, by_person in contributions_by(ctx).items():
         account = agents.get(label)
         for person_id, amount in by_person.items():
             if isinstance(account, Job401kAccount):
@@ -427,17 +433,23 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
 
 
 def ira_bases(model: "LifeModel") -> dict[str, Any]:
-    """The year-start snapshot ``ira_basis`` reads: ``{"ira_basis": [(account, basis)], "ira_years": [(note, added)]}`` of
-    the traditional IRAs and the inherited pre-tax accounts, and of what the year has added to their basis by then (what is
-    done before the year's first month)."""
+    """The year-start snapshot ``ira_basis`` reads: ``{"ira_basis": [(account, basis)], "ira_years": [(note, added)],
+    "ira_offsets": {person_id: amount}}`` of the traditional IRAs and the inherited pre-tax accounts, of what the year has
+    added to their basis by then (what is done before the year's first month), and of the contributions deducted since the age
+    of 70½ that have not offset a charitable distribution."""
     from ...people.person import Person
     from .profile import us_record
 
     registries = model.registries
     accounts = [*registries.traditional_iras.get_all_items(), *registries.inherited_pretax_accounts.get_all_items()]
-    records = [us_record(agent) for agent in model.agents if isinstance(agent, Person)]
-    years = [(form, added) for record in records if record for _, form, added in _basis_added(record.ira_year) if added]
-    return {"ira_basis": [(account, account.form_8606.amount) for account in accounts], "ira_years": years}
+    people = [(agent.unique_id, us_record(agent)) for agent in model.agents if isinstance(agent, Person)]
+    records = {person_id: record for person_id, record in people if record is not None}
+    years = [(form, added) for record in records.values() for _, form, added in _basis_added(record.ira_year) if added]
+    return {
+        "ira_basis": [(account, account.form_8606.amount) for account in accounts],
+        "ira_years": years,
+        "ira_offsets": {person_id: record.deducted_after_70_half for person_id, record in records.items()},
+    }
 
 
 def _died_before(person: Any, year: int) -> bool:
@@ -472,6 +484,8 @@ def ira_basis(ctx: YearContext) -> list[Violation]:
     what they left untaxed is off the basis in the IRAs they are for, and nothing else is (line 14 = line 3 - line 13): the basis at the year's end is that at its start, with what accounts were opened with and the year's
     nondeductible contributions, less what the distributions recovered. Each person's own IRAs, and what they inherited from
     each other person, are held to it apart; a form of somebody who died this year with those of whoever has the money now.
+    What the contributions deducted since the age of 70½ tax of the year's charitable distributions, and what of them is left
+    for later ones, are checked with the forms.
 
     It needs the year-start snapshots and what the year noted of the IRAs, which is kept for the last year that ended. Left
     out are a model with more than one currency (the basis is in each account's) and a lump sum paid to an heir, whose basis
@@ -539,20 +553,10 @@ def ira_basis(ctx: YearContext) -> list[Violation]:
                     person_id=ours[0][0] if ours else None,
                 )
             )
-    for form in misfigured_forms(ctx, start, early):
-        whose = "their own IRAs" if form.left_by is None else f"what {form.left_by} left them"
-        off = form.taxed - form.should_tax
-        violations.append(
-            Violation(
-                ctx.year,
-                "ira_basis",
-                f"Form 8606 for {whose}: {form.recovered:,.2f} of basis recovered and {form.taxed:,.2f} taxed, where the "
-                f"year's records make {form.should_recover:,.2f} and {form.should_tax:,.2f}",
-                amount=off if abs(off) > MONEY_TOLERANCE else form.recovered - form.should_recover,
-                person_id=form.person_id,
-            )
-        )
-    return violations
+    wrong = misfigured_forms(ctx, start, early, (ctx.snapshot["ira_offsets"], closing["ira_offsets"]))
+    return violations + [
+        Violation(ctx.year, "ira_basis", one.message, amount=one.off, person_id=one.person_id) for one in wrong
+    ]
 
 
 def taxes_non_negative(ctx: YearContext) -> list[Violation]:

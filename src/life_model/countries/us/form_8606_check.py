@@ -12,6 +12,9 @@ snapshot), the money ledger's distributions, conversions, contributions and gift
 or at a death (:func:`misfigured_forms`). It takes from the notes of the year who had an account when, the nondeductible
 contributions, and what the forms recovered and taxed, which is what it compares.
 
+The gifts straight from the IRAs to charities are figured with the form: how much of them the contributions deducted since the
+age of 70½ have taxed (IRC §408(d)(8)(A)), and how much of those contributions is left for later years.
+
 The forms are figured in the order of the deaths, then those of the living: whoever gets an account has the basis that the
 form of the person who left it leaves in it.
 """
@@ -20,12 +23,13 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ...invariants import MONEY_TOLERANCE
 from ...ledger import FlowKind, account_label
 
 if TYPE_CHECKING:
     from ...invariants import YearContext
 
-__all__ = ["Misfigured", "misfigured_forms"]
+__all__ = ["Misfigured", "MisfiguredGifts", "misfigured_forms"]
 
 #: What leaves an account and is a distribution of the form (lines 7 and 8), unless a contribution is returned with it.
 _DISTRIBUTIONS = frozenset({FlowKind.WITHDRAWAL.value, FlowKind.RMD.value, FlowKind.TRANSFER.value})
@@ -47,6 +51,45 @@ class Misfigured(NamedTuple):
     should_recover: float
     should_tax: float
 
+    @property
+    def message(self) -> str:
+        whose = "their own IRAs" if self.left_by is None else f"what {self.left_by} left them"
+        return (
+            f"Form 8606 for {whose}: {self.recovered:,.2f} of basis recovered and {self.taxed:,.2f} taxed, where the "
+            f"year's records make {self.should_recover:,.2f} and {self.should_tax:,.2f}"
+        )
+
+    @property
+    def off(self) -> float:
+        off = self.taxed - self.should_tax
+        return off if abs(off) > MONEY_TOLERANCE else self.recovered - self.should_recover
+
+
+class MisfiguredGifts(NamedTuple):
+    """Somebody's gifts straight from their IRAs to charities that are not taxed as the year's records make them, or
+    contributions deducted since the age of 70½ that are not left for later years as they are."""
+
+    person_id: int
+    #: What is taxed of the gifts, and should be.
+    taxed: float
+    should_tax: float
+    #: The deducted contributions left, and what should be. The same for somebody who died.
+    left: float
+    should_leave: float
+
+    @property
+    def message(self) -> str:
+        return (
+            f"the contributions deducted since the age of 70½ tax {self.taxed:,.2f} of the charitable distributions and "
+            f"{self.left:,.2f} of them are left, where the year's records make {self.should_tax:,.2f} and "
+            f"{self.should_leave:,.2f}"
+        )
+
+    @property
+    def off(self) -> float:
+        off = self.taxed - self.should_tax
+        return off if abs(off) > MONEY_TOLERANCE else self.left - self.should_leave
+
 
 @dataclass
 class _Books:
@@ -57,6 +100,9 @@ class _Books:
     entries: "dict[str, list[Any]]"
     #: The basis in each account (``id``) as far as the forms are figured.
     basis: dict[int, float] = field(default_factory=dict)
+    #: By ``unique_id``: the contributions deducted since the age of 70½ that had not offset a gift at the year's start, and
+    #: at its end.
+    offsets: "tuple[dict[int, float], dict[int, float]]" = field(default_factory=lambda: ({}, {}))
     #: The accounts whose basis came with a split of the late owner's among several forms, for which there is no rule.
     split: "set[int]" = field(default_factory=set)
 
@@ -73,9 +119,14 @@ class _Books:
         return value + sum(entry.amount if out else -entry.amount for entry, out in self.of(account, until, _END))
 
 
-def misfigured_forms(ctx: "YearContext", start: "dict[int, float]", early: "dict[Any, float]") -> list[Misfigured]:
+def misfigured_forms(
+    ctx: "YearContext",
+    start: "dict[int, float]",
+    early: "dict[Any, float]",
+    offsets: "tuple[dict[int, float], dict[int, float]]",
+) -> "list[Misfigured | MisfiguredGifts]":
     """The year's Forms 8606 that are not what the records make of them. ``start``: the basis at the year's start by account
-    (``id``); ``early``: what a note of the year had added to it by then."""
+    (``id``); ``early``: what a note of the year had added to it by then; ``offsets``: :attr:`_Books.offsets`."""
     from .invariants import noted_ira_year
 
     people = {person_id: (person, noted_ira_year(person, ctx.year)) for person_id, person in ctx.people().items()}
@@ -84,8 +135,8 @@ def misfigured_forms(ctx: "YearContext", start: "dict[int, float]", early: "dict
         return []
     dead = ctx.model.deceased_people
     late = sorted((p for p in forms if p[0].is_deceased), key=lambda form: dead.index(form[0]))
-    books = _Books(ctx, _entries_by_account(ctx), dict(start))
-    found: list[Misfigured] = []
+    books = _Books(ctx, _entries_by_account(ctx), dict(start), offsets)
+    found: list[Misfigured | MisfiguredGifts] = []
     taken_over: dict[int, int] = {}  # when an account came to who has it, by its ``id``: a position in the ledger
     for person, note in [*late, *(form for form in forms if not form[0].is_deceased)]:
         until = _END if note.at_death is None else note.at_death.seq
@@ -95,8 +146,8 @@ def misfigured_forms(ctx: "YearContext", start: "dict[int, float]", early: "dict
                 # An account opened in the year, or a 401(k)'s money that an heir got.
                 books.basis.setdefault(id(account), account.form_8606.opened_with)
             wrong = _compare(books, person, left_by, form, accounts, taken_over, until, early.get(form, 0.0))
-            if wrong is not None and filed:
-                found.append(wrong)
+            if filed:
+                found += wrong
         if note.at_death is not None:
             _pass_on(books, person, note, taken_over)
     return found
@@ -136,9 +187,9 @@ def _compare(
     taken_over: "dict[int, int]",
     until: float,
     early: float,
-) -> Misfigured | None:
+) -> "list[Misfigured | MisfiguredGifts]":
     """Figure the form for ``accounts``, which ``person`` had from when they took each over ``until``, take what it recovers
-    off the basis, and return how it is misfigured (None: it is right)."""
+    off the basis, and return how it is misfigured (nothing: it is right)."""
     own = left_by is None
     out, given, paid_in = _year_of(books, person, accounts, taken_over, until)
     contributed = (
@@ -160,7 +211,7 @@ def _compare(
         # Nothing says how it was divided: what the form had, when the accounts still show it.
         if until < _END:
             if not own:
-                return None
+                return []
             basis = form.at_death.basis + nondeductible + form.recovered
         else:
             basis = sum(account.form_8606.amount for account in accounts) + form.recovered
@@ -179,6 +230,8 @@ def _compare(
         before = basis - nondeductible
         line_8 = min(out, (out + given) * min(1.0, (before + contributed) / (value + out + given)))
         if basis >= line_8:
+            if _within_the_compensation(books.ctx, person):
+                ways.clear()  # else the compensation can have limited it, to which the worksheet does not apply
             ways.insert(0, line_8)
     taxed = sum(distribution.income for distribution in form.distributions)
 
@@ -191,9 +244,57 @@ def _compare(
         kept = max(0.0, basis - recovered) / sum(in_each) if sum(in_each) > 0 else 0.0
         for account, amount in zip(accounts, in_each, strict=True):
             books.basis[id(account)] = amount * kept
-    if off(untaxed) <= _TOLERANCE + 0.005 * len(form.distributions):
-        return None
-    return Misfigured(person.unique_id, left_by, form.recovered, taxed, recovered, out - untaxed)
+    wrong: list[Misfigured | MisfiguredGifts] = []
+    if off(untaxed) > _TOLERANCE + 0.005 * len(form.distributions):
+        wrong.append(Misfigured(person.unique_id, left_by, form.recovered, taxed, recovered, out - untaxed))
+    if own:
+        gifts = _gifts(books, person, form, given - not_qualified, contributed - nondeductible)
+        if max(abs(gifts.taxed - gifts.should_tax), abs(gifts.left - gifts.should_leave)) > _TOLERANCE:
+            wrong.append(gifts)
+    return wrong
+
+
+def _gifts(books: _Books, person: Any, form: Any, qualified: float, deducted: float) -> MisfiguredGifts:
+    """What the year makes of ``person``'s ``qualified`` charitable distributions (Pub. 590-B, Appendix D): the contributions
+    deducted for earlier years since the age of 70½ (line 1) and the ``deducted`` ones of this year (line 2) are taxed first."""
+    from .ira_year import QCD_AGE
+
+    start, end = books.offsets
+    last = person.death_period if person.is_deceased else (books.ctx.year, 12)
+    since_70_half = person.get_period_at_age(QCD_AGE) <= last
+    offset = start.get(person.unique_id, 0.0) + (max(0.0, deducted) if since_70_half else 0.0)
+    should_tax = min(qualified, offset)
+    left = offset - should_tax
+    taxed = sum(gift.amount for gift in form.gifts)
+    return MisfiguredGifts(
+        person.unique_id, taxed, should_tax, left if person.is_deceased else end.get(person.unique_id, 0.0), left
+    )
+
+
+def _within_the_compensation(ctx: "YearContext", person: Any) -> bool:
+    """Whether the IRA contributions left on ``person``'s return are no more than its compensation, so that only the income
+    can have limited their deduction."""
+    from .agents.roth_ira import RothIRA
+    from .agents.traditional_ira import TraditionalIRA
+    from .compensation import compensation_known
+    from .invariants import contributions_by, return_compensation
+    from .tax.returned_contributions import RETURNED_IRA_CONTRIBUTIONS
+
+    filed = next((r for r in ctx.returns if person.unique_id in r.member_ids), None)
+    if filed is None:
+        return False
+    if not compensation_known(ctx.model, ctx.year):
+        return True  # there is no limit by a compensation nobody knows
+    agents = ctx.agents_by_label()
+    left = sum(
+        amount
+        for label, by_person in contributions_by(ctx).items()
+        if isinstance(agents.get(label), (TraditionalIRA, RothIRA))
+        for contributor, amount in by_person.items()
+        if contributor in filed.member_ids
+    )
+    returned = [e for e in ctx.entries if e.cause in RETURNED_IRA_CONTRIBUTIONS and e.agent_id in filed.member_ids]
+    return left - sum(entry.amount for entry in returned) <= return_compensation(filed) + _TOLERANCE
 
 
 def _year_of(

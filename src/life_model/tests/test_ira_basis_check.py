@@ -10,12 +10,14 @@ import unittest
 import warnings
 from unittest import mock
 
+from ..charity.donation import Donation, DonationType
 from ..countries.us.agents.inherited import InheritedPretaxAccount
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.ira_year import Form8606, InheritedIRAYear
 from ..countries.us.person_rules import withdraw_from_traditional_iras
 from ..countries.us.policies import convert_to_roth
+from ..countries.us.profile import USProfile, us_profile
 from ..countries.us.tax import household
 from ..invariants import check_model
 from ..lifeevents import LifeEvents
@@ -89,6 +91,16 @@ class TestTheCheck(_Case):
         self.assertAlmostEqual(self.agi("Bo", 2027), 5_000)
 
 
+def _violations(case) -> list:
+    """Run the household of ``case`` to its end: what the check finds."""
+    case.model.checks = "warn"
+    LifeEvents(case.model, case.events)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        case.model.run()
+    return check_model(case.model, only=["ira_basis"])
+
+
 class TestTheForms(_Case):
     """A form that is divided wrongly is found, though the basis in the IRAs is what it leaves."""
 
@@ -109,13 +121,8 @@ class TestTheForms(_Case):
 
     def found(self) -> set:
         """Whose forms the check finds wrong."""
-        self.model.checks = "warn"
-        LifeEvents(self.model, self.events)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            self.model.run()
         people = {person.unique_id: person.name for person in [*self.family.members, *self.model.deceased_people]}
-        return {people[v.person_id] for v in check_model(self.model, only=["ira_basis"]) if "Form 8606" in v.message}
+        return {people[v.person_id] for v in _violations(self) if "Form 8606" in v.message}
 
     def test_right(self):
         self.household()
@@ -153,6 +160,64 @@ class TestTheForms(_Case):
         self.household()
         with mock.patch.object(household, "_by_death", living_first):
             self.assertEqual(self.found(), {"Bo"})
+
+    def test_a_limited_deduction_without_the_worksheet(self):
+        # Wages of 86,000 let half of the 8,600 be deducted. Pub. 590-B, Worksheet 1-1, counts all of it as basis.
+        def by_the_form(form, *, contributed=None, **terms):
+            return figure(form, **terms)
+
+        self.start()
+        bo = self.person("Bo", 86_000, age=62, covered=True)
+        TraditionalIRA(bo, balance=100_000, nondeductible_basis=20_000, growth_pct=0).contribute(8_600)
+        self.at(6, lambda: withdraw_from_traditional_iras(bo, 5_000))
+        figure = Form8606.untaxed
+        with mock.patch.object(Form8606, "untaxed", by_the_form):
+            self.assertEqual(self.found(), {"Bo"})
+
+
+class TestCharitableDistributions(_Case):
+    """Amy, 72, has 50,000 of wages, puts 5,000 in an IRA and gives 8,000 from it, in 2026 and in 2027. 3,000 deducted at 71
+    have not offset a gift: all of the first is taxed, and of the second the 5,000 deducted for 2027 (IRC §408(d)(8)(A))."""
+
+    def household(self, *, basis=0):
+        self.start(2027)
+        self.amy = self.person("Amy", 50_000, age=72)
+        ira = TraditionalIRA(self.amy, balance=200_000, nondeductible_basis=basis, growth_pct=0)
+        us_profile(self.amy).deducted_after_70_half = 3_000
+        Donation(self.amy, "Charity", 8_000, DonationType.QCD)
+        for year in (2026, 2027):
+            self.at(6, lambda: ira.contribute(5_000), year)
+
+    def years(self) -> "list[int]":
+        found = _violations(self)
+        self.assertTrue(all("charit" in violation.message for violation in found), found)
+        self.assertLessEqual({violation.person_id for violation in found}, {self.amy.unique_id})
+        return sorted({violation.year for violation in found})
+
+    def test_right(self):
+        for basis in (0, 20_000, 200_000):
+            with self.subTest(basis=basis):
+                self.household(basis=basis)
+                self.assertEqual(self.years(), [])
+
+    def test_the_offset_never_taxed(self):
+        self.household()
+        with mock.patch.object(Form8606, "tax_gifts", lambda self, deducted=0.0, **terms: None):
+            self.assertIn(2027, self.years())
+
+    def test_the_year_s_deduction_counted_twice(self):
+        def twice(form, deducted=0.0, **terms):
+            tax_gifts(form, 2 * deducted, **terms)
+
+        self.household()
+        tax_gifts = Form8606.tax_gifts
+        with mock.patch.object(Form8606, "tax_gifts", twice):
+            self.assertIn(2027, self.years())
+
+    def test_what_is_left_not_carried_on(self):
+        self.household()
+        with mock.patch.object(USProfile, "deducted_after_70_half_now", lambda self: self.deducted_after_70_half):
+            self.assertIn(2027, self.years())
 
 
 if __name__ == "__main__":
