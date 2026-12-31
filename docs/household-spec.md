@@ -97,7 +97,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -878,7 +878,7 @@ Builds: `RegisteredAccount`.
 
 ## CanadaAccount
 
-Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it is about, and last_lived_in_own_home on any of them. The account is one held at the start of the run, not one an add_account event opens. A household saved during a run has them.
+Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and taken_over_birth_year on the rrif it is about. The account is one held at the start of the run, not one an add_account event opens. A household saved during a run has them.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -896,7 +896,6 @@ Canadian fields of a registered account (accounts[].canada): what its owner had 
 | `hbp_balance` | number | CAD | `0` |  | What is still to be repaid to the Home Buyers' Plan at the start of the run. |
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
 | `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what one person can withdraw. |
-| `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none. |
 | `taken_over_birth_year` | integer (optional) | year | — |  | For a rrif that the owner took over from a spouse who died: the birth year its minimum goes on by, that of the spouse who died, or the owner's when the spouse had chosen the owner's younger age. What the fund pays is then pension income at any age (the pension income amount, and pension splitting). Unset: a RRIF of the owner's own. Read by the rrif feature. |
 
 ## CarLoan
@@ -1043,12 +1042,12 @@ Builds: `Home`.
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
 | `cost_basis` | number (optional) | money | — | `Home.cost_basis` | Section 121 cost basis: price plus improvements so far (defaults to purchase_price). For a home in a buy_home event of a buyer taxed by Canada, the default adds the land transfer tax and the closing costs (not for a buyer the U.S. taxes too, a U.S. citizen in Canada: a home has one cost, and the U.S. rule makes it the price). |
-| `purchase_year` | integer (optional) | year | — | `Home.purchase_year` | Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes). For a home that becomes the main one later, the gain is divided by the time since then (unset: since the start). |
+| `purchase_year` | integer \\| string (optional) | year | — | `Home.purchase_year` | Year purchased, or its YYYY-MM month (a year alone counts from January). Give the month of a home bought in the last few years. In the U.S. a sale less than two years later gets no Section 121 exclusion (unset for a home owned before the start: the test passes), and for a home that becomes the main one later, the gain is divided by the time since then (unset: since the start). In Canada a home sold within twelve months of its purchase has no exemption. The home of a buy_home event is bought in the event's month: leave this out there. |
 | `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. On separate U.S. returns each spouse has half of the gain on a sale of a joint home; its costs are paid, and deducted, by the spouse who lists it. |
 | `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
+| `inherited_from` | `"late_spouse"` \\| `"other"` (optional) |  | — | `Home.inherited_from` | Who left this person the home at their death. In the U.S. a gain on it is then long-term, however soon it is sold. 'other': somebody other than a spouse; purchase_year is the month of that death, cost_basis the value then, and joint: false says that it is not a spouse's too. 'late_spouse': a spouse whose own it was, or with whom it was community property; purchase_year stays the month it was bought (a joint home that was not community property leaves this unset). A household saved during a run has it. Unset: this person bought the home. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
-| `canada` | [CanadaHome](#canadahome) (optional) |  | — |  | Canada (CA) fields of this home. |
 
 ## Mortgage
 
@@ -1127,14 +1126,6 @@ Builds: `HomeExpenses`.
 | `improvement_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
 | `hoa_monthly` | number | money/month | `0.0` | `HomeExpenses.hoa_amount` | HOA dues per month (core stores the annual amount). |
 | `hoa_growth_pct` | number \\| `"economy"` | percent | `0.0` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
-
-## CanadaHome
-
-Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). They describe the home; the land transfer tax on a purchase reads the municipality of the event's own canada block.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `municipality` | string (optional) |  | — |  | The municipality the home is in (a record: a buy_home event's canada.municipality is what a municipal land transfer tax reads). |
 
 ## Rental
 
@@ -1715,8 +1706,8 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `rate_pct` | number | percent | **required** |  | Mortgage APR for the new loan. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent). |
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
-| `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
-| `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+| `cash_pct` | number | percent (typically > 1) | `100.0` |  | Percent of the bank cash left after the closing costs, cash_floor and the year's unpaid tax to put down (not a percent of the price). minimum_down_payment is put down in any case. |
+| `extra_down_payment` | number | money | `0.0` |  | Cash to put down on top of cash_pct, subject to available funds. |
 | `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the new loan carries no private mortgage insurance (lender-paid). |
 | `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The new loan's PMI premium, in the home's currency (instead of the configured rate times the balance). It ends as a mortgage's pmi_monthly does. |
 
@@ -2005,7 +1996,7 @@ Apply surplus bank cash to mortgage principal after bills, reserving cash for ta
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"prepay_mortgage"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the borrower's home with the mortgage. |
-| `cash_fraction` | number |  | `1.0` |  | Fraction of cash above the tax holdback and floor to pay, from zero to one. |
+| `cash_pct` | number | percent (typically > 1) | `100.0` |  | Percent of the bank cash above the tax holdback and cash_floor to pay. |
 | `cash_floor` | number | money | `0.0` |  | Spendable cash to retain in addition to the tax holdback. |
 
 ## HelocDrawEvent
@@ -2228,7 +2219,7 @@ Canadian fields of the household (canada, at the top level).
 |---|---|---|---|---|---|
 | `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
 | `designated_years` | list[[DesignatedYears](#designatedyears)] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used: no other home can have them. Unset: none. |
-| `home_purchases` | list[[HomePurchaseMonth](#homepurchasemonth)] (optional) |  | — |  | The months homes were bought in, for one bought in the twelve months before the run: a home sold within twelve months of its purchase has no exemption. Unset: January of the home's purchase_year. |
+| `last_lived_in_own_home` | list[[LastOwnHome](#lastownhome)] (optional) |  | — |  | The last year each person lived in a home they owned that was sold before the run. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
 
 ## EarlierReturn
 
@@ -2251,11 +2242,11 @@ The years a person can no longer designate a home as their principal residence f
 | `person` | string |  | **required** |  | Whose years they are. |
 | `years` | list[integer] |  | **required** |  | The years designated for homes sold before the run (Form T2091(IND)), by the person or, for a year they were married throughout, by their spouse. Each of a couple gives theirs: the spouse's entry is not read for the person. |
 
-## HomePurchaseMonth
+## LastOwnHome
 
-The month a home owned at the start of the run was bought (feature housing).
+When a person last lived in a home they owned that is not in the spec: one sold before the run (features fhsa, hbp and federal_tax).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `home` | string |  | **required** |  | The id of the home, one of people[].housing. |
-| `month` | string | YYYY-MM | **required** |  | The month it was bought, in the home's purchase_year when that is given. |
+| `person` | string |  | **required** |  | Whose home it was. Each owner of a joint one has an entry. |
+| `year` | integer | year | **required** |  | The last year they lived in it. |

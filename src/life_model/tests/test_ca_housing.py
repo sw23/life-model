@@ -153,10 +153,6 @@ class TestAPurchase(unittest.TestCase):
         self.assertIn("down_payment_below_minimum", codes(spec))
         spec = household(events=[purchase(500000, 50000)])
         self.assertNotIn("down_payment_below_minimum", codes(spec))
-        spec["events"][0]["home"]["canada"] = {"municipality": "Toronto"}
-        self.assertIn("purchase_municipality_misplaced", codes(spec))
-        spec["events"][0]["canada"] = {"municipality": "Toronto"}
-        self.assertNotIn("purchase_municipality_misplaced", codes(spec))
 
 
 class TestASale(unittest.TestCase):
@@ -493,8 +489,8 @@ class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
         spec = household([], [bought, sale("condo", 2027, 3)], bank=900000)
         spec["meta"]["end_year"] = 2027
         self.assert_same(spec, 12, 2027, "T1:13000", [83050])
-        (written,) = self.saved(spec, 12).canada.home_purchases
-        self.assertEqual((written.home, written.month), ("condo", "2026-11"))
+        (written,) = self.saved(spec, 12).people[0].housing
+        self.assertEqual(written.purchase_year, "2026-11")
 
     def test_years_before_a_marriage_stay_the_owners(self):
         spec = TestYearsBeforeAMarriage().married_in(
@@ -508,14 +504,14 @@ class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
             ({"designated_years": [{"person": "lee", "years": [2020]}]}, "unknown_reference"),
             ({"designated_years": [{"person": "pat", "years": [2027]}]}, "designated_year"),
             ({"designated_years": [{"person": "pat", "years": [2020]}] * 2}, "designated_year"),
-            ({"home_purchases": [{"home": "shed", "month": "2016-05"}]}, "unknown_reference"),
-            ({"home_purchases": [{"home": "house", "month": "2015-05"}]}, "purchase_month"),
-            ({"home_purchases": [{"home": "house", "month": "2016-05"}] * 2}, "purchase_month"),
+            ({"last_lived_in_own_home": [{"person": "lee", "year": 2020}]}, "unknown_reference"),
+            ({"last_lived_in_own_home": [{"person": "pat", "year": 2027}]}, "last_lived_in_own_home_year"),
+            ({"last_lived_in_own_home": [{"person": "pat", "year": 2020}] * 2}, "last_lived_in_own_home_year"),
         ):
             with self.subTest(block=block):
                 self.assertIn(code, codes(household([HOUSE]) | {"canada": block}))
         right = {"designated_years": [{"person": "pat", "years": [2020, 2025]}]}
-        right["home_purchases"] = [{"home": "house", "month": "2016-05"}]
+        right["last_lived_in_own_home"] = [{"person": "pat", "year": 2026}]
         self.assertFalse([f for f in validate_spec(household([HOUSE]) | {"canada": right}) if f.level == "error"])
 
 

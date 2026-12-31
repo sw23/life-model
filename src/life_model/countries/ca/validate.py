@@ -21,7 +21,9 @@ reports each one that is not filled in:
   (:data:`EVENT_ACCOUNTS`);
 * ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
-* ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
+* ``designated_year`` and ``last_lived_in_own_home_year`` (errors) for what the household says of homes sold before the run:
+  given twice for a person, or of a year after the run starts;
+* ``down_payment_below_minimum`` and
   ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase;
 * ``claim_age_out_of_range`` (an error) for a public pension entry whose claim age the program does not allow, and
   ``pension_in_payment_mismatch`` (an error) for a CPP entry that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
@@ -158,14 +160,14 @@ def _involves_canada(spec) -> bool:
         for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
             if any(getattr(item, "country", None) == CA for item in getattr(person, collection)):
                 return True
-        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing, *person.accounts)):
+        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.accounts)):
             return True
     if any(made.election in _ELECTION_FEATURES for made in spec.tax_elections):
         return True
     for event in spec.events:
         if any(getattr(item, "country", None) == CA for item in (event, *(item for _, item in _event_items(event)))):
             return True
-        if any(getattr(item, "canada", None) is not None for item in (event, getattr(event, "home", None))):
+        if getattr(event, "canada", None) is not None:
             return True
         if _claimed_program(event) in _PENSION_FEATURES:
             return True
@@ -218,7 +220,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 if country == CA:
                     # Canada connects to its citizens wherever they live, so its non-resident rules are asked.
                     need("cross_border", f"{path}.citizenship[{k}]", "Canadian citizenship of a non-resident")
-            for collection in ("jobs", "accounts", "housing"):
+            for collection in ("jobs", "accounts"):
                 for k, item in enumerate(getattr(person, collection)):
                     if getattr(item, "canada", None) is not None:
                         need("cross_border", f"{path}.{collection}[{k}].canada", "Canadian fields of a non-resident")
@@ -296,9 +298,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if event.person not in residents:
             if isinstance(event, s.MoveEvent) and event.country == CA:
                 need("cross_border", path, "a move to Canada")
-            for item, where in ((event, path), (getattr(event, "home", None), f"{path}.home")):
-                if getattr(item, "canada", None) is not None:
-                    need("cross_border", f"{where}.canada", "Canadian fields of a non-resident")
+            if getattr(event, "canada", None) is not None:
+                need("cross_border", f"{path}.canada", "Canadian fields of a non-resident")
             if program in _PENSION_FEATURES:
                 need("cross_border", path, f"a non-resident's claim on {program}")
                 need(_PENSION_FEATURES[program], path, f"a claim on {program}")
@@ -327,6 +328,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
     for k, one in enumerate((spec.canada.designated_years or ()) if spec.canada is not None else ()):
         if one.person not in residents and any(person.id == one.person for person in spec.people):
             need("cross_border", f"canada.designated_years[{k}]", "a non-resident's principal residence")
+    for k, one in enumerate((spec.canada.last_lived_in_own_home or ()) if spec.canada is not None else ()):
+        if one.person not in residents and any(person.id == one.person for person in spec.people):
+            need("cross_border", f"canada.last_lived_in_own_home[{k}]", "a non-resident's earlier home")
     if "fhsa" in needs and "death" in needs:
         for i, person in enumerate(spec.people):
             if person.id not in residents:
@@ -625,9 +629,7 @@ def _earlier_return_findings(spec) -> Iterator:
 
 
 def _home_history_findings(spec) -> Iterator:
-    """What the household says of homes sold or bought before the run: about a person and a home of the spec, once each, and
-    in a year that fits."""
-    from ...spec import schema as s
+    """What the household says of homes sold before the run: about a person of the spec, once each, and in a year that fits."""
     from ...spec.validate import ERROR, Finding
 
     if spec.canada is None:
@@ -645,22 +647,20 @@ def _home_history_findings(spec) -> Iterator:
             fix = "give one entry for each person, with years up to the start."
             yield Finding(ERROR, f"{path}.years", message, fix, "designated_year")
         seen.add(one.person)
-    homes = {home.id: home for person in spec.people for home in person.housing if isinstance(home, s.Home) and home.id}
-    named: set[str] = set()
-    for k, one in enumerate(spec.canada.home_purchases or ()):
-        path = f"canada.home_purchases[{k}]"
-        if one.home not in homes:
-            message, fix = f"{one.home!r} is not a home of the start.", "name a home of people[].housing by its id."
-            yield Finding(ERROR, f"{path}.home", message, fix, "unknown_reference")
-            continue
-        year, month = map(int, one.month.split("-"))
-        if one.home in named or homes[one.home].purchase_year not in (None, year) or year * 12 + month - 1 > first:
-            message = (
-                f"the month {one.home} was bought is given twice, is not in its purchase_year or is after the start."
+    lived: set[str] = set()
+    for k, one in enumerate(spec.canada.last_lived_in_own_home or ()):
+        path = f"canada.last_lived_in_own_home[{k}]"
+        if one.person not in known:
+            message, fix = f"{one.person!r} is not a person of the household.", "name a person by their id."
+            yield Finding(ERROR, f"{path}.person", message, fix, "unknown_reference")
+        if one.person in lived or one.year > first // 12:
+            message = f"{one.person}'s last year in a home sold before the run is given twice, or is after the run's first year."
+            fix = (
+                "give one entry for each person, with the last year they lived in a home sold before the run; one sold in the "
+                "run is known from its event."
             )
-            fix = "give one month for the home, in its purchase_year."
-            yield Finding(ERROR, f"{path}.month", message, fix, "purchase_month")
-        named.add(one.home)
+            yield Finding(ERROR, f"{path}.year", message, fix, "last_lived_in_own_home_year")
+        lived.add(one.person)
 
 
 def _packaged_child_end() -> int:
@@ -670,11 +670,11 @@ def _packaged_child_end() -> int:
 
 
 def _purchase_findings(spec, config) -> Iterator:
-    """What a home purchase in Canada gets wrong or leaves out: the municipality given where the tax does not read it, a down
-    payment too small for a lender, and Toronto's tax with a down payment sized from bank cash."""
+    """What a home purchase in Canada gets wrong: a down payment too small for a lender, and Toronto's tax with a down payment
+    sized from bank cash."""
     from ...spec import schema as s
     from ...spec.loans import down_payment
-    from ...spec.validate import ERROR, WARNING, Finding, _SpecChecker
+    from ...spec.validate import WARNING, Finding, _SpecChecker
 
     first = first_law(config)
     law = None if first is None else first.housing
@@ -683,17 +683,8 @@ def _purchase_findings(spec, config) -> Iterator:
         if not isinstance(event, s.BuyHomeEvent) or event.person not in residents:
             continue
         path = f"events[{i}]"
-        municipality = getattr(event.canada, "municipality", None)
-        if municipality is None and getattr(event.home.canada, "municipality", None) is not None:
-            yield Finding(
-                ERROR,
-                f"{path}.home.canada.municipality",
-                "the land transfer tax on a purchase reads the municipality from the event's own canada block.",
-                f"give it as {path}.canada.municipality.",
-                "purchase_municipality_misplaced",
-            )
         if event.cash_funding is not None:
-            if is_toronto(municipality):
+            if is_toronto(getattr(event.canada, "municipality", None)):
                 yield Finding(
                     WARNING,
                     f"{path}.cash_funding",

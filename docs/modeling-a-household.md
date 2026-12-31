@@ -44,7 +44,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Brokerage statement | `kind: brokerage` with `lots` (`value`, `cost_basis`, `acquired_year`, `acquired_month`: the oldest lot is sold first) or a single `balance`; separate stock and bond funds as one account per fund (see "Funds in a taxable account" below); `joint: true` for a joint account. No lot can be dated after the month the account enters the run (`acquired_after_start`). At the first death half of a joint account's `cost_basis` moves to its value, or all of it in a community property state (AZ, CA, ID, LA, NV, NM, TX, WA, WI); set `community_property` when the state the couple lived in at the start does not tell. An account in one name is taken as that person's separate property in every state: list community property as `joint: true` |
 | Recurring contributions (a 529 from checking, an IRA) | `contribution_plans[]`: `account`, `amount_annual` / `pay_pct` / `max_out`, `start`, `end` or `until_age` (a 529 for a child stops the month before college unless `end` says otherwise); `stop_contribution` / `change_contribution` events |
 | IRA / HSA / 529 statements | `kind: traditional_ira`, `roth_ira`, `hsa`, `529` |
-| Mortgage statement | `housing[]` `kind: home`, the main home first: `purchase_price`, `current_value`, `cost_basis`, `purchase_year`, `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
+| Mortgage statement | `housing[]` `kind: home`, the main home first: `purchase_price`, `current_value`, `cost_basis`, `purchase_year` (`2016`, or the month, `2024-11`, of a home bought in the last few years), `joint: false` when a married person owns it alone (a couple's home is otherwise taken as both spouses', which decides how its basis moves at a death), `mortgage` (`original_amount`, `rate_pct`, `term_years`, and `origination: YYYY-MM`, or the current `balance` with `remaining_months`; `payment_monthly` with `escrow_monthly` when the statement payment includes escrow, and `rate_compounding: semiannual` if the quoted annual rate compounds twice a year, and `pmi_monthly`, or `pmi: false` when there is none; `appraised_value` for a loan that refinanced an earlier one), `expenses` (property tax as `property_tax_annual` or % of an `assessed_value`, `insurance_annual`, maintenance, HOA) |
 | Lease | `kind: rental`: `rent_monthly`, `rent_growth_pct`; `kept_by_heir` if an heir lives there |
 | Loan statements | `debts[]` `kind: car`, `student`, `credit_card`, `heloc`: `rate_pct` (APR), then the statement's terms (`original_amount` with `term_months`/`term_years` and `origination`, or the current `balance` with `remaining_months`), `extra_principal_monthly`; `schedule: statement` when the balance is above what the original terms leave (late payments, a deferral); a student loan's `loan_type` (leave it unset when the statement does not say); a student loan's `deferment_until` and `qualifying_payments`; a card's `spending_charged_pct`; a HELOC's `home`, `improvement_balance` |
 | Insurance declarations | `insurance[]` `kind: life` (term/whole; an existing policy's `issue_year`, `cash_value`, `loan_balance`) or another kind, each with its own fields (`health` with `deductible`, `coinsurance_pct`, `oop_max_annual`; `disability` with `benefit_pct`; `auto`, `home`, `renters`, ...) |
@@ -92,8 +92,8 @@ that case.
 Schedule `prepay_mortgage` on the last calendar day of a month to apply spendable cash
 to principal after scheduled bills. Each month it uses the same tax holdback as bank-funded
 contributions, reserving cash for this year's accrued unpaid tax and any balance owed from last
-year. Set `cash_floor` to keep additional cash and `cash_fraction` to pay a share of the remaining
-surplus (for example, `0.5` for half). Scheduled payments continue at the contracted amount.
+year. Set `cash_floor` to keep additional cash and `cash_pct` to pay a percent of the remaining
+surplus (`50` for half; all of it by default). Scheduled payments continue at the contracted amount.
 
 In December, prepayment runs first, then annual taxes settle, then the taxable `savings_policy`
 sweep runs. The sweep applies its own `cash_floor`, and can leave less cash than the prepayment's
@@ -180,8 +180,8 @@ is the one of the rest with the most interest.
   Of several, the first one bought does, even if it was meant as a second home. In the months between a sale and a later
   purchase, the next home in the list is the main one. A home that is inherited takes no place.
 - A home that the second spouse buys takes the place only when the first spouse has no other home. So have the first spouse
-  buy it if they own a cabin, say. A household saved between the sale and the purchase does not know of the sale, and it
-  keeps only the year of a purchase, so there the cabin can stay the main one.
+  buy it if they own a cabin, say. A household saved between the sale and the purchase does not know of the sale, so
+  there the cabin can stay the main one.
 - The deduction is still wrong when the main home is not the first one, when you live in an apartment you rent (the first
   home you own then counts as the main one), and for a home that is let, which has rules of its own.
 
@@ -191,8 +191,9 @@ home only**, the same first home. The gain on any other home is taxed.
 - The home must have been owned, and been the main home, for two of the last five years. The first home at the start of the
   run counts as the main one since its purchase; without a `purchase_year` it passes.
 - A gain on a home sold less than twelve months after its purchase is short-term, taxed like other income (§1222). A
-  `purchase_year` counts from January. An inherited home's gain is long-term from the start (§1223(9)). A loss on a home is
-  not deducted.
+  `purchase_year` without a month counts from January, here and for the two years above: a home bought in November 2024 needs
+  `purchase_year: 2024-11`. An inherited home's gain is long-term from the start (§1223(9)): give a home inherited before the
+  run `inherited_from: other`, or `late_spouse` when it was the late spouse's own. A loss on a home is not deducted.
 - Once a gain was excluded, no other sale in the next two years has an exclusion.
 - After the first home is sold, the next one needs two years as the main home. The gain is then divided by time: the part for
   the months it was a second home stays taxed. A second home without a `purchase_year` counts as bought when the run starts,
@@ -225,8 +226,8 @@ a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_li
 loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote), `term_years`, and `pmi: false` or
 `pmi_monthly` when the lender's quote says so.
 The required down payment, the larger of the minimum and the price above the mortgage limit, can
-use all bank cash above the costs and floor. `down_payment_fraction` and `extra_down_payment` add
-an optional share from cash left after the year's unpaid tax. The mortgage covers the rest of the
+use all bank cash above the costs and floor. `cash_pct` (100 by default) and `extra_down_payment` add
+an optional share from cash left after the year's unpaid tax: a percent of that cash, not of the price. The mortgage covers the rest of the
 price. When the bank can't cover the required down payment, the `closing_shortfall` event records
 the gap and the purchase closes on the required down payment through the household payment
 waterfall, so any amount no account covers becomes `shortfall_debt`. A purchase dated after the

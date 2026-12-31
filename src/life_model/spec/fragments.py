@@ -14,9 +14,9 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``public_pensions``: a person's entry for each of its public pension programs that needs one (models discriminated
   on ``program``, the program's code), an item of ``people[].public_pensions``. The builder gives an entry to the
   person's profile for the country (``CountryProfile.pension_inputs``), where the pack reads it;
-* ``item_blocks``: its blocks on neutral items, ``{schema model name: block model}`` (``{"Home": ..., "Job":
-  ...}``), each the field ``<block_field>`` of that model (``housing[].canada``, ``jobs[].canada``, and so a
-  ``buy_home`` event's ``home.canada``), written only when set. The builder delivers an item's block to the agent
+* ``item_blocks``: its blocks on neutral items, ``{schema model name: block model}`` (``{"Job": ..., "BuyHomeEvent":
+  ...}``), each the field ``<block_field>`` of that model (``jobs[].canada``; one on ``Home`` is also in a
+  ``buy_home`` event's ``home``), written only when set. The builder delivers an item's block to the agent
   built from it (``agent.country_blocks[<country>]``, read with :func:`life_model.countries.item_block`) and the
   extractor writes it back. A block on ``BuyHomeEvent`` goes to the home's purchase (``item_block(home.purchase, cc)``),
   before it is paid;
