@@ -1107,6 +1107,19 @@ class Bequest(NamedTuple):
     minimum: float = 0.0
 
 
+def divide_ira_basis(decedent: "Person") -> None:
+    """Give each of the decedent's traditional IRAs the part of their nondeductible contributions that its value is of all: they
+    are one contract with one Form 8606 (IRC §408(d)(2); the form's lines 2 and 6), and the basis remains with the IRA that a
+    beneficiary inherits (Pub. 590-B, "IRA with basis"). So each heir has the basis of their part of the money, and one that is
+    empty passes none. With no money in any, the basis stays where it is."""
+    iras = decedent.traditional_iras
+    basis, value = sum(ira.nondeductible_basis for ira in iras), sum(ira.balance for ira in iras)
+    if len(iras) < 2 or basis <= 0 or value <= 0:
+        return
+    for ira in iras:
+        ira.nondeductible_basis = basis * ira.balance / value
+
+
 def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[Any]") -> None:
     """Pass the money of ``accounts`` (the decedent's U.S. accounts going to ``beneficiary``, who is not the surviving
     spouse) on: retirement money under the SECURE Act 10-year rule. The accounts pass with nothing left in them.
@@ -1127,13 +1140,7 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
 
-    # An IRA with nothing left in it can still have Form 8606 basis, which comes back with the money of the owner's others.
-    iras = decedent.traditional_iras
-    others = [ira for ira in iras if ira.balance > 0]
-    for ira in iras:
-        if others and ira.balance <= 0:
-            others[0].nondeductible_basis += ira.nondeductible_basis
-            ira.nondeductible_basis = 0.0
+    divide_ira_basis(decedent)
     pretax: list[Bequest] = []
     roth: list[Bequest] = []
     for account in accounts:
