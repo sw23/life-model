@@ -307,10 +307,11 @@ class TestASpousalRRSP(unittest.TestCase):
             model.step()
         self.assertEqual((model.year, model.month), (2027, 2))
         # 2027's minimum: 56 on January 1, 16,000 / 34 = 470.59; January paid a twelfth. A 3,000 withdrawal pays the
-        # rest of it, and Pat reports what is above.
-        draw(plan, 2700)
-        model.run()
+        # rest of it, and Pat reports what is above, which alone has 10% withheld.
         minimum = 16000 / 34
+        above = 3000 - minimum * 11 / 12
+        draw(plan, 3000 - 0.1 * above)
+        model.run()
         self.assertAlmostEqual(pat.profile("CA").attributed[2027], minimum / 12 + 3000 - minimum, places=6)
 
 

@@ -65,6 +65,9 @@ following, so a household that is saved and loaded goes on without them, and not
   gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
   and minimum tax);
 - the balance due or the refund of last year's return, until it is settled in April;
+- in Canada, the returns that the year's tax instalments go by: none are paid in the first year after loading, and the tax is paid
+  with that year's return;
+- in Canada, a small benefit of the year that a death or a wedding left to be paid in a later month: it is taken as paid;
 - a widow(er)'s Social Security benefit on the late spouse's record, also once it is being paid: the loaded household has
   the survivor's own benefit alone;
 - the months in which the Social Security earnings test took the benefit, which raise it from full retirement age on, and
@@ -73,7 +76,10 @@ following, so a household that is saved and loaded goes on without them, and not
 - the year of each Roth conversion: the loaded household can draw all converted money without the additional tax that the first
   five years carry before age 59½;
 - when the save is in the middle of a year: the year's income, tax withheld and contributions so far. The return of that
-  year counts only what comes after the load, and yearly limits, such as a 401(k)'s, start over;
+  year counts only what comes after the load, and yearly limits, such as a 401(k)'s, start over. In Canada
+  that return is not known in full either, so the benefits that it sets, from July of the next year to the June after, are not paid
+  (the child benefit, the GST/HST credit and the Ontario benefits), which the validator warns about for a family with a child
+  (`earlier_returns_not_given`);
 - the offering under way of an employee stock purchase plan: a new one starts, without the pay set aside since the last
   purchase;
 - what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
@@ -174,7 +180,7 @@ Builds: `LifeModel`.
 
 - `allocation_ignored`, `birth_assumed`, `bonds_as_bank`, `bridge_without_repayment`, `cash_not_invested`, `child_birth_month_assumed`, `citizenship_unspecified`, `contribution_plan_never_runs`, `default_child_costs`, `default_rent_growth`, `event_after_end`, `event_home_purchase_year`, `financed_fee`, `fixed_growth`, `foreign_account_default_treatment`, `fraction_percent`, `health_coverage_gap`, `inherited_basis_over_balance`, `ltc_policy_without_care`, `marriage_after_death`, `marriage_while_married`, `missing_cash_yield`, `missing_fixed_income_series`, `mortgage_inconsistent`, `no_disability_policy`, `no_end_of_life_costs`, `no_mortality_table`, `no_primary_bank`, `no_property_rules`, `no_public_health_model`, `opening_room_not_used`, `prior_residence_too_long`, `release_after_run`, `spending_converted_on_move`, `unmarried_adults`, `unmatched_accepted_warning`, `unused_economy`, `unused_field`, `unused_withdrawal_floor`, `zero_growth`.
 - United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `lot_figures_unused`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `ss_fra_by_birth_year`, `withholding_suggested`.
-- Canada: `country_data_partial`, `cpp_child_credit_not_modeled`, `cpp_record_counted_twice`, `cpp_record_not_given`, `cpp_statement_above_maximum`, `down_payment_below_minimum`, `earlier_returns_not_given`, `fhsa_contributed_above_limits`, `first_home_money_after_closing`, `first_time_buyer_contradicted`, `first_time_buyer_not_given`, `hbp_limit_exceeded`, `municipal_tax_not_in_closing_cash`, `oas_residence_not_given`, `oas_residence_too_short`, `opening_room_not_given`, `public_pension_not_claimed`, `spousal_contributor_not_modeled`, `us_tax_without_credit`.
+- Canada: `country_data_partial`, `cpp_child_credit_not_modeled`, `cpp_record_counted_twice`, `cpp_record_not_given`, `cpp_statement_above_maximum`, `down_payment_below_minimum`, `earlier_returns_not_given`, `fhsa_contributed_above_limits`, `first_home_money_after_closing`, `first_time_buyer_contradicted`, `first_time_buyer_not_given`, `hbp_limit_exceeded`, `oas_residence_not_given`, `oas_residence_too_short`, `opening_room_not_given`, `public_pension_not_claimed`, `spousal_contributor_not_modeled`, `us_tax_without_credit`.
 
 ## Economy
 
@@ -951,7 +957,7 @@ Canadian fields of a registered account (accounts[].canada): what its owner had 
 | `hbp_first_withdrawal` | integer (optional) |  | — |  | The year of the first withdrawal of a Home Buyers' Plan participation still being repaid. Read by the hbp feature. |
 | `hbp_balance` | number | CAD | `0` |  | What is still to be repaid to the Home Buyers' Plan at the start of the run. |
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
-| `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what one person can withdraw. |
+| `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid, at most what one person can withdraw. |
 | `taken_over_birth_year` | integer (optional) | year | — |  | For a rrif that the owner took over from a spouse who died: the birth year its minimum goes on by, that of the spouse who died, or the owner's when the spouse had chosen the owner's younger age. What the fund pays is then pension income at any age (the pension income amount, and pension splitting). Unset: a RRIF of the owner's own. Read by the rrif feature. |
 
 ## CarLoan
@@ -2126,7 +2132,7 @@ The person becomes disabled: every job stops and each disability policy with a b
 
 ## ExpatriateEvent
 
-Give up U.S. citizenship or a green card. Not modeled (IRC §877A): a spec with this event is refused when the household is built.
+Give up U.S. citizenship or a green card. Not modeled (IRC §877A): the validator refuses a spec with this event.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|

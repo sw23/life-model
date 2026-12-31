@@ -5,14 +5,16 @@
 
 """Size home closings funded from the household's available bank cash."""
 
+from dataclasses import dataclass
 from decimal import ROUND_DOWN, Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..model import snap_money
 from ..people.payment_unit import PaymentUnit
 
 if TYPE_CHECKING:
     from ..people.person import Person
+    from .home import HomePurchase
 
 
 _CENT = Decimal("0.01")
@@ -120,17 +122,40 @@ def cash_funded_down_payment(
     return min(price, max(required, preferred))
 
 
-def closing_transfer_tax(owner: "Person", price: float, *, jurisdiction=None) -> float:
+@dataclass(frozen=True)
+class ProspectiveHome:
+    """A home about to be bought, as the transfer tax reads one (:meth:`~life_model.property_rules.PropertyRules.transfer_tax`)
+    before it is built."""
+
+    model: Any
+    person: Any
+    purchase: "HomePurchase | None"
+    purchase_price: float
+    jurisdiction: Any
+    currency: str
+
+
+def closing_transfer_tax(
+    owner: "Person",
+    price: float,
+    *,
+    jurisdiction=None,
+    currency: str | None = None,
+    purchase: "HomePurchase | None" = None,
+) -> float:
     """The transfer tax at closing on a home bought by ``owner`` for ``price``, in whole cents of the owner's payment
     currency: the :meth:`~life_model.property_rules.PropertyRules.transfer_tax` of the home's country (its
-    ``jurisdiction``, by default the owner's residence). 0.0 for a country without one (the U.S.)."""
+    ``jurisdiction``, by default the owner's residence) on a home in ``currency`` (the country's, if None) bought by the terms
+    of ``purchase``, which hold the country's own (a buyer's first home, the municipality). 0.0 for a country without one (the
+    U.S.)."""
     from ..countries import get_country
     from ..model import round_money
     from ..situs import resolve_situs
 
-    place, _ = resolve_situs(owner, jurisdiction=jurisdiction)
+    place, held_in = resolve_situs(owner, jurisdiction=jurisdiction, currency=currency)
     rules = get_country(place.country).property_rules
-    charge = None if rules is None else rules.transfer_tax(None, price)
+    home = ProspectiveHome(owner.model, owner, purchase, price, place, held_in)
+    charge = None if rules is None else rules.transfer_tax(home, price)
     if charge is None or charge.amount <= 0:
         return 0.0
     amount = charge.amount

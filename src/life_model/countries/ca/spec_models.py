@@ -366,8 +366,8 @@ def models() -> CASpecModels:
         )
         hbp_from_spouse: s.NonNegativeMoney = s.spec_field(
             0,
-            description="The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what "
-            "one person can withdraw.",
+            description="The part of hbp_balance that a spouse who died left to be repaid, at most what one person can "
+            "withdraw.",
             unit="money",
         )
         taken_over_birth_year: s.Year | None = s.spec_field(

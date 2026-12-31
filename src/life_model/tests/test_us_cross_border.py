@@ -885,7 +885,7 @@ class TestExpatriation(unittest.TestCase):
     def test_an_expatriation_is_refused(self):
         from ..api import build
         from ..countries.us.spec import expatriate
-        from ..spec import loads
+        from ..spec import SpecValidationError, loads
 
         with self.assertRaisesRegex(NotImplementedError, "§877A"):
             expatriate()
@@ -899,7 +899,7 @@ events:
   - {action: expatriate, person: al, at: {year: 2030}}
 """
         )
-        with self.assertRaisesRegex(NotImplementedError, "§877A"):
+        with self.assertRaisesRegex(SpecValidationError, "events\\[0\\]: .*§877A"):
             build(spec)
 
 

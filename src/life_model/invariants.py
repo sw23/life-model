@@ -29,7 +29,8 @@ produces those results. They run once a year, at the year end (after December's 
   tax is charged on a member without wages;
 * ``currency_consistency``: in a model with more than one currency, no ledger entry joins accounts in two
   currencies or is in another currency than its accounts (``fx_revaluation`` is the reporting currency's), and
-  no income entry lacks a currency (read from the year-end snapshot of a model run with checks on).
+  no income entry lacks a currency (read from the year-end snapshot of a model run with checks on);
+* ``one_payment_unit``: each living person's bills of a month are paid by one payment unit.
 
 A country pack adds its own rules with ``Country.invariants``, ``(name, check, after)`` triples run for a model that
 involves the country, each after the invariant ``after`` names (:func:`invariants_for`). The U.S. pack's
@@ -48,6 +49,7 @@ Run them per year with ``LifeModel(checks="strict" | "warn" | "off")`` (``strict
 """
 
 import warnings
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from itertools import pairwise
@@ -630,6 +632,29 @@ def payroll_maximums(ctx: YearContext) -> list[Violation]:
     return violations
 
 
+def one_payment_unit(ctx: YearContext) -> list[Violation]:
+    """Each month, one payment unit pays a living person's bills: no two (they would be paid twice), and none only before the
+    person joins the run or from the month of their death. Read from ``LifeModel.paid_together``. A person is reported once a year,
+    for the first month that is wrong."""
+    months = sorted(month for year, month in ctx.model.paid_together if year == ctx.year)
+    paid = {
+        month: Counter(uid for unit in ctx.model.paid_together[(ctx.year, month)] for uid in unit) for month in months
+    }
+    violations = []
+    for uid, person in ctx.people().items():
+        units = [(month, paid[month][uid]) for month in months]
+        if person.is_deceased:
+            wrong = next(((month, count) for month, count in units if count > 1), None)
+        else:
+            joined = next((i for i, (_, count) in enumerate(units) if count), len(units) - 1)
+            wrong = next(((month, count) for month, count in units[joined:] if count != 1), None)
+        if wrong is not None:
+            month, count = wrong
+            message = f"{person.name}'s bills were paid by {count or 'no'} payment units"
+            violations.append(Violation(ctx.year, "one_payment_unit", message, person_id=uid, month=month))
+    return violations
+
+
 #: The neutral invariants, in report order. A country pack adds its own with ``Country.invariants``
 #: (:func:`invariants_for`); a rule added here runs for every model.
 INVARIANTS: dict[str, Invariant] = {
@@ -641,6 +666,7 @@ INVARIANTS: dict[str, Invariant] = {
     "no_income_after_job_end": no_income_after_job_end,
     "payroll_maximums": payroll_maximums,
     "currency_consistency": currency_consistency,
+    "one_payment_unit": one_payment_unit,
 }
 
 

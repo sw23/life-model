@@ -215,6 +215,9 @@ class IncomeLedger:
         #: the ledger moved (``TaxCoordinator.marginal_cost``). Code that edits ``entries`` directly calls
         #: :meth:`touch`.
         self.version = 0
+        # While :meth:`steady_view` lasts, the last answer of :attr:`view` with what it was given (None: nothing yet).
+        self._steady = 0
+        self._seen: tuple[list[IncomeEntry], list[tuple], list[IncomeEntry]] | None = None
 
     def touch(self) -> None:
         """Record that ``entries`` changed outside :meth:`append` (bumps :attr:`version`)."""
@@ -337,6 +340,21 @@ class IncomeLedger:
         """The entries with their amounts in the :attr:`legacy_currency` (:func:`entry_in`): the entries themselves
         until one in another currency arrives, so a one-currency ledger pays nothing for it (and the entries as they
         are without a legacy system). With a :attr:`view`, the entries it lets the legacy system's return see."""
+        if self._steady and self.view is not None:
+            shares = self._us_taxable_shares
+            given = [(e.amount, e.gross, shares.get(id(e), (None, None))[1]) for e in self.entries]
+            if self._seen is not None:
+                raw, before, seen = self._seen
+                same = len(raw) == len(self.entries) and all(a is b for a, b in zip(raw, self.entries, strict=True))
+                if same and before == given:
+                    return list(seen)
+            # (The entries themselves are kept, so another object cannot pass for one that is gone.)
+            self._seen = (list(self.entries), given, self._viewed_entries())
+            return list(self._seen[2])
+        return self._viewed_entries()
+
+    def _viewed_entries(self) -> "list[IncomeEntry]":
+        """The answer of :meth:`legacy_entries`, figured."""
         currency = self.legacy_currency
         if not self._foreign or currency is None:
             entries = self.entries
@@ -352,6 +370,18 @@ class IncomeLedger:
                 for raw, copy in zip(self.entries, entries, strict=True)
             ]
         return self.view(entries)
+
+    @contextmanager
+    def steady_view(self) -> Iterator[None]:
+        """While the block lasts, :attr:`view` is asked again only after the entries change: for a computation that reads
+        the ledger many times and changes nothing else that the view reads (accounts, loans, residences, the month)."""
+        self._steady += 1
+        try:
+            yield
+        finally:
+            self._steady -= 1
+            if not self._steady:
+                self._seen = None
 
     def add_social_security(
         self,

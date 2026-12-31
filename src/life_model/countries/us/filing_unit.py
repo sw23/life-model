@@ -19,9 +19,9 @@ gives, which the prospective penalties here follow.
 """
 
 import datetime
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from dataclasses import replace
-from functools import partial
+from functools import partial, wraps
 from typing import TYPE_CHECKING
 
 from ...ledger import FlowKind
@@ -328,6 +328,21 @@ def _with_abroad(unit: "USFilingUnit", year: int, multi_country: bool) -> "USFil
 
         unit.abroad = USReturnAbroad.for_unit(unit)
     return unit
+
+
+def _reading_steady_income(figure):
+    """Figure a return with the members' income ledgers under :meth:`~life_model.tax.income.IncomeLedger.steady_view`: it reads them
+    many times and changes nothing but their entries."""
+
+    @wraps(figure)
+    def figured(self, *args, **kwargs):
+        with ExitStack() as reading:
+            for member in self.members:
+                if member.income.view is not None:
+                    reading.enter_context(member.income.steady_view())
+            return figure(self, *args, **kwargs)
+
+    return figured
 
 
 class USFilingUnit:
@@ -1093,6 +1108,7 @@ class USFilingUnit:
         saving = totals[default] - totals[not default]
         return (not default, saving) if saving > _LEAST_SAVING else (default, 0.0)
 
+    @_reading_steady_income
     def _taxes_with(
         self,
         itemize: "bool | None",

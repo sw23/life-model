@@ -68,7 +68,7 @@ from ...cross_border import (
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
 from . import foreign_funds
-from .income_rules import FUND_SALE_SOURCE, GROWTH_SOURCE, PFIC_SOURCE, US_TAX_CURRENCY
+from .income_rules import FUND_SALE_SOURCE, GROWTH_SOURCE, PFIC_SOURCE, RETURN_SOURCES, US_TAX_CURRENCY
 from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
@@ -185,6 +185,9 @@ FEIE_ELECTION = "foreign_earned_income_exclusion"
 RESIDENT_SPOUSE_ELECTION = "nonresident_spouse_as_resident"
 #: The income source of the exclusion's adjustment entry (Form 2555 line 45, Schedule 1 line 8d).
 EXCLUSION_SOURCE = "foreign_earned_income_exclusion"
+#: The source country of what the return posts for itself (:meth:`USReturnAbroad.by_source`): none.
+NO_SOURCE = ""
+_HALF_CENT = 0.005
 
 
 def feie(model: Any, year: int) -> "ForeignIncomeExclusion | None":
@@ -825,14 +828,33 @@ class USReturnAbroad:
                     account.lots, account.balance = lots, balance
 
     def by_source(self) -> "dict[tuple[str, str], float]":
-        """The return's income by ``(income category, source country)``, in dollars (the exclusion out)."""
+        """The return's income by ``(income category, source country)``, in dollars (the exclusion out).
+
+        What the return posts for itself (:data:`~.income_rules.RETURN_SOURCES`) arises in no country. It moves the income of
+        its category that has a source towards nothing, each source's in proportion: a carried-forward loss comes off the
+        gains, and the netting of a loss off the losses. What is left over is the return's own income (a child's on Form
+        8814), under :data:`NO_SOURCE`."""
         income: dict[tuple[str, str], float] = {}
+        own: dict[str, float] = {}
         for member in self.unit.members:
             for entry in member.income.legacy_entries():
                 if entry.source == EXCLUSION_SOURCE:
                     continue
-                key = (us_category(entry), entry.source_country or US)
+                category = us_category(entry)
+                if entry.source in RETURN_SOURCES:
+                    own[category] = own.get(category, 0.0) + entry.amount
+                    continue
+                key = (category, entry.source_country or US)
                 income[key] = income.get(key, 0.0) + entry.amount
+        for category, amount in own.items():
+            against = {key: held for key, held in income.items() if key[0] == category and held * amount < 0}
+            whole = abs(sum(against.values()))
+            used = min(abs(amount), whole)
+            for key, held in against.items():
+                income[key] = held * (1.0 - used / whole)
+            if amount > used:
+                income[(category, NO_SOURCE)] = amount - used
+        income = {key: amount for key, amount in income.items() if abs(amount) >= _HALF_CENT}
         excluded = self.excluded
         if excluded:
             wages = {key: amount for key, amount in income.items() if key[0] == "wages" and key[1] != US}
@@ -908,7 +930,9 @@ class USReturnAbroad:
 
     def taxed_by_source(self, tax: float) -> "dict[tuple[str, str], tuple[float, float]]":
         """The return's ``tax`` (federal income tax before the foreign tax credit) by ``(income category, source
-        country)``, less the credit on each category's foreign income: what a citizenship system credits."""
+        country)``, less the credit on each category's foreign income: what a citizenship system credits, or the residence
+        country of a citizen abroad. The tax on the income that only this return has (:data:`NO_SOURCE`) is left out: no other
+        system taxes that income in the members' hands."""
         income = self.by_source()
         credits: dict[tuple[str, str], float] = {}
         figures = self.credit
@@ -916,7 +940,7 @@ class USReturnAbroad:
             ftc = US_FOREIGN_TAX_CREDIT
             foreign: dict[tuple[str, str], float] = {}
             for (category, source), amount in income.items():
-                if source != US and amount > 0:
+                if source not in (US, NO_SOURCE) and amount > 0:
                     key = (ftc.category_of(category), source)
                     foreign[key] = foreign.get(key, 0.0) + amount
             for (basket, source), amount in foreign.items():
@@ -924,7 +948,8 @@ class USReturnAbroad:
                 if credit.foreign_income > 0:
                     used = credit.credit + credit.carryforward_used
                     credits[(basket, source)] = used * min(1.0, amount / credit.foreign_income)
-        return tax_by_source(tax, income, credits, US_FOREIGN_TAX_CREDIT.category_of)
+        by_source = tax_by_source(tax, income, credits, US_FOREIGN_TAX_CREDIT.category_of)
+        return {key: pair for key, pair in by_source.items() if key[1] != NO_SOURCE}
 
     def record(self, year: int) -> None:
         """Write the settled year's credit carryovers to the head's U.S. profile, and each member's foreign-account

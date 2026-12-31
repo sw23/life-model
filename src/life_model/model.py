@@ -312,6 +312,7 @@ class Event:
         account=None,
         cause: str | None = None,
         message: str | None = None,
+        account_name: str | None = None,
         **details,
     ):
         """Event
@@ -328,6 +329,7 @@ class Event:
             account (agent | str, optional): Account involved (stored as its ledger label and name).
             cause (str, optional): Why it happened.
             message (str, optional): Display text (generated from the fields when None).
+            account_name (str, optional): What the account was called, for one whose owner has changed since.
             **details: Extra kind-specific fields (e.g. ``target`` on a pre-tax withdrawal).
         """
         if isinstance(kind, EventKind):
@@ -349,7 +351,7 @@ class Event:
         from .ledger import account_label, describe_account
 
         self.account: str | None = account_label(account)
-        self.account_name: str | None = (
+        self.account_name: str | None = account_name or (
             None if account is None else account if isinstance(account, str) else describe_account(account)
         )
         self.cause = cause
@@ -795,6 +797,9 @@ class LifeModel(mesa.Model):
         #: Benefits the tax systems pay through their returns, by the ``(year, month)`` they are paid in: ``(system,
         #: ScheduledPayment, recipient)`` (:meth:`schedule_benefit`; paid with the recipient's month's bills).
         self.scheduled_benefits: dict[tuple[int, int], list] = {}
+        #: Who paid each month's bills together: by ``(year, month)``, the ids of the living members of each payment unit
+        #: that paid (the ``one_payment_unit`` invariant reads it).
+        self.paid_together: dict[tuple[int, int], list[tuple[int, ...]]] = {}
         self.event_log = EventLog(self)
         #: Every settled return, keyed ``(system, year, unit_id)``, and ``(year, unit_id)`` for the system with the
         #: two-part keys; ``tax_returns[year]`` works when the year has one such return (see

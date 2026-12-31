@@ -24,8 +24,7 @@ reports each one that is not filled in:
 * ``child_benefit_recipient`` (an error) for a person named twice as the one paid the child benefits, or with their spouse;
 * ``designated_year`` and ``last_lived_in_own_home_year`` (errors) for what the household says of homes sold before the run:
   given twice for a person, or of a year after the run starts;
-* ``down_payment_below_minimum`` and
-  ``municipal_tax_not_in_closing_cash`` (warnings) for a home purchase;
+* ``down_payment_below_minimum`` (a warning) for a home purchase;
 * ``claim_age_out_of_range`` (an error) for a public pension entry whose claim age the program does not allow, and
   ``pension_in_payment_mismatch`` (an error) for a CPP entry that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
 * ``cpp_statement_above_maximum``, ``cpp_record_not_given`` and ``cpp_child_credit_not_modeled`` (warnings) for a CPP
@@ -55,7 +54,7 @@ from .benefits import earlier_years
 from .calendar import benefit_year_months
 from .children import missing_costs
 from .features import DONE, GUIDE, MISSING, PARTIAL, feature
-from .property import is_toronto, minimum_down_payment
+from .property import minimum_down_payment
 from .provinces import PROVINCES
 
 __all__ = ["EVENT_ACCOUNTS", "WARNING_CODES", "check_spec", "first_law", "needed_features"]
@@ -78,7 +77,6 @@ WARNING_CODES = (
     "first_time_buyer_contradicted",
     "first_time_buyer_not_given",
     "hbp_limit_exceeded",
-    "municipal_tax_not_in_closing_cash",
     "oas_residence_not_given",
     "oas_residence_too_short",
     "opening_room_not_given",
@@ -163,6 +161,22 @@ def _residences(spec, person) -> list[tuple[str, tuple[str, str | None]]]:
     ]
 
 
+def _moves(spec) -> list[tuple[str, Any, tuple[str, str | None]]]:
+    """``(path, event, (country, province))`` of each ``move`` event that says where to."""
+    from ...spec import schema as s
+    from ...spec.fragments import region_values
+    from ...spec.residence import household_default, residence_country
+
+    found = []
+    for i, event in enumerate(spec.events):
+        regions = region_values(event) if isinstance(event, s.MoveEvent) else None
+        if regions is None or (event.country is None and not regions):
+            continue
+        country = residence_country(event.country, regions, household_default(spec.meta))
+        found.append((f"events[{i}]", event, (country, regions.get("province") if country == CA else None)))
+    return found
+
+
 def _citizenships(person) -> list[tuple[int, str]]:
     """``(index, country)`` of each of ``person``'s ``citizenship`` entries (a code, or a ``Citizenship``)."""
     return [(k, entry if isinstance(entry, str) else entry.country) for k, entry in enumerate(person.citizenship or ())]
@@ -213,7 +227,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
 
     _, last = _run_months(spec)
     residents = set()
-    movers = {event.person for event in spec.events if isinstance(event, s.MoveEvent)}
+    moves = _moves(spec)
+    movers = {event.person for _, event, (country, _) in moves if country != CA}
     spouses = {}
     for marriage in spec.relationships.marriages:
         a, b = marriage.spouses
@@ -227,10 +242,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         places = _residences(spec, person)
         countries = {country for _, (country, _) in places}
         in_canada = CA in countries
-        moves = person.id in movers or spouses.get(person.id) in movers
+        leaves = person.id in movers or spouses.get(person.id) in movers
         if in_canada:
             residents.add(person.id)
-        if in_canada and (countries != {CA} or moves):
+        if in_canada and (countries != {CA} or leaves):
             need("cross_border", path, "a Canadian residence for part of the run")
         if not in_canada:
             for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
@@ -312,6 +327,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         home.id: person.id for person in spec.people for home in person.housing if getattr(home, "joint", False)
     }
     joint_homes |= {e.home.id: e.person for e in spec.events if isinstance(e, s.BuyHomeEvent) and e.home.joint}
+    for path, event, (country, _) in moves:
+        if country == CA and event.person not in residents:
+            need("cross_border", path, "a move to Canada")
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
         program = _claimed_program(event)
@@ -322,8 +340,6 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             elif event.person in residents and where not in (None, CA) and name != "account":
                 need("cross_border", f"{path}.{name}", f"an item in {where}")
         if event.person not in residents:
-            if isinstance(event, s.MoveEvent) and event.country == CA:
-                need("cross_border", path, "a move to Canada")
             for item, where in (
                 (event, path),
                 *((item, f"{path}.{name}") for name, item in _items_by_field(event, _event_items(event))),
@@ -727,8 +743,7 @@ def _packaged_child_end() -> int:
 
 
 def _purchase_findings(spec, config) -> Iterator:
-    """What a home purchase in Canada gets wrong: a down payment too small for a lender, and Toronto's tax with a down payment
-    sized from bank cash."""
+    """What a home purchase in Canada gets wrong: a down payment too small for a lender."""
     from ...spec import schema as s
     from ...spec.loans import down_payment
     from ...spec.validate import WARNING, Finding, _SpecChecker
@@ -741,15 +756,6 @@ def _purchase_findings(spec, config) -> Iterator:
             continue
         path = f"events[{i}]"
         if event.cash_funding is not None:
-            if is_toronto(getattr(event.canada, "municipality", None)):
-                yield Finding(
-                    WARNING,
-                    f"{path}.cash_funding",
-                    "the down payment is sized from bank cash before Toronto's land transfer tax, which is then taken "
-                    "on as debt if the bank does not hold it.",
-                    "raise cash_funding.cash_floor by the tax.",
-                    "municipal_tax_not_in_closing_cash",
-                )
             continue
         price = float(event.home.purchase_price)
         least = 0.0 if law is None else minimum_down_payment(price, law)
@@ -1020,28 +1026,31 @@ def _event_account_findings(spec) -> Iterator:
 
 
 def _region_findings(spec) -> Iterator:
-    """A Canadian residence must name a province, and one the pack can tax."""
+    """A Canadian residence, that of a ``move`` event too, must name a province, and one the pack can tax."""
     from ...spec.validate import ERROR, Finding
 
-    for person in spec.people:
-        for path, (country, province) in _residences(spec, person):
-            if country != CA:
-                continue
-            packed = ", ".join(f"{p.name} ({p.code})" for p in PROVINCES.values() if p.tax_feature)
-            if province is None:
-                yield Finding(
-                    ERROR,
-                    path,
-                    "a Canadian residence needs a province: the province's tax applies to the return.",
-                    f"give province: one of {packed}.",
-                    "missing_region",
-                )
-            elif province in PROVINCES and PROVINCES[province].tax_feature is None:
-                yield Finding(
-                    ERROR,
-                    f"{path}.province",
-                    f"Canada has no tax pack for {PROVINCES[province].name} ({province}) yet, only for {packed}: a "
-                    "resident there cannot be simulated.",
-                    f"model the household in a province with a pack, or add the province's pack (see {GUIDE}).",
-                    "unknown_region",
-                )
+    lived = {person.id: _residences(spec, person) for person in spec.people}
+    # (A move from another country is refused for that, whatever the province.)
+    residents = {who for who, places in lived.items() if any(country == CA for _, (country, _) in places)}
+    moved = [(path, where) for path, event, where in _moves(spec) if event.person in residents]
+    for path, (country, province) in (*(place for places in lived.values() for place in places), *moved):
+        if country != CA:
+            continue
+        packed = ", ".join(f"{p.name} ({p.code})" for p in PROVINCES.values() if p.tax_feature)
+        if province is None:
+            yield Finding(
+                ERROR,
+                path,
+                "a Canadian residence needs a province: the province's tax applies to the return.",
+                f"give province: one of {packed}.",
+                "missing_region",
+            )
+        elif province in PROVINCES and PROVINCES[province].tax_feature is None:
+            yield Finding(
+                ERROR,
+                f"{path}.province",
+                f"Canada has no tax pack for {PROVINCES[province].name} ({province}) yet, only for {packed}: a "
+                "resident there cannot be simulated.",
+                f"model the household in a province with a pack, or add the province's pack (see {GUIDE}).",
+                "unknown_region",
+            )

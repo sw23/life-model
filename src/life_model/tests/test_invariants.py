@@ -312,6 +312,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         "deduction_choice",
         "return_identities",
         "currency_consistency",
+        "one_payment_unit",
     )
 
     def _register_zz(self, entries):
@@ -323,7 +324,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         model = _simple_model()
         self.assertEqual(list(invariants.invariants_for(model)), list(self.US_ORDER))
         self.assertEqual(list(invariants.INVARIANTS), [n for n in self.US_ORDER if n in invariants.INVARIANTS])
-        self.assertEqual(len(invariants.INVARIANTS), 8)
+        self.assertEqual(len(invariants.INVARIANTS), 9)
         # A pack's invariant is an attribute of the module by its name.
         self.assertIs(invariants.rmd_minimum, us_invariants.rmd_minimum)
         with self.assertRaises(AttributeError):
@@ -358,7 +359,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         tail = ["payroll_maximums", "rmd_minimum", "ira_basis", "taxes_non_negative", "deduction_choice"]
         self.assertEqual(
             order[order.index("payroll_maximums") :],
-            [*tail, "return_identities", "zz_after_us", "currency_consistency", "zz_last"],
+            [*tail, "return_identities", "zz_after_us", "currency_consistency", "one_payment_unit", "zz_last"],
         )
         self.assertNotIn("zz_a", invariants.invariants_for(SimpleNamespace(countries={"US": None})))
 

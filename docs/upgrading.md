@@ -215,6 +215,7 @@ Others stopped the run with a Python error, some only in the year they mattered.
 - `unknown_bracket`: a `fill_bracket_pct` that is no bracket of the person's federal return in the run's scenario, or
   the top one, which has no top to fill to.
 - `no_us_return`: `estimated_payments` of somebody without a U.S. return.
+- `expatriation_not_modeled`: an `expatriate` event. The model has no exit tax, so the event has never run.
 - `grant_without_value`: a stock grant with an `unvested_value` and nothing left to vest, or without a value.
 - `invalid_scenario`: a scenario of your own with a value that the configuration refuses.
 - An account, a mortgage, a job or a rental that an event adds is held to the rules of one that is there at the start.
@@ -237,8 +238,9 @@ Others stopped the run with a Python error, some only in the year they mattered.
 
 ### Strict checks cover more
 
-`--checks strict` has one more check, `ira_basis`: every Form 8606 of the year is figured again from the ledger and the
-balances, and the after-tax money left in the IRAs has to agree. Contribution limits now cover the year's compensation
+`--checks strict` has two more checks. `ira_basis`: every Form 8606 of the year is figured again from the ledger and the
+balances, and the after-tax money left in the IRAs has to agree. `one_payment_unit`: each living person's bills are paid
+once a month. Contribution limits now cover the year's compensation
 and a couple's one HSA family limit, and the check for money sold while there was cash covers CDs, bonds and bond funds.
 [Checking the model](reconciliation.md) lists the checks.
 
@@ -283,7 +285,9 @@ later. With older ones a command, the import of pandas or the MCP server fails.
   of a year also loses what the year's return has seen so far: income, IRA contributions and withdrawals. With $800 a
   month of their own and $3,000 from the late spouse, a widow(er) has $39,948 of Social Security in 2028 when the run
   goes on, and $10,644 when it is saved and loaded. Save at a year end, and set what you need again on the loaded model.
-  A stock purchase plan starts a new offering, without the pay set aside since the last purchase. The [household spec
+  A stock purchase plan starts a new offering, without the pay set aside since the last purchase. A Canadian family saved
+  in the middle of a year also misses the benefits that the year's return sets: a parent of two who earns C$45,000 a year,
+  saved in June 2027, goes without C$18,828 from July 2028 to June 2029. The [household spec
   reference](household-spec.md) lists the rest, under "Saving a household during a run".
 - **A U.S. citizen or green-card holder in Canada** gets no U.S. credit for the Canadian tax, so both countries tax the
   same income. With a salary of C$300,000 in 2026 and 1.40 Canadian dollars to the U.S. dollar, the model charges
@@ -305,6 +309,10 @@ later. With older ones a command, the import of pandas or the MCP server fails.
   and does not lower the marital deduction (IRC §2056(b)(4)(A)). With $18,000,000 left to a child by designation in 2026
   and $5,000,000 to the spouse, the spouse pays $1,200,000. Where the tax falls on whoever gets the property, that is the
   right amount, but the child owes it. Where it comes out of the rest, the tax is $2,000,000.
+
+- **Medicare premiums in a run's first two years** go by the income of the run, since the spec has no field for the income of
+  two years before, which sets the surcharge. A couple who had $230,000 in 2024 and $128,114 in 2026 pays $5,805 in 2026
+  in the model, where Medicare charges $8,102.
 
 ### Corrected rules in 0.7.0
 
