@@ -163,6 +163,8 @@ All of them are optional. The [household spec reference](household-spec.md) desc
 | `relationships.marriages[].month` | A couple married in the year before the run: a spousal benefit starts a year after the wedding |
 | `accidental: true` on a `die` event | The death is an accident: a widow(er)'s Social Security then asks for no nine months of marriage. The law wants the death within three months of the injury, and a person who could be expected at the wedding to live nine months |
 | `people[].tax_history.ira_deducted_after_70_half` | IRA contributions were deducted at 70½ or later, and gifts are made from the IRA (`donation_type: qcd`) |
+| `canada.child_benefit_recipients: [{person: kim}]` | In Ontario, the child benefits go to somebody else than the mother |
+| `accounts[].lots[].us` | Nothing to give by hand, as a rule: a household saved during a run writes in it what earlier U.S. returns included of a fund outside the U.S. |
 | `meta.accepted_warnings: [code@path]` | A warning is right to keep in one place only: `fraction_percent@people[alex].jobs[main].raise_pct`, with the path that `life-model validate` shows, or with ids in it. A code alone accepts the warning everywhere, as before |
 
 (the-validator-refuses-and-warns-of-more)=
@@ -267,11 +269,15 @@ later. With older ones a command, the import of pandas or the MCP server fails.
   of a year also loses what the year's return has seen so far: income, IRA contributions and withdrawals. With $800 a
   month of their own and $3,000 from the late spouse, a widow(er) has $39,948 of Social Security in 2028 when the run
   goes on, and $10,644 when it is saved and loaded. Save at a year end, and set what you need again on the loaded model.
-  The [household spec reference](household-spec.md) has the list, under "Saving a household during a run".
+  A stock purchase plan starts a new offering, without the pay set aside since the last purchase. The [household spec
+  reference](household-spec.md) lists the rest, under "Saving a household during a run".
 - **A U.S. citizen or green-card holder in Canada** gets no U.S. credit for the Canadian tax, so both countries tax the
   same income. With a salary of C$300,000 in 2026 and 1.40 Canadian dollars to the U.S. dollar, the model charges
   $40,163 of U.S. tax on top of C$114,094 of Canadian income tax, which is the larger of the two: with the credit,
   little or no U.S. tax would be left. The validator warns (`us_tax_without_credit`). The Canadian side is right.
+- **An RRSP or a RRIF of a U.S. citizen in Canada** has no treaty recognition on the U.S. return. The U.S. taxes its
+  growth each year, and nothing that it pays out, also at a death. The usual treatment is to leave the growth untaxed
+  and to tax what is paid out.
 - **A Roth conversion that fills a bracket** (`fill_bracket_pct`) is sized before the year's taxes are paid. What the
   household then draws from an IRA or a 401(k) to pay them, when its cash does not cover them, is income on top.
   Somebody of 66 with $5,000 in the bank, $900,000 in an IRA and no other income who fills the 22% bracket in 2026 ends
@@ -1218,6 +1224,28 @@ The examples have a U.S. household with accounts in Canadian dollars at 1.40 to 
 - **A Roth conversion by a U.S. person who lives abroad** is income in the IRA's currency. Only a country pack of your
   own reached this.
 
+#### Funds and plans outside the U.S.
+
+Only a model built in Python could have these in 0.6.0. A U.S. person here is a citizen, a green-card holder or somebody
+who lives in the U.S.
+
+- **A brokerage account in another country**, which the U.S. marks to market each year, is taxed lot by lot, and what is
+  included is net investment income. Somebody single with two lots worth $400,000 each that cost $50,000 and $700,000
+  has an income of $350,000 in the first year in place of $50,000, and $5,700 of net investment income tax in place of
+  none.
+- **Somebody who becomes a U.S. person with such an account** starts from its value on the first day of that year (IRC
+  §1296(l)). A fund worth $800,000 that cost $100,000, of somebody who moves to the U.S. in 2027, gives no income while
+  its value stays. It was $700,000 of income in 2027, with $207,495 of tax. The rise from before is a long-term capital
+  gain when the fund is sold.
+- **Shares of such an account given to a charity** are deducted at what they cost, with what was included since, when
+  that is less than their value (IRC §170(e)(1)(A)). $100,000 given of a fund worth $800,000 that cost $100,000 is a
+  deduction of $9,437.50 in 2026 in place of $96,937.50.
+- **The yearly growth of a savings plan under another country's law** is net investment income on a U.S. return.
+  $400,000 of growth has $7,600 of that tax, where it had none.
+- **The year in which a U.S. citizen or their nonresident alien spouse dies** has a separate return for each (IRC
+  §6013(a)(1)), unless they had elected to treat the spouse as a resident. It had a joint one. A citizen whose fund
+  abroad rose by $300,000 in the year their spouse died owes $74,784 in place of $57,196.
+
 #### Models built in Python
 
 - **An account that names its own beneficiary** goes to that person when nobody inherits the rest of the estate. The
@@ -1292,6 +1320,9 @@ The examples have a U.S. household with accounts in Canadian dollars at 1.40 to 
   April, last year's balance due or refund is named: a refund of $54,846 left to the estate held $43,266 of last year's,
   which no line said.
 - **The strict check that nothing is sold while there is cash** covers sales of CDs, bonds and bond funds too.
+- **The `Capital Gains` column in the year a married person dies** has the gains that person realized before the death.
+  They were on the joint return, and taxed, but not in the column. Somebody who sells $90,000 of a fund that cost $9,000
+  in April and then dies has $81,000 in the column, where it was $0.
 - **`--checks strict`** no longer fails in the year of a wedding for a couple of whom one sold investments before it
   while the other had cash.
 - **`run --collect month --format parquet`** works. It stopped with an `ArrowTypeError`.
