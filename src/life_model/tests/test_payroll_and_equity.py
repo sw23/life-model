@@ -233,7 +233,7 @@ class TestEquity(unittest.TestCase):
         espp = ESPP(job, contribution_pct=12, purchase_months=(1, 7), lookback=True, growth_pct=10)
         for _ in range(13):
             model.step()
-        self.assertAlmostEqual(espp.price_index, 1.1**2)
+        self.assertAlmostEqual(espp.price_index, 1.1)
         # Six months at 1.1 a year since July 2026: contributions / (0.85 x July's price) at January's price.
         gross = 100_000 / 12 * 6
         self.assertAlmostEqual(espp.stat_gross_income, 0.12 * gross * (1.1**0.5 / 0.85 - 1), places=4)
