@@ -11,7 +11,7 @@ import unittest
 from types import SimpleNamespace
 
 from ..spec import validate_spec
-from ..spec.firing import FiringOrder
+from ..spec.firing import FiringOrder, along
 from .spec_helpers import fixture_config, minimal, spec_of
 
 
@@ -64,6 +64,22 @@ class TestALongChain(unittest.TestCase):
         order = FiringOrder(spec.events, natural)
         self.assertEqual([e.id for e in sorted(spec.events, key=order.key)], [f"e{i}" for i in range(40)])
         self.assertEqual(len(asked), 40)
+
+    def test_a_chain_is_walked_once(self):
+        """However many of its events are asked for: each event's anchor is looked up a few times, not once for each after it."""
+        asked = []
+
+        class Events(dict):
+            def get(self, name, default=None):
+                asked.append(name)
+                return super().get(name, default)
+
+        events = [event for event in self._spec(_chain(2000, 1)).events]
+        by_id, places = Events({event.id: event for event in events}), {}
+        for event in reversed(events):
+            along(event, by_id, places, lambda _, before: 0 if before is None else before + 1)
+        self.assertEqual([places[id(event)] for event in events], list(range(2000)))
+        self.assertLess(len(asked), 3 * 2000)
 
     def test_a_chain_longer_than_the_call_stack(self):
         spec = self._spec(_chain(1200, 1))

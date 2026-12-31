@@ -58,7 +58,7 @@ from ..lifeevents import LifeEvent
 from ..model import Event
 from . import fragments
 from . import schema as s
-from .firing import FiringOrder, anchors
+from .firing import FiringOrder, along
 from .loans import down_payment
 from .residence import household_default, residence_country, residences
 
@@ -100,54 +100,59 @@ class EventTiming:
     def __init__(self, builder: "_Builder"):
         self.builder = builder
         self.by_id: dict[str, Any] = {e.id: e for e in builder.spec.events if e.id is not None}
+        #: What the dates resolve to, by the event's ``id()`` (:func:`~life_model.spec.firing.along`).
         self._years: dict[int, int] = {}
         self._months: dict[int, int | None] = {}
+        self._days: dict[int, int | None] = {}
+        self._depths: dict[int, int] = {}
 
     def depth(self, event) -> int:
         """How many relative anchors precede ``event`` (anchors fire first within a year)."""
-        return len(anchors(event, self.by_id))
+        return along(event, self.by_id, self._depths, lambda _, before: 0 if before is None else before + 1)
 
     def year_of(self, event) -> int:
         """The resolved year of a spec event."""
-        key = id(event)
-        if key not in self._years:
-            self._years[key] = self.resolve(event.at, event.person)
-        return self._years[key]
+
+        def year_after(each, anchors_year: int | None) -> int:
+            relative = each.at.relative
+            if relative is None:
+                return self.resolve(each.at, each.person)
+            if relative.after not in self.by_id:
+                raise ValueError(f"relative event anchor {relative.after!r} does not exist")
+            if anchors_year is None:
+                raise ValueError(f"relative event timing has a cycle through {relative.after!r}")
+            return anchors_year + relative.years
+
+        return along(event, self.by_id, self._years, year_after)
 
     def resolve(self, at: s.At, default_person: str | None) -> int:
         """The calendar year of ``at`` (see the module docstring for the age semantics)."""
-        years, seen = 0, set()
-        while at.relative is not None:
+        if at.relative is not None:
             anchor = self.by_id.get(at.relative.after)
             if anchor is None:
                 raise ValueError(f"relative event anchor {at.relative.after!r} does not exist")
-            if id(anchor) in seen:
-                raise ValueError(f"relative event timing has a cycle through {anchor.id!r}")
-            seen.add(id(anchor))
-            years += at.relative.years
-            at, default_person = anchor.at, anchor.person
+            return self.year_of(anchor) + at.relative.years
         if at.year is not None:
-            return at.year + years
+            return at.year
         person = self.builder.person(cast(str, at.person or default_person))
-        return person.get_year_at_age(at.age) + years
+        return person.get_year_at_age(at.age)
 
     def month_of(self, event) -> int | None:
         """The month a spec event fires in (None: the first simulated month of its year): ``at.month``, else the birth month
         for ``age`` timing, else the anchor's month. A claim and ``die`` without one happen in the person's birth month, and
         an event timed relative to them follows."""
-        if id(event) not in self._months:
-            model, month = self.builder.model, None
-            for each in reversed([event, *anchors(event, self.by_id)]):
-                if each.at.month is not None:
-                    month = each.at.month
-                elif each.at.relative is None:
-                    month = self._birth_month(each) if each.at.age is not None else None
-                if month is None and is_build_time(each):
-                    birth = self.builder.person(each.person).birth_month
-                    if (self.year_of(each), birth) > (model.start_year, model.start_month):
-                        month = birth
-                self._months[id(each)] = month
-        return self._months[id(event)]
+
+        def month_after(each, anchors_month: int | None) -> int | None:
+            month = each.at.month if each.at.month is not None else anchors_month
+            if month is None and each.at.relative is None and each.at.age is not None:
+                month = self._birth_month(each)
+            if month is None and is_build_time(each):
+                model, birth = self.builder.model, self.builder.person(each.person).birth_month
+                if (self.year_of(each), birth) > (model.start_year, model.start_month):
+                    return birth
+            return month
+
+        return along(event, self.by_id, self._months, month_after)
 
     def _birth_month(self, event) -> int | None:
         """The month in which the person of an event at an ``age`` reaches it (None when it is only assumed)."""
@@ -156,15 +161,14 @@ class EventTiming:
 
     def day_of(self, event) -> int | None:
         """An explicit day or the day of a relative anchor in the same year and month."""
-        month = self.month_of(event)
-        for each in (event, *anchors(event, self.by_id)):
-            if self.month_of(each) != month:
-                break
-            if each.at.relative is None or each.at.day is not None:
+
+        def day_after(each, anchors_day: int | None) -> int | None:
+            if each.at.relative is None or each.at.day is not None or anchors_day is None:
                 return each.at.day
-            if each.at.relative.years != 0:
-                break
-        return None
+            same = self.month_of(self.by_id[each.at.relative.after]) == self.month_of(each)
+            return anchors_day if same and each.at.relative.years == 0 else None
+
+        return along(event, self.by_id, self._days, day_after)
 
     def age_of(self, at: s.At, person_id: str) -> int:
         """The age the person reaches in the year of ``at``: ``at.age`` itself, or the inverse of

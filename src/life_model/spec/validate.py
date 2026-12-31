@@ -58,7 +58,7 @@ from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
 from .accepted import accepted_place
-from .firing import ADDED, FiringOrder, account_targets, anchors, event_items, event_targets
+from .firing import ADDED, FiringOrder, account_targets, along, event_items, event_targets
 from .residence import (
     SpecResidence,
     ambiguous_region,
@@ -554,7 +554,11 @@ class _SpecChecker:
         #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
         self.missing_pairs: set[frozenset[str]] = set()
         #: The month of each event asked for (by its ``id()``), of :meth:`event_month`.
+        #: What the events' dates resolve to, by their ``id()`` (:func:`~life_model.spec.firing.along`).
+        self._years: dict[int, int | None] = {}
         self._months: dict[int, int | None] = {}
+        self._days: dict[int, int | None] = {}
+        self._depths: dict[int, int] = {}
 
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
@@ -3166,34 +3170,34 @@ class _SpecChecker:
 
     def resolve(self, at: s.At, person_id: str, by_id: Mapping[str, s.EventBase]) -> int | None:
         """The year of ``at`` for an event or a date of ``person_id`` (None: it does not resolve)."""
-        years, seen = 0, set()
-        while at.relative is not None:
+        if at.relative is not None:
             anchor = by_id.get(at.relative.after)
-            if anchor is None or id(anchor) in seen:
-                return None
-            seen.add(id(anchor))
-            years += at.relative.years
-            at, person_id = anchor.at, anchor.person
+            year = None if anchor is None else along(anchor, by_id, self._years, self._year_after)
+            return None if year is None else year + at.relative.years
         if at.year is not None:
-            return at.year + years
+            return at.year
         person = self.people.get(at.person or person_id)
-        return None if person is None else self.year_at_age(person, cast(int, at.age)) + years
+        return None if person is None else self.year_at_age(person, cast(int, at.age))
+
+    def _year_after(self, event: s.EventBase, anchors_year: int | None) -> int | None:
+        if event.at.relative is None:
+            return self.resolve(event.at, event.person, {})
+        return None if anchors_year is None else anchors_year + event.at.relative.years
 
     def event_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """The month the compiler dates ``event`` in (None: the first simulated month of its year)."""
         from .events import is_build_time
 
-        if id(event) not in self._months:
-            month = None
-            for each in reversed([event, *anchors(event, by_id)]):  # each has its anchor's, without one of its own
-                if each.at.relative is None or each.at.month is not None:
-                    month = self._stated_month(each)
-                if month is None and is_build_time(each) and (person := self.people.get(each.person)) is not None:
-                    year, birth = self.resolve(each.at, each.person, by_id), self._birth(person)[1]
-                    if year is not None and (year, birth) > (self.start, self.start_month):
-                        month = birth
-                self._months[id(each)] = month
-        return self._months[id(event)]
+        def month_after(each: s.EventBase, anchors_month: int | None) -> int | None:
+            stated = each.at.relative is None or each.at.month is not None
+            month = self._stated_month(each) if stated else anchors_month
+            if month is None and is_build_time(each) and (person := self.people.get(each.person)) is not None:
+                year, birth = self.resolve(each.at, each.person, by_id), self._birth(person)[1]
+                if year is not None and (year, birth) > (self.start, self.start_month):
+                    return birth
+            return month
+
+        return along(event, by_id, self._months, month_after)
 
     def _stated_month(self, event: s.EventBase) -> int | None:
         """``at.month``, or the birth month for an age."""
@@ -3222,15 +3226,14 @@ class _SpecChecker:
 
     def event_day(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """An explicit day, or the day of a relative anchor in the same year and month."""
-        month = self.event_month(event, by_id)
-        for each in (event, *anchors(event, by_id)):
-            if self.event_month(each, by_id) != month:
-                break
-            if each.at.relative is None or each.at.day is not None:
+
+        def day_after(each: s.EventBase, anchors_day: int | None) -> int | None:
+            if each.at.relative is None or each.at.day is not None or anchors_day is None:
                 return each.at.day
-            if each.at.relative.years != 0:
-                break
-        return None
+            same = self.event_month(by_id[each.at.relative.after], by_id) == self.event_month(each, by_id)
+            return anchors_day if same and each.at.relative.years == 0 else None
+
+        return along(event, by_id, self._days, day_after)
 
     @functools.cached_property
     def positions(self) -> dict[int, int]:
@@ -3263,7 +3266,9 @@ class _SpecChecker:
         if isinstance(event, s.ConvertToRothEvent) and event.fill_bracket_pct is not None and month != 12:
             month, day = 12, 1  # (it waits for the year's income)
         due = month if month is not None else (self.start_month if year == self.start else 1)
-        depth = len(anchors(event, by_id))
+        depth = along(
+            event, by_id, self._depths, lambda _, anchors_depth: 0 if anchors_depth is None else anchors_depth + 1
+        )
         when = (year, due, LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events")), day)
         position = self.positions[id(event)]
         if id(event) in self.live:
