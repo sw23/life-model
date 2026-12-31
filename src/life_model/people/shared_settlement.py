@@ -221,14 +221,15 @@ def settle_year(units: "list[PaymentUnit]") -> None:
     """Settle the tax year of every one of ``units``, in December, after the month's bills."""
     for group in units_together(units, spouses=True):
         if len(group) > 1:
-            group = _in_order(group)
-            for unit in group:
+            in_order = _in_order(group)
+            for unit in in_order:
                 unit._prepare_year_end()
-            lump = [unit for unit in group if not unit.pays_during_year]
+            lump = [unit for unit in in_order if not unit.pays_during_year]
             if len(lump) > 1:
                 _fund_together(lump)
             # A unit that has paid during the year only figures its return, with every gain of the others' sales on it.
-            group = lump + [unit for unit in group if unit not in lump]
+            # The money is raised and divided by now: within each kind the returns go in the household's order.
+            group = sorted(group, key=lambda unit: unit not in lump)
         for unit in group:
             unit.settle_year()
         for unit in group:

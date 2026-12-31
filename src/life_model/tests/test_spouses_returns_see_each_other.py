@@ -65,6 +65,11 @@ class TestSpousesReturnsSeeEachOther(unittest.TestCase):
                     self.assertGreater(whole, 1000, name)
                     self.assertAlmostEqual(then, whole, places=2, msg=name)
 
+    def test_the_returns_are_settled_in_the_households_order(self):
+        """The money is raised in an order of its own; the returns and their ledger entries keep the household's."""
+        for first, second in (("Kim", "Lee"), ("Lee", "Kim")):
+            self.assertEqual(list(self.seen(first)), [first, second])
+
 
 if __name__ == "__main__":
     unittest.main()
