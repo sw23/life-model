@@ -20,7 +20,7 @@
 
 import unittest
 
-from .test_ca_benefits import dies, kit, paid, parent, ran, returns, with_robin
+from .test_ca_benefits import add_returns, dies, kit, paid, parent, ran, returns, with_robin
 
 JULY = (2026, 7)
 
@@ -49,7 +49,7 @@ class TestAPaymentThatWasPlannedAndNeverMade(unittest.TestCase):
         """165,000 and 15,000 have no credit together. The survivor alone has 378 a year: 31.50 for each of the 8 months from
         November, at once."""
         spec = with_robin(parent(end=2027, canada=returns(y2024=165000, y2025=165000)), canada=returns(y2025=15000))
-        spec["canada"]["earlier_returns"].append({"person": "robin", "year": 2024, "net_income": 15000})
+        add_returns(spec, "robin", returns(y2024=15000))
         self.assertEqual(from_july(ran(dies(spec, "pat", 2026, 10)), "trillium"), {(2026, 11): 252.0})
 
     def test_a_couple_with_a_child(self):

@@ -23,7 +23,7 @@ the ``buy_home`` event's ``canada.first_time_buyer`` states it, and the validato
 contradict the homes in the spec.
 
 A home that is owned is taken to be lived in, as in :mod:`~life_model.countries.ca.property`, and one the spouse owned counts
-from the marriage. A home sold before the run is known only from ``canada.last_lived_in_own_home``, the person's or their
+from the marriage. A home sold before the run is known only from ``tax_history.canada.last_lived_in_own_home``, the person's or their
 spouse's. The "grace" is the 30 days before a withdrawal in which the buyer may already own the home: a month in a
 model of months.
 
