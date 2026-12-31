@@ -334,7 +334,7 @@ def federal_return(
     minimum = _minimum_amount(
         taxable_income,
         untaxed_gains=max(0.0, facts.capital_gains) * (1 - inclusion),
-        deductions=facts.self_employed_cpp_deduction + facts.enhanced_cpp_deduction,
+        deductions=child_care + facts.self_employed_cpp_deduction + facts.enhanced_cpp_deduction,
         gross_ups=eligible_dividends - facts.eligible_dividends + other_dividends - facts.other_dividends,
         amount_credit=amount_credit,
         gift_credit=gift_credit,
@@ -434,7 +434,8 @@ def _minimum_amount(
     law: CAFederalYear,
 ) -> float:
     """The minimum amount (Form T691, Part 1): a flat rate on adjusted taxable income above the exemption, less part of
-    the credits. Capital gains count in full, dividends as paid, and part of the listed deductions is added back."""
+    the credits. Capital gains count in full, dividends as paid, and part of the listed ``deductions`` (lines 52, 64 and
+    65: child care and CPP) is added back."""
     adjusted = taxable_income + untaxed_gains + pct(law.amt_deduction_disallowed_pct) * deductions - gross_ups
     tax = pct(law.amt_rate_pct) * max(0.0, adjusted - law.amt_exemption)
     credits = pct(law.amt_credit_pct) * amount_credit + pct(law.amt_charitable_credit_pct) * gift_credit
