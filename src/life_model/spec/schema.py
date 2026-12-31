@@ -2639,7 +2639,7 @@ class Home(SpecModel):
         "bought in the last few years. In the U.S. a sale less than two years later gets no Section 121 exclusion (unset for a "
         "home owned before the start: the test passes), and for a home that becomes the main one later, the gain is divided "
         "by the time since then (unset: since the start). In Canada a home sold within twelve months of its purchase has no "
-        "exemption. The home of a buy_home event is bought in the event's month.",
+        "exemption. The home of a buy_home event is bought in the event's month: leave this out there.",
         unit="year",
         core="Home.purchase_year",
     )

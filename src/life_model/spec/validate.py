@@ -2298,7 +2298,20 @@ class _SpecChecker:
             )
 
     def check_event_home(self, event: s.BuyHomeEvent, path: str) -> None:
-        """The home of a ``buy_home`` event is bought, not inherited."""
+        """The home of a ``buy_home`` event is bought, not inherited, and in the event's month."""
+        given, when = event.home.purchase_year, self.event_date(event)
+        if given is not None:
+            month = None if when is None else f"{when[0]:04d}-{when[1]:02d}"
+            where, code = f"{path}.home.purchase_year", "event_home_purchase_year"
+            if month is None or str(given) in (month, month[:4]):
+                self.warn(where, "the home is bought in the event's month anyway.", "leave purchase_year out.", code)
+            else:
+                self.error(
+                    where,
+                    f"the event buys the home in {month}, not in {given}.",
+                    "leave purchase_year out, and correct the event's date if the home is bought in another month.",
+                    code,
+                )
         if event.home.inherited_from is not None:
             self.error(
                 f"{path}.home.inherited_from",

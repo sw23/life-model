@@ -28,7 +28,7 @@ class TestTheHomesSold(unittest.TestCase):
             for _ in range(months):
                 model.step()
             block = loads(dumps(spec_from_model(model))).canada
-        return [(one.person, one.year) for one in block.last_lived_in_own_home or ()]
+        return [(one.person, one.year) for one in (block and block.last_lived_in_own_home) or ()]
 
     def test_a_home_that_the_survivor_keeps(self):
         for months in (5, 8, 12, 16):
