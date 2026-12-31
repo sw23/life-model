@@ -12,8 +12,8 @@ fragment's where they have always been (:data:`AFTER`), so the assembled unions,
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
 and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
 the treatment of a non-resident spouse as a resident, which the profile and
-:func:`~life_model.countries.us.cross_border.us_election` read. Its block (``us``) is on a person's year under way
-(``people[].year_to_date.us``, :mod:`~life_model.countries.us.spec_models`).
+:func:`~life_model.countries.us.cross_border.us_election` read. Its blocks (``us``, :mod:`~life_model.countries.us.spec_models`) are on a
+person's year under way (``people[].year_to_date.us``) and on a late spouse's entry (``relationships.widowed[].us``).
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -127,13 +127,13 @@ def fragment() -> Any:
     from .reconcile.actuals import models as documents
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
     from .spec_extract import EXTRACTORS
-    from .spec_models import year_to_date_block
+    from .spec_models import widowed_block, year_to_date_block
 
     return SpecFragment(
         country="US",
         region_help=REGION_HELP,
         block_field="us",
-        item_blocks={"PersonYearToDate": year_to_date_block()},
+        item_blocks={"PersonYearToDate": year_to_date_block(), "Widowed": widowed_block()},
         accounts=(
             s.Job401k,
             s.TraditionalIRA,

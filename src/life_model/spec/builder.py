@@ -1462,7 +1462,7 @@ class _Builder:
         from ..debt.heloc import HomeEquityLine
 
         def owed(loan: Any) -> float:
-            return max(1.0, *(loan.balances or {}).values())
+            return max((1.0, *(loan.balances or {}).values()))
 
         mortgage = None
         if (loan := sold.mortgage) is not None:

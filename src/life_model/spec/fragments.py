@@ -364,7 +364,7 @@ def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
     """The description of the fragment's block on items of the schema model ``model_name``."""
     country = get_country(fragment.country)
-    names = {"BuyHomeEvent": "purchase", "PersonYearToDate": "year so far"}
+    names = {"BuyHomeEvent": "purchase", "PersonYearToDate": "year so far", "Widowed": "widow(er)'s benefit"}
     what = names.get(model_name, model_name.lower())
     return f"{country.name} ({country.code}) fields of this {what}."
 

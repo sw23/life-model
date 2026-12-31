@@ -31,6 +31,10 @@ def check_before_the_start(checker: Any) -> None:
             _check_limits(checker, path, person)
             _check_withdrawals(checker, path, person)
         _check_history(checker, path, person)
+    for k, late in enumerate(checker.spec.relationships.widowed or ()):
+        if late.us is not None:
+            _check_benefit(checker, f"relationships.widowed[{k}].us", late.us)
+    for path, person in people:
         for k, entry in enumerate(person.public_pensions):
             if entry.program == "social_security":
                 _check_benefit(checker, f"{path}.public_pensions[{k}]", entry)
@@ -153,6 +157,8 @@ def _check_withdrawals(checker: Any, path: str, person: Any) -> None:
     """A withdrawal that met a required minimum is income of the year."""
     income = (None if person.year_to_date is None else person.year_to_date.income) or ()
     named = {entry.item for entry in income}
+    if any(final.settled_by == person.id for final in checker.spec.relationships.final_returns or ()):
+        return  # (somebody who died this year had it, and the income)
     for k, account in enumerate(person.accounts):
         if account.kind not in ("traditional_ira", "401k"):
             continue
@@ -206,13 +212,13 @@ def _check_history(checker: Any, path: str, person: Any) -> None:
 
 def _check_benefit(checker: Any, path: str, entry: Any) -> None:
     now = (checker.start, checker.start_month)
-    start = entry.benefit_start
+    start = getattr(entry, "benefit_start", None)
     if start is not None and (int(start[:4]), int(start[5:])) > now:
         _after(checker, f"{path}.benefit_start", start, "the first month of a benefit already in payment")
     if entry.grace_year is not None and entry.grace_year > checker.start:
         _after(checker, f"{path}.grace_year", str(entry.grace_year), "the year it was used in")
     for name in ("months_charged", "spousal_months_charged"):
-        for year, months in (getattr(entry, name) or {}).items():
+        for year, months in (getattr(entry, name, None) or {}).items():
             if months and (year, max(months)) >= now:
                 _after(checker, f"{path}.{name}", f"{year}-{max(months):02d}", "months before the start")
 

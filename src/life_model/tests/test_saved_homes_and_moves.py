@@ -48,6 +48,13 @@ class TestHomes(SavedHouseholdCase):
         self.assertAlmostEqual(sold.property_tax_paid, 500_000 * 0.02 * 8 / 12, places=2)
         self.assertEqual(saved[9].people[0].housing, [])
 
+    def test_a_home_sold_in_january(self):
+        """Before a payment of the year."""
+        spec = household(
+            self.owner(HOUSE), end=2027, state="CA", events=[event("sell_home", "john", 2026, 1, home="house")]
+        )
+        self.assert_goes_on(spec, 1, 6)
+
     def test_a_second_home_that_became_the_main_one(self):
         """Sold in 2031, four years after it became the main home: the years before that are not excluded (IRC §121(b)(5))."""
         events = [

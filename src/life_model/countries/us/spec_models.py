@@ -3,7 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The U.S. blocks of the household spec: what a person's year under way has of the U.S. taxes (``people[].year_to_date.us``).
+"""The U.S. blocks of the household spec: what a person's year under way has of the U.S. taxes (``people[].year_to_date.us``),
+and the earnings test of a widow(er)'s benefit (``relationships.widowed[].us``).
 
 The models derive from the spec schema's classes, and the schema assembles every pack's fragment while it is first
 imported, so they are built the first time the fragment is asked for, never at this module's import.
@@ -14,7 +15,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-__all__ = ["year_to_date_block"]
+__all__ = ["widowed_block", "year_to_date_block"]
 
 
 @cache
@@ -106,3 +107,41 @@ def year_to_date_block() -> Any:
         )
 
     return USYearToDate
+
+
+@cache
+def widowed_block() -> Any:
+    """The U.S. block of a late spouse's entry (``relationships.widowed[].us``)."""
+    from ...spec import schema as s
+    from ...spec.year_to_date import Month, YearToDate
+
+    class SurvivorsEarningsTest(YearToDate):
+        """What the earnings test has done so far to the widow(er)'s benefit of somebody without a social_security entry of
+        their own, which has the same fields (relationships.widowed[].us). After several marriages it is on the last."""
+
+        months_charged: dict[s.Year, list[Month]] | None = s.spec_field(
+            None,
+            description="The months whose benefit was withheld for the person's earnings, in full or in part, by year.",
+            core="SocialSecurity.months_charged",
+        )
+        withholding_due: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Benefits overpaid because of their earnings that SSA still has to withhold from the next checks.",
+            unit="money",
+            core="SocialSecurity.withholding_due",
+        )
+        grace_year: s.Year | None = s.spec_field(
+            None,
+            description="The year the monthly earnings test was used in.",
+            unit="year",
+            core="SocialSecurity.grace_year",
+        )
+        benefits: dict[Month, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="For a start part-way through a year: the benefit of each month so far, before any withholding. Unset: "
+            "what was received.",
+            unit="money",
+            core="SocialSecurity.monthly_benefit",
+        )
+
+    return SurvivorsEarningsTest

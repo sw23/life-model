@@ -79,6 +79,16 @@ class TestASurvivorsBenefit(SavedHouseholdCase):
         saved = self.assert_goes_on(spec, 36)
         self.assertGreater(saved[36].relationships.widowed[0].public_pensions[0].withholding_due, 0)
 
+    def test_the_earnings_test_of_a_survivor_without_an_entry(self):
+        """Jane works on, and what she earns is withheld from the benefit on John's record (20 CFR 404.415), also when she has
+        no entry of her own."""
+        spec = couple(social_security(67, 3000), None, born=("1958-03", "1966-08"), death=(2027, 3), end=2035)
+        spec["people"][1] |= {"jobs": [job(48_000)], "retirement_age": 68}
+        saved = self.assert_goes_on(spec, 24, 30, 48, 61)
+        (late,) = saved[48].relationships.widowed
+        self.assertEqual(sorted(late.us.months_charged), [2027, 2028, 2029])
+        self.assertGreater(late.us.withholding_due, 0)
+
     def test_after_a_remarriage(self):
         morgan = person("Morgan", "1957-05", public_pensions=[social_security(67, 3400)])
         wedding = event("marry", "morgan", 2028, 11, spouse="jane")

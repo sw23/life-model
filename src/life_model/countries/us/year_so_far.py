@@ -102,6 +102,11 @@ def resume(context: Any) -> None:
     person, model = context.person, context.model
     block = getattr(context.spec.year_to_date, "us", None)
     given = {} if block is None else block.figures()
+    claim = person.social_security
+    if claim is not None and claim.is_survivor_only:  # (one with an entry of their own takes over the year with it)
+        late = [one for one in context.builder.spec.relationships.widowed or () if one.person == context.spec.id]
+        benefits = [one.us.benefits for one in late if one.us is not None and one.us.benefits]
+        claim.resume_year({"benefits": benefits[-1]} if benefits else {})
     record = us_profile(person) if given else us_record(person)
     if record is None:
         return

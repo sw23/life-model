@@ -27,6 +27,7 @@ import math
 from dataclasses import asdict
 from typing import Any
 
+from .spec_models import widowed_block
 from .year_so_far import year_to_date
 
 __all__ = ["EXTRACTORS"]
@@ -276,6 +277,12 @@ def widowed(context: Any) -> list[Any]:
                 remarried_until=_ym(benefit.remarried_until or claim.ended_early_marriage(died)),
             )
         )
+    if entries and claim.is_survivor_only:  # (its state has no entry of the person's own to be on)
+        last = max(entries, key=lambda entry: (entry.year, entry.month or 1))
+        state = {**benefit_state(claim), **(claim.year_so_far() if context.extractor.year_under_way else {})}
+        said = {name: state.get(name) for name in ("months_charged", "withholding_due", "grace_year", "benefits")}
+        if any(said.values()):
+            last.us = widowed_block()(**said)
     return entries
 
 

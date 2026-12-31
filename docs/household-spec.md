@@ -82,7 +82,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Blocks: `us` of [PersonYearToDate](#personyeartodate).
+- Blocks: `us` of [PersonYearToDate](#personyeartodate), `us` of [Widowed](#widowed).
 - Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
@@ -2020,6 +2020,18 @@ A marriage that ended with a spouse's death before the run (the spouse is not on
 | `birth_day` | integer (optional) |  | — | `LateSpouse.birth_day` | The late spouse's day of birth (1-31). |
 | `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] (optional) |  | — | `SocialSecurity.survivor_benefits` | The late spouse's own public pension, on whose record the survivor is paid: a social_security entry, as the person's own would be written, with the earnings_history to the death or a pia_override_monthly in the dollars of the year of the death, and the claim_age if the benefit had started. The survivor's own entry has their survivor_claim_age. |
 | `remarried_until` | string (optional) |  | — | `SurvivorBenefit.start_period` | The last month (YYYY-MM) of a later marriage made before 60 that has ended: the widow(er)'s benefit is not paid while such a marriage lasts. |
+| `us` | [SurvivorsEarningsTest](#survivorsearningstest) (optional) |  | — |  | United States (US) fields of this widow(er)'s benefit. |
+
+## SurvivorsEarningsTest
+
+What the earnings test has done so far to the widow(er)'s benefit of somebody without a social_security entry of their own, which has the same fields (relationships.widowed[].us). After several marriages it is on the last.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `months_charged` | map[integer → list[integer]] (optional) |  | — | `SocialSecurity.months_charged` | The months whose benefit was withheld for the person's earnings, in full or in part, by year. |
+| `withholding_due` | number (optional) | USD | — | `SocialSecurity.withholding_due` | Benefits overpaid because of their earnings that SSA still has to withhold from the next checks. |
+| `grace_year` | integer (optional) | year | — | `SocialSecurity.grace_year` | The year the monthly earnings test was used in. |
+| `benefits` | map[integer → number] (optional) | USD | — | `SocialSecurity.monthly_benefit` | For a start part-way through a year: the benefit of each month so far, before any withholding. Unset: what was received. |
 
 ## FinalReturn
 

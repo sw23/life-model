@@ -405,6 +405,10 @@ def build_survivor_benefits(context: Any) -> None:
         set_benefit_state(deceased, ss)
         claim = person.social_security or US_SOCIAL_SECURITY.survivor_claim(person, deceased)
         claim.add_earlier_survivor_benefit(deceased, _period(late.remarried_until))
+        if late.us is not None:
+            claim.months_charged = _periods(late.us.months_charged)
+            claim.withholding_due = late.us.withholding_due or 0.0
+            claim.grace_year = late.us.grace_year
 
 
 def build_public_pensions(context: Any) -> None:
