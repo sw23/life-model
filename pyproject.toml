@@ -11,12 +11,14 @@ license = "MIT"
 requires-python = ">=3.12"
 authors = [{ name = "Spencer Williams", email = "sw23@users.noreply.github.com" }]
 dependencies = [
-    "pandas",
+    # Below 2.1.2, pandas lets pip pick a numpy it cannot import.
+    "pandas>=2.1.2",
     "matplotlib",
     "mesa>=3.5",
     "networkx",
     "pyyaml",
-    "pydantic>=2",
+    # The household spec schema needs 2.10.1.
+    "pydantic>=2.10.1",
     "jinja2",
 ]
 classifiers = [
@@ -35,7 +37,7 @@ life-model = "life_model.cli:main"
 # RunResult.to_parquet / MonteCarloResult.to_parquet (JSON and CSV exports need nothing extra).
 parquet = ["pyarrow"]
 # The stdio MCP server (`life-model mcp`, life_model.mcp) for Claude Code / Desktop and other MCP clients.
-mcp = ["mcp>=1.2"]
+mcp = ["mcp>=1.21.1"]
 docs = [
     "sphinx>=7",
     "furo",
