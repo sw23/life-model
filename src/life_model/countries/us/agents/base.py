@@ -12,7 +12,7 @@ they can be drawn without a penalty (``is_useable``) from their kind's U.S. trea
 """
 
 from abc import ABC
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
@@ -72,13 +72,35 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
             jurisdiction=jurisdiction,
             currency=currency,
         )
-        # Contributions made this year (reset at year end).
-        self.contributions_ytd = 0.0
+        # This year's contributions by who made them (``unique_id``), reset at the year end.
+        self._contributed: dict[int, float] = {}
+        #: The inherited account that has the money of an IRA whose owner died, None otherwise.
+        self.passed_to: Any = None
+        #: The heir who was paid all of such an IRA's money at once, with the income entry of it; None otherwise.
+        self.paid_out: Any = None
         #: An override of the kind's annual limit (``contribution_limit_annual``), or None.
         self._contribution_limit_override: float | None = None
         self._register_kind()
         #: Contributions still in the account, for a class whose withdrawals take them first (None otherwise).
         self.basis = basis
+
+    @property
+    def contributions_ytd(self) -> float:
+        """What the account's owner has contributed to it this year. What somebody put in before their death stays theirs
+        (:meth:`contributions_of`), and uses none of the limit of the spouse who has the account now."""
+        return self._contributed.get(self.person.unique_id, 0.0)
+
+    @contributions_ytd.setter
+    def contributions_ytd(self, amount: float) -> None:
+        self._contributed[self.person.unique_id] = amount
+
+    def contributions_of(self, person: "Person") -> float:
+        """What ``person`` has contributed to the account this year, whoever has it now."""
+        return self._contributed.get(person.unique_id, 0.0)
+
+    def take_back_contribution(self, person: "Person", amount: float) -> None:
+        """Take ``amount`` off what ``person`` has contributed this year: it is returned to them."""
+        self._contributed[person.unique_id] = self.contributions_of(person) - amount
 
     def annual_contribution_limit(self) -> float:
         """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's
@@ -166,7 +188,7 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     def reset_annual_contributions(self):
         """Reset annual contribution tracking (called at year end)."""
-        self.contributions_ytd = 0.0
+        self._contributed = {}
 
     def on_year_end(self):
         """Track the year-end balance and reset the annual contribution counter (after the year's return

@@ -16,6 +16,7 @@ from ....people.person import Person
 from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
 from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
+from ..ira_year import IRADistribution, in_dollars
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
 from .base import TaxAdvantagedAccount
@@ -139,8 +140,13 @@ class TraditionalIRA(TaxAdvantagedAccount):
         At settlement the tax unit phases the deduction out for an owner (or spouse) covered by a
         workplace plan (IRC §219(g)); the nondeductible part becomes ``nondeductible_basis``.
         """
+        before = self.contributions_ytd
         actual = super().contribute(amount, **kwargs)
-        add_deduction(self.person.income, actual, source="ira_deduction")
+        deducted = actual
+        if self.model.multi_currency:
+            # What came from an account in another currency arrived converted.
+            deducted = in_dollars(self.model, self.contributions_ytd - before, self.currency)
+        add_deduction(self.person.income, deducted, source="ira_deduction")
         return actual
 
     def on_year_start(self):
@@ -208,31 +214,35 @@ class TraditionalIRA(TaxAdvantagedAccount):
         return total
 
     def basis_ratio(self) -> float:
-        """The pro-rata share of a distribution that returns basis now: the owner's basis over the value
-        of all their traditional IRAs (Form 8606 lines 6-10, read at the distribution rather than at the
-        year end, a simplification)."""
+        """The pro-rata share of a distribution that returns basis as things stand now: the owner's basis over the value
+        of all their traditional IRAs. The year's return figures it again at the year end
+        (:class:`~life_model.countries.us.ira_year.Form8606`)."""
         return ira_basis_ratio(self.person)
 
     def distribute(self, amount: float, *, source: str = "ira", penalize: bool = True) -> float:
         """Withdraw up to ``amount`` as a distribution: the pro-rata basis share is tax-free (it reduces
         the owner's basis across their IRAs); the rest is ordinary income on the owner's ledger, plus the
-        U.S. treatment's additional tax (10% before 59.5) when ``penalize``. Returns the amount withdrawn (the
-        caller moves and posts the cash)."""
+        U.S. treatment's additional tax (10% before 59.5) when ``penalize``. The share is this moment's
+        (:meth:`basis_ratio`) until the year end. Returns the amount withdrawn (the caller moves and posts the cash)."""
         ratio = self.basis_ratio()
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
             return 0.0
         if source != "rmd":
             self.minimum.count(withdrawn)
-        nontaxable = withdrawn * ratio
-        if nontaxable > 0:
-            _reduce_ira_basis(self.person, nontaxable)
-            self.person.income.add_memo(UNTAXED_DISTRIBUTIONS, nontaxable)
-        taxable = withdrawn - nontaxable
-        if taxable > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=source, origin=self)
-            if penalize:
-                self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))
+        untaxed = withdrawn * ratio
+        treatment, year = self.treatment(), self.model.year
+        IRADistribution(
+            self.person,
+            withdrawn,
+            self.currency,
+            source=source,
+            memo=UNTAXED_DISTRIBUTIONS,
+            origin=self,
+            penalty_rate=treatment.penalty(1.0, self.person, year) if penalize else 0.0,
+        ).book(untaxed)
+        if penalize and withdrawn > untaxed:
+            self.person.income.add_penalty(treatment.penalty(withdrawn - untaxed, self.person, year))
         return withdrawn
 
     def _repr_html_(self):
@@ -272,23 +282,12 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
 def ira_basis_ratio(person: Person) -> float:
     """The owner's Form 8606 basis over the value of all their traditional IRAs (0 without basis)."""
-    iras = person.traditional_iras
-    basis = sum(ira.nondeductible_basis for ira in iras)
+    iras, model = person.traditional_iras, person.model
+    basis = sum(in_dollars(model, ira.nondeductible_basis, ira.currency) for ira in iras)
     if basis <= 0:
         return 0.0
-    value = sum(ira.balance for ira in iras)
+    value = sum(in_dollars(model, ira.balance, ira.currency) for ira in iras)
     return min(1.0, basis / value) if value > 0 else 1.0
-
-
-def _reduce_ira_basis(person: Person, amount: float) -> None:
-    """Recover ``amount`` of basis across the owner's IRAs, in proportion to each one's basis."""
-    iras = [ira for ira in person.traditional_iras if ira.nondeductible_basis > 0]
-    total = sum(ira.nondeductible_basis for ira in iras)
-    if total <= 0:
-        return
-    year = person.model.year
-    for ira in iras:
-        ira.form_8606.recover(amount * ira.nondeductible_basis / total, year)
 
 
 def ira_taxable_capacity(person: Person) -> float:

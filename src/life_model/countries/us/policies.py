@@ -17,9 +17,12 @@
 
 from typing import TYPE_CHECKING
 
+from ...currency import format_money
 from ...ledger import FlowKind
 from ...model import Event
 from ...tax.income import preserved_income
+from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
+from .ira_year import IRADistribution, from_dollars, in_dollars
 from .profile import us_profile
 
 if TYPE_CHECKING:
@@ -159,9 +162,7 @@ def convert_to_roth(
     the top of that bracket, from the year's income so far: call it in December for the whole year).
     """
     from .agents.job401k import Job401kAccount
-    from .agents.roth_ira import RothIRA
-    from .agents.traditional_ira import _reduce_ira_basis, ira_basis_ratio
-    from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS
+    from .agents.traditional_ira import ira_basis_ratio
 
     if (amount is None) == (fill_bracket_pct is None):
         raise ValueError("give exactly one of amount or fill_bracket_pct")
@@ -180,7 +181,7 @@ def convert_to_roth(
             # what it still lacks is distributed first.
             ira.minimum.pay_rest()
         sources = [ira for ira in sources if ira.balance > 0]
-        available = sum(ira.balance for ira in sources)
+        available = sum(in_dollars(model, ira.balance, ira.currency) for ira in sources)
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
@@ -198,29 +199,52 @@ def convert_to_roth(
         converted = source.convert_pretax_to_roth(gross)
     else:
         if target is None:
-            target = person.roth_iras[0] if person.roth_iras else RothIRA(person)
-        converted = 0.0
-        received = 0.0
-        for ira in sources:
-            if converted >= gross:
-                break
-            taken = ira.withdraw(gross - converted)
-            if taken > 0:
-                # What reaches the Roth, in its currency (the amount itself unless the currencies differ).
-                received += model.ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
-            converted += taken
-        nontaxable = converted * (1 - taxable_fraction)
-        if nontaxable > 0:
-            _reduce_ira_basis(person, nontaxable)
-            person.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, nontaxable)
-        taxable = converted - nontaxable
-        if taxable > 0:
-            from ...tax.income import IncomeType
-
-            person.income.add(
-                IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion", currency=person.currency
-            )
-        target.receive_conversion(received, taxable)
+            target = person.roth_iras[0] if person.roth_iras else _open_roth_ira(person, sources[0])
+        converted = _convert_iras(person, sources, target, gross, taxable_fraction, cause)
     us_profile(person).roth_conversions_ytd += converted
-    model.event_log.add(Event(f"{person.name} converted {model.format_money(converted)} to Roth"))
+    money = format_money(converted, US_TAX_CURRENCY) if model.multi_currency else model.format_money(converted)
+    model.event_log.add(Event(f"{person.name} converted {money} to Roth"))
+    return converted
+
+
+def _open_roth_ira(person: "Person", source):
+    """A Roth IRA for a conversion from ``source``: in its country and currency, also when its owner lives in another."""
+    from .agents.roth_ira import RothIRA
+
+    if not person.model.multi_currency:
+        return RothIRA(person)
+    return RothIRA(person, jurisdiction=source.jurisdiction, currency=source.currency)
+
+
+def _convert_iras(person: "Person", sources: list, target, gross: float, taxable_fraction: float, cause: str) -> float:
+    """Move ``gross`` dollars from the traditional IRAs ``sources``, in order, to the Roth IRA ``target``, and book the
+    income of each currency's part in that currency. Returns what was converted, in dollars."""
+    model = person.model
+    ledger = model.ledger
+    converted = 0.0
+    parts: dict[str, list] = {}  # by currency: what came out, what reached the Roth IRA (in its currency), the entries
+    for ira in sources:
+        if converted >= gross:
+            break
+        taken = ira.withdraw(from_dollars(model, gross - converted, ira.currency))
+        if taken > 0:
+            since = len(ledger.entries)
+            received = ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
+            part = parts.setdefault(ira.currency, [0.0, 0.0, set()])
+            part[0] += taken
+            part[1] += received
+            part[2] |= {entry.seq for entry in ledger.entries[since:]}
+        converted += in_dollars(model, taken, ira.currency)
+    for currency, (taken, received, transfers) in parts.items():
+        untaxed = taken * (1 - taxable_fraction)
+        conversion = IRADistribution(
+            person,
+            taken,
+            currency,
+            source="roth_conversion",
+            memo=OTHER_UNTAXED_DISTRIBUTIONS,
+            transfers=transfers,
+        )
+        conversion.book(untaxed)
+        conversion.lot = target.receive_conversion(received, received * (taken - untaxed) / taken)
     return converted

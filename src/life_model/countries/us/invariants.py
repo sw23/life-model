@@ -64,7 +64,6 @@ def _over_compensation(
 
     * the year a run starts within, whose earlier pay the model does not know;
     * a return that excludes foreign earned income, which does not show the compensation left;
-    * the contributions of somebody who died (an heir has the account);
     * those of somebody who has nothing left in the ``accounts`` they went to, nor of the year's conversions from them in a
       Roth IRA (there was nothing more to take out)."""
     from .compensation import compensation_known
@@ -80,11 +79,7 @@ def _over_compensation(
             returned[entry.agent_id] = returned.get(entry.agent_id, 0.0) + entry.amount
     violations = []
     for r in ctx.returns:
-        holders = [
-            m
-            for m in r.member_ids
-            if m in people and not people[m].is_deceased and _still_holds(ctx, accounts.get(m, []))
-        ]
+        holders = [m for m in r.member_ids if m in people and _still_holds(ctx, accounts.get(m, []))]
         kept = sum(ira.get(member, 0.0) - returned.get(member, 0.0) for member in holders)
         if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
             continue
@@ -105,12 +100,13 @@ def _over_compensation(
 
 
 def _still_holds(ctx: YearContext, accounts: "list[Any]") -> bool:
-    """Whether the IRAs ``accounts`` that took the year's contributions have money left, or a Roth IRA has some of what was
-    converted from them after a contribution."""
+    """Whether the IRAs ``accounts`` that took the year's contributions have money left, an heir's inherited account
+    included, or a Roth IRA has some of what was converted from them after a contribution."""
     from ...ledger import account_label
+    from .ira_year import money_of
     from .tax.returned_contributions import conversions_after_contributions
 
-    if any(account.balance > MONEY_TOLERANCE for account in accounts):
+    if any(money_of(account).balance > MONEY_TOLERANCE for account in accounts):
         return True
     agents = ctx.agents_by_label()
     converted_to = conversions_after_contributions(ctx.entries, {account_label(a) for a in accounts})

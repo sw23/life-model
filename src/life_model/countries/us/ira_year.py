@@ -1,0 +1,347 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""A person's year in their IRAs: who contributed what, what was distributed and converted, and Form 8606.
+
+* The year's contributions to an IRA are its contributor's, whoever has the account by the year end: a spouse takes it over
+  at a death, and another heir gets its money in an inherited account (:func:`contributed_iras`, :func:`money_of`).
+* Every distribution from a traditional IRA, a conversion to a Roth IRA included, is noted (:class:`IRADistribution`). It
+  is booked with the share of nondeductible basis the IRAs hold at the time, and the year end figures it again.
+* :class:`Form8606` figures the year (Form 8606, Part I): the basis at the start of the year and the year's nondeductible
+  contributions (lines 1 to 3) over the value of all the owner's traditional IRAs at the year end with the year's
+  distributions and conversions (lines 6 to 9) is the share of each of them that is not taxed (lines 10 to 12), in
+  whatever month it was made (IRC §408(d)(2)). For somebody who died, the value is that at the death.
+"""
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from ...tax.income import IncomeEntry, IncomeType
+from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
+
+if TYPE_CHECKING:
+    from ...people.person import Person
+
+__all__ = [
+    "Form8606",
+    "IRADistribution",
+    "IRAYear",
+    "IRAsAtDeath",
+    "add_basis",
+    "contributed_iras",
+    "from_dollars",
+    "in_dollars",
+    "money_of",
+    "return_basis",
+]
+
+#: Less than half a cent is no difference.
+_NOTHING = 0.005
+
+#: The source of the 10% additional tax on a conversion drawn from a Roth IRA within five years.
+RECAPTURE_SOURCE = "roth_conversion_recapture"
+
+
+def in_dollars(model: Any, amount: float, currency: str) -> float:
+    """``amount`` of ``currency`` in dollars at this month's rate."""
+    if not model.multi_currency or currency == US_TAX_CURRENCY:
+        return amount
+    return model.fx.convert(amount, currency, US_TAX_CURRENCY)
+
+
+def from_dollars(model: Any, amount: float, currency: str) -> float:
+    """``amount`` dollars in ``currency`` at this month's rate."""
+    if not model.multi_currency or currency == US_TAX_CURRENCY:
+        return amount
+    return model.fx.convert(amount, US_TAX_CURRENCY, currency)
+
+
+def contributed_iras(person: "Person", kind: str) -> "list[Any]":
+    """The IRAs (``"traditional"`` or ``"roth"``) that ``person`` contributed to this year, whoever has them now."""
+    registries = person.model.registries
+    accounts = registries.traditional_iras if kind == "traditional" else registries.roth_iras
+    held = accounts.get_all_items() if person.is_deceased else accounts.get_items(person)
+    return [account for account in held if account.contributions_of(person) > 0]
+
+
+def money_of(ira: Any) -> Any:
+    """The account that has the money of ``ira`` now: the inherited one after it passed to an heir other than the
+    spouse, else itself."""
+    return ira if ira.passed_to is None else ira.passed_to
+
+
+def add_basis(ira: Any, amount: float) -> None:
+    """Add ``amount`` (dollars) of nondeductible contributions to the basis in ``ira``, or in the inherited account that has
+    its money. What was paid out to an heir at once is so much less income of theirs."""
+    if ira.paid_out is None:
+        money_of(ira).form_8606.contribute(from_dollars(ira.model, amount, ira.currency))
+        return
+    heir, entry = ira.paid_out
+    amount = min(from_dollars(ira.model, amount, entry.currency or ira.currency), entry.amount)
+    entry.amount -= amount
+    currency = entry.currency if ira.model.multi_currency else None
+    heir.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, amount, currency=currency)
+    heir.income.touch()
+
+
+def return_basis(iras: "list[Any]", amount: float, year: int) -> None:
+    """Take ``amount`` (dollars) off the nondeductible basis in ``iras``, in proportion to each one's, as recovered in
+    ``year``; a negative amount gives it back."""
+    if not iras:
+        return
+    model = iras[0].model
+    held = [in_dollars(model, _basis_of(ira), ira.currency) for ira in iras]
+    total = sum(held)
+    if total <= 0:
+        if amount > 0:
+            return
+        # Nothing to go by: the first with money left in it.
+        chosen = next((ira for ira in iras if money_of(ira).balance > 0), iras[0])
+        held = [float(ira is chosen) for ira in iras]
+        total = 1.0
+    for ira, basis in zip(iras, held, strict=True):
+        if basis <= 0:
+            continue
+        part = from_dollars(model, amount * basis / total, ira.currency)
+        holder = money_of(ira)
+        if holder is ira:
+            ira.form_8606.recover(part, year)
+        else:
+            part = min(part, holder.form_8606.amount)
+            holder.form_8606.amount -= part
+            ira.form_8606.recovered[year] = ira.form_8606.recovered.get(year, 0.0) + part
+
+
+def _basis_of(ira: Any) -> float:
+    return money_of(ira).form_8606.amount
+
+
+@dataclass(eq=False)
+class IRADistribution:
+    """One distribution from a person's traditional IRAs, or one conversion of their money to a Roth IRA."""
+
+    person: "Person"
+    #: What came out, in :attr:`currency` (the IRA's).
+    amount: float
+    currency: str
+    #: The source of its income entry: ``"ira"``, ``"rmd"``, ``"roth_conversion"``, ...
+    source: str
+    #: The ledger memo that takes the untaxed part.
+    memo: str
+    #: The IRA it came from, None for a conversion.
+    origin: Any = None
+    #: The rate (a fraction) of the additional tax on the taxable part.
+    penalty_rate: float = 0.0
+    #: The part of :attr:`amount` that recovers basis, as the income ledger has it.
+    untaxed: float = 0.0
+    #: The month it was made in.
+    month: int = 0
+    #: Its entry on the income ledger, None while nothing of it is taxed.
+    entry: IncomeEntry | None = None
+    #: A conversion's lot in the Roth IRA, and the ledger entries that moved it (their ``seq``).
+    lot: Any = None
+    transfers: "set[int]" = field(default_factory=set)
+
+    @property
+    def income(self) -> float:
+        """The taxable part of it on the U.S. return, in dollars."""
+        return 0.0 if self.entry is None else self.entry.amount_in(US_TAX_CURRENCY, self.person.model.fx)
+
+    def book(self, untaxed: float) -> None:
+        """Post it to the owner's income ledger with ``untaxed`` of it recovering basis, and note it for the year end. The
+        caller posts the additional tax."""
+        from .profile import us_profile
+
+        model = self.person.model
+        self.month = model.month
+        recovered = in_dollars(model, untaxed, self.currency)
+        if untaxed > 0:
+            return_basis(self.person.traditional_iras, recovered, model.year)
+            self._add_memo(untaxed)
+        self.untaxed = untaxed
+        taxable = self.amount - untaxed
+        if taxable > 0:
+            self._enter(taxable)
+        year = us_profile(self.person).ira_year
+        year.distributions.append(self)
+        year.recovered += recovered
+
+    def _add_memo(self, amount: float) -> None:
+        currency = self.currency if self.person.model.multi_currency else None
+        self.person.income.add_memo(self.memo, amount, currency=currency)
+
+    def _enter(self, taxable: float) -> None:
+        income = self.person.income
+        currency = self.currency if self.origin is None else None
+        income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=self.source, origin=self.origin, currency=currency)
+        self.entry = income.entries[-1]
+        self.entry.month = self.month
+
+    def tax(self, untaxed: float) -> None:
+        """Figure it again with ``untaxed`` of it recovering basis: its income in the month it was made, the additional
+        tax, and what the Roth IRA remembers of a conversion. The basis itself stays as it is."""
+        change = untaxed - self.untaxed
+        taxable = self.amount - untaxed
+        booked = 0.0 if self.entry is None else self.entry.amount
+        if abs(change) < _NOTHING and abs(taxable - booked) < _NOTHING:
+            return
+        income = self.person.income
+        before, self.untaxed = self.untaxed, untaxed
+        self._add_memo(untaxed - before)
+        if self.entry is not None:
+            self.entry.amount = taxable
+        elif taxable > 0:
+            self._enter(taxable)
+        if self.penalty_rate:
+            _add_penalty(income, "early_withdrawal", (taxable - booked) * self.penalty_rate)
+        if self.lot is not None:
+            self._tax_lot(taxable / self.amount if self.amount > 0 else 0.0)
+        income.touch()
+
+    def _tax_lot(self, share: float) -> None:
+        """Set the taxed ``share`` of the conversion in the Roth IRA, and of what was drawn from it with the additional
+        tax."""
+        lot, income = self.lot, self.person.income
+        if lot.drawn_early > 0 and income.penalties_by_source.get(RECAPTURE_SOURCE, 0.0) > 0:
+            rate = self.person.model.config.retirement.early_withdrawal_penalty_rate / 100
+            _add_penalty(income, RECAPTURE_SOURCE, lot.drawn_early * (share - lot.taxed_share) * rate)
+        lot.taxed_share = share
+        lot.taxable = lot.amount * share
+
+    def shrink(self, amount: float) -> None:
+        """Count ``amount`` of a conversion as never made: the contribution it was is returned. The Roth IRA's lot loses it
+        too."""
+        kept = 1 - amount / self.amount
+        self.lot.amount = max(0.0, self.lot.amount - amount)
+        self.lot.taxable = self.lot.amount * self.lot.taxed_share
+        self.amount -= amount
+        self.tax(self.untaxed * kept)
+
+
+def _add_penalty(income: Any, source: str, amount: float) -> None:
+    """Add ``amount``, or take a negative one off, the additional tax ``income`` has from ``source``."""
+    total = income.penalties_by_source.get(source, 0.0) + amount
+    if total > _NOTHING:
+        income.penalties_by_source[source] = total
+    else:
+        income.penalties_by_source.pop(source, None)
+
+
+@dataclass
+class IRAsAtDeath:
+    """The traditional IRAs of somebody who died, as they were at the death."""
+
+    iras: "list[Any]"
+    #: What they were worth together, and the nondeductible basis in them, in dollars.
+    value: float
+    basis: float
+    #: The position of the death in the model's money ledger.
+    seq: int
+
+
+@dataclass
+class IRAYear:
+    """What a person's U.S. record notes of the year in their IRAs (``USProfile.ira_year``)."""
+
+    #: The year's distributions and conversions from the person's traditional IRAs, in order.
+    distributions: list[IRADistribution] = field(default_factory=list)
+    #: What they have recovered of the basis in the IRAs, in dollars.
+    recovered: float = 0.0
+    #: The year's nondeductible contributions added to the basis (Form 8606 line 1), in dollars.
+    nondeductible: float = 0.0
+    #: What of the year's contributions was returned, with its net income, by IRA (``unique_id``).
+    returned: "dict[int, tuple[float, float]]" = field(default_factory=dict)
+    #: The person's traditional IRAs at their death, None for the living.
+    at_death: IRAsAtDeath | None = None
+
+    def note_death(self, person: "Person") -> None:
+        """Keep the traditional IRAs of ``person``, who is dying, as they are before they pass on."""
+        iras = list(person.traditional_iras)
+        basis = sum(in_dollars(ira.model, ira.nondeductible_basis, ira.currency) for ira in iras)
+        self.at_death = IRAsAtDeath(iras, _value(iras), basis, len(person.model.ledger.entries))
+
+
+def _value(iras: "list[Any]") -> float:
+    return sum(in_dollars(ira.model, ira.balance, ira.currency) for ira in iras)
+
+
+class Form8606:
+    """Part I of one person's Form 8606 for the current year, in dollars."""
+
+    def __init__(self, person: "Person"):
+        from .profile import us_profile
+
+        self.person = person
+        self.record = us_profile(person).ira_year
+
+    @property
+    def distributed(self) -> float:
+        """The year's distributions and conversions (lines 7 and 8)."""
+        model = self.person.model
+        return sum(in_dollars(model, d.amount, d.currency) for d in self.record.distributions)
+
+    @property
+    def iras(self) -> "list[Any]":
+        """The person's traditional IRAs: at the death, for somebody who died."""
+        return self.person.traditional_iras if self.record.at_death is None else self.record.at_death.iras
+
+    @property
+    def value(self) -> float:
+        """The value of all the traditional IRAs at the year end (line 6), or at the person's death."""
+        return (
+            _value(self.person.traditional_iras)
+            if self.record.at_death is None
+            else max(0.0, self.record.at_death.value)
+        )
+
+    @property
+    def basis(self) -> float:
+        """The basis before the year's distributions, with the nondeductible contributions noted so far (line 3)."""
+        if self.record.at_death is None:
+            model = self.person.model
+            left = sum(in_dollars(model, i.nondeductible_basis, i.currency) for i in self.person.traditional_iras)
+        else:
+            left = self.record.at_death.basis + self.record.nondeductible
+        return left + self.record.recovered
+
+    def _untaxed(self, basis: float) -> float:
+        """The part of :attr:`distributed` that a ``basis`` makes untaxed (lines 10 to 13)."""
+        out = self.distributed
+        whole = self.value + out
+        return out * min(1.0, basis / whole) if whole > 0 else 0.0
+
+    def figure(self, *, contributed: float | None = None) -> None:
+        """Tax the year's distributions by the form, on the income ledger and in the Roth IRAs.
+
+        ``contributed``: the year's contributions, deductible or not, when their deduction depends on the income. With some
+        of them nondeductible the untaxed part is then that of Pub. 590-B, Worksheet 1-1, which counts them all as basis
+        (line 8), unless the form's basis is less: then it is the form's."""
+        if not self.record.distributions:
+            return
+        basis = self.basis
+        untaxed = self._untaxed(basis)
+        if contributed is not None and self.record.nondeductible > 0:
+            worksheet = self._untaxed(basis - self.record.nondeductible + contributed)
+            untaxed = worksheet if basis >= worksheet else untaxed
+        self._tax(untaxed)
+
+    def figure_before_the_deduction(self, contributed: float) -> None:
+        """Tax the year's distributions as the income that limits the deduction counts them: with all of the year's
+        contributions, ``contributed``, as basis (Pub. 590-B, Worksheet 1-1)."""
+        self._tax(self._untaxed(self.basis - self.record.nondeductible + contributed))
+
+    def _tax(self, untaxed: float) -> None:
+        out = self.distributed
+        for distribution in self.record.distributions:
+            distribution.tax(distribution.amount * (untaxed / out) if out > 0 else 0.0)
+
+    def finish(self) -> None:
+        """Take what the distributions, as they are taxed now, recover off the basis in the IRAs (line 14)."""
+        model = self.person.model
+        recovered = sum(in_dollars(model, d.untaxed, d.currency) for d in self.record.distributions)
+        change = recovered - self.record.recovered
+        if abs(change) >= _NOTHING:
+            return_basis(self.iras, change, model.year)
+            self.record.recovered = recovered

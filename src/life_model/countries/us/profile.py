@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...people.country_profile import CountryProfile, ElectionTerm
+from .ira_year import IRAYear
 from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
@@ -120,6 +121,12 @@ class USProfile(CountryProfile):
         self.elective_deferrals_ytd: float = 0.0
         #: This year's Roth conversions.
         self.roth_conversions_ytd: float = 0.0
+        #: This year's distributions from the person's traditional IRAs, for Form 8606.
+        self.ira_year = IRAYear()
+        #: At the person's death: their jobs and pensions, which an heir has from then on, and whether one of them covered
+        #: the person in the year (:func:`~life_model.countries.us.tax.household.active_participant`); None before it.
+        self.work_at_death: list[Any] = []
+        self.covered_at_death: bool | None = None
         #: Medical costs reimbursed tax-free from HSAs this year.
         self.hsa_medical_reimbursed: float = 0.0
         #: This year's qualified charitable distributions, over all of the person's IRAs.
@@ -137,6 +144,7 @@ class USProfile(CountryProfile):
         """Start the next year's limits empty."""
         self.elective_deferrals_ytd = 0.0
         self.roth_conversions_ytd = 0.0
+        self.ira_year = IRAYear()
         self.hsa_medical_reimbursed = 0.0
         self.charitable_distributions_ytd = 0.0
 
@@ -171,6 +179,17 @@ class USProfile(CountryProfile):
             return self.elections
         kept = [term for term in self.elections if term.name != SEPARATE_RETURNS]
         return [*kept, ElectionTerm(SEPARATE_RETURNS, True, None, None)]
+
+    def note_death(self) -> None:
+        """Keep, as the person dies, what their last return needs of the accounts, jobs and pensions that pass on."""
+        from .tax.household import active_participant
+
+        person = self.person
+        if person is None or self.covered_at_death is not None:
+            return
+        self.ira_year.note_death(person)
+        self.covered_at_death = active_participant(person)
+        self.work_at_death = [*person.jobs, *person.pensions]
 
     def on_marriage(self, spouse: "Person") -> None:
         """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`), and

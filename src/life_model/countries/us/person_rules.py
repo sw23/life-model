@@ -40,6 +40,7 @@ from .income_rules import (
     ledger_ordinary_taxable,
     ledger_preferential_income,
 )
+from .ira_year import contributed_iras
 from .profile import us_profile, us_record
 from .tax.deductions import (
     booked_in_dollars,
@@ -429,7 +430,8 @@ def ira_contributions_ytd(person: "Person") -> float:
 
     Used to enforce the single IRA contribution limit shared across account types.
     """
-    return sum(a.contributions_ytd for a in (*person.roth_iras, *person.traditional_iras))
+    iras = (*contributed_iras(person, "roth"), *contributed_iras(person, "traditional"))
+    return sum(ira.contributions_of(person) for ira in iras)
 
 
 def taxable_income(person: "Person") -> float:
@@ -1096,6 +1098,7 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
 
+    us_profile(decedent).note_death()
     pretax: list[Bequest] = []
     roth: list[Bequest] = []
     for account in accounts:
@@ -1117,6 +1120,7 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     for account, amount, *_ in roth:
         if amount > 0:
             inherited = InheritedRothAccount.pass_on(account, beneficiary, decedent, amount)
+            account.passed_to = inherited
             _post_bequest(decedent, account, amount, inherited, beneficiary)
 
 
@@ -1180,6 +1184,7 @@ def distribute_inherited_pretax(
     minimums = []
     for account, taken, basis, minimum in bequests:
         inherited = InheritedPretaxAccount.pass_on(account, beneficiary, decedent, taken, basis=basis)
+        account.passed_to = inherited
         _post_bequest(decedent, account, taken, inherited, beneficiary)
         minimums.append((inherited, minimum))
     # Once every account is there, since their after-tax money comes back over all of them.
@@ -1197,12 +1202,15 @@ def _pay_lump_sum(decedent: "Person", beneficiary: "Person", bequests: "list[Beq
         beneficiary.income.add(
             IncomeType.PRETAX_DISTRIBUTION, total * taxable, source="inherited", currency=decedent.currency
         )
+        for bequest in bequests:
+            bequest.account.paid_out = (beneficiary, beneficiary.income.entries[-1])
     beneficiary.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, total * (1.0 - taxable))
     destination = beneficiary.cash_destination
     arrived = 0.0
     for account, amount, *_ in bequests:
         if decedent.model.multi_currency:
             beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount * taxable, source="inherited", origin=account)
+            account.paid_out = (beneficiary, beneficiary.income.entries[-1])
         arrived += _post_bequest(decedent, account, amount, destination, beneficiary)
     beneficiary.receive_cash(arrived, source=f"inherited retirement from {decedent.name}", post=False)
 

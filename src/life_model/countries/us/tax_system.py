@@ -586,8 +586,10 @@ class USTaxSystem(TaxSystemDefaults):
     # ----------------------------------------------------------------------------------------------
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """The last earnings test of the person's Social Security, and the repayment of what it finds overpaid
+        """Note what the person's last return needs of what passes on (``USProfile.note_death``). The last earnings test of the person's
+        Social Security, and the repayment of what it finds overpaid
         (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`)."""
+        us_profile(person).note_death()
         claim = person.public_pension("social_security")
         if claim is not None:
             claim.settle_at_death()
