@@ -5,6 +5,7 @@ import { Comparison, ComparisonBar } from "./components/Comparison";
 import type { Draft } from "./components/fields";
 import { Findings } from "./components/Findings";
 import { HouseholdEditor } from "./components/HouseholdEditor";
+import { Message, Messages } from "./components/Message";
 import { Results } from "./components/Results";
 import { TextEditor } from "./components/TextEditor";
 import { ThemeButton } from "./components/ThemeButton";
@@ -15,7 +16,7 @@ import type { Catalog, Engine, WarmStart } from "./engine/types";
 import { same } from "./history";
 import { householdCountry } from "./household/countries";
 import { newHousehold } from "./household/edit";
-import { type Before, loadBefore, loadResults, loadSaved, saveBefore, saveResults } from "./household/storage";
+import { type Before, loadBefore, loadResults, loadSaved, saveBefore, savedText, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
 import { useHistory } from "./useHistory";
@@ -28,6 +29,8 @@ interface Notice {
   message: string;
   /** The household to go back to. */
   undo?: Household;
+  /** Whether that is another tab's, which may run another version of the page. */
+  fromElsewhere?: boolean;
 }
 
 async function fetchWarmStart(): Promise<WarmStart> {
@@ -65,8 +68,15 @@ export function App() {
   const [before, setBefore] = useState<Before | null>(loadBefore);
   const file = useRef<HTMLInputElement>(null);
   const draft = useRef<Draft | null>(null);
-  const { saved, keep } = useSaved(household, draft);
+  // What this page last read from the browser: while it is unchanged, another tab's can take its place.
+  const loaded = useRef(household);
+  // What a household was compared with when another took its place, to come back with it.
+  const comparisons = useRef(new WeakMap<Household, Before | null>());
+  const { saved, keep } = useSaved(household, draft, () => followOther());
   const elsewhere = saved === "elsewhere";
+  // The household for which the visitor closed the question about another tab's: an edit asks again.
+  const [putOff, setPutOff] = useState<Household | null>(null);
+  const asking = elsewhere && putOff !== household;
   const simulation = useSimulation(upgraded ? engine : null, household);
   // Results to show until the simulator has run: those of the last visit, or those the site has for a new household.
   const [early, setEarly] = useState(() => {
@@ -90,6 +100,19 @@ export function App() {
   useEffect(() => {
     if (!elsewhere) saveBefore(before);
   }, [before, elsewhere]);
+  useEffect(() => {
+    if (!elsewhere) setPutOff(null);
+  }, [elsewhere]);
+  const last = useRef(household);
+  useEffect(() => {
+    const left = last.current;
+    last.current = household;
+    const itsOwn = comparisons.current.get(household);
+    if (left === household || itsOwn === undefined) return;
+    comparisons.current.delete(household);
+    comparisons.current.set(left, before);
+    setBefore(itsOwn);
+  }, [household]);
   useEffect(() => {
     if (!engine || !before || before.outcome) return;
     let wanted = true;
@@ -119,6 +142,7 @@ export function App() {
       } while (old !== beforeTyping()); // the field was left meanwhile
       if (!same(next, old)) {
         // The steps before an upgrade are in the older format, which cannot be simulated.
+        if (loaded.current === household) loaded.current = next;
         flushSync(() => history.reset(next));
         draft.current?.retype();
       }
@@ -144,6 +168,7 @@ export function App() {
       }));
       history.set(next);
       if (isAnother) {
+        comparisons.current.set(household, before);
         setYear(null);
         setBefore(null);
       }
@@ -152,6 +177,7 @@ export function App() {
 
   const open = (next: Household) => {
     opened.current = next;
+    comparisons.current.set(household, before);
     history.set(next);
     setYear(null);
     setNotice(null);
@@ -161,6 +187,11 @@ export function App() {
   const edit = (next: Household) => {
     history.type(next);
     setNotice(null);
+  };
+  const undoNotice = () => {
+    if (!notice?.undo) return;
+    edit(notice.undo);
+    if (notice.fromElsewhere) setUpgraded(false);
   };
   const step = (go: () => void) => () => {
     go();
@@ -177,14 +208,36 @@ export function App() {
   const mayReplace = () =>
     (opened.current === household && (before === null || before.household === household)) ||
     confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
-  /** Go on from what another tab saved. */
+  /** Show what another tab saved, which `show` puts in the place of this page's. */
+  const load = (show: (next: Household) => void) => {
+    const [next, itsBefore] = [loadSaved() ?? newHousehold(new Date().getFullYear()), loadBefore()];
+    loaded.current = next;
+    show(next);
+    setBefore(itsBefore);
+    setUpgraded(false); // the other tab may run another version of the page
+  };
   const loadOther = () => {
     draft.current?.finish();
-    history.set(loadSaved() ?? newHousehold(new Date().getFullYear()));
-    setBefore(loadBefore());
+    comparisons.current.set(household, before);
+    load(history.set);
     setYear(null);
-    setUpgraded(false); // the other tab may run another version of the page
     setNotice({ message: "This is the household from the other tab.", undo: household });
+  };
+  /** Go on from what another tab saved without a question, if this page has changed nothing that would be lost. */
+  const followOther = () => {
+    const isEdited = household !== loaded.current || draft.current !== null || text !== null;
+    const losesComparison = before !== null && !same(before.household, loadBefore()?.household);
+    // Nothing is stored after the visitor has cleared the browser's data too: this page may have the last copy.
+    if (isEdited || losesComparison || savedText() === null) return false;
+    flushSync(() => load(history.replace));
+    return true;
+  };
+  const keepThis = () => {
+    const itsBefore = loadBefore();
+    const other = keep();
+    if (!other) return;
+    comparisons.current.set(other, itsBefore);
+    setNotice({ message: "This household is saved in place of the one from the other tab.", undo: other, fromElsewhere: true });
   };
   const say = (message: string, undo?: Household) => setNotice({ message, undo });
   const attemptTo = async (action: (engine: Engine) => Promise<void>) => {
@@ -381,9 +434,9 @@ export function App() {
         </div>
       </main>
 
-      <div className="notices">
-        {elsewhere && (
-          <section className="card notice problem" role="alert">
+      <Messages>
+        {asking && (
+          <Message problem takesFocus={putOff === null} onClose={() => setPutOff(household)}>
             <p>
               Another tab has changed your household, so this page no longer saves it. Load the household from the other tab,
               or keep the one on this page in its place?
@@ -392,18 +445,18 @@ export function App() {
               <button type="button" onClick={loadOther}>
                 Load the other one
               </button>
-              <button type="button" onClick={keep}>
+              <button type="button" onClick={keepThis}>
                 Keep this one
               </button>
             </div>
-          </section>
+          </Message>
         )}
         {notice && (
-          <section className={`card notice${notice.undo ? "" : " problem"}`} role="alert">
+          <Message about={notice} problem={!notice.undo} onClose={() => setNotice(null)}>
             <p>{notice.message}</p>
             <div className="buttons">
               {notice.undo && (
-                <button type="button" onClick={() => notice.undo && edit(notice.undo)}>
+                <button type="button" onClick={undoNotice}>
                   Undo
                 </button>
               )}
@@ -411,18 +464,28 @@ export function App() {
                 Dismiss
               </button>
             </div>
-          </section>
+          </Message>
         )}
-      </div>
+      </Messages>
 
       <footer>
         {
           {
             saved: "Your household is saved in this browser and is never uploaded.",
+            pending:
+              "The number you are typing is saved once you leave its field, press Enter or stop for a second. Your household is never uploaded.",
             refused: "This browser is not saving your household: save it to a file to keep it. It is never uploaded.",
             elsewhere: "This page is not saving your household, since another tab has changed it. It is never uploaded.",
           }[saved]
         }{" "}
+        {elsewhere && !asking && (
+          <>
+            <button type="button" className="link" onClick={() => setPutOff(null)}>
+              Choose which to go on with
+            </button>
+            .{" "}
+          </>
+        )}
         {supportsAgents() && "If you have an AI agent in your browser use this page, what it reads goes to that agent's provider. "}
         life-model is beta software, and its results are not financial advice.
       </footer>

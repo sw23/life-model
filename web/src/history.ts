@@ -33,3 +33,6 @@ export function redo<T>({ past, present, future }: History<T>): History<T> {
   if (future.length === 0) return { past, present, future, group: null };
   return { past: [...past, present], present: future[0], future: future.slice(1), group: null };
 }
+
+/** `next` in the place of the present, as one that the steps before and after lead to and from as well. */
+export const replacePresent = <T>({ past, future }: History<T>, next: T): History<T> => ({ past, present: next, future, group: null });

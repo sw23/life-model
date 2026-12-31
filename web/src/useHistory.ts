@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { hasLeftWindow } from "./focus";
-import { begin, change, redo, undo } from "./history";
+import { begin, change, redo, replacePresent, undo } from "./history";
 
 /** The text field that has the focus, if one has. */
 function focusedText(): HTMLInputElement | null {
@@ -69,6 +69,8 @@ export function useHistory<T>(initial: () => T) {
     },
     /** Start again from `next`, with nothing to undo. */
     reset: (next: T) => setHistory(begin(next)),
+    /** Take `next` in the place of the value, which is no step. */
+    replace: (next: T) => setHistory((last) => replacePresent(last, next)),
     undo: () => setHistory(undo),
     redo: () => setHistory(redo),
   };

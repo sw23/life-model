@@ -33,7 +33,8 @@ python -m pytest web/tests    # the Python bridge, and every edit the form offer
 `web/tests/form_edits.mjs` applies each edit to a new household, to every example and to those in `linked_households.mjs`,
 whose parts name each other in every way that a spec allows. `test_form_edits.py` checks that the simulator accepts the
 results. When the form gains an edit, add it there. When a spec gains a field that holds the id of something, a test asks
-for it in `linked_households.mjs`: an edit that removes what is named has to clean the field up (`src/household/links.ts`).
+for it in `linked_households.mjs`: an edit that removes what is named has to clean the field up (`src/household/links.ts`), and
+say so when it changes more than was asked.
 
 An edit can depend on what it changes: a new age moves the years someone has lived in Canada. So a `NumberField` makes each
 text typed in it an edit of the household as it was before the first one, and typing 46 over 45 never goes through an age
@@ -42,12 +43,18 @@ of 4. `typeInForm` in `scripts/smoke.mjs` types a digit at a time to check it.
 `HouseholdEditor` keeps each new salary that nobody has entered at what the job would pay, after every edit (`followPay`).
 
 What the simulator finds wrong with a household is written for its text, and what it warns of while it runs is for its developers.
-`findingText.ts` has the page's own words for each code that the form can lead to, with details that `bridge.py` takes from the
-message; anything else is shown in the simulator's words, with its place in the text. Tests fail when `src/life_model` gains
-a warning of a run without a code, or an edit of the form leads to a finding without the page's words.
+`findingText.ts` has the page's own words for each code that the form can lead to. The details they name come from `bridge.py`: from
+the household where it can tell them (`_DETAILS`), or else from the message (`_CODES`), whose words can change. Anything else is
+shown in the simulator's words, with its place in the text. Tests fail when `src/life_model` gains a warning of a run without a
+code, or edits of the form lead to a finding without the page's words. `web/tests/visitor_edits.mjs` makes those edits: each one the
+form offers, with numbers at their limits and events in any order, and several in a row picked at random (always the same ones).
+When the form gains a field, add it there too.
 
-`src/useSaved.ts` keeps the household in the browser: never over one that another tab has saved since, and with a number only once
-its field is left or its typing pauses.
+`src/useSaved.ts` keeps the household in the browser. A number being typed is saved once its field is left, on Enter, after a second,
+or when the page is hidden or left, and the footer says so until then. A household that another tab has saved since is never
+overwritten: a page that has changed nothing shows that one, and any other asks. `src/components/Message.tsx` is what the page says
+over the form: the question takes the focus, and anything else is a Tab away. `scripts/smoke_saving.mjs`, part of `npm run smoke`,
+checks all of this in Chrome.
 
 `node scripts/screenshots.mjs` makes the pictures of the guide from the build, and prints the amounts that the guide quotes.
 Run it when the page looks different.

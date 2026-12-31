@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { begin, change, type History, redo, undo } from "./history";
+import { begin, change, type History, redo, replacePresent, undo } from "./history";
 
 const after = (...changes: [string, (number | null)?][]) =>
   changes.reduce<History<string>>((history, [next, group = null]) => change(history, next, group), begin("a"));
@@ -45,4 +45,11 @@ it("keeps the last hundred steps", () => {
   const history = after(...Array.from({ length: 150 }, (_, i): [string] => [String(i)]));
   expect(history.past).toHaveLength(100);
   expect(history.past.at(-1)).toBe("148");
+});
+
+it("puts another value in the place of the present, which leaves the steps around it", () => {
+  const twice = change(change(begin("a"), "b", 1), "c", null);
+  const between = undo(twice);
+  expect(replacePresent(between, "x")).toEqual({ past: ["a"], present: "x", future: ["c"], group: null });
+  expect(change(replacePresent({ ...twice, group: 7 }, "x"), "y", 7).past).toEqual(["a", "b", "x"]);
 });
