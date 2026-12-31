@@ -129,6 +129,25 @@ class TestACouple(_Household):
                 accounts = self.hsa(alex, FAMILY, "max"), self.hsa(blake, FAMILY, theirs)
                 self.assertEqual(self.balances(*accounts), expected)
 
+    def test_an_override_above_half_leaves_the_other_the_rest(self):
+        # An override is taken as given. With a catch-up of 1,000, Blake's 6,000 use 5,000 of the family limit.
+        for age, expected in ((40, [2000, 6000]), (56, [3000, 6000])):
+            with self.subTest(age=age):
+                self.setUp()
+                alex, blake = self.couple((40, age))
+                accounts = self.hsa(alex, FAMILY, "max"), self.hsa(blake, FAMILY, "max", contribution_limit_annual=6000)
+                self.assertEqual(self.balances(*accounts), expected)
+
+    def test_an_override_above_half_that_the_bank_cannot_pay(self):
+        # Blake has nothing to pay the 6,000 with, and Alex a month without cash.
+        alex, blake = self.couple()
+        for person in (alex, blake):
+            person.bank_accounts[0].balance = 0
+        first, second = self.hsa(alex, FAMILY, "max"), self.hsa(blake, FAMILY, "max", contribution_limit_annual=6000)
+        self.model.step()
+        alex.receive_cash(50_000, "gift")
+        self.assertEqual(self.balances(first, second), [8000, 0])
+
     def test_the_catch_up_is_each_spouses_own(self):
         alex, blake = self.couple((56, 40))
         accounts = self.hsa(alex, FAMILY, "max"), self.hsa(blake, FAMILY, "max")

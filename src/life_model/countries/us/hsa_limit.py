@@ -19,10 +19,14 @@ has it all. A spouse whose plan has put in less than planned so far, for want of
 what that leaves is the other's as far as their plan wants it. The division of a month goes by the contributions before
 it, and what a spouse has left to the other they do not also keep, so it does not depend on which spouse's come first.
 
-What a plan puts in within its limit can still depend on that when cash is short: a plan paid from the bank holds back the
-tax the couple still owes (:func:`~life_model.policies.available_cash_after_tax`), which is less once the other spouse's
-contribution of the month is in. Among random couples short of cash that moves about 4 in 100, mostly by less than 5 dollars a
-year (21 at most in 900 couples), and it never takes a couple over the limit.
+An account's own override (``contribution_limit_annual``) is taken as given: what the plans put in under it, also beyond
+half, comes off what the other spouse may put in. The account itself is not held to the division, so if its cash comes only
+after the other spouse has used what it could not pay, the two go over the limit, and the invariant checker reports it.
+
+What a plan puts in within its limit can still depend on which spouse's comes first when cash is short: a plan paid from the
+bank holds back the tax the couple still owes (:func:`~life_model.policies.available_cash_after_tax`), which is less once the
+other spouse's contribution of the month is in. Among random couples short of cash that moves about 4 in 100, mostly by less
+than 5 dollars a year (21 at most in 900 couples).
 """
 
 from dataclasses import dataclass, field
@@ -154,11 +158,11 @@ def _payers(person: Any, month: Period) -> list:
     ]
 
 
-def planned_contributions(person: Any, year: int, most: float) -> list[float]:
+def planned_contributions(person: Any, year: int, most: float, *, overridden: bool = False) -> list[float]:
     """What the person's employers, paychecks and standing policies are to put into their HSAs in ``year``: at its start
     (index 0), then in each month. A plan of the maximum, and a savings sweep into an HSA, fill up to ``most``; a payroll
     plan pays only in the months of a paycheck, into the person's first HSA; and an account takes no more than its
-    override. Whether the bank has the cash is not looked at."""
+    override. Whether the bank has the cash is not looked at. ``overridden``: only what goes into accounts with one."""
     from ...policies import MAX
     from .payroll_deductions import PayrollDeductions
 
@@ -214,6 +218,8 @@ def planned_contributions(person: Any, year: int, most: float) -> list[float]:
                 left -= part
     for account in hsas:
         amounts, limit = by_account[id(account)], account.own_override
+        if overridden and limit is None:
+            continue
         total = sum(amounts)
         share = 1.0 if limit is None or total <= limit else limit / total
         planned = [before + amount * share for before, amount in zip(planned, amounts, strict=True)]
@@ -236,7 +242,7 @@ def _apart_from(person: Any, spouse: Any, year: int, law: Any) -> float:
 class _Claim:
     """A spouse's claim on the family limit shared with the other."""
 
-    #: What their plans can use of it this year, at most half.
+    #: What their plans can use of it this year, at most half or what an override lets them.
     share: float
     #: The part of :attr:`share` that they are not going to use, at the pace so far.
     unused: float
@@ -246,16 +252,27 @@ class _Claim:
     used: float
 
 
+def _overridden(person: Any, spouse: Any, year: int, shared: float, law: Any) -> float:
+    """What the person's plans put into accounts with an override of the limit ``shared`` with ``spouse``, however it is
+    divided."""
+    if all(account.own_override is None for account in person.hsas):
+        return 0.0
+    apart = _apart_from(person, spouse, year, law)
+    return min(shared, max(0.0, sum(planned_contributions(person, year, apart + shared, overridden=True)) - apart))
+
+
 def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Claim:
     """The person's :class:`_Claim` on the limit ``shared`` with ``spouse``."""
     model = person.model
     apart = _apart_from(person, spouse, year, law)
+    left = shared - _overridden(spouse, person, year, shared, law)
+    most = max(min(shared / 2, left), _overridden(person, spouse, year, shared, law))
     now = 0 if model.current_stage == "on_year_start" else model.month
     before = _contributed_before(person, now)
-    planned = planned_contributions(person, year, apart + shared / 2)
+    planned = planned_contributions(person, year, apart + most)
     due, to_come = sum(planned[:now]), sum(planned[now:])
     pace = min(1.0, max(0.0, before / due)) if due > 0 else 1.0
-    share = min(shared / 2, max(0.0, due + to_come - apart))
+    share = min(most, max(0.0, due + to_come - apart))
     unused = share - min(share, max(0.0, before + pace * to_come - apart))
     return _Claim(
         share,
