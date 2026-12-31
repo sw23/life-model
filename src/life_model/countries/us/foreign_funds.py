@@ -178,6 +178,7 @@ def leave(decedent: Any, account: Any, share: float) -> bool:
             own = marks(account, lot, taker, 1.0 - share) if joint else ()
             if marked and joint and is_community_property(account):
                 own = tuple(Mark(m.share, value * m.share, m.inclusions, m.kept) for m in own)
+            _keep(lot, decedent, theirs)  # (asked again before the engine's basis moves, the answer is the same)
             _keep(lot, taker, own + left)
             _done_with_spec(lot)
     return marked or not joint

@@ -421,7 +421,8 @@ class USIncomeView:
         sold_from: set[int] = set()
         if us_person and person.income.lot_sales:
             sold_from = {id(sale.account) for sale in person.income.lot_sales}
-            rebooked = [*rebooked, *foreign_funds.sold(person)]
+            sales = foreign_funds.sold(person)
+            rebooked = [*rebooked, *(sale for sale in sales if self.kind_in(sale.month) is not NONRESIDENT)]
         for entry in (*entries, *rebooked) if rebooked else entries:
             if not self.keeps(entry):
                 continue

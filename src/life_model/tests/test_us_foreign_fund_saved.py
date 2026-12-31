@@ -103,6 +103,13 @@ class TestASavedFund(unittest.TestCase):
         self.assertAlmostEqual(taken["included"], 34285.71, places=2)
         self.assertAlmostEqual(own["adjusted_basis"], taken["adjusted_basis"], places=2)
 
+    def test_a_death_in_the_first_year_after_it(self):
+        """Pat dies in June 2027, before the reloaded run has figured a December: whoever takes the fund has the saved basis."""
+        for joint, heir in ((False, "spouse"), (False, "heir"), (True, "spouse")):
+            with self.subTest(joint=joint, heir=heir):
+                account = fund(800000, 100000, joint=joint)
+                self.assertGoesOn(self.spec(account, other=BOTH, died=(2027, 6), heir=heir), 1)
+
     def test_what_a_spec_says(self):
         """Read and written back as it is before the first month. Without ``adjusted_basis``, the cost and what was included: 100,000 / 1.40
         and 400,000, so 2026 has 100,000. With it, its own: 571,428.57 less 521,428.57."""

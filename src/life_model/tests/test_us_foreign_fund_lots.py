@@ -18,15 +18,21 @@ $571,428.57, $640,000 and $500,000, for $71,428.57.
 
 import copy
 import unittest
+import warnings
 
 import yaml
 
+from ..account.bank import BankAccount
+from ..account.brokerage import BrokerageAccount, Lot
 from ..api import build
 from ..countries.us.income_rules import net_investment_income
 from ..cross_border.moves import lot_cost
+from ..jurisdiction import Jurisdiction
 from ..tax.income import IncomeEntry, IncomeType, preserved_income
+from .stub_countries import register_stub_countries
 from .test_ca_us_citizen_december_sale import fund
 from .test_ca_us_citizens_joint_fund import BOTH, CANADIAN, us_returns
+from .test_us_cross_border import _model, _person
 from .test_us_funds_at_a_death import household
 
 RATES = {2026: 1.40, 2027: 1.25, 2028: 1.60}
@@ -179,6 +185,31 @@ class TestLotsApart(Case):
                     robin = [found.get(("robin", year), 0) for year in (2027, 2028)]
                     for amount, hand in zip(robin, heirs if other == BOTH else (0, 0), strict=True):
                         self.assertAlmostEqual(amount, hand, places=2)
+
+    def test_a_loss_before_an_arrival(self):
+        """Sam lives in ZY until June 2026 and in the U.S. from July. The fund's lot below its cost, sold in March, is a loss of a
+        non-resident alien, which no U.S. return has (§871(a)(2) taxes no such gain either)."""
+        register_stub_countries(self)
+        for month, hand in (("2026-07", 0), ("2026-02", -3000)):
+            with self.subTest(arrival=month):
+                model = _model()
+                arrival = [(month, Jurisdiction("US", "TX"))]
+                sam = _person(model, "Sam", country="ZY", citizenships=["ZY"], residency=arrival)
+                BankAccount(sam, balance=100_000, interest_pct=0.0)
+                BrokerageAccount(
+                    sam,
+                    lots=[Lot(80_000, 160_000, "2020-01")],
+                    growth_pct=0.0,
+                    dividend_yield_pct=0.0,
+                    jurisdiction="ZY",
+                )
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    for _ in range(2):
+                        model.step()
+                    sam.withdraw_from_brokerage_accounts(80_000)
+                    model.run()
+                self.assertAlmostEqual(model.tax_returns[(2026, sam.unique_id)].total_income, hand, places=2)
 
     def test_a_sale_of_somebody_who_lives(self):
         """A quarter of the fund is sold in March 2027 for $160,000 and the rest is worth 480,000 in December: 68,571.43 more than
