@@ -25,6 +25,7 @@ from ..account.bank import BankAccount
 from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.person_rules import withdraw_from_traditional_iras
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.federal import FilingStatus
 from ..countries.us.tax.household import RETURNED_IRA_CONTRIBUTIONS
@@ -115,6 +116,18 @@ class TestOnePerson(_Case):
         self.model.step_year()
         self.assertAlmostEqual(self.filed()[0].adjustments["ira_deduction"], 3_000)
         self.assertAlmostEqual(ira.nondeductible_basis, 0)
+
+    def test_money_drawn_before_the_year_end(self):
+        # 500 of the 7,500 is left to give back; only the 3,000 of compensation is deducted.
+        alex = self.person(wages=3_000, age=62)
+        ira = self.ira(TraditionalIRA, alex)
+        self.model.step()
+        ira.contribute(7_500)
+        self.assertEqual(withdraw_from_traditional_iras(alex, 7_000), 7_000)
+        self.model.step_year()
+        self.assertAlmostEqual(ira.balance, 0)
+        self.assertAlmostEqual(self.filed()[0].adjustments["ira_deduction"], 3_000)
+        self.assertEqual(check_model(self.model), [])
 
 
 class TestACouple(_Case):
