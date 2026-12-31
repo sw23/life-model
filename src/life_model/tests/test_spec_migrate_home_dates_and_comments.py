@@ -101,7 +101,7 @@ class TestTheCommentsOfABlockThatMoves(unittest.TestCase):
         text = self._moved(HEAD + "        # C1: the flat\n        canada: {last_lived_in_own_home: 2020}  # C2\n")
         self.assertEqual(
             text,
-            HEAD + "# C1: the flat\ncanada:\n  last_lived_in_own_home:\n    - {person: pat, year: 2020}  # C2\n",
+            HEAD + "    # C1: the flat\n    # C2\n    tax_history: {canada: {last_lived_in_own_home: 2020}}\n",
         )
 
     def test_the_block_of_a_home_that_an_event_buys(self):

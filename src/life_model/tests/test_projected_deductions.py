@@ -210,6 +210,7 @@ def _household(policy: dict, **fields) -> dict:
             {"kind": "hsa", "id": "hsa", "balance": 5_000, "coverage": "family"},
         ],
         contribution_plans=[{"account": "hsa", "amount_annual": 4_800}],
+        tax_history={"us": {"returns": [{"year": 2025, "tax": 20_000, "agi": 160_000}]}},
     )
     blair = person(
         "blair",
@@ -223,7 +224,7 @@ def _household(policy: dict, **fields) -> dict:
         "meta": {"name": "projected", "start_year": 2026, "end_year": 2028, **fields.pop("meta", {})},
         "people": [alex, blair],
         "relationships": {"marriages": [{"spouses": ["alex", "blair"]}]},
-        "estimated_payments": [{"person": "alex", "prior_year_tax": 20_000, "prior_year_agi": 160_000, **policy}],
+        "estimated_payments": [{"person": "alex", **policy}],
         "events": [
             {
                 "action": "contribute",

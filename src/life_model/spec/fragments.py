@@ -19,7 +19,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   ``buy_home`` event's ``home``), written only when set. The builder delivers an item's block to the agent
   built from it (``agent.country_blocks[<country>]``, read with :func:`life_model.countries.item_block`) and the
   extractor writes it back. A block on ``BuyHomeEvent`` goes to the home's purchase (``item_block(home.purchase, cc)``),
-  before it is paid;
+  before it is paid. One on ``TaxHistory`` (``people[].tax_history.canada``: what a person's returns from before the run leave) is
+  for no agent: the country's ``policies`` builder reads it from the spec person, and its ``tax_history`` extractor writes it;
 * ``accounts``: its account kinds (models discriminated on ``kind``);
 * ``account_kinds``: the codes of its registered account kinds (``Country.account_kinds``) written with the
   generic ``{kind: <code>, country: <cc>}`` entry (``schema.RegisteredAccount``);
@@ -49,7 +50,7 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``extractors``: the inverse of ``person_builders``, by extraction stage (:data:`EXTRACT_STAGES`): each is called
   with a :class:`~life_model.spec.extract.PersonExtract` when :func:`life_model.spec.spec_from_model` reads a model
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
-  ``GeneralInsurance``, ``BrokerageAccount``, ``RegisteredAccount``, ``Healthcare``, ``Person`` or ``Marriage`` being written, the person's account entries of
+  ``GeneralInsurance``, ``BrokerageAccount``, ``RegisteredAccount``, ``Healthcare``, ``TaxHistory``, ``Person`` or ``Marriage`` being written, the person's account entries of
   the country's kinds, or the events that have nothing left to do), so the neutral extractor never names a country's fields;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
@@ -66,6 +67,7 @@ callable), which the schema loads at import. A test registers a stub country's f
 :func:`unregister_fragment`. Production registration closes at the first :func:`life_model.spec.load`.
 """
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -153,6 +155,7 @@ BUILD_STAGES = (
 #: * ``healthcare``: extra ``Healthcare`` fields (the block is written when any field is set);
 #: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
 #:   writes back the entries the person's profile holds);
+#: * ``tax_history``: the country's block of the person's ``TaxHistory`` (which is written when any country has one);
 #: * ``person``: extra ``Person`` fields;
 #: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
 #: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written);
@@ -169,6 +172,7 @@ EXTRACT_STAGES = (
     "insurance",
     "healthcare",
     "public_pensions",
+    "tax_history",
     "person",
     "marriage",
     "household",
@@ -363,7 +367,7 @@ def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
     """The description of the fragment's block on items of the schema model ``model_name``."""
     country = get_country(fragment.country)
-    what = "purchase" if model_name == "BuyHomeEvent" else model_name.lower()
+    what = "purchase" if model_name == "BuyHomeEvent" else re.sub(r"(?<=[a-z])(?=[A-Z])", " ", model_name).lower()
     return f"{country.name} ({country.code}) fields of this {what}."
 
 

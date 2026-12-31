@@ -64,10 +64,24 @@ one event for each (:func:`_plan_moves`), and the filed forms of ``actuals`` are
 
 **Earlier spellings of format 2.** A file with ``spec_version: 2`` can have fields under a name that format 2 no longer has:
 the two shares of cash, ``home.canada``, the ``refresher_start_year`` of a stock plan and the limits of the insurance
-policies above, the ``share`` of a ``pension_split`` election (now ``share_pct``),
-``accounts[].canada.last_lived_in_own_home`` (now ``canada.last_lived_in_own_home[]``, by person) and
-``canada.home_purchases[]`` (now the month in the home's ``purchase_year``). Households that the web app saved in a browser
-have them. They are moved like those of format 1.
+policies above, and these, which no longer have a place:
+
+=======================================================  ======================================================
+An earlier spelling of format 2                          Now
+=======================================================  ======================================================
+``canada.earlier_returns[]``, by person                  ``people[].tax_history.canada.returns[]``
+``canada.designated_years[]``, by person                 ``people[].tax_history.canada.designated_years``
+``canada.last_lived_in_own_home[]``, by person           ``people[].tax_history.canada.last_lived_in_own_home``
+``accounts[].canada.last_lived_in_own_home``             the same, on the account's owner
+``canada.child_benefit_recipients[]``                    ``tax_elections[]``, ``child_benefit_recipient``
+``people[].tax_history.ira_deducted_after_70_half``      the same field of ``people[].tax_history.us``
+``canada.home_purchases[]``                              the month in the home's ``purchase_year``
+``tax_elections[].share`` of a ``pension_split``         ``share_pct``
+``estimated_payments[].prior_year_tax``                  ``people[].tax_history.us.returns[]``, ``tax``, last year's
+``estimated_payments[].prior_year_agi``                  the same item's ``agi``
+=======================================================  ======================================================
+
+Households that the web app saved in a browser have them. They are moved like those of format 1.
 
 **Defaults.** Some fields have another default than in format 1 (:func:`changed_defaults`). A migration does not write them
 down: it lists the ones a file leaves out.
@@ -773,6 +787,204 @@ def _plan_purchase_months(data: Mapping) -> "Iterator[_Move]":
         yield _Move(old, new, (*steps, remove) if k >= len(moves) else steps)
 
 
+#: The field of ``tax_history`` that is one of its ``us`` block.
+_US_HISTORY = "ira_deducted_after_70_half"
+
+
+def _plan_us_history(data: Mapping) -> "Iterator[_Move]":
+    """What a person's earlier U.S. returns leave, which was directly in ``tax_history``."""
+    for i, person in _items(data, "people"):
+        history, path = person.get("tax_history"), ("people", i, "tax_history")
+        if not isinstance(history, Mapping) or _US_HISTORY not in history:
+            continue
+        if history[_US_HISTORY] is None:
+            remove = _Remove(path[:-1], path[-1]) if len(history) == 1 else _Remove(path, _US_HISTORY)
+            why = "dropped: it is unset"
+            yield _Move(_text((*path, _US_HISTORY)), why, (replace(remove, dropped=True),))
+            continue
+        new, given = (*path, "us"), history.get("us") or {}
+        if _US_HISTORY in given:
+            raise MigrationError(f"{_text((*path, _US_HISTORY))} goes to {_text(new)}, which has one: keep one")
+        block = {**given, _US_HISTORY: history[_US_HISTORY]}
+        sources = (new,) if "us" in history else ()
+        steps = (_Replace(path, _US_HISTORY, "us", block, sources),)
+        yield _Move(_text((*path, _US_HISTORY)), _text((*new, _US_HISTORY)), steps)
+
+
+#: The lists of the household's ``canada`` block, each of entries by person, with the field of ``people[].tax_history.canada``
+#: that has a person's (None: a ``tax_elections`` item).
+_CA_LISTS = {
+    "earlier_returns": "returns",
+    "designated_years": "designated_years",
+    "last_lived_in_own_home": "last_lived_in_own_home",
+    "child_benefit_recipients": None,
+}
+
+
+def _entries_by_person(data: Mapping, block: Mapping, name: str) -> "Iterator[tuple[int, int, Mapping]]":
+    """``(k, i, entry)`` of each entry of the block's list ``name``, about the person ``people[i]``."""
+    entries = block.get(name) or ()
+    if not isinstance(entries, (list, tuple)) or not all(isinstance(entry, Mapping) for entry in entries):
+        raise MigrationError(f"canada.{name} is no list of entries by person")
+    index = {person.get("id"): i for i, person in _items(data, "people")}
+    for k, entry in enumerate(entries):
+        if entry.get("person") not in index:
+            raise MigrationError(
+                f"canada.{name}[{k}] names {entry.get('person')!r}, who is no person of the household: correct it, or "
+                "remove the entry"
+            )
+        yield k, index[entry["person"]], entry
+
+
+def _plan_household_block(data: Mapping) -> "Iterator[_Move]":
+    """The household's ``canada`` block, whose lists said something of one person in each entry: what their returns from before
+    the run leave is on the person, and who is paid the child benefits is their election."""
+    block = data.get("canada")
+    known = [name for name in _CA_LISTS if name in block] if isinstance(block, Mapping) else []
+    if "canada" not in data or not (known or not block):
+        return
+    histories: dict[int, dict] = {}
+    sources: dict[int, list[_Path]] = {}
+    moves: list[tuple[str, str]] = []
+    elected: list[tuple[dict, _Path]] = []
+    elections = len(list(_items(data, "tax_elections")))
+    for name in known:
+        field_name = _CA_LISTS[name]
+        for k, i, entry in _entries_by_person(data, block, name):
+            pid = entry["person"]
+            old = f"canada.{name}[{k}] (person: {pid})"
+            if field_name is None:
+                new = f"tax_elections[{elections + len(elected)}] (election: child_benefit_recipient)"
+                elected.append(({"election": "child_benefit_recipient", "person": pid}, ("canada", name, k)))
+                moves.append((old, new))
+                continue
+            history = histories.setdefault(i, {})
+            sources.setdefault(i, []).append(("canada", name, k))
+            new = _text(("people", i, "tax_history", "canada", field_name))
+            if field_name == "returns":
+                held = history.setdefault(field_name, [])
+                new += f"[{len(held)}]"
+                held.append({key: value for key, value in entry.items() if key != "person"})
+            elif field_name in history:
+                raise MigrationError(f"canada.{name}[{k}] is {pid}'s second: keep one")
+            else:
+                history[field_name] = entry.get("years" if field_name == "designated_years" else "year")
+            moves.append((old, new))
+        if not block[name]:
+            moves.append((f"canada.{name}", "dropped: it is empty"))
+    if len(histories) == 1:  # every comment of the block is about the one person
+        sources = {i: [("canada",)] for i in histories}
+    steps = [step for i, history in histories.items() for step in _history_steps(data, i, history, tuple(sources[i]))]
+    steps += [_Append((), "tax_elections", election, source) for election, source in elected]
+    if len(known) == len(block or ()):
+        steps.append(_Remove((), "canada"))
+    else:  # what else it has is the schema's to refuse
+        steps += [_Remove(("canada",), name) for name in known]
+    for k, (old, new) in enumerate(moves or [("canada", "dropped: it is empty")], 1):
+        yield _Move(old, new, tuple(steps) if k >= len(moves) else ())
+
+
+def _history_steps(
+    data: Mapping, i: int, history: dict, sources: tuple[_Path, ...], block: str = "canada"
+) -> "Iterator[_Add]":
+    """The steps that give ``people[i]`` the ``history`` as the ``block`` of their ``tax_history``, beside what they have there."""
+    path: _Path = ("people", i, "tax_history")
+    given = data["people"][i].get("tax_history")
+    if not isinstance(given, Mapping):
+        yield _Add(path[:-1], path[-1], {block: history}, sources)
+    elif not isinstance(given.get(block), Mapping):
+        yield _Add(path, block, history, sources)
+    else:
+        for k, (name, value) in enumerate(history.items()):
+            yield _Add((*path, block), name, value, () if k else sources)
+
+
+#: What an ``estimated_payments`` entry said of last year's return, with the field of an item of ``tax_history.us.returns``.
+_LAST_RETURN = {"prior_year_tax": "tax", "prior_year_agi": "agi"}
+
+
+def _plan_last_returns(data: Mapping) -> "Iterator[_Move]":
+    """Last year's tax and AGI, which the policy of whoever pays estimated tax had: the return of the year before the run in
+    their ``tax_history``. Of two policies with other figures for a couple's joint return, the run went by the first spouse's."""
+    index = {person.get("id"): i for i, person in _items(data, "people")}
+    found: dict[int, dict] = {}
+    for k, paid in list(_items(data, "estimated_payments")):
+        for key in [key for key in _LAST_RETURN if key in paid and paid[key] is None]:
+            yield _drop(("estimated_payments", k), key, "it is unset")
+        figures = {name: paid[key] for key, name in _LAST_RETURN.items() if paid.get(key) is not None}
+        if not figures:
+            continue
+        pid = paid.get("person")
+        if pid not in index:
+            raise MigrationError(
+                f"estimated_payments[{k}] names {pid!r}, who is no person of the household: correct it, or remove the entry"
+            )
+        found[k] = figures
+    if not found:
+        return
+    start = _start_year(data)
+    if start is None:
+        raise MigrationError("meta gives no start_year, which says of what year the prior_year_tax is")
+    year = start - 1
+    payers = {data["estimated_payments"][k]["person"]: k for k in reversed(found)}
+    joint = {}  # each payer whose figures the run did not read, and the spouse whose it did
+    for couple in _joint_couples(data, start):
+        both = [pid for pid in couple if pid in payers]
+        if len(both) == 2 and found[payers[both[0]]] != found[payers[both[1]]]:
+            read = next((pid for pid in both if "tax" in found[payers[pid]]), both[0])
+            joint |= {pid: read for pid in both if pid != read}
+    for k, figures in found.items():
+        path: _Path = ("estimated_payments", k)
+        pid = data["estimated_payments"][k]["person"]
+        keys = [key for key, name in _LAST_RETURN.items() if name in figures]
+        old = f"{_text(path)} (person: {pid}): {', '.join(keys)}"
+        if pid in joint:
+            why = f"dropped: the couple has one joint return, and the run went by {joint[pid]}'s figures"
+            yield _Move(old, why, tuple(_Remove(path, key, dropped=True) for key in keys))
+            continue
+        i = index[pid]
+        where: _Path = ("people", i, "tax_history", "us", "returns")
+        history = data["people"][i].get("tax_history")
+        block = history.get("us") if isinstance(history, Mapping) else None
+        returns = list(_items(block, "returns"))
+        new = f"{_text((*where, len(returns)))} (year: {year})"
+        gone = tuple(_Remove(path, key) for key in keys)
+        same = next(((n, filed) for n, filed in returns if filed.get("year") == year), None)
+        if same is not None:
+            n, filed = same
+            if any(filed.get(name) != value for name, value in figures.items()):
+                raise MigrationError(f"{old} and {_text((*where, n))} are both of {year}, and differ: keep one")
+            yield _Move(
+                old, f"dropped: {_text((*where, n))} says the same", tuple(replace(s, dropped=True) for s in gone)
+            )
+            continue
+        item, sources = {"year": year, **figures}, tuple((*path, key) for key in keys)
+        steps: tuple[Any, ...]
+        if returns:
+            steps = (_Append(where[:-1], where[-1], item, sources[0]),)
+        elif isinstance(block, Mapping) and "returns" in block:
+            steps = (_Replace(where[:-1], "returns", "returns", [item], sources),)
+        else:
+            steps = tuple(_history_steps(data, i, {"returns": [item]}, sources, "us"))
+        yield _Move(old, new, (*steps, *gone))
+
+
+def _joint_couples(data: Mapping, year: int) -> "Iterator[tuple]":
+    """The spouses, the first one first, of each marriage in effect at the start who file a joint return for ``year``."""
+    separate = {
+        item.get("person")
+        for _, item in _items(data, "tax_elections")
+        if item.get("election") == "married_filing_separately"
+        and (item.get("from") is None or item["from"] <= year)
+        and (item.get("until") is None or year <= item["until"])
+    }
+    for _, marriage in _items(data.get("relationships"), "marriages"):
+        couple = tuple(marriage.get("spouses") or ())
+        since = marriage.get("year")
+        if (since is None or since <= year) and len(couple) == 2 and separate.isdisjoint(couple):
+            yield couple
+
+
 #: What a format 1 ``move`` event did besides moving, in the order it did it: its field, the action that does it now and
 #: that event's field.
 _MOVE_ACTIONS = (
@@ -1330,8 +1542,11 @@ _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
     _plan_pension_split,
     _plan_homes_sold_before,
     _plan_purchase_months,
+    _plan_us_history,
+    _plan_household_block,
     _plan_moves,
     _plan,
+    _plan_last_returns,
     _plan_purchases,
     _plan_start_purchases,
     _plan_business_plans,
@@ -1824,7 +2039,9 @@ class _StepText(_YamlText):
         above: list[str] = []
         after: list[str] = []
         for source in sources:
-            if not self.in_flow(source):
+            if isinstance(source[-1], int):  # an item of a list: every comment in it, and those above it
+                above += [] if self.in_flow(source) else self.item_comments(source)
+            elif not self.in_flow(source):
                 entry = self.entry(source)
                 if entry.last > entry.first:  # every comment in it: its lines are not kept
                     above += [
@@ -1837,6 +2054,14 @@ class _StepText(_YamlText):
         if len(sources) == 1 and after:
             return above, after[0]
         return above + [comment.strip() for comment in after], ""
+
+    def item_comments(self, path: _Path) -> list[str]:
+        """The comments of the item at ``path`` of a block list: the lines above it, and those in it."""
+        items = self.node(path[:-1]).value
+        first, last = items[path[-1]].start_mark.line, self.end_line(items[path[-1]])
+        while _is_comment(self.lines[first - 1]):
+            first -= 1
+        return [comment for line in range(first, last + 1) for comment in self.comment_on(line)]
 
     # -- steps --
 
@@ -2035,9 +2260,8 @@ class _StepText(_YamlText):
         pad = " " * column
         if step.source is None or self.in_flow(step.source):
             return [f"{pad}- {_flow(step.item)}"]
-        entry = self.entry(step.source)
         if step.head is not None:
-            return self.item_lines(entry, column, ": ".join(step.head))
+            return self.item_lines(self.entry(step.source), column, ": ".join(step.head))
         above, after = self.source_comments((step.source,))
         return [*(pad + comment for comment in above), f"{pad}- {_flow(step.item)}{after}"]
 

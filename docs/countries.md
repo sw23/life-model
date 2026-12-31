@@ -125,13 +125,15 @@ household in any simulated country already runs there, edited as text.
    profile for the country (`person.profile(cc).pension_inputs[program]`). A choice on a return is an item of the
    household's `tax_elections` (`elections`, subclasses of `schema.ElectionBase` with an `election` literal and, when it
    chooses a value, a `VALUE_FIELD`), which the builder makes on that profile for its tax years (`profile.elect`; ask
-   `profile.election(name, year, default)`). Both connect the country to the person.
+   `profile.election(name, year, default)`). Both connect the country to the person. What a person's returns from before the run
+   leave for it is the country's block of their `tax_history` (below).
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
-   item's field `<block_field>` (`jobs[].canada`, a `buy_home` event's `canada`; one on
-   `HouseholdSpec` is the top-level `canada`, which the pack's own builders read), written
+   item's field `<block_field>` (`jobs[].canada`, a `buy_home` event's `canada`), written
    only when set, delivered to the built agent (`agent.country_blocks`, read with `countries.item_block(agent, cc)`)
    and written back by the extractor. A block on `BuyHomeEvent` is a fact about the purchase, such as a first-time
-   buyer, and goes to the home's `purchase` before it is paid. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
+   buyer, and goes to the home's `purchase` before it is paid. A block on `TaxHistory` (`people[].tax_history.us`, `.canada`: earlier
+   returns, amounts carried forward, what a rule looks back at) goes to no agent: the pack's `policies` builder reads it from the
+   spec person, and its `tax_history` extractor writes it from the profile. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
    event, its person's agent, its year, lookups of built agents by spec id), it returns the `LifeEvent`s that carry
    the event out, dated by the event's `at` (`context.life_event(name, fn, *args)`), or none when it applies the
    event at once. Each account kind a fragment registers with a model needs a builder too
@@ -142,11 +144,10 @@ household in any simulated country already runs there, edited as text.
    spec item: the job (`job`), the policy (`insurance`) or the spec's marriage (`marriage`: its
    `relationships.marriages` entry or its `marry` event); None at the other stages. The U.S. pack builds its account
    kinds, payroll, self-employment, SEP IRA, marketplace coverage, Medicare, Social Security and standing Roth
-   conversion this way (`countries/us/spec_builders.py`); Canada records the returns from before the run
-   this way (`countries/ca/spec.py`).
+   conversion this way (`countries/us/spec_builders.py`), and both record a person's `tax_history` this way.
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
-   `policy_accounts`, `job`, `work`, `accounts`, `account`, `insurance`, `healthcare`, `public_pensions`, `person`,
-   `marriage`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   `policy_accounts`, `job`, `work`, `accounts`, `account`, `insurance`, `healthcare`, `public_pensions`, `tax_history`,
+   `person`, `marriage`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
    parts (or its account entries, or the events to leave out), so the neutral extractor writes none of them. The U.S. pack writes its
    fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
@@ -264,7 +265,7 @@ is empty by default.
 |---|---|
 | `country` | The country's code (None for the core fragment, `spec/core_fragment.py`). |
 | `region_help` | What a spec writer should know about the region codes (which have a tax pack, a default), added to the description of the region field on `Residence`, `Person` and `MoveEvent`. |
-| `item_blocks`, `block_field` | Blocks on neutral items, `{schema model name: block model}`, each at `<block_field>` of that model (`jobs[].canada`). |
+| `item_blocks`, `block_field` | Blocks on neutral items, `{schema model name: block model}`, each at `<block_field>` of that model (`jobs[].canada`, `people[].tax_history.canada`). |
 | `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. |
 | `account_builders` | `{kind: (AccountBuild) -> account}` for each of `accounts`; an account of a kind without one is refused when the household is built. |
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
@@ -275,7 +276,7 @@ is empty by default.
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `tax_history` (the country's block of the person's), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 | `warning_codes` | The codes of the warnings that `checks` and `check_points` give. `meta.accepted_warnings` can name these beside the validator's own; a code nobody has is the error `unknown_warning_code`. |
@@ -1358,7 +1359,8 @@ lacks.
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
   section): `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
-  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`.
+  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`. Last year's return, which the estimated tax of the
+  first year goes by, is in the person's `tax_history.us` (`returns`).
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,
@@ -1473,11 +1475,11 @@ What is real today:
 - **The spec.** The region field `province` (`{from: YYYY-MM, country: CA, province: ON}`), the public pension
   entries `ca_cpp` (the CPP statement, the record of earnings or the pension already paid) and `ca_oas` (the age it is
   claimed at; its years in Canada before the run are the person's `prior_residence`), the tax elections `pension_split`,
-  `fhsa_deduction` and `hbp_repayment`, the registered account kinds
+  `rrif_spouse_age`, `fhsa_deduction`, `hbp_repayment` and `child_benefit_recipient`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
-  the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
-  block with the people's returns from before the run (`canada.earlier_returns`) and what the rules on homes need of those sold
-  before it (`canada.designated_years`, `canada.last_lived_in_own_home`). What an owner did with a first-home plan
+  the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and a person's
+  `tax_history.canada` with their returns from before the run (`returns`) and what the rules on homes need of those sold
+  before it (`designated_years`, `last_lived_in_own_home`). What an owner did with a first-home plan
   before the run is in the account's `canada` block, which a household saved during a run has too. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1515,8 +1517,9 @@ of both spouses:
 
 - Each month counts the children of that month: a child is paid for from the month after the birth, changes age band the
   month after the 6th birthday, and is last paid for in the month of the 18th.
-- The child benefits go to the person named in the household's `canada.child_benefit_recipients` (`[{person: kim}]`), the one
-  primarily responsible for the children. Without one they go to the mother, when exactly one of the couple is a woman
+- The child benefits go to the person who elects it (`tax_elections: [{election: child_benefit_recipient, person: kim}]`), the one
+  primarily responsible for the children. Its `from` and `until` are the years of the returns that set the payments: `from: 2028`
+  starts in July 2029. Without it they go to the mother, when exactly one of the couple is a woman
   (`people[].gender`), as the CRA presumes, else to the first of the couple. The other benefits go to the first of the couple: the CRA pays
   the one whose return it assesses first (Booklet RC4210), which the model does not know. The first of the couple is the first spouse of
   the marriage in a household spec, and in Python code goes by name. It is the same for spouses who pay separately
@@ -1542,10 +1545,13 @@ of both spouses:
 - The run's first months are paid on returns from before it. Enter them, from the notices of assessment:
 
   ```yaml
-  canada:
-    earlier_returns:
-      - {person: pat, year: 2024, net_income: 45000}   # sets January to June 2026
-      - {person: pat, year: 2025, net_income: 47000, rent_annual: 18000}   # sets July 2026 to June 2027
+  people:
+    - id: pat
+      tax_history:
+        canada:
+          returns:
+            - {year: 2024, net_income: 45000}   # sets January to June 2026
+            - {year: 2025, net_income: 47000, rent_annual: 18000}   # sets July 2026 to June 2027
   ```
 
   Without them these benefits start in July of the second year. The validator warns a family with a child
@@ -1640,7 +1646,7 @@ of both spouses:
   `cost_basis` or the U.S. taxes the buyer too: a home has one cost, and for a U.S. citizen in Canada it is the price, so
   Canada's gain is too large by those costs. Prepaid property tax and the costs of the mortgage are no cost of the home, so
   leave them out of the closing costs; the mortgage insurance premium is not counted. The years that homes sold before the run used
-  are in the household's `canada` block (`designated_years`), and a home bought in the twelve months before the run needs the month
+  are in the person's `tax_history.canada` (`designated_years`), and a home bought in the twelve months before the run needs the month
   in its `purchase_year` (`2025-11`): a year alone counts from January. A household saved during a run has both.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
@@ -1663,9 +1669,9 @@ both can pay for the same one.
   together still counts, since it was the survivor's too, also when they marry again; one that only the late spouse owned does
   not (the CRA asks about the spouse at the time of the withdrawal or the opening). For the land transfer tax refund: never to have owned a home anywhere, which the
   spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
-  withdrawal, or when the spec contradicts it. A home sold before the run is an entry of
-  the household's `canada.last_lived_in_own_home`, with or without a registered account: `{person: pat, year: 2023}`, the last year
-  they lived in it, one for each owner of a joint home.
+  withdrawal, or when the spec contradicts it. A home sold before the run is a field of
+  its owner's `tax_history.canada`, with or without a registered account: `last_lived_in_own_home: 2023`, the last year
+  they lived in it, for each owner of a joint home.
 - *Which home.* It must be in Canada, and the person who withdraws must own a share of it: they buy it, or they are married by
   the purchase and it is `joint`. A couple who buy a joint home can each withdraw from their own plans. The validator refuses
   any other withdrawal, and in a run it is an ordinary, taxed one.
@@ -1696,7 +1702,7 @@ both can pay for the same one.
 - *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
   whose spouse, owned none that year before the purchase nor in the four years before. The spouse is the one at the purchase, so a
   home that only a late spouse owned counts for a purchase before the death, not after it. A couple who both qualify divide it so that
-  it saves the most. A home sold before the run counts when it is given in `canada.last_lived_in_own_home`.
+  it saves the most. A home sold before the run counts when it is given in `tax_history.canada.last_lived_in_own_home`.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to

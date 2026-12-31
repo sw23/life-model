@@ -19,7 +19,8 @@ BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
 EXPENSES = {"property_tax_pct": 1, "insurance_pct": 0.5}
 
 #: Someone in Ontario, as the page saved them when format 2 still had these fields: when they last lived in a home of theirs on an
-#: account, the month a home was bought in a list of the household, the municipality on the home, and two shares from 0 to 1.
+#: account, their returns, the years of homes sold and who is paid the child benefits in lists of the household by person, the
+#: month a home was bought in another, the municipality on the home, and two shares from 0 to 1.
 SAVED = {
     "spec_version": 2,
     "meta": {"name": "Test", "start_year": 2026, "end_year": 2028, "default_country": "CA"},
@@ -50,7 +51,12 @@ SAVED = {
             ],
         }
     ],
-    "canada": {"home_purchases": [{"home": "house", "month": "2025-11"}]},
+    "canada": {
+        "home_purchases": [{"home": "house", "month": "2025-11"}],
+        "earlier_returns": [{"person": "pat", "year": 2025, "net_income": 88000}],
+        "designated_years": [{"person": "pat", "years": [2022, 2023]}],
+        "child_benefit_recipients": [{"person": "pat"}],
+    },
     "events": [
         {
             "action": "buy_home",
@@ -90,7 +96,15 @@ def upgraded() -> dict:
     (person,) = found["people"]
     del person["accounts"][1]["canada"], person["housing"][0]["canada"]
     person["housing"][0]["purchase_year"] = "2025-11"
-    found["canada"] = {"last_lived_in_own_home": [{"person": "pat", "year": 2024}]}
+    person["tax_history"] = {
+        "canada": {
+            "returns": [{"year": 2025, "net_income": 88000}],
+            "designated_years": [2022, 2023],
+            "last_lived_in_own_home": 2024,
+        }
+    }
+    del found["canada"]
+    found["tax_elections"] = [{"election": "child_benefit_recipient", "person": "pat"}]
     purchase, prepayment = found["events"]
     purchase["canada"] = purchase["home"].pop("canada")
     del purchase["cash_funding"]["down_payment_fraction"], prepayment["cash_fraction"]

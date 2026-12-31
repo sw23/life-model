@@ -118,8 +118,8 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Blocks: `us` of [TaxLot](#taxlot).
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `estimated_payments`.
+- Blocks: `us` of [TaxLot](#taxlot), `us` of [TaxHistory](#taxhistory).
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -130,9 +130,9 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
+- Blocks: `canada` of [TaxHistory](#taxhistory), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
-- Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
+- Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`, `child_benefit_recipient`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
 - Registered account kinds ([RegisteredAccount](#registeredaccount)): `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira`, `rpp_dc`.
 
@@ -149,11 +149,10 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
 | `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source, in the reporting currency (an account in another currency counts at the month's exchange rate) ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
-| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection), [RrifSpouseAgeElection](#rrifspouseageelection), [HbpRepaymentElection](#hbprepaymentelection), [FhsaDeductionElection](#fhsadeductionelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
+| `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection), [RrifSpouseAgeElection](#rrifspouseageelection), [HbpRepaymentElection](#hbprepaymentelection), [FhsaDeductionElection](#fhsadeductionelection), [ChildBenefitRecipientElection](#childbenefitrecipientelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
 | `estimated_payments` | list[[EstimatedPayments](#estimatedpayments)] (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments, one entry for each person who pays them. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [StartRentalEvent](#startrentalevent), [EndRentalEvent](#endrentalevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent), [FhsaWithdrawalEvent](#fhsawithdrawalevent), [FhsaTransferEvent](#fhsatransferevent)] |  | [] |  | Dated life events. |
 | `actuals` | map[integer → [ActualRecords](#actualrecords)] (optional) |  | — |  | What the household's real documents say, by tax year (the filed return, the forms behind it, statement balances): read by 'life-model reconcile' and the backtest, ignored by the builder. Keep real documents in my-models/ (git-ignored). |
-| `canada` | [CanadaHousehold](#canadahousehold) (optional) |  | — |  | Canada (CA) fields of this householdspec. |
 
 ## Meta
 
@@ -179,7 +178,7 @@ Builds: `LifeModel`.
 **Codes of the warnings** (`accepted_warnings`; any other is an error):
 
 - `allocation_ignored`, `birth_assumed`, `bonds_as_bank`, `bridge_without_repayment`, `cash_not_invested`, `child_birth_month_assumed`, `citizenship_unspecified`, `contribution_plan_never_runs`, `default_child_costs`, `default_rent_growth`, `event_after_end`, `event_home_purchase_year`, `financed_fee`, `fixed_growth`, `foreign_account_default_treatment`, `fraction_percent`, `health_coverage_gap`, `inherited_basis_over_balance`, `ltc_policy_without_care`, `marriage_after_death`, `marriage_while_married`, `missing_cash_yield`, `missing_fixed_income_series`, `mortgage_inconsistent`, `no_disability_policy`, `no_end_of_life_costs`, `no_mortality_table`, `no_primary_bank`, `no_property_rules`, `no_public_health_model`, `opening_room_not_used`, `prior_residence_too_long`, `release_after_run`, `spending_converted_on_move`, `unmarried_adults`, `unmatched_accepted_warning`, `unused_economy`, `unused_field`, `unused_withdrawal_floor`, `zero_growth`.
-- United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `lot_figures_unused`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `withholding_suggested`.
+- United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `lot_figures_unused`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `safe_harbor_without_return`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `withholding_suggested`.
 - Canada: `country_data_partial`, `cpp_child_credit_not_modeled`, `cpp_record_counted_twice`, `cpp_record_not_given`, `cpp_statement_above_maximum`, `down_payment_below_minimum`, `earlier_returns_not_given`, `fhsa_contributed_above_limits`, `first_home_money_after_closing`, `first_time_buyer_contradicted`, `first_time_buyer_not_given`, `hbp_limit_exceeded`, `oas_residence_not_given`, `oas_residence_too_short`, `opening_room_not_given`, `public_pension_not_claimed`, `spousal_contributor_not_modeled`, `us_tax_without_credit`.
 
 ## Economy
@@ -303,7 +302,7 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan), the most important first: each month those paid from the bank are made in the order listed, while the month's spendable cash lasts, and what is left of a yearly limit that two of them share (a traditional and a Roth IRA). Two spouses whose cash cannot pay for all their plans each use their own money first and divide a joint account by what each still wants, up to what its account can take. Plans never use the cash that the year's tax still owed needs: when that leaves less than the two would take, both take the same part of it. Money to be kept from the plans needs a bank account with reserve: true. One plan an account (and bucket of a 401k). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
-| `tax_history` | [TaxHistory](#taxhistory) (optional) |  | — | `USProfile` | What the person's earlier U.S. returns leave for later ones. |
+| `tax_history` | [TaxHistory](#taxhistory) (optional) |  | — |  | What the person's tax returns from before the run leave for it, in a block for each country. |
 
 ## Residence
 
@@ -607,7 +606,7 @@ Builds: `BrokerageAccount`.
 | `community_property` | boolean (optional) |  | — | `BrokerageAccount.community_property` | Whether a joint account is community property: the whole basis moves to its value at the first death, not half. Unset: true when the couple lived in Arizona, California, Idaho, Louisiana, Nevada, New Mexico, Texas, Washington or Wisconsin at the start (or when the account was opened); a later move does not change it. Set false for property owned before the marriage, inherited or brought from another state; true for a couple who chose it where the law lets them (Alaska, Florida, Kentucky, South Dakota, Tennessee), or whose state is DEFAULT. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
-| `canada` | [CanadaBrokerage](#canadabrokerage) (optional) |  | — |  | Canada (CA) fields of this brokerageaccount. |
+| `canada` | [CanadaBrokerage](#canadabrokerage) (optional) |  | — |  | Canada (CA) fields of this brokerage account. |
 
 ## TaxLot
 
@@ -619,7 +618,7 @@ One brokerage tax lot.
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
-| `us` | [USTaxLot](#ustaxlot) (optional) |  | — |  | United States (US) fields of this taxlot. |
+| `us` | [USTaxLot](#ustaxlot) (optional) |  | — |  | United States (US) fields of this tax lot. |
 
 ## USTaxLot
 
@@ -936,7 +935,7 @@ Builds: `RegisteredAccount`.
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |
-| `canada` | [CanadaAccount](#canadaaccount) (optional) |  | — |  | Canada (CA) fields of this registeredaccount. |
+| `canada` | [CanadaAccount](#canadaaccount) (optional) |  | — |  | Canada (CA) fields of this registered account. |
 
 ## CanadaAccount
 
@@ -1517,11 +1516,52 @@ Builds: `RothConversionPolicy`.
 
 ## TaxHistory
 
-What a person's earlier U.S. returns leave for later ones.
+What the taxes and benefits of the run look back at in the time before it, which the person's earlier tax returns say. Each country has its own block, with the fields that its rules read.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
+| `us` | [USTaxHistory](#ustaxhistory) (optional) |  | — |  | United States (US) fields of this tax history. |
+| `canada` | [CanadaTaxHistory](#canadataxhistory) (optional) |  | — |  | Canada (CA) fields of this tax history. |
+
+## USTaxHistory
+
+What a person's earlier U.S. returns leave for later ones (people[].tax_history.us).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `returns` | list[[PastReturn](#pastreturn)] (optional) |  | — |  | The person's returns from before the run. The one of the year before it sets the estimated tax of the first year; no rule reads an older one. Two people who marry in the first year each give their own, and so do spouses who file separately in it. Two who filed separately last year and file jointly in the first give one, with both taxes added up and the higher AGI. A household saved during a run has its last return. |
 | `ira_deducted_after_70_half` | number (optional) | USD | — | `USProfile.deducted_after_70_half` | Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed. |
+
+## PastReturn
+
+What later years read of a U.S. return a person filed before the start. A couple's joint return is a return of each: its figures are the whole return's, on either of the two or the same on both.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `year` | integer | year | **required** |  | The tax year. |
+| `tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | The year's tax for the next year's estimated tax (Form 2210 line 8), a joint return's for both spouses: the whole year's, also when the run starts mid-year. That of the year before the run is what a safe_harbor policy pays in the first year, and what the underpayment penalty of anybody who pays during the year goes by. Unset: a safe_harbor policy pays nothing in the first year, and no penalty is charged for it. |
+| `agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Adjusted gross income (Form 1040 line 11) of the return the person was on, with a spouse's on a joint one: over $150,000 ($75,000 when this year's return is separate), a safe harbor is 110% of the tax. Unset: 100%. |
+
+## CanadaTaxHistory
+
+What a person's Canadian returns from before the run leave for it, and what the rules on homes look back at (people[].tax_history.canada).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `returns` | list[[EarlierReturn](#earlierreturn)] (optional) |  | — |  | The person's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before, a couple's on both of theirs. Without these nothing is paid until July of the second year. |
+| `designated_years` | list[integer] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used (Form T2091(IND)), the person's or, for a year they were married throughout, their spouse's: no other home can have them. Each of a couple gives theirs: the spouse's are not read for the person. Unset: none. |
+| `last_lived_in_own_home` | integer (optional) | year | — |  | The last year the person lived in a home they owned that was sold before the run, and so is not in the spec; each owner of a joint one gives it. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
+
+## EarlierReturn
+
+What the benefits of the run's first months are figured on, of a person's return from before it (features ccb, gst_credit and trillium), in CAD.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `year` | integer |  | **required** |  | The tax year: the one before the run's first year, and the one before that for a run that starts by June. A run that starts after January needs its first year's too (the whole year's, as expected). |
+| `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
+| `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
+| `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
 
 ## Relationships
 
@@ -1632,6 +1672,17 @@ Deduct no more than an amount of FHSA contributions in the years, and keep the r
 | `election` | `"fhsa_deduction"` |  | **required** |  |  |
 | `amount` | number | CAD | **required** |  | The most to deduct in each of the years. |
 
+## ChildBenefitRecipientElection
+
+Have the Canada Child Benefit and the Ontario Child Benefit paid to this person, as the one of a couple who is primarily responsible for the care and upbringing of the children. Without it they go to the mother, when exactly one of the two is female (people[].gender), as the CRA presumes; else to the first spouse of the marriage. The amounts are the same. The years are those of the returns that set the payments: 2028 is for July 2029 to June 2030. Read by the ccb feature.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who makes the election. |
+| `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
+| `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
+| `election` | `"child_benefit_recipient"` |  | **required** |  |  |
+
 ## EstimatedPayments
 
 Federal estimated tax payments (Form 1040-ES): fixed quarterly amounts or a safe-harbor policy.
@@ -1642,9 +1693,7 @@ Builds: `EstimatedPayments`.
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | Who pays them. |
 | `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
-| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
-| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has that of its last return. |
-| `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
+| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000), in the first year of the run that of the return in people[].tax_history.us.returns; 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
 
 ## MarryEvent
 
@@ -2278,52 +2327,3 @@ Year totals from bank/card statements, for calibration against the model's assum
 | `medicare_premiums_annual` | number (optional) | money/year | — |  | Medicare premiums. |
 | `dependent_costs_annual` | number (optional) | money/year | — |  | Child and dependent costs. |
 | `housing_annual` | number (optional) | money/year | — |  | Rent / mortgage / property costs. |
-
-## CanadaHousehold
-
-Canadian fields of the household (canada, at the top level).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
-| `child_benefit_recipients` | list[[ChildBenefitRecipient](#childbenefitrecipient)] (optional) |  | — |  | Who of a couple is paid the Canada Child Benefit and the Ontario Child Benefit, one entry for each couple. Unset: the mother, when exactly one of the two is female (people[].gender), as the CRA presumes; else the first spouse of the marriage. The amounts are the same. |
-| `designated_years` | list[[DesignatedYears](#designatedyears)] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used: no other home can have them. Unset: none. |
-| `last_lived_in_own_home` | list[[LastOwnHome](#lastownhome)] (optional) |  | — |  | The last year each person lived in a home they owned that was sold before the run. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
-
-## EarlierReturn
-
-What the benefits of the run's first months are figured on, of a person's return from before it (features ccb, gst_credit and trillium), in CAD.
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `person` | string |  | **required** |  | Whose return it is. |
-| `year` | integer |  | **required** |  | The tax year: the one before the run's first year, and the one before that for a run that starts by June. A run that starts after January needs its first year's too (the whole year's, as expected). |
-| `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
-| `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
-| `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
-
-## ChildBenefitRecipient
-
-The one of a couple who is primarily responsible for the care and upbringing of the children (feature ccb).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `person` | string |  | **required** |  | Who it is. |
-
-## DesignatedYears
-
-The years a person can no longer designate a home as their principal residence for (feature housing).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `person` | string |  | **required** |  | Whose years they are. |
-| `years` | list[integer] |  | **required** |  | The years designated for homes sold before the run (Form T2091(IND)), by the person or, for a year they were married throughout, by their spouse. Each of a couple gives theirs: the spouse's entry is not read for the person. |
-
-## LastOwnHome
-
-When a person last lived in a home they owned that is not in the spec: one sold before the run (features fhsa, hbp and federal_tax).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `person` | string |  | **required** |  | Whose home it was. Each owner of a joint one has an entry. |
-| `year` | integer | year | **required** |  | The last year they lived in it. |

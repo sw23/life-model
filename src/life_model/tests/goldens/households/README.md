@@ -79,8 +79,8 @@ forms.
   childcare band ($12,000 a child under 6, `dependent_care_mfj`): what the engine charges.
 * `iso_amt_credit`: the spec starts the year before (the exercise year), so the credit carryforward is
   the engine's own; the script works that prior return the same way (`iso_amt_single`).
-* `estimated_payments_penalty`: the prior year's tax and AGI are spec inputs (`estimated_payments.prior_year_tax`,
-  `prior_year_agi`); the 2026 penalty's last rate period (January 1 - April 15, 2027) uses the 8% of the first
+* `estimated_payments_penalty`: the prior year's tax and AGI are spec inputs (`tax` and `agi` of the return in
+  `people[].tax_history.us.returns`); the 2026 penalty's last rate period (January 1 - April 15, 2027) uses the 8% of the first
   quarter of 2027, and the 2027 penalty uses it for every period, as later rates are not announced (TODO(verify)). Form 2210 line 4 starts from line 22 (the Tax Table
   amount), so it, the penalty (within $0.50) and lines 34-37 carry line 16's tolerance.
 * `aca_ptc_early_retirees`: the second-lowest-cost silver plan premium and the advance payments are Form

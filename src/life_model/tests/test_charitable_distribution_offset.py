@@ -196,7 +196,7 @@ class TestTheSpec(unittest.TestCase):
                             for i in range(iras)
                         ),
                     ],
-                    **({"tax_history": history} if history else {}),
+                    **({"tax_history": {"us": history}} if history else {}),
                     "giving": [
                         {"kind": "donation", "charity": "Food Bank", "amount_annual": 6_000, "donation_type": "qcd"}
                     ],
@@ -241,7 +241,7 @@ class TestTheSpec(unittest.TestCase):
     def test_somebody_who_is_too_young(self):
         spec = self.spec(age=65, ira_deducted_after_70_half=9_000)
         found = [f.path for f in validate_spec(spec) if f.code == "deducted_before_70_half"]
-        self.assertEqual(found, ["people[0].tax_history.ira_deducted_after_70_half"])
+        self.assertEqual(found, ["people[0].tax_history.us.ira_deducted_after_70_half"])
 
 
 if __name__ == "__main__":

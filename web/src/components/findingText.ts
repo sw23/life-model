@@ -53,6 +53,11 @@ export const FORM_FIXES: Record<string, string> = {
   marriage_while_married: "Remove the wedding under Events if it is not meant to follow a death.",
   unmatched_accepted_warning: "With “Edit as text”, correct the place or remove it, under “accepted_warnings”.",
   no_us_return: "With “Edit as text”, remove the estimated payments.",
+  after_the_start: "Choose a later first year under Household, or correct the year with “Edit as text”.",
+  joint_return_differs:
+    "With “Edit as text”, give the figures of their joint return on one of the two. If each filed their own, give one entry with both taxes added up and the higher income.",
+  safe_harbor_without_return:
+    "Change the first year under Household to the one after their last tax return, or add the return to their tax history with “Edit as text”.",
   release_after_run: "Choose a later last year under Household, or change the event with “Edit as text”.",
   widowed_after_start: "Choose a later first year under Household, or correct the year with “Edit as text”.",
   tfsa_before_eligibility_age: "Remove the TFSA under Accounts, or enter the age again.",
@@ -68,7 +73,7 @@ export const FORM_FIXES: Record<string, string> = {
   purchase_price_not_covered: "Change the price or the down payment under Events.",
   down_payment_below_minimum: "Raise the down payment under Events.",
   cpp_statement_above_maximum: "Enter only the pension at 65, a month, as their statement has it.",
-  earlier_returns_not_given: "“Edit as text” can add them, under “canada”.",
+  earlier_returns_not_given: "“Edit as text” can add them, as each person's tax history.",
   oas_residence_not_given: "Enter the years at “Years in Canada since 18”.",
   oas_residence_too_short: "If that is not right, correct “Years in Canada since 18”.",
   prior_residence_too_long: "Correct “Years in Canada since 18”.",
@@ -124,6 +129,10 @@ export const FORM_MESSAGES: Record<string, string> = {
   marriage_while_married: "A wedding is planned for someone who is married, so it takes place only if their spouse has died by then.",
   unmatched_accepted_warning: "The household accepts a warning, “{entry}”, at a place that has no such warning.",
   no_us_return: "Someone pays estimated U.S. income tax, but has no U.S. tax return to pay it toward.",
+  after_the_start: "Something from before the simulation has a year that is in it.",
+  joint_return_differs: "A married couple files one tax return, but last year's has two different sets of figures.",
+  safe_harbor_without_return:
+    "Someone's estimated tax payments go by last year's tax, which is not given, so they pay none in the first year.",
   release_after_run: "The cash that an event sets aside is kept until after the last year.",
   widowed_after_start: "A spouse who died before the simulation has a year of death that is in it.",
   tfsa_before_eligibility_age: "Someone is too young to have a TFSA.",
@@ -190,7 +199,7 @@ export const LABELS: Record<string, string> = {
 const PEOPLE = ["name", "names", "child", "parent", "whose", "account"];
 
 /** Names, or something of theirs, with a stand-in for each that was left empty. */
-const named = (names: string) => names.split(/(, | and )/).map((name) => name.replace(/^(?='s |$)/, "Unnamed")).join("");
+const named = (names: string) => names.split(/(, |; | and )/).map((name) => name.replace(/^(?='s |$)/, "Unnamed")).join("");
 
 /** The code whose text fits: some fields that a household has no use for are in the form. */
 const textCode = ({ code, path }: Finding) => (code === "unused_field" && path.endsWith(".match_tiers") ? "unused_match" : code);

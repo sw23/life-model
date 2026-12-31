@@ -16,7 +16,8 @@
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
-* ``person``: the standing Roth conversion (``roth_conversion``), and what earlier returns leave (``tax_history``);
+* ``tax_history``: what earlier U.S. returns leave (``tax_history.us``);
+* ``person``: the standing Roth conversion (``roth_conversion``);
 * ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
 * ``household``: the ``estimated_payments`` entries.
 """
@@ -48,8 +49,7 @@ def household_fields(context: Any) -> dict[str, Any]:
     for person in context.people:
         record = us_record(person)
         if record is not None and record.estimated_payments is not None:
-            last = record.last_year_for_estimates(context.extractor.start)
-            paid.append(estimated_payments_spec(record.estimated_payments, context.extractor.pid(person), last))
+            paid.append(estimated_payments_spec(record.estimated_payments, context.extractor.pid(person)))
     return {"estimated_payments": sorted(paid, key=lambda entry: entry.person) or None}
 
 
@@ -65,17 +65,13 @@ def roth_conversion_accounts(context: Any) -> list:
 
 
 def person_fields(context: Any) -> dict[str, Any]:
-    """The person's standing Roth conversion (``roth_conversion``), and what their earlier returns leave
-    (``tax_history``)."""
+    """The person's standing Roth conversion (``roth_conversion``)."""
     from ...spec import schema as s
 
-    history = tax_history(context)
-    fields = {} if history is None else {"tax_history": history}
     rc = context.person.roth_conversion_policy
     if rc is None:
-        return fields
+        return {}
     return {
-        **fields,
         "roth_conversion": s.RothConversion(
             fill_bracket_pct=rc.fill_bracket_pct,
             amount_annual=rc.amount_annual,
@@ -86,14 +82,39 @@ def person_fields(context: Any) -> dict[str, Any]:
     }
 
 
-def tax_history(context: Any) -> Any:
-    """What the person's earlier U.S. returns leave for later ones, None when they leave nothing."""
-    from ...spec import schema as s
+def tax_history(context: Any) -> dict[str, Any]:
+    """What the person's earlier U.S. returns leave for later ones (``tax_history.us``), when they leave something."""
     from .profile import us_record
+    from .spec import tax_history_block
 
     record = us_record(context.person)
-    offset = 0.0 if record is None else record.deducted_after_70_half_now()
-    return s.TaxHistory(ira_deducted_after_70_half=offset) if offset > 0.005 else None
+    if record is None:
+        return {}
+    offset = record.deducted_after_70_half_now()
+    returns = past_returns(context.person, record, context.extractor.start)
+    fields = ({"returns": returns} if returns else {}) | (
+        {"ira_deducted_after_70_half": offset} if offset > 0.005 else {}
+    )
+    return {"us": tax_history_block()(**fields)} if fields else {}
+
+
+def past_returns(person: Any, record: Any, start: int) -> list[dict[str, Any]]:
+    """The person's returns from before the year ``start`` (``tax_history.us.returns``): those from before the run, and for
+    somebody who gave one or pays estimated tax the last that the run filed, as next year's estimated tax goes by it. In the first
+    year a joint return's figures are the ones the run goes by, on whichever spouse gave some."""
+    from .prior_year_tax import given_for_joint_return
+
+    policy, before = record.estimated_payments, person.model.start_year - 1
+    given = dict(record.returns_before_run)
+    if policy is not None and (policy.prior_year_tax, policy.prior_year_agi) != (None, None):
+        given[before] = policy.prior_year_tax, policy.prior_year_agi
+    if before == start - 1 and before in given:
+        given[before] = given_for_joint_return(person, start) or given[before]
+    last = record.last_year_for_estimates(start) if given or policy is not None else None
+    if last is not None:
+        # A refund bigger than the tax asks for no payments, as no tax does.
+        given[start - 1] = max(0.0, last[0]), last[1]
+    return [{"year": year, "tax": tax, "agi": agi} for year, (tax, agi) in sorted(given.items())]
 
 
 def public_pensions(context: Any) -> list[Any]:
@@ -388,23 +409,15 @@ def withholding_spec(policy: Any) -> Any:
     return s.Withholding(wages_pct=policy.pct, amount_monthly=policy.amount_monthly)
 
 
-def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, float] | None" = None) -> Any:
-    """The ``estimated_payments`` entry of an estimated-payments policy ``person`` (a spec id) pays. ``last_year``: the tax
-    and AGI of the return the run filed for the year before, in place of the ones given for the year before the run."""
+def estimated_payments_spec(policy: Any, person: str) -> Any:
+    """The ``estimated_payments`` entry of an estimated-payments policy ``person`` (a spec id) pays. (Last year's tax and AGI are
+    in the person's ``tax_history``: :func:`past_returns`.)"""
     from ...spec import schema as s
 
     quarterly = list(policy.quarterly) if policy.quarterly is not None else None
     if quarterly is not None and len(set(quarterly)) == 1:
         quarterly = quarterly[0]
-    prior_tax, prior_agi = last_year or (policy.prior_year_tax, policy.prior_year_agi)
-    return s.EstimatedPayments(
-        person=person,
-        quarterly=quarterly,
-        policy=policy.policy,
-        # A refund bigger than the tax asks for no payments, as no tax does.
-        prior_year_tax=None if prior_tax is None else max(0.0, prior_tax),
-        prior_year_agi=prior_agi,
-    )
+    return s.EstimatedPayments(person=person, quarterly=quarterly, policy=policy.policy)
 
 
 def marriage_fields(context: Any) -> dict[str, Any]:
@@ -437,6 +450,7 @@ EXTRACTORS = {
     "insurance": insurance_fields,
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
+    "tax_history": tax_history,
     "person": person_fields,
     "marriage": marriage_fields,
     "household": household_fields,

@@ -107,6 +107,12 @@ const PAID_MONTHLY: Partial<Account> = {
   survivor_reduction_pct: undefined,
 };
 
+/** What someone's returns from before the simulation leave, without other countries' part. */
+function historyIn({ tax_history = {} }: Person, foreign: Foreign): Person["tax_history"] {
+  const kept = without(tax_history, foreign.fields);
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
 /** A person without what only other countries have, and where they and what they have were. */
 function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
@@ -116,6 +122,7 @@ function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind)).map(here);
   return merge(without(person, foreign.fields), {
     residency: undefined,
+    tax_history: historyIn(person, foreign),
     prior_residence: undefined,
     public_pensions: undefined,
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),

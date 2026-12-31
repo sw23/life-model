@@ -3,8 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the public pension entries, the tax elections, the blocks on the household, home purchases,
-jobs and accounts, and the Canadian events.
+"""The Canadian spec models: the public pension entries, the tax elections, the blocks on a person's tax history, home
+purchases, jobs and accounts, and the Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
 validator refuses a spec that uses a field or event whose feature is not filled in (``country_data_incomplete``).
@@ -36,11 +36,9 @@ class CASpecModels(NamedTuple):
     RrifSpouseAgeElection: Any
     HbpRepaymentElection: Any
     FhsaDeductionElection: Any
+    ChildBenefitRecipientElection: Any
     EarlierReturn: Any
-    ChildBenefitRecipient: Any
-    DesignatedYears: Any
-    LastOwnHome: Any
-    CanadaHousehold: Any
+    CanadaTaxHistory: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
@@ -198,11 +196,18 @@ def models() -> CASpecModels:
         election: Literal["fhsa_deduction"]
         amount: s.NonNegativeMoney = s.spec_field(description="The most to deduct in each of the years.", unit="money")
 
+    class ChildBenefitRecipientElection(s.ElectionBase):
+        """Have the Canada Child Benefit and the Ontario Child Benefit paid to this person, as the one of a couple who is primarily
+        responsible for the care and upbringing of the children. Without it they go to the mother, when exactly one of the two is
+        female (people[].gender), as the CRA presumes; else to the first spouse of the marriage. The amounts are the same. The
+        years are those of the returns that set the payments: 2028 is for July 2029 to June 2030. Read by the ccb feature."""
+
+        election: Literal["child_benefit_recipient"]
+
     class EarlierReturn(s.SpecModel):
         """What the benefits of the run's first months are figured on, of a person's return from before it (features ccb,
         gst_credit and trillium), in CAD."""
 
-        person: s.Identifier = s.spec_field(description="Whose return it is.")
         year: int = s.spec_field(
             description="The tax year: the one before the run's first year, and the one before that for a run that starts "
             "by June. A run that starts after January needs its first year's too (the whole year's, as expected)."
@@ -220,55 +225,30 @@ def models() -> CASpecModels:
             0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
         )
 
-    class ChildBenefitRecipient(s.SpecModel):
-        """The one of a couple who is primarily responsible for the care and upbringing of the children (feature ccb)."""
+    class CanadaTaxHistory(s.SpecModel):
+        """What a person's Canadian returns from before the run leave for it, and what the rules on homes look back at
+        (people[].tax_history.canada)."""
 
-        person: s.Identifier = s.spec_field(description="Who it is.")
+        _OMIT_WHEN_NONE = ("returns", "designated_years", "last_lived_in_own_home")
 
-    class DesignatedYears(s.SpecModel):
-        """The years a person can no longer designate a home as their principal residence for (feature housing)."""
-
-        person: s.Identifier = s.spec_field(description="Whose years they are.")
-        years: list[s.Year] = s.spec_field(
-            description="The years designated for homes sold before the run (Form T2091(IND)), by the person or, for a year "
-            "they were married throughout, by their spouse. Each of a couple gives theirs: the spouse's entry is not "
-            "read for the person."
-        )
-
-    class LastOwnHome(s.SpecModel):
-        """When a person last lived in a home they owned that is not in the spec: one sold before the run (features fhsa, hbp and
-        federal_tax)."""
-
-        person: s.Identifier = s.spec_field(description="Whose home it was. Each owner of a joint one has an entry.")
-        year: s.Year = s.spec_field(description="The last year they lived in it.", unit="year")
-
-    class CanadaHousehold(s.SpecModel):
-        """Canadian fields of the household (canada, at the top level)."""
-
-        _OMIT_WHEN_NONE = ("child_benefit_recipients", "designated_years", "last_lived_in_own_home")
-
-        earlier_returns: list[EarlierReturn] = s.spec_field(
-            default_factory=list,
-            description="The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the "
-            "Ontario benefits are paid from July of one year to June of the next on the return of the year before. "
-            "Without these nothing is paid until July of the second year.",
-        )
-        child_benefit_recipients: list[ChildBenefitRecipient] | None = s.spec_field(
+        returns: list[EarlierReturn] | None = s.spec_field(
             None,
-            description="Who of a couple is paid the Canada Child Benefit and the Ontario Child Benefit, one entry for each couple. "
-            "Unset: the mother, when exactly one of the two is female (people[].gender), as the CRA presumes; else the first "
-            "spouse of the marriage. The amounts are the same.",
+            description="The person's returns from before the run. The Canada Child Benefit, the GST/HST credit and the "
+            "Ontario benefits are paid from July of one year to June of the next on the return of the year before, a couple's "
+            "on both of theirs. Without these nothing is paid until July of the second year.",
         )
-        designated_years: list[DesignatedYears] | None = s.spec_field(
+        designated_years: list[s.Year] | None = s.spec_field(
             None,
-            description="The years the principal residence exemption of homes sold before the run used: no other home can "
-            "have them. Unset: none.",
+            description="The years the principal residence exemption of homes sold before the run used (Form T2091(IND)), the "
+            "person's or, for a year they were married throughout, their spouse's: no other home can have them. Each of a couple "
+            "gives theirs: the spouse's are not read for the person. Unset: none.",
         )
-        last_lived_in_own_home: list[LastOwnHome] | None = s.spec_field(
+        last_lived_in_own_home: s.Year | None = s.spec_field(
             None,
-            description="The last year each person lived in a home they owned that was sold before the run. Read by the tests of a "
-            "first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the "
-            "person's and their spouse's. Unset: none.",
+            description="The last year the person lived in a home they owned that was sold before the run, and so is not in the "
+            "spec; each owner of a joint one gives it. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from "
+            "one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none.",
+            unit="year",
         )
 
     class CanadaHomePurchase(s.SpecModel):
@@ -449,11 +429,9 @@ def models() -> CASpecModels:
         RrifSpouseAgeElection,
         HbpRepaymentElection,
         FhsaDeductionElection,
+        ChildBenefitRecipientElection,
         EarlierReturn,
-        ChildBenefitRecipient,
-        DesignatedYears,
-        LastOwnHome,
-        CanadaHousehold,
+        CanadaTaxHistory,
         CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,

@@ -47,9 +47,21 @@ def returns(**incomes: float) -> list:
     return [{"year": int(year[1:]), "net_income": income} for year, income in incomes.items()]
 
 
+def history(spec: dict, person: str) -> dict:
+    """What the returns of ``person`` from before the run leave, in ``spec``."""
+    given = next(one for one in spec["people"] if one["id"] == person)
+    return given.setdefault("tax_history", {}).setdefault("canada", {})
+
+
+def last_homes(spec) -> list:
+    """``(person, year)`` of each last year in a home sold before the run that the household ``spec`` gives."""
+    given = [(one.id, one.tax_history.canada) for one in spec.people if one.tax_history is not None]
+    return [(who, block.last_lived_in_own_home) for who, block in given if block.last_lived_in_own_home is not None]
+
+
 def add_returns(spec: dict, person: str, canada: list) -> None:
-    entries = spec.setdefault("canada", {"earlier_returns": []})["earlier_returns"]
-    entries += [{"person": person, **one} for one in canada]
+    held = history(spec, person)
+    held["returns"] = [*held.get("returns", ()), *canada]
 
 
 def parent(*children, end: int = 2026, inflation: float = 0, canada: "list | None" = None, **person) -> dict:
@@ -77,6 +89,7 @@ def with_robin(
     bank = {**pat["accounts"][0], "id": "robin_bank", "company": "Credit Union"}
     robin = {**pat, "id": "robin", "name": "Robin", "gender": "female", "children": [], "accounts": [bank]}
     robin["housing"] = []
+    robin.pop("tax_history", None)
     spec["people"].append(robin)
     if canada:
         add_returns(spec, "robin", canada)
@@ -531,7 +544,9 @@ class TestTheOneTimePayment(unittest.TestCase):
         for person in ("pat", "robin"):
             add_returns(spec, person, returns(y2026=0))
         spec["meta"].update(start="2026-07", end_year=2027)
-        spec["canada"]["earlier_returns"] = [one for one in spec["canada"]["earlier_returns"] if one["year"] > 2024]
+        for person in ("pat", "robin"):
+            held = history(spec, person)
+            held["returns"] = [one for one in held["returns"] if one["year"] > 2024]
         self.assertEqual(self.june(spec), ())
 
     def test_a_household_saved_and_loaded_has_it_once(self):
@@ -581,11 +596,8 @@ class TestTheSpec(unittest.TestCase):
         self.assertIn("earlier_returns_not_given", codes(only_one))
         self.assertIn("earlier_return_year", codes(parent(canada=returns(y2023=0))))
         twice = parent(canada=returns(y2025=0))
-        twice["canada"]["earlier_returns"] *= 2
+        history(twice, "pat")["returns"] *= 2
         self.assertIn("earlier_return_year", codes(twice))
-        stranger = parent(canada=returns(y2025=0))
-        stranger["canada"]["earlier_returns"][0]["person"] = "lee"
-        self.assertIn("unknown_reference", codes(stranger))
 
     def test_a_run_from_september_needs_its_own_years_return(self):
         """The model has four months of 2026, so the entered return sets the benefits of July 2027."""
@@ -601,11 +613,11 @@ class TestTheSpec(unittest.TestCase):
         flat = {"kind": "rental", "name": "Flat", "rent_monthly": 1000, "rent_growth_pct": 0}
         spec = parent(kit(2020), end=2027, housing=[flat], canada=returns(y2024=100, y2025=200))
         model = build(yaml.safe_dump(spec), seed=1, checks="strict")
-        entered = spec_from_model(model).canada.earlier_returns
+        entered = spec_from_model(model).people[0].tax_history.canada.returns
         self.assertEqual([(one.year, one.net_income) for one in entered], [(2024, 100), (2025, 200)])
         for _ in range(12):
             model.step()
-        later = spec_from_model(model).canada.earlier_returns
+        later = spec_from_model(model).people[0].tax_history.canada.returns
         self.assertEqual(
             [(one.year, one.net_income, one.rent_annual) for one in later], [(2025, 200, 0), (2026, 0, 12000)]
         )

@@ -40,6 +40,7 @@ from .first_home import (
     owned_recently,
     purchase_in_time,
 )
+from .validate import tax_history
 
 __all__ = ["check_first_home"]
 
@@ -176,10 +177,9 @@ class _Checks:
                 if event.action == "sell_home" and home.id is not None and event.home == home.id
             ]
             yield Owned(since, sales[0] if sales else None, own or bool(getattr(home, "joint", False)))
-        block = self.spec.canada
-        for last in (block.last_lived_in_own_home or ()) if block is not None else ():
-            if last.person == owner:
-                yield Owned(None, month_number(last.year, 12), own)
+        history = tax_history(self.people[owner]) if owner in self.people else None
+        if history is not None and history.last_lived_in_own_home is not None:
+            yield Owned(None, month_number(history.last_lived_in_own_home, 12), own)
 
     def homes(self, who: str, now: int | None = None) -> list[Owned]:
         """The homes ``who`` and their spouse have in the spec, as :func:`~life_model.countries.ca.first_home.owned_homes`

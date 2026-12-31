@@ -21,9 +21,9 @@ reports each one that is not filled in:
   (:data:`EVENT_ACCOUNTS`);
 * ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
-* ``child_benefit_recipient`` (an error) for a person named twice as the one paid the child benefits, or with their spouse;
-* ``designated_year`` and ``last_lived_in_own_home_year`` (errors) for what the household says of homes sold before the run:
-  given twice for a person, or of a year after the run starts;
+* ``child_benefit_recipient`` (an error) for two spouses who both elect to be paid the child benefits of a year;
+* ``designated_year`` and ``last_lived_in_own_home_year`` (errors) for what a person's history says of homes sold before the run,
+  of a year after the run starts;
 * ``down_payment_below_minimum`` (a warning) for a home purchase;
 * ``claim_age_out_of_range`` (an error) for a public pension entry whose claim age the program does not allow, and
   ``pension_in_payment_mismatch`` (an error) for a CPP entry that says a pension is paid before it was claimed, or was claimed before the run without what it pays;
@@ -50,14 +50,14 @@ from functools import lru_cache
 from typing import Any
 
 from .accounts import KIND_FEATURES
-from .benefits import earlier_years
+from .benefits import CHILD_BENEFIT_RECIPIENT, earlier_years
 from .calendar import benefit_year_months
 from .children import missing_costs
 from .features import DONE, GUIDE, MISSING, PARTIAL, feature
 from .property import minimum_down_payment
 from .provinces import PROVINCES
 
-__all__ = ["EVENT_ACCOUNTS", "WARNING_CODES", "check_spec", "first_law", "needed_features"]
+__all__ = ["EVENT_ACCOUNTS", "WARNING_CODES", "check_spec", "first_law", "needed_features", "tax_history"]
 
 CA = "CA"
 US = "US"
@@ -113,6 +113,7 @@ _ELECTION_FEATURES = {
     "rrif_spouse_age": "rrif",
     "hbp_repayment": "hbp",
     "fhsa_deduction": "fhsa",
+    CHILD_BENEFIT_RECIPIENT: "ccb",
 }
 #: The feature each Canadian event belongs to.
 _EVENT_FEATURES = {
@@ -182,13 +183,18 @@ def _citizenships(person) -> list[tuple[int, str]]:
     return [(k, entry if isinstance(entry, str) else entry.country) for k, entry in enumerate(person.citizenship or ())]
 
 
+def tax_history(person) -> Any:
+    """The spec person's ``tax_history.canada``, or None."""
+    return None if person.tax_history is None else person.tax_history.canada
+
+
 def _involves_canada(spec) -> bool:
     from ...spec.firing import event_items as _event_items
     from ...spec.residence import residences
 
-    if spec.canada is not None:
-        return True
     for person in spec.people:
+        if tax_history(person) is not None:
+            return True
         if any(place.country == CA for place in residences(person, spec.meta)):
             return True
         if any(entry.program in _PENSION_FEATURES for entry in person.public_pensions):
@@ -319,7 +325,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if made.election in _ELECTION_FEATURES:
             path = f"tax_elections[{i}]"
             need(_ELECTION_FEATURES[made.election], path, f"a {made.election} election")
-            if made.person not in residents:
+            if made.person not in residents and any(person.id == made.person for person in spec.people):
                 need("cross_border", path, f"a non-resident's {made.election} election")
 
     # Who lists each home that a couple would own together.
@@ -368,15 +374,17 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if account is not None and not isinstance(account, str):
             for code, why in _account_features(account):
                 need(code, f"{path}.account", why)
-    for k, one in enumerate(spec.canada.earlier_returns if spec.canada is not None else ()):
-        if one.person not in residents and any(person.id == one.person for person in spec.people):
-            need("cross_border", f"canada.earlier_returns[{k}]", "a non-resident's Canadian return")
-    for k, one in enumerate((spec.canada.designated_years or ()) if spec.canada is not None else ()):
-        if one.person not in residents and any(person.id == one.person for person in spec.people):
-            need("cross_border", f"canada.designated_years[{k}]", "a non-resident's principal residence")
-    for k, one in enumerate((spec.canada.last_lived_in_own_home or ()) if spec.canada is not None else ()):
-        if one.person not in residents and any(person.id == one.person for person in spec.people):
-            need("cross_border", f"canada.last_lived_in_own_home[{k}]", "a non-resident's earlier home")
+    for i, person in enumerate(spec.people):
+        history = tax_history(person)
+        if history is None or person.id in residents:
+            continue
+        path = f"people[{i}].tax_history.canada"
+        for k, _ in enumerate(history.returns or ()):
+            need("cross_border", f"{path}.returns[{k}]", "a non-resident's Canadian return")
+        if history.designated_years:
+            need("cross_border", f"{path}.designated_years", "a non-resident's principal residence")
+        if history.last_lived_in_own_home is not None:
+            need("cross_border", f"{path}.last_lived_in_own_home", "a non-resident's earlier home")
     if "fhsa" in needs and "death" in needs:
         for i, person in enumerate(spec.people):
             if person.id not in residents:
@@ -623,31 +631,23 @@ def _earlier_return_findings(spec) -> Iterator:
     years = earlier_years(*start)
     end = benefit_year_months(years[-1])[-1]
     index = {person.id: i for i, person in enumerate(spec.people) if _residences(spec, person)[0][1][0] == CA}
-    given: dict[str, set[int]] = {pid: set() for pid in index}
-    known = {person.id for person in spec.people}
-    for k, one in enumerate(spec.canada.earlier_returns if spec.canada is not None else ()):
-        path = f"canada.earlier_returns[{k}]"
-        if one.person not in known:
-            yield Finding(
-                ERROR,
-                f"{path}.person",
-                f"{one.person!r} is not a person of the household.",
-                "name a person by their id.",
-                "unknown_reference",
-            )
-        seen = given.setdefault(one.person, set())
-        if one.year not in years or one.year in seen:
-            wanted = " and ".join(str(year) for year in years)
-            yield Finding(
-                ERROR,
-                f"{path}.year",
-                f"{one.person}'s {one.year} return is given twice."
-                if one.year in seen
-                else f"the {one.year} return sets no benefit that the run needs from before it.",
-                f"give one entry for each of {wanted}.",
-                "earlier_return_year",
-            )
-        seen.add(one.year)
+    given: dict[str, set[int]] = {}
+    for i, person in enumerate(spec.people):
+        seen = given[person.id] = set()
+        history = tax_history(person)
+        for k, one in enumerate((history.returns or ()) if history is not None else ()):
+            if one.year not in years or one.year in seen:
+                wanted = " and ".join(str(year) for year in years)
+                yield Finding(
+                    ERROR,
+                    f"people[{i}].tax_history.canada.returns[{k}].year",
+                    f"{person.id}'s {one.year} return is given twice."
+                    if one.year in seen
+                    else f"the {one.year} return sets no benefit that the run needs from before it.",
+                    f"give one entry for each of {wanted}.",
+                    "earlier_return_year",
+                )
+            seen.add(one.year)
     couples = [tuple(m.spouses) for m in spec.relationships.marriages if m.year is None or m.year <= start[0]]
     married = {pid for couple in couples for pid in couple}
     families = couples + [(pid,) for pid in index if pid not in married]
@@ -659,81 +659,69 @@ def _earlier_return_findings(spec) -> Iterator:
             for person in members
             for child in person.children
         )
-        lacking = {person.name: [year for year in years if year not in given[person.id]] for person in members}
-        lacking = {name: missed for name, missed in lacking.items() if missed}
+        lacking = [(person, [year for year in years if year not in given[person.id]]) for person in members]
+        lacking = [(person, missed) for person, missed in lacking if missed]
         if not lacking or not (young or any(given[person.id] for person in members)):
             continue
-        what = "; ".join(f"{name}'s for {' and '.join(map(str, missed))}" for name, missed in lacking.items())
+        what = "; ".join(
+            f"{name}'s for {' and '.join(map(str, missed))}"
+            for name, missed in ((person.name, missed) for person, missed in lacking)
+        )
         yield Finding(
             WARNING,
-            "canada.earlier_returns",
+            f"people[{index[lacking[0][0].id]}].tax_history.canada.returns",
             "the Canada Child Benefit, the GST/HST credit and the Ontario benefits of the run's first months are set by "
             f"returns from before it, and some are not given ({what}): what they set is not paid.",
-            "give canada.earlier_returns: the person, the year and the net income of each (line 23600 of the notice of "
+            "give each person's tax_history.canada.returns: the year and the net income of each (line 23600 of the notice of "
             "assessment).",
             "earlier_returns_not_given",
         )
 
 
 def _child_benefit_recipient_findings(spec) -> Iterator:
-    """Who is named as the one paid the child benefits: people of the spec, and one of a couple."""
+    """The ``child_benefit_recipient`` elections: one of a couple makes it for a year (that somebody makes it twice, or is no person
+    of the household, is found for every election)."""
+    from ...spec import schema as s
     from ...spec.validate import ERROR, Finding
 
-    known = {person.id for person in spec.people}
-    seen: set[str] = set()
-    for k, one in enumerate((spec.canada.child_benefit_recipients or ()) if spec.canada is not None else ()):
-        path = f"canada.child_benefit_recipients[{k}].person"
-        if one.person not in known:
-            message, fix = f"{one.person!r} is not a person of the household.", "name a person by their id."
-            yield Finding(ERROR, path, message, fix, "unknown_reference")
-        couple = {
-            pid
-            for marriage in spec.relationships.marriages
-            if one.person in marriage.spouses
-            for pid in marriage.spouses
-        }
-        if seen & (couple | {one.person}):
+    couples = [set(marriage.spouses) for marriage in spec.relationships.marriages]
+    couples += [{event.person, event.spouse} for event in spec.events if isinstance(event, s.MarryEvent)]
+    made = [(k, one) for k, one in enumerate(spec.tax_elections) if one.election == CHILD_BENEFIT_RECIPIENT]
+    for at, (k, one) in enumerate(made):
+        for _, other in made[:at]:
+            apart = (other.until or math.inf) < (one.from_ or 0) or (one.until or math.inf) < (other.from_ or 0)
+            if (
+                apart
+                or other.person == one.person
+                or not any({one.person, other.person} <= couple for couple in couples)
+            ):
+                continue
             message = (
-                f"{one.person} is named twice, or with their spouse: only one of a couple is paid the child benefits."
+                f"{one.person} and {other.person} are a couple, and only one of a couple is paid the child benefits."
             )
-            fix = "keep the one who is primarily responsible for the children."
-            yield Finding(ERROR, path, message, fix, "child_benefit_recipient")
-        seen.add(one.person)
+            fix = "keep the election of the one who is primarily responsible for the children, or give each its years."
+            yield Finding(ERROR, f"tax_elections[{k}].person", message, fix, "child_benefit_recipient")
+            break
 
 
 def _home_history_findings(spec) -> Iterator:
-    """What the household says of homes sold before the run: about a person of the spec, once each, and in a year that fits."""
+    """What each person's history says of homes sold before the run: in years that fit."""
     from ...spec.validate import ERROR, Finding
 
-    if spec.canada is None:
-        return
-    first, _ = _run_months(spec)
-    known = {person.id for person in spec.people}
-    seen: set[str] = set()
-    for k, one in enumerate(spec.canada.designated_years or ()):
-        path = f"canada.designated_years[{k}]"
-        if one.person not in known:
-            message, fix = f"{one.person!r} is not a person of the household.", "name a person by their id."
-            yield Finding(ERROR, f"{path}.person", message, fix, "unknown_reference")
-        if one.person in seen or any(year > first // 12 for year in one.years):
-            message = f"{one.person}'s years are given twice, or one is after the run's first year."
-            fix = "give one entry for each person, with years up to the start."
-            yield Finding(ERROR, f"{path}.years", message, fix, "designated_year")
-        seen.add(one.person)
-    lived: set[str] = set()
-    for k, one in enumerate(spec.canada.last_lived_in_own_home or ()):
-        path = f"canada.last_lived_in_own_home[{k}]"
-        if one.person not in known:
-            message, fix = f"{one.person!r} is not a person of the household.", "name a person by their id."
-            yield Finding(ERROR, f"{path}.person", message, fix, "unknown_reference")
-        if one.person in lived or one.year > first // 12:
-            message = f"{one.person}'s last year in a home sold before the run is given twice, or is after the run's first year."
-            fix = (
-                "give one entry for each person, with the last year they lived in a home sold before the run; one sold in the "
-                "run is known from its event."
-            )
-            yield Finding(ERROR, f"{path}.year", message, fix, "last_lived_in_own_home_year")
-        lived.add(one.person)
+    first = _run_months(spec)[0] // 12
+    for i, person in enumerate(spec.people):
+        history = tax_history(person)
+        if history is None:
+            continue
+        path = f"people[{i}].tax_history.canada"
+        if any(year > first for year in history.designated_years or ()):
+            message = f"a year of {person.name}'s is after the run's first year."
+            fix = "give years up to the start: those of a home sold in the run are known from its event."
+            yield Finding(ERROR, f"{path}.designated_years", message, fix, "designated_year")
+        if (history.last_lived_in_own_home or first) > first:
+            message = f"{person.name}'s last year in a home sold before the run is after the run's first year."
+            fix = "give the last year they lived in a home sold before the run; one sold in the run is known from its event."
+            yield Finding(ERROR, f"{path}.last_lived_in_own_home", message, fix, "last_lived_in_own_home_year")
 
 
 def _packaged_child_end() -> int:

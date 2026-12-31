@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""What a saved household says of the homes sold (``canada.last_lived_in_own_home``) after a spouse died: a joint home that the
+"""What a saved household says of the homes sold (``tax_history.canada.last_lived_in_own_home``) after a spouse died: a joint home that the
 survivor still has was not sold."""
 
 import unittest
@@ -13,6 +13,7 @@ import yaml
 
 from ..api import build
 from ..spec import dumps, loads, spec_from_model
+from .test_ca_benefits import last_homes
 from .test_ca_housing import home, sale, two_people
 
 DEATH = {"action": "die", "person": "pat", "at": {"year": 2026, "month": 5}}
@@ -27,8 +28,7 @@ class TestTheHomesSold(unittest.TestCase):
             model = build(yaml.safe_dump(two_people(owned, [], [*events, DEATH], end=2028)), seed=1)
             for _ in range(months):
                 model.step()
-            block = loads(dumps(spec_from_model(model))).canada
-        return [(one.person, one.year) for one in (block and block.last_lived_in_own_home) or ()]
+            return last_homes(loads(dumps(spec_from_model(model))))
 
     def test_a_home_that_the_survivor_keeps(self):
         for months in (5, 8, 12, 16):

@@ -148,7 +148,7 @@ class TestAFullYearsCosts(unittest.TestCase):
 
 
 class TestASavedHousehold(unittest.TestCase):
-    """``prior_year_tax`` and ``prior_year_agi`` of a household saved during a run are those of its last return."""
+    """The last item of ``tax_history.us.returns`` of a household saved during a run is its last return."""
 
     def _spec(self, start: str = "2026-01", profit: float = 150_000, **person) -> HouseholdSpec:
         business = {"kind": "self_employed", "business": "Shop", "net_profit_annual": profit, "growth_pct": 0}
@@ -162,9 +162,10 @@ class TestASavedHousehold(unittest.TestCase):
             "spending": {"amount_annual": 0, "growth_pct": "economy"},
             "jobs": [business],
             "accounts": [{"kind": "bank", "company": "Bank", "balance": 400_000, "interest_pct": 0}],
+            "tax_history": {"us": {"returns": [{"year": 2025, "tax": 10_000, "agi": 60_000}]}},
             **person,
         }
-        policy = {"person": "alex", "policy": "safe_harbor", "prior_year_tax": 10_000, "prior_year_agi": 60_000}
+        policy = {"person": "alex", "policy": "safe_harbor"}
         return HouseholdSpec.model_validate(
             {
                 "spec_version": 2,
@@ -175,13 +176,12 @@ class TestASavedHousehold(unittest.TestCase):
         )
 
     def _saved(self, spec: HouseholdSpec, months: int):
-        """The household after ``months``, and the ``estimated_payments`` entry it is saved with."""
+        """The household after ``months``, and the last return it is saved with."""
         household = build_household(spec)
         for _ in range(months):
             household.model.step()
         saved = spec_from_model(household.model)
-        assert saved.estimated_payments is not None
-        return household, saved, saved.estimated_payments[0]
+        return household, saved, saved.people[0].tax_history.us.returns[-1]
 
     def test_the_payments_go_on(self):
         for start, months in (("2026-01", 12), ("2026-01", 24), ("2026-01", 15), ("2026-07", 6)):
@@ -189,7 +189,8 @@ class TestASavedHousehold(unittest.TestCase):
                 running, saved, entry = self._saved(self._spec(start), months)
                 year = saved.meta.start_year
                 record = us_profile(running.people["alex"])
-                self.assertEqual((entry.prior_year_tax, entry.prior_year_agi), record.last_year_for_estimates(year))
+                self.assertEqual((entry.tax, entry.agi), record.last_year_for_estimates(year))
+                self.assertEqual(entry.year, year - 1)
                 loaded = build_household(saved)
                 if saved.meta.start is not None:
                     continue
@@ -202,20 +203,20 @@ class TestASavedHousehold(unittest.TestCase):
 
     def test_the_tax_of_a_full_first_year(self):
         (*_, full), (*_, part) = self._saved(self._spec(), 12), self._saved(self._spec("2026-07"), 6)
-        self.assertAlmostEqual(part.prior_year_tax, full.prior_year_tax, places=2)
-        self.assertAlmostEqual(part.prior_year_agi, full.prior_year_agi, places=2)
+        self.assertAlmostEqual(part.tax, full.tax, places=2)
+        self.assertAlmostEqual(part.agi, full.agi, places=2)
 
     def test_before_the_first_return_the_entry_stays(self):
         for months in (0, 5):
             with self.subTest(months=months):
                 *_, entry = self._saved(self._spec(), months)
-                self.assertEqual((entry.prior_year_tax, entry.prior_year_agi), (10_000, 60_000))
+                self.assertEqual((entry.year, entry.tax, entry.agi), (2025, 10_000, 60_000))
 
     def test_a_refund_is_no_tax(self):
         kids = [{"name": name, "birth_year": 2018, "cost_override_annual": 0} for name in ("Kit", "Kim")]
         running, _, entry = self._saved(self._spec(profit=15_000, children=kids), 12)
         self.assertLess(us_profile(running.people["alex"]).tax_returns[2026].tax_for_estimates, 0)
-        self.assertEqual(entry.prior_year_tax, 0)
+        self.assertEqual(entry.tax, 0)
 
 
 if __name__ == "__main__":

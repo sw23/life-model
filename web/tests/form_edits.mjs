@@ -85,8 +85,10 @@ for (const [name, start] of Object.entries({
   const { id } = edit.addPerson(start).people.at(-1);
   if (start.people.length === 1) add("add a spouse", edit.setMarried(edit.addPerson(start), start.people[0].id, id, true));
   if (country === "CA" && start.people.length === 1) {
-    const last_lived_in_own_home = [start.people[0].id, id].map((person) => ({ person, year: start.meta.start_year - 1 }));
-    add("a spouse who sold a home, removed", edit.removePerson({ ...edit.addPerson(start), canada: { last_lived_in_own_home } }, 1));
+    const tax_history = { canada: { last_lived_in_own_home: start.meta.start_year - 1 } };
+    const both = [0, 1].reduce((household, p) => edit.updatePerson(household, p, { tax_history }), edit.addPerson(start));
+    const tax_elections = [{ election: "child_benefit_recipient", person: id }];
+    add("a spouse who sold a home, removed", edit.removePerson({ ...both, tax_elections }, 1));
   }
   if (start.people.length >= 2) {
     const [a, b] = start.people.map(({ id }) => id);

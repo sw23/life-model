@@ -24,9 +24,9 @@ def codes(spec) -> set:
     return {finding.code for finding in validate_spec(spec)}
 
 
-def household(housing=(), events=(), bank: float = 400000) -> dict:
+def household(housing=(), events=(), bank: float = 400000, **person) -> dict:
     account = {"kind": "bank", "id": "bank", "company": "Community Bank", "balance": bank, "interest_pct": 0}
-    spec = employee(jobs=[], accounts=[account], housing=list(housing))
+    spec = employee(jobs=[], accounts=[account], housing=list(housing), **person)
     spec["events"] = list(events)
     spec["meta"]["accepted_warnings"] += ["country_data_partial"]
     return spec
@@ -453,6 +453,12 @@ class TestYearsBeforeAMarriage(unittest.TestCase):
         self.assertEqual(returned(result, model, "sam", 2028).detail.lines.get("T1:12700", 0), 0)
 
 
+def designated(spec) -> dict:
+    """The years each person of the household ``spec`` has designated homes sold before the run for."""
+    given = {one.id: one.tax_history.canada for one in spec.people if one.tax_history is not None}
+    return {who: block.designated_years for who, block in given.items() if block.designated_years}
+
+
 class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
     """A household written back after some months and run on is taxed like the run that was not interrupted."""
 
@@ -476,11 +482,10 @@ class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
         self.assert_same(spec, 12, 2027, "T1:12700", [20625, 20625])
         written = self.saved(spec, 12)
         years = list(range(2016, 2026))
-        self.assertEqual(
-            [(one.person, one.years) for one in written.canada.designated_years], [("pat", years), ("sam", years)]
-        )
+        self.assertEqual(designated(written), {"pat": years, "sam": years})
         self.assertEqual([f for f in validate_spec(written) if f.level == "error"], [])
-        self.assertEqual(self.saved(written.model_dump(mode="json", exclude_none=True), 0).canada, written.canada)
+        again = self.saved(written.model_dump(mode="json", exclude_none=True), 0)
+        self.assertEqual([one.tax_history for one in again.people], [one.tax_history for one in written.people])
 
     def test_the_month_a_home_was_bought(self):
         # Bought in November and sold in March, within twelve months: 700,000 - (600,000 + 8,475 + 8,475) is income.
@@ -497,22 +502,18 @@ class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
             2027, 3, sale("house", 2026, 6), sale("cottage", 2028, 6, "sam"), end=2028
         )
         self.assert_same(spec, 24, 2028, "T1:12700", [0, 0])
-        self.assertEqual([one.person for one in self.saved(spec, 24).canada.designated_years], ["pat"])
+        self.assertEqual(list(designated(self.saved(spec, 24))), ["pat"])
 
     def test_the_findings(self):
         for block, code in (
-            ({"designated_years": [{"person": "lee", "years": [2020]}]}, "unknown_reference"),
-            ({"designated_years": [{"person": "pat", "years": [2027]}]}, "designated_year"),
-            ({"designated_years": [{"person": "pat", "years": [2020]}] * 2}, "designated_year"),
-            ({"last_lived_in_own_home": [{"person": "lee", "year": 2020}]}, "unknown_reference"),
-            ({"last_lived_in_own_home": [{"person": "pat", "year": 2027}]}, "last_lived_in_own_home_year"),
-            ({"last_lived_in_own_home": [{"person": "pat", "year": 2020}] * 2}, "last_lived_in_own_home_year"),
+            ({"designated_years": [2027]}, "designated_year"),
+            ({"last_lived_in_own_home": 2027}, "last_lived_in_own_home_year"),
         ):
             with self.subTest(block=block):
-                self.assertIn(code, codes(household([HOUSE]) | {"canada": block}))
-        right = {"designated_years": [{"person": "pat", "years": [2020, 2025]}]}
-        right["last_lived_in_own_home"] = [{"person": "pat", "year": 2026}]
-        self.assertFalse([f for f in validate_spec(household([HOUSE]) | {"canada": right}) if f.level == "error"])
+                self.assertIn(code, codes(household([HOUSE], tax_history={"canada": block})))
+        right = {"designated_years": [2020, 2025], "last_lived_in_own_home": 2026}
+        spec = household([HOUSE], tax_history={"canada": right})
+        self.assertFalse([f for f in validate_spec(spec) if f.level == "error"])
 
 
 if __name__ == "__main__":

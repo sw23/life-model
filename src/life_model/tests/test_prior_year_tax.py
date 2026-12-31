@@ -215,22 +215,21 @@ class TestASavedHousehold(unittest.TestCase):
                 "accounts": [{"kind": "bank", "company": "Bank", "balance": 400_000, "interest_pct": 0}],
             }
 
-        policy = {"policy": "safe_harbor", "prior_year_tax": 10_000, "prior_year_agi": 60_000}
+        last = {"tax_history": {"us": {"returns": [{"year": 2025, "tax": 10_000, "agi": 60_000}]}}}
         spec = {
             "spec_version": 2,
             "meta": {"name": "saved", "start_year": 2026, "end_year": 2030, "default_state": "TX"},
-            "people": [person("alex", 200_000), person("lee", 50_000)],
+            "people": [person("alex", 200_000) | last, person("lee", 50_000)],
             "relationships": {"marriages": [{"spouses": ["alex", "lee"]}]},
-            "estimated_payments": [{"person": "alex", **policy}],
+            "estimated_payments": [{"person": "alex", "policy": "safe_harbor"}],
             "events": [{"action": "die", "person": "lee", "at": {"year": 2026, "month": 10}}],
         }
         running = build_household(HouseholdSpec.model_validate(spec))
         for _ in range(12):
             running.model.step()
         saved = spec_from_model(running.model)
-        assert saved.estimated_payments is not None
         filed = us_profile(running.people["alex"]).tax_returns[2026]
-        self.assertLess(saved.estimated_payments[0].prior_year_tax, 0.99 * filed.tax_for_estimates)
+        self.assertLess(saved.people[0].tax_history.us.returns[-1].tax, 0.99 * filed.tax_for_estimates)
         loaded = build_household(saved)
         paid = []
         for household in (running, loaded):

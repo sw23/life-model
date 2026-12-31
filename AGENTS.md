@@ -377,8 +377,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
   (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
   A spec field sits on what it describes: there is one `Person`, with no block per country, so a choice on a return is
-  a `tax_elections` item, a pension record a `public_pensions` entry, what a person's earlier U.S. returns leave for later
-  ones a `tax_history` field, and an employer's or an account's fact is on the job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
+  a `tax_elections` item, a pension record a `public_pensions` entry, what a person's returns from before the run leave for later
+  ones is in their `tax_history` (`us` or `canada`, each block defined in its own pack), and an employer's or an account's fact is
+  on the job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
   `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`. A format that no release
   has shipped may still change without a new `SPEC_VERSION`: the same stages of `spec/migrate.py` move its earlier spellings.
   `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). Where a spec
