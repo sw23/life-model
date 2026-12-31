@@ -188,7 +188,7 @@ class StockPrice:
         """The index in January of the current year (in the first year of a price made after January, what it would have
         been then). Setting it moves the price this month and later by as much; what was granted or bought before keeps
         the index it was made at."""
-        return self._in_month(1)
+        return self.in_month(1)
 
     @january.setter
     def january(self, value: float) -> None:
@@ -197,9 +197,9 @@ class StockPrice:
     @property
     def now(self) -> float:
         """The index this month."""
-        return self._in_month(self.model.month)
+        return self.in_month(self.model.month)
 
-    def _in_month(self, month: int) -> float:
+    def in_month(self, month: int) -> float:
         """The index in ``month`` of the current year."""
         self._bring_up_to_date()
         return self._index * self._growth_factor(month)

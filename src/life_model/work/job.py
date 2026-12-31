@@ -512,8 +512,9 @@ class Job(LifeModelAgent):
             supplemental = figures["supplemental_wages"] if month == now - 1 else 0.0
             self.employer_pay.add(EmployerPayment(self, month - now, 0.0, supplemental, wages))
         if self.stock_plan is not None:
-            plan = self.stock_plan  # its yearly figure is January's
-            plan.stat_stock_unvested = plan.unvested_value * plan.price.january / plan.price.now
+            plan = self.stock_plan  # its yearly figure is that of the year's first month
+            opening_price = plan.price.in_month(self.model.first_month_of_year)
+            plan.stat_stock_unvested = plan.unvested_value * opening_price / plan.price.now
 
     def _paid_so_far(self, gross: float, bonus: float, items: dict[str, float]) -> "Payroll":
         """The year's paychecks added up, with the job's pay parts as they are now."""

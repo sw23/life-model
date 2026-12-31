@@ -63,6 +63,16 @@ class TestAJob(SavedHouseholdCase):
         self.assertEqual([one.employer for one in earlier.us.withheld], ["Example Analytics"])
         self.assertIsNone(saved[14].people[0].jobs[0].start_year)
 
+    def test_unvested_stock_of_a_run_that_began_in_june(self):
+        """The year's figure is that of its first month, in which the grant is worth what it was made for."""
+        john = person("John", "1980-06", jobs=[job(90_000, stock_plan={"signon_value": 40_000, "growth_pct": 6})])
+        spec = household(john, end=2028)
+        spec["meta"]["start"] = "2026-06"
+        spec["people"][0]["age"] = 46
+        saved = self.assert_goes_on(spec, 3, 9)
+        frame = build_model(saved[3]).run().model_frame.set_index("Year")
+        self.assertAlmostEqual(frame.at[2026, "Stock Unvested"], 40_000)
+
     def test_the_offering_of_a_stock_purchase_plan(self):
         """10% of 10,000 a month set aside for the September purchase, at 85% of the lower of March's price and
         September's."""
