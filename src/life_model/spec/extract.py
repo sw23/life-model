@@ -193,7 +193,14 @@ class _Extractor:
             dividends_annual=child.dividends_annual,
             cost_override_annual=self.in_todays_money(cost),
             college_cost_annual=self.in_todays_money(college),
+            other_parent=self.other_parent(child),
         )
+
+    def other_parent(self, child) -> str | None:
+        """The spec id of the parent of ``child`` whom the child is not with, None when nobody is named or they are not in the
+        household any more."""
+        other = next((parent for parent in child.parents if parent is not child.person), None)
+        return None if other is None else self.person_ids.get(other.unique_id)
 
     def moves_abroad(self, person) -> bool:
         """Whether ``person`` has a move to another country ahead."""

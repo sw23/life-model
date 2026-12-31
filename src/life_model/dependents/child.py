@@ -29,6 +29,7 @@ class Child(LifeModelAgent):
         cost_annual: float | None = None,
         college_cost_annual: float | None = None,
         birth_month: int | None = None,
+        other_parent: "Person | None" = None,
     ):
         """Models a child dependent for a person
 
@@ -53,9 +54,16 @@ class Child(LifeModelAgent):
                 of ``care_expenses_annual`` follow the child's exact age: they change in the month of the
                 birthday (care stops at the 13th birthday). None assumes January, so they change in January
                 of the birthday year. Tax rules keep using the age at the end of the year.
+            other_parent: The child's other parent, by birth or adoption. None: not said. The age of a child and whose
+                they are can decide what a public pension pays a spouse (the U.S.: a couple with a child need not have
+                been married for the usual time).
         """
         super().__init__(person.model)
         self.person = person
+        #: The other parent, when it is said who that is, and the parents known: the first person the child was with, and
+        #: them. (:attr:`person` can change: at a death a child stays with the surviving parent.)
+        self.other_parent = other_parent
+        self.parents = (person,) if other_parent is None else (person, other_parent)
         self.name = name
         self.birth_year = birth_year
         self.care_expenses_annual = care_expenses_annual

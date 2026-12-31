@@ -3237,6 +3237,7 @@ class Child(SpecModel):
     """
 
     CORE_CLASS = "Child"
+    _OMIT_WHEN_NONE = ("other_parent",)
 
     id: Identifier | None = _id_field("child")
     name: str = spec_field(description="Child's name.", core="Child.name")
@@ -3250,6 +3251,13 @@ class Child(SpecModel):
         "Unset: January is assumed, so they change in January of the birthday year.",
         unit="month",
         core="Child.birth_month",
+    )
+    other_parent: Identifier | None = spec_field(
+        None,
+        description="Person id of the child's other parent, by birth or adoption. U.S. Social Security pays a spouse or "
+        "widow(er) who has a child with the worker without the usual length of marriage. Unset: a child born while the "
+        "parent is married counts as the couple's, one born before the wedding does not.",
+        core="Child.other_parent",
     )
     cost_override_annual: NonNegativeMoney | None = spec_field(
         None,
