@@ -112,11 +112,17 @@ class JanuarySystem(PaystubSystem):
         return [Instalment(year - 1, due, self.instalment, member=m, description="January") for m in unit.members]
 
 
+class SettledInJanuary(JanuarySystem):
+    """The same, with the balance due at the end of the month of the instalment."""
+
+    calendar = TaxCalendar(settlement_month=1, settlement_day=31, instalment_dates=((1, 1, 15),))
+
+
 class TestAnotherSystem(unittest.TestCase):
     """A stub country taxes two spouses on their own; the payment unit holds one balance for both."""
 
-    def _run(self, instalment: float):
-        _register(self, JanuarySystem(withholding_pct=0.0, instalment=instalment))
+    def _run(self, instalment: float, system=JanuarySystem):
+        _register(self, system(withholding_pct=0.0, instalment=instalment))
         model = LifeModel(start_year=2026, end_year=2027, seed=1, checks="strict", config=stub_config())
         family = Family(model)
         people = [Person(family, name, 40, 65, Spending(model, 0), country="ZZ") for name in ("Zed", "Yan")]
@@ -152,6 +158,15 @@ class TestAnotherSystem(unittest.TestCase):
         paid = self._run(5_000.0)
         for name, amount in {"due": 10_000.0, "refund": 0.0, "march": 2_000.0}.items():
             self.assertAlmostEqual(paid[name], amount, places=2, msg=name)
+
+    def test_the_balance_is_settled_in_the_month_of_the_instalment(self):
+        # What is paid on the 15th is not due any more on the 31st: 12,000 in all, whatever the instalments.
+        for instalment in (5_000.0, 8_000.0):
+            with self.subTest(instalment=instalment):
+                paid = self._run(instalment, SettledInJanuary)
+                self.assertAlmostEqual(paid["due"], 12_000, places=2)
+                self.assertAlmostEqual(paid["refund"], 0, places=2)
+                self.doCleanups()  # the next run registers the country again
 
 
 if __name__ == "__main__":

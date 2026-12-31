@@ -1319,13 +1319,15 @@ class PaymentUnit:
 
         An instalment for a tax year that has ended was accrued with that year's return: it pays the head's
         balance due on the return first and adds the rest to the refund; several such instalments, from any member,
-        share the one balance. Any other is paid to the system."""
+        share the one balance. In the month the balance itself is settled there is none to add: the balance due already in
+        ``lines`` is figured without the instalment, and the two together come to it. Any other is paid to the system."""
         model = self.members[0].model
         year, month = model.year, model.month
         head = self.members[0]
         due_label, refund_label = system.balance_labels(head)
         currency = self._tax_line_currency(system)
-        # What is left of the balance due after the lines added so far (they clear it only when they are posted).
+        settled = system.calendar.settlement_month == month
+        # The balance due, less the instalments added here so far (a line clears its part only when it is posted).
         balance_left = max(0.0, tax_balance(head, due_label))
 
         def line_amount(amount: float) -> float:
@@ -1334,6 +1336,8 @@ class PaymentUnit:
         total = 0.0
         for unit in self.coordinator.filing_units(system.country):
             for instalment in system.instalments(unit, year, month):
+                if settled and instalment.tax_year < year:
+                    continue
                 payer = instalment.member if instalment.member is not None else head
                 amount = instalment.amount
                 cause = instalment.description or f"{instalment.tax_year} {system.country} instalment"
