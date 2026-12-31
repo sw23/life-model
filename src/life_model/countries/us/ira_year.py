@@ -363,7 +363,7 @@ class InheritedIRAYear:
         share = min(1.0, self.basis / (self.value + out))
         for distribution in self.distributions:
             distribution.tax(distribution.amount * share)
-        change = sum(distribution.untaxed for distribution in self.distributions) - self.recovered
+        change = min(self.basis, sum(distribution.untaxed for distribution in self.distributions)) - self.recovered
         if abs(change) >= _NOTHING:
             self._recover(change)
 
@@ -583,8 +583,14 @@ class Form8606:
         """Take what the distributions, as they are taxed now, and the gifts to charities recover off the basis in the IRAs
         (line 14)."""
         model = self.person.model
-        recovered = sum(in_dollars(model, d.untaxed, d.currency) for d in self.record.distributions)
-        self._recover(recovered + self._given_from_basis(self.basis))
+        basis = self.basis
+        untaxed = sum(in_dollars(model, d.untaxed, d.currency) for d in self.record.distributions)
+        self._recover(self._recovered_by(untaxed, basis))
+
+    def _recovered_by(self, untaxed: float, basis: float) -> float:
+        """What distributions with ``untaxed`` not taxed, and the gifts to charities, recover of a ``basis``: at most all of
+        it, which distributions that are each right to half a cent (:meth:`IRADistribution.tax`) can be over together."""
+        return min(untaxed + self._given_from_basis(basis), max(0.0, basis))
 
     def give_back(self) -> None:
         """Put what the distributions have recovered back into the IRAs, until :meth:`finish`."""
