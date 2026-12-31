@@ -273,7 +273,7 @@ class TestStart(unittest.TestCase):
         self.assertEqual(checks["b", 2030, 2], 2480)  # 36 months of credits: 24%
 
     def test_an_own_claim_before_the_death_is_topped_up_from_the_month_after(self):
-        people = [_person("a", "1957-05", 69, pia=3000), _person("b", "1957-03", 69, pia=900)]
+        people = [_person("a", "1957-05", 69, pia=3000), _person("b", "1957-03", 69, pia=900, spousal_benefit=False)]
         _, checks = _run(people, 2027, _death(2027, 5))
         self.assertLess(checks["b", 2027, 5], 1100)
         self.assertEqual(checks["b", 2027, 6], 3600)

@@ -599,6 +599,7 @@ def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
             {
                 "file": str(path),
                 "changes": [{"from": c.old, "to": c.new} for c in result.changes],
+                "changed_defaults": [{"field": d.path, "was": d.was, "now": d.now} for d in result.defaults],
                 "comments_kept": result.comments_kept,
                 "findings": [api.finding_dict(f) for f in findings],
                 "written": None,
@@ -606,6 +607,11 @@ def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
         )
         lines.append(f"{name}: " + (f"{len(result.changes)} change(s)" if result.changes else "already current"))
         lines += [f"  {change}" for change in result.changes]
+        if result.defaults:
+            lines.append(
+                "  left to a default that changed, which can change the results (give the old value to keep them):"
+            )
+            lines += [f"    {default}" for default in result.defaults]
         if not result.comments_kept:
             lines.append("  note: the file's layout cannot be edited in place, so its comments are not carried over")
         if findings:

@@ -7,7 +7,8 @@ What to change in your code when a release moves, renames or removes something.
 ### Household specs are in format 2
 
 Spec files from 0.6.0 and earlier must be migrated: `life-model migrate FILE --write` does it, keeping comments and
-results. Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
+what the file says. It also lists what the file leaves to a [default that changed](migrating-specs.md#defaults-that-changed).
+Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
 elections (separate returns included) are in the household's `tax_elections` with the years they are in effect, a
 business is one of the `jobs`, mortgage insurance is on the mortgage, and the `people[].us` and `people[].canada` blocks
 are gone.
@@ -681,8 +682,14 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **`reconcile` of a 401(k)'s Form 1099-R.** Box 2a leaves out after-tax contributions and qualified Roth money. It
   repeated box 1: $10,000 of after-tax money, 80% of it contributions, showed $10,000 as taxable, and shows $2,000 now.
 
+(changed-social-security)=
 #### Social Security
 
+- **The spousal benefit and the full retirement age of the birth year** are the default, as they are the law (42 U.S.C.
+  402(b), (c), 416(l)). Both were off unless a household asked for them. A couple born in June 1958 and January 1959, with
+  $3,000 and $400 a month at full retirement age, who both claim at 67, get $4,579 a month in 2026 in place of $3,400:
+  $3,080 and $405, since they reached full retirement age at 66 and 8 months and at 66 and 10 months, and a spousal
+  benefit of $1,094 on top. `spousal_benefit: false` and `fra_from_birth_year: false` give the old figures.
 - **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
   year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month

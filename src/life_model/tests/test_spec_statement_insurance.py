@@ -165,17 +165,6 @@ class TestStatementInsuranceSpec(unittest.TestCase):
         self.assertIn(("unknown_reference", "people[0].accounts[2].rollover_account"), codes)
         self.assertIn(("invalid", "people[0].accounts[3].basis"), codes)
 
-    def test_fra_warning_for_births_before_1960(self):
-        data = minimal(age=68)
-        data["people"][0]["jobs"] = []
-        data["people"][0]["retirement_age"] = 65
-        data["people"][0]["public_pensions"] = [
-            {"program": "social_security", "claim_age": 70, "pia_override_monthly": 2000}
-        ]
-        self.assertIn("ss_fra_by_birth_year", [code for code, _ in _codes(validate_spec(data))])
-        data["people"][0]["public_pensions"][0]["fra_from_birth_year"] = True
-        self.assertNotIn("ss_fra_by_birth_year", [code for code, _ in _codes(validate_spec(data))])
-
     def test_pia_override_excludes_a_synthesized_record(self):
         # The statement's earnings_history is allowed with the override (it scales the override for the years
         # not worked); a synthesized record is exclusive with it.

@@ -182,7 +182,8 @@ their trials, and nothing is written.
 ([Migrating household specs](migrating-specs.md)). By default it lists what would change and writes nothing. `--write`
 replaces each file and keeps the original as `FILE.bak`; `--output FILE` writes the result of one file elsewhere. Neither
 replaces a file that is already there. Comments are kept. With `--json`, `files` has one row per file: `changes`
-(`from`, `to`), `comments_kept`, `findings` (schema errors the migration leaves) and `written`.
+(`from`, `to`), `changed_defaults` (`field`, `was`, `now`: what the file leaves to a default that
+changed, which can change its results), `comments_kept`, `findings` (schema errors the migration leaves) and `written`.
 
 ### `schema`
 

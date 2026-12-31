@@ -559,9 +559,9 @@ class SocialSecurity(LifeModelAgent):
     """Social Security benefits: a monthly benefit from the month the person reaches
     ``withdrawal_start_age`` (exact age) and is fully insured, at the year's primary insurance amount (with COLAs).
 
-    Optional refinements: the PIA from the SSA statement (``pia_override``), full retirement age by birth
-    year (``fra_from_birth_year``), the spousal benefit (``spousal_benefit``) and the retirement earnings
-    test (``earnings_test``).
+    Full retirement age is the birth year's (``fra_from_birth_year``) and the spousal benefit is paid
+    (``spousal_benefit``), unless either is turned off. Optional refinements: the PIA from the SSA statement
+    (``pia_override``) and the retirement earnings test (``earnings_test``).
 
     It is the person's claim on the U.S. public pension program
     (:class:`~life_model.countries.us.social_security.USSocialSecurity`, :attr:`pension`): registered in
@@ -583,8 +583,8 @@ class SocialSecurity(LifeModelAgent):
         earnings_history: list[Income] | list[tuple[int, float]] | None = None,
         *,
         pia_override_monthly: float | None = None,
-        fra_from_birth_year: bool = False,
-        spousal_benefit: bool = False,
+        fra_from_birth_year: bool = True,
+        spousal_benefit: bool = True,
         earnings_test: bool = False,
         survivor_claim_age: float | None = None,
     ):
@@ -607,8 +607,8 @@ class SocialSecurity(LifeModelAgent):
                 wage-indexed, every year until full retirement age) -- SSA's own method of zero years.
                 Without a history the override is used as is (it overstates an early retiree's benefit).
             fra_from_birth_year: Use the full retirement age of the person's birth year (66 and 6
-                months for 1957, ...) instead of the configured ``normal_retirement_age``.
-            spousal_benefit: Pay the spousal benefit: once both spouses have claimed and been married a year
+                months for 1957, ...). False: the configured ``normal_retirement_age`` for everyone.
+            spousal_benefit: Pay the spousal benefit (False: none): once both spouses have claimed and been married a year
                 (:attr:`spousal_marriage_period`), half the spouse's PIA less this person's own PIA with its delayed
                 credits (when positive), reduced for each month it starts before full retirement age (no delayed credits
                 on the spouse's PIA). A remarried widow(er) is paid the larger of it and the widow(er)'s benefit.
@@ -820,6 +820,16 @@ class SocialSecurity(LifeModelAgent):
         if (year - married[0]) * 12 + month - married[1] >= MONTHS_OF_MARRIAGE_FOR_A_WIDOW:
             return True
         return any(birth <= (year, month) for birth in _births_to(survivor, self.person, married))
+
+    @property
+    def has_spousal_benefit(self) -> bool:
+        """Whether a spousal benefit adds to the person's own once both spouses claim: with ``spousal_benefit``, when the
+        spouse's percentage of their primary insurance amount is over the person's own."""
+        worker = None if self.person.spouse is None else self.person.spouse.social_security
+        if not self.spousal_benefit or self.is_survivor_only or worker is None or worker.is_survivor_only:
+            return False
+        percent = self.model.config.social_security.spousal_benefit_percent
+        return _to_the_dime(percent / 100 * worker.primary_insurance_amount()) > self.primary_insurance_amount()
 
     @property
     def is_spousal_undated(self) -> bool:

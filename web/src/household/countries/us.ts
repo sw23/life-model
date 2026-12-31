@@ -15,7 +15,7 @@ export const US: CountryForm = {
   terms: () => ({
     healthcare: { medical_costs: true, medicare: true },
     // Without this they would pay Social Security tax and never get a benefit.
-    public_pensions: [{ program: PENSION, claim_age: 67, assumed_career_start_age: CAREER_START, fra_from_birth_year: true }],
+    public_pensions: [{ program: PENSION, claim_age: 67, assumed_career_start_age: CAREER_START }],
   }),
   homeFees: "HOA",
   lifeTable: true,
@@ -38,9 +38,7 @@ export const US: CountryForm = {
   insurance: ["health", "ltc"],
   fields: ["healthcare", "roth_conversion", "payroll", "sstb", "estimated_payments", "us"],
   follow(before, after) {
-    const insured = withoutPayForNoHsa(before, withInsuranceDates(before, after));
-    // Full retirement age is 67 only for those born since 1960.
-    return after.birth === before.birth ? insured : changePension(insured, PENSION, { fra_from_birth_year: true });
+    return withoutPayForNoHsa(before, withInsuranceDates(before, after));
   },
 };
 

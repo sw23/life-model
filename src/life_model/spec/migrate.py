@@ -62,6 +62,9 @@ the two shares of cash and ``home.canada`` above, ``accounts[].canada.last_lived
 ``canada.last_lived_in_own_home[]``, by person) and ``canada.home_purchases[]`` (now the month in the home's
 ``purchase_year``). Households that the web app saved in a browser have them. They are moved like those of format 1.
 
+**Defaults.** Some fields have another default than in format 1 (:func:`changed_defaults`). A migration does not write them
+down: it lists the ones a file leaves out.
+
 The first pass (:func:`_migrate_person`, :class:`_TextMigration`) takes the country blocks apart. The second plans the
 other moves from the data, a stage at a time (:data:`_STAGES`), as steps that the data and the text each apply
 (:func:`_apply`, :func:`_apply_to_text`).
@@ -84,8 +87,10 @@ from .text import DuplicateKeyError, read_text
 
 __all__ = [
     "Change",
+    "ChangedDefault",
     "MigratedText",
     "MigrationError",
+    "changed_defaults",
     "migrate_data",
     "migrate_text",
     "newer",
@@ -148,6 +153,21 @@ class Change:
 
 
 @dataclass(frozen=True)
+class ChangedDefault:
+    """A field that a spec leaves out and whose default is another one than in format 1."""
+
+    #: Its path in the migrated spec, and what it is about.
+    path: str
+    about: str
+    was: Any
+    now: Any
+
+    def __str__(self) -> str:
+        was, now = (str(value).lower() if isinstance(value, bool) else value for value in (self.was, self.now))
+        return f"{self.path} ({self.about}): {now}, was {was}"
+
+
+@dataclass(frozen=True)
 class MigratedText:
     """A migrated spec file."""
 
@@ -156,6 +176,8 @@ class MigratedText:
     changes: list[Change]
     #: Whether the file was edited in place. False: it was written out again, and its comments are lost.
     comments_kept: bool = True
+    #: The defaults that are not format 1's, for a file of that format which leaves them to the default.
+    defaults: list[ChangedDefault] = field(default_factory=list)
 
 
 def newer(data: Any) -> str | None:
@@ -352,6 +374,28 @@ def migrate_data(data: Any) -> "tuple[dict, list[Change]]":
             spec["tax_elections"] = elections
     _run_stages(spec, changes)
     return spec, changes
+
+
+def changed_defaults(data: Any) -> list[ChangedDefault]:
+    """What the raw spec ``data`` leaves to a default that is not format 1's: no move changes those fields, so the results
+    follow the new default unless the file gives the old value. None for a spec that says it is of the current format, or
+    for actual records."""
+    if not isinstance(data, Mapping) or is_records(data) or data.get("spec_version") == CURRENT:
+        return []
+    spec, _ = migrate_data(data)
+    found = []
+
+    def left_out(path: _Path, holder: Mapping, about: str, fields: Mapping[str, tuple[Any, Any]]) -> None:
+        for name, (was, now) in fields.items():
+            if holder.get(name) is None:
+                found.append(ChangedDefault(_text((*path, name)), about, was, now))
+
+    for path, entry in _placed(spec, "public_pensions", {}):
+        if entry.get("program") == "social_security":
+            left_out(
+                path, entry, "Social Security", dict.fromkeys(("spousal_benefit", "fra_from_birth_year"), (False, True))
+            )
+    return found
 
 
 def _run_stages(spec: dict, changes: list[Change]) -> None:
@@ -582,7 +626,7 @@ def _percent(share: Any) -> Any:
 
 
 #: The codes of ``meta.accepted_warnings`` that a warning had under another name (None: no warning has it any more).
-_WARNING_CODES = {"warning": "event_after_end", "country_feature_not_modeled": None}
+_WARNING_CODES = {"warning": "event_after_end", "country_feature_not_modeled": None, "ss_fra_by_birth_year": None}
 
 
 def _plan_warning_codes(data: Mapping) -> "Iterator[_Move]":
@@ -1316,10 +1360,11 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
     except (json.JSONDecodeError, yaml.YAMLError) as error:
         raise MigrationError(f"not readable as {fmt.upper()}: {error}") from None
     migrated, changes = migrate_data(data)
+    defaults = changed_defaults(data)
     if not changes:
-        return MigratedText(text, [])
+        return MigratedText(text, [], defaults=defaults)
     if fmt == "json":
-        return MigratedText(json.dumps(migrated, indent=2) + "\n", changes)
+        return MigratedText(json.dumps(migrated, indent=2) + "\n", changes, defaults=defaults)
     try:
         edited = _TextMigration(text, migrated).run()
         for stage in _STAGES:
@@ -1331,11 +1376,11 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
         if lost:
             edited = "\n".join([edited.rstrip("\n"), *lost, ""])
         if read_text(edited, "yaml") == migrated:
-            return MigratedText(edited, changes)
+            return MigratedText(edited, changes, defaults=defaults)
     except (_Unhandled, yaml.YAMLError, DuplicateKeyError):
         pass
     plain = yaml.safe_dump(migrated, sort_keys=False, allow_unicode=True, default_flow_style=False, width=100)
-    return MigratedText(plain, changes, comments_kept="#" not in text)
+    return MigratedText(plain, changes, comments_kept="#" not in text, defaults=defaults)
 
 
 def _column(line: str) -> int:

@@ -59,7 +59,6 @@ people:
   public_pensions:
     - program: social_security
       claim_age: 67
-      fra_from_birth_year: true
       earnings_history:
         1985: 18000
         1986: 19500
@@ -133,7 +132,6 @@ people:
   public_pensions:
     - program: social_security
       claim_age: 67
-      fra_from_birth_year: true
       earnings_history:
         1988: 21000
         1989: 22000

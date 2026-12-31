@@ -361,6 +361,8 @@ These keep their names and give something else:
   price, and 1.0 is the month the plan is made in. It can be set as before.
 - **`hsa.eligible_months(year)`** goes by the person the account was opened for, so an HSA inherited from a spouse gives
   the survivor no months.
+- **`SocialSecurity(...)`** pays the spousal benefit and goes by the full retirement age of the birth year:
+  `spousal_benefit` and `fra_from_birth_year` default to `True`, where they were `False`. Pass `False` for the old figures.
 - **`SocialSecurity.months_withheld`** is read-only.
 - **`roth_ira.receive_conversion(amount, taxable)`** returns the conversion's lot, where it returned nothing.
 - **`api.load_spec`, `run` and the other one-call functions** raise `SpecValidationError` for text that is not valid

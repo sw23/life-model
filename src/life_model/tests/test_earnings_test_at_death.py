@@ -33,7 +33,7 @@ class TestDeathOfAWorker(unittest.TestCase):
         return int((earned - lower) / 2)
 
     def _survivor(self, **own):
-        return _person("b", "1957-03", FRA_1957, **{"pia": 0, **own})
+        return _person("b", "1957-03", FRA_1957, **{"pia": 0, "spousal_benefit": False, **own})
 
     def test_the_survivors_checks_are_withheld_until_it_is_recovered(self):
         # Six checks of 2026 (all but the grace year's months without work) were charged in December 2026 and withheld in

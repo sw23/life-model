@@ -776,8 +776,8 @@ social_security:
   normal_retirement_age: 67
   max_delayed_retirement_credit_age: 70
   delayed_retirement_credit: 8.0  # percentage a year, for births from 1943 on
-  # Full retirement age by birth year (SocialSecurity(fra_from_birth_year=True)): [first birth year, years,
-  # months]. vintage: statutory, source: SSA OACT Normal Retirement Age table (ssa.gov/oact/ProgData/nra.html,
+  # Full retirement age by birth year (normal_retirement_age with SocialSecurity(fra_from_birth_year=False)): [first
+  # birth year, years, months]. vintage: statutory, source: SSA OACT Normal Retirement Age table (ssa.gov/oact/ProgData/nra.html,
   # web.archive.org capture 2026-01; ssa.gov blocks automated fetches), 42 U.S.C. 416(l).
   full_retirement_age_by_birth_year:
     - [0, 65, 0]
