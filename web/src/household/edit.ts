@@ -566,6 +566,21 @@ export function removeItem(
   return spousesOf(cleaned, before.id).reduce((left, id) => withBank(left, id, notes), cleaned);
 }
 
+/** The events that a home needs a mortgage for; a refinancing names the home as its debt. */
+const OF_MORTGAGE = new Set(["renew_mortgage", "pay_mortgage_at_maturity", "prepay_mortgage"]);
+
+/** Remove the mortgage on someone's home, and what is planned for it. `notes` gets what else changed. */
+export function removeMortgage(household: Household, index: number, position: number, notes: Notes = []): Household {
+  const id = household.people[index].housing?.[position].id;
+  const next = updateItem(household, index, "housing", position, { mortgage: undefined });
+  const events = next.events ?? [];
+  const planned = events.filter(({ action, home, debt }) => id !== undefined && (debt === id || (home === id && OF_MORTGAGE.has(action))));
+  if (planned.length === 0) return next;
+  const left = withoutUsesOf(setEvents(next, events.filter((event) => !planned.includes(event))), idsIn(planned), notes);
+  notes.push(`${count(events.length - (left.events?.length ?? 0), "event", "events")} that depended on it went too.`);
+  return left;
+}
+
 export function areMarried(household: Household, a: string, b: string): boolean {
   return (household.relationships?.marriages ?? []).some(({ spouses }) => spouses.includes(a) && spouses.includes(b));
 }

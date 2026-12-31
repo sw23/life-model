@@ -20,6 +20,7 @@ import {
   newHome,
   newRental,
   removeItem,
+  removeMortgage,
   removePerson,
   savingsChoices,
   setAge,
@@ -448,7 +449,15 @@ function PersonCard({
             onRemove={() => drop("housing", h, title)}
           >
             {owned ? (
-              <OwnedHomeFields item={item} fees={form?.homeFees} onChange={change} onEditText={onEditText} />
+              <OwnedHomeFields
+                item={item}
+                fees={form?.homeFees}
+                onChange={change}
+                onRemoveMortgage={() =>
+                  onRemove(`${title}: mortgage`, (notes) => removeMortgage(household, index, h, notes), Infinity)
+                }
+                onEditText={onEditText}
+              />
             ) : (
               <RentalFields item={item} onChange={change} />
             )}

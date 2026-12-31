@@ -14,6 +14,7 @@ interface Props {
 }
 
 interface OwnedHomeProps extends Props {
+  onRemoveMortgage(): void;
   onEditText(): void;
 }
 
@@ -33,7 +34,7 @@ export function RentalFields({ item, when, onChange }: Props & { when?: string }
 }
 
 /** A home someone has when the simulation starts. */
-export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeProps) {
+export function OwnedHomeFields({ item, fees, onChange, onRemoveMortgage, onEditText }: OwnedHomeProps) {
   const { mortgage } = item;
   const owed = mortgage && owedOn(mortgage);
   const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
@@ -61,11 +62,9 @@ export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeP
           type="checkbox"
           checked={mortgage !== undefined}
           onChange={({ target }) =>
-            onChange({
-              mortgage: target.checked
-                ? { balance: Math.round((item.purchase_price ?? 0) * 0.6), rate_pct: 6, remaining_months: 300 }
-                : undefined,
-            })
+            target.checked
+              ? onChange({ mortgage: { balance: Math.round((item.purchase_price ?? 0) * 0.6), rate_pct: 6, remaining_months: 300 } })
+              : onRemoveMortgage()
           }
         />
         Has a mortgage
