@@ -39,6 +39,8 @@ class Dependent(LifeModelAgent):
     """
 
     STATS_OWNED = frozenset({"stat_dependent_costs"})
+    #: Each month's cost is converted as it is charged: a move changes the currency it is charged in.
+    STATS_IN_REPORTING_CURRENCY = True
 
     def __init__(
         self,
@@ -119,6 +121,7 @@ class Dependent(LifeModelAgent):
             return
         cost = self.support_annual * self.model.economy.cumulative_inflation(self.model.year) / 12
         self.person.spending.add_expense(cost, category="dependents")
+        cost = self.person.in_reporting(cost, self.person.spending.currency)
         self.stat_dependent_costs = snap_money(self.stat_dependent_costs + cost)
 
     def _repr_html_(self):

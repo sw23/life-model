@@ -171,7 +171,8 @@ class StateMember:
     special_distributions: "Mapping[str, float]" = field(default_factory=dict)
     #: The federal deductions and exclusions a state may not allow, already out of ``income``, by the kinds of a pack's
     #: ``federal_deductions_disallowed``
-    #: (:func:`~life_model.countries.us.income_rules.federal_deductions_by_month`).
+    #: (:func:`~life_model.countries.us.income_rules.federal_deductions_by_month`), and under ``main_home_gain`` the taxed
+    #: gain on a main home that is in ``income``, for a pack without ``main_home_gain_taxable``.
     federal_deductions: "Mapping[str, float]" = field(default_factory=dict)
     #: Social Security, Medicare and self-employment tax for the year.
     payroll_tax: float = 0.0
@@ -180,6 +181,11 @@ class StateMember:
     attained_age: int | None = None
     #: Born on a January 1, for the rules with ``january_1_as_year_before``.
     born_january_1: bool = False
+    #: The Social Security received in the year, taxed or not.
+    social_security: float = 0.0
+    #: The part of ``retirement_income`` from employers' pensions and 401(k)s
+    #: (:func:`~life_model.countries.us.income_rules.employer_plan_income`).
+    employer_plan_income: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -275,6 +281,8 @@ def _state_base(
     if not pack.capital_gains_taxable:
         for gain_type in (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN):
             base -= totals_by_type.get(gain_type, 0.0)
+    if not pack.main_home_gain_taxable:
+        base -= federal_deductions.get("main_home_gain", 0.0)
     if pack.long_term_gain_exclusion:
         base -= pack.long_term_gain_exclusion * max(0.0, totals_by_type.get(IncomeType.LONG_TERM_CAPITAL_GAIN, 0.0))
     return ordinary, base
@@ -397,12 +405,15 @@ def _retirement_exclusion(
         rows = _status_value(pack, rule.share_by_income, filing_status)
         share = 1.0 if rows is None else _share_by_income(rows, limit_income)
         incomes = [share * max(0.0, m.retirement_income - _not_retirement(pack, m)) for m in eligible]
+        if rule.employer_plans_only:
+            incomes = [share * max(0.0, m.employer_plan_income) for m in eligible]
         if rule.applies_to == "any":
             excluded = amount * len(eligible)
         elif rule.per_return:
             excluded = min(amount, sum(incomes))
         else:
-            excluded = sum(min(amount, income) for income in incomes)
+            received = [m.social_security if rule.less_social_security else 0.0 for m in eligible]
+            excluded = sum(min(max(0.0, amount - ss), income) for income, ss in zip(incomes, received, strict=True))
         earned = totals_by_type.get(IncomeType.WAGES, 0.0) + totals_by_type.get(IncomeType.SELF_EMPLOYMENT, 0.0)
         if rule.other_income_earned_limit is not None and earned <= rule.other_income_earned_limit:
             unused = max(0.0, min(amount, share * limit_income) - excluded)

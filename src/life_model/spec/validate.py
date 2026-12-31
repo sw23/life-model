@@ -2692,6 +2692,12 @@ class _SpecChecker:
         parts = f"the down payment of {money(down)} and the mortgage of {money(owed)} are" if down and owed else ""
         fee_pct = rules.financed_fee_pct if rules is not None and new else 0.0
         if 0 < -gap <= (price - down) * fee_pct / 100 + PURCHASE_PRICE_TOLERANCE:
+            insured = (
+                rules is not None
+                and event.home.mortgage is not None
+                and event.home.mortgage.upfront_insurance is None
+                and rules.upfront_insurance_months(-gap, price - down, as_of) is not None
+            )
             self.warn(
                 loan,
                 f"{parts or f'the mortgage of {money(owed)} is'} {money(-gap)} more than the price of {money(price)}: taken "
@@ -2701,6 +2707,12 @@ class _SpecChecker:
                     f"lower the mortgage to {money(price - down)}."
                     if owed >= price
                     else f"set down_payment to {money(price - owed)}, or lower the mortgage to {money(price - down)}."
+                )
+                + (
+                    " A fee at the rate of a loan program (in the U.S. FHA, VA or USDA), as this one is, can be deducted as "
+                    "mortgage insurance: give the mortgage upfront_insurance: 0 if it is a charge of the lender."
+                    if insured
+                    else ""
                 ),
                 "financed_fee",
             )
@@ -2766,7 +2778,10 @@ class _SpecChecker:
         written = {
             item.id
             for p in self.spec.people
-            for items in (p.jobs, p.accounts, p.insurance, p.housing, p.debts)
+            for items in (
+                *(p.jobs, p.accounts, p.insurance, p.housing, p.debts),
+                [one.home for one in (None if p.year_to_date is None else p.year_to_date.homes_sold) or ()],
+            )
             for item in items
             if getattr(item, "id", None) is not None
         }
@@ -3252,6 +3267,8 @@ class _SpecChecker:
                     self.error(f"{path}.rate_compounding", "Only a mortgage refinance can use a semiannual quote.")
                 elif not isinstance(target, s.Home) and event.pmi is not None:
                     self.error(f"{path}.pmi", "Only a mortgage carries private mortgage insurance.")
+                elif not isinstance(target, s.Home) and event.upfront_insurance is not None:
+                    self.error(f"{path}.upfront_insurance", "Only a mortgage carries mortgage insurance.")
                 elif not isinstance(target, s.Home) and event.rate_pct is None:
                     self.error(
                         f"{path}.rate_pct",

@@ -236,6 +236,8 @@ def year_to_date_fields(context: Any) -> dict[str, Any]:
     estimate = record.agi_estimate
     if estimate is not None and estimate[0] == context.extractor.start:
         figures["estimated_agi"] = estimate[1]
+    sold = [home for home, year in record.main_homes_sold if year == context.extractor.start]
+    figures["main_homes_sold"] = [one for home in sold if (one := context.item_id(home)) is not None] or None
     students = {child.name: child.country_records.get("US") for child in context.person.children}
     figures["education_kept_for_credit"] = {
         name: student.aotc_reserve[1]

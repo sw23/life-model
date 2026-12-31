@@ -76,6 +76,12 @@ def _pcts(schedule) -> list[float] | None:
     return None if schedule is None else [round(f * 100, 10) for f in schedule.fractions]
 
 
+def _sold(person: s.Person) -> list[s.Home]:
+    """The homes that ``person`` sold in the year so far."""
+    block = person.year_to_date
+    return [one.home for one in (None if block is None else block.homes_sold) or ()]
+
+
 @dataclass
 class PersonExtract:
     """What a fragment's extractor (``SpecFragment.extractors``) is called with: the extractor and the person whose
@@ -247,10 +253,22 @@ class _Extractor:
             for c in held
         ]
 
+    @staticmethod
+    def _ended_insurance(premium) -> dict[str, Any]:
+        return {
+            "amount": premium.amount,
+            "paid": None if premium.paid is None else f"{premium.paid[0]}-{premium.paid[1]:02d}",
+            "ended": f"{premium.ended[0]}-{premium.ended[1]:02d}",
+            "kind": "guarantee_fee" if premium.months == 1 else None,
+            "term_months": premium.term_months,
+        }
+
     def year_to_date(self, agent) -> dict[str, Any]:
         """The ``year_to_date`` field of the item ``agent`` was built from: its year so far, when there is anything to say of
         it."""
         figures = agent.year_so_far() if self.year_under_way else {}
+        if "ended_insurance" in figures:
+            figures["ended_insurance"] = [self._ended_insurance(premium) for premium in figures["ended_insurance"]]
         return {"year_to_date": figures} if figures else {}
 
     def situs(self, agent) -> dict[str, Any]:
@@ -688,7 +706,7 @@ class _Extractor:
         written = {
             item.id
             for person in household.people
-            for items in (person.jobs, person.accounts, person.insurance, person.housing, person.debts)
+            for items in (person.jobs, person.accounts, person.insurance, person.housing, person.debts, _sold(person))
             for item in items
             if getattr(item, "id", None) is not None
         }
@@ -1447,6 +1465,19 @@ class _Extractor:
             **self.year_to_date(line),
         )
 
+    def _upfront_insurance(self, mortgage) -> dict:
+        """The fields for what was paid at once for the insurance of ``mortgage``, while some of it may still count: not a
+        guarantee fee of an earlier year."""
+        premium = mortgage.upfront_insurance
+        if premium is None or premium.ended is not None:
+            return {}
+        if premium.months != 1:
+            return {"upfront_insurance": premium.amount}
+        paid = premium.paid or mortgage.borrowed
+        if paid is not None and paid[0] < self.model.year:
+            return {}
+        return {"upfront_insurance": premium.amount, "upfront_insurance_kind": "guarantee_fee"}
+
     def housing(self, person) -> list:
         out: list = [self.home(person, home, index) for index, home in enumerate(person.homes_in_order)]
         for apartment in person.apartments:
@@ -1481,11 +1512,17 @@ class _Extractor:
             return None
         return f"{sold[0]}-{sold[1]:02d}"
 
+    def sold_home_id(self, person, home) -> str | None:
+        """The id given to the gain on ``home``, which the person sold this year."""
+        origins = (entry.origin for entry in person.income.entries)
+        found = next((one for one in origins if getattr(one, "unique_id", None) == home.unique_id), None)
+        return None if found is None else self.item_id(found)
+
     def homes_sold(self, person) -> "list[dict[str, Any]]":
         """The homes the person sold this year, as each stood then, with the lines of credit the sale repaid."""
         kept, out = person.paid_on_sold_homes, []
         for number, home in enumerate(kept.homes, start=1):
-            home_id = self.item_id(home, getattr(home, "spec_id", None) or f"{self.pid(person)}_sold_{number}")
+            home_id = self.item_id(home, self.sold_home_id(person, home) or f"{self.pid(person)}_sold_{number}")
             assert home_id is not None
             lines = [line for line in kept.home_equity_lines if line.home.unique_id == home.unique_id]
             out.append(
@@ -1520,6 +1557,7 @@ class _Extractor:
             mortgage = s.Mortgage(
                 pmi=m.pmi,
                 pmi_monthly=m.pmi_monthly,
+                **self._upfront_insurance(m),
                 appraised_value=m.appraised_value,
                 escrow_monthly=m.escrow_monthly if not self.stepped else None,
                 rate_compounding=m.rate_compounding,

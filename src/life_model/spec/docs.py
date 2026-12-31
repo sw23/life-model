@@ -82,7 +82,7 @@ to the cent of the amounts written, but for the following. A save warns of those
 - a student loan somebody inherited counts as their own\\*;
 - after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor; and in the year of
   the death, what the person had paid on a home or a loan that passed to somebody other than their spouse is on the heir's
-  return\\*;
+  return\\*. A death between January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
 - in Canada: an RRSP contribution above the room of an earlier year that is still to be deducted; the parts of a CPP pension that
   is paid with a survivor's pension, which are figured again from what is paid; that a marriage was made in the run (a couple's
   homes then share the years before it too); the children and the child care of somebody who died earlier in the year without a

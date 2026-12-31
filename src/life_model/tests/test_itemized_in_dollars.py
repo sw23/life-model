@@ -51,7 +51,8 @@ class TestMedicalCostsInDollars(unittest.TestCase):
         costs = MedicalCosts(self.abe, annual_cost=40_000)
         for _ in range(12):
             costs.pre_step()
-        self.assertAlmostEqual(costs.stat_medical_costs, 40_000, places=6)
+        self.assertAlmostEqual(costs.stat_medical_costs, 10_000, places=6)  # (the model reports in dollars)
+        self.assertAlmostEqual(costs.costs_by_currency["ZZD"], 40_000, places=6)
         self.assertAlmostEqual(unreimbursed_medical_expenses(self.abe), 10_000, places=6)
 
     def test_a_cost_charged_in_two_currencies_converts_each_part(self):
@@ -78,8 +79,9 @@ class TestMedicalCostsInDollars(unittest.TestCase):
         care.in_care, care.care_months_remaining = True, 12
         for _ in range(3):
             care._charge_care_month()
-        charged = care.stat_medical_costs
+        charged = care.costs_by_currency["ZZD"]
         self.assertGreater(charged, 0)
+        self.assertAlmostEqual(care.stat_medical_costs, charged / 4, places=6)  # (the model reports in dollars)
         self.assertEqual(care.costs_by_currency, {"ZZD": charged})
         self.assertAlmostEqual(unreimbursed_medical_expenses(self.abe), charged / 4, places=6)
         care._book(-charged / 2)

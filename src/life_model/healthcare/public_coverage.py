@@ -33,6 +33,8 @@ class PublicHealthCoverage(LifeModelAgent):
     """Public health coverage premiums, charged a twelfth of the active system's yearly premium each covered month."""
 
     STATS_OWNED = frozenset({"stat_medical_costs"})
+    #: Each month's cost is converted as it is charged: a move changes the currency it is charged in.
+    STATS_IN_REPORTING_CURRENCY = True
 
     def __init__(self, person: Person):
         """Model a person's public health coverage.
@@ -44,8 +46,8 @@ class PublicHealthCoverage(LifeModelAgent):
         self.model: LifeModel = cast(LifeModel, self.model)
         self.person = person
         self.stat_medical_costs = 0.0
-        #: This year's premiums (``stat_medical_costs``) by the currency each was booked in, for a tax system that
-        #: deducts them in its own currency (a move can change the currency within a year).
+        #: This year's premiums (``stat_medical_costs``, which is in the reporting currency) by the currency each was
+        #: booked in, for a tax system that deducts them in its own currency.
         self.costs_by_currency: dict[str, float] = {}
         # The last month's premium, as ``(period, amount, currency, spending category)``.
         self._month_charge: tuple | None = None
@@ -54,7 +56,7 @@ class PublicHealthCoverage(LifeModelAgent):
 
     def resume_year(self, figures) -> None:
         super().resume_year({"costs": dict(figures.get("costs", {}))})
-        self.stat_medical_costs = sum(self.costs_by_currency.values())
+        self.stat_medical_costs = sum(self.person.in_reporting(v, code) for code, v in self.costs_by_currency.items())
 
     def on_year_start(self):
         self.costs_by_currency = {}
@@ -66,7 +68,8 @@ class PublicHealthCoverage(LifeModelAgent):
         period, premium, currency, category = self._month_charge
         if period == self.model.period and self.person.spending.owes(category):
             self._month_charge = None
-            self.stat_medical_costs = max(0.0, snap_money(self.stat_medical_costs - premium))
+            unpaid = self.person.in_reporting(premium, currency)
+            self.stat_medical_costs = max(0.0, snap_money(self.stat_medical_costs - unpaid))
             self.costs_by_currency[currency] = max(0.0, self.costs_by_currency[currency] - premium)
 
     def pre_step(self):
@@ -87,7 +90,7 @@ class PublicHealthCoverage(LifeModelAgent):
         currency = person.spending.currency or person.currency
         if system.currency != currency:
             premium = model.fx.convert(premium, system.currency, currency)
-        self.stat_medical_costs = snap_money(self.stat_medical_costs + premium)
+        self.stat_medical_costs = snap_money(self.stat_medical_costs + person.in_reporting(premium, currency))
         self.costs_by_currency[currency] = self.costs_by_currency.get(currency, 0.0) + premium
         self._month_charge = (model.period, premium, currency, coverage.premium_category)
         person.spending.add_expense(premium, category=coverage.premium_category)
@@ -99,6 +102,8 @@ class BridgeCoverage(LifeModelAgent):
     charged at once, the rest in each month's ``pre_step``)."""
 
     STATS_OWNED = frozenset({"stat_medical_costs"})
+    #: Each month's cost is converted as it is charged: a move changes the currency it is charged in.
+    STATS_IN_REPORTING_CURRENCY = True
 
     def __init__(self, person: Person, *, months: int, monthly_premium: float, currency: str):
         super().__init__(cast(LifeModel, person.model))
@@ -127,6 +132,6 @@ class BridgeCoverage(LifeModelAgent):
         currency = person.spending.currency or person.currency
         if currency != self.currency:
             premium = self.model.fx.convert(premium, self.currency, currency)
-        self.stat_medical_costs = snap_money(self.stat_medical_costs + premium)
+        self.stat_medical_costs = snap_money(self.stat_medical_costs + person.in_reporting(premium, currency))
         person.spending.add_expense(premium, category="bridge_health_premium")
         self.charged += 1

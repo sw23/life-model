@@ -83,7 +83,8 @@ the residence timeline (``prior_years`` holds residence before the run).
 :data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, a :data:`ZY_PROBATE_PCT` (1.5%)
 probate fee on the part of an estate in ZY, and a mortgage default insurance premium of
 :data:`ZY_MORTGAGE_INSURANCE_PCT` (4%) of a ZY mortgage whose down payment is under 20%, added to its principal at
-closing; a new mortgage can also lend a lender's fee of up to :data:`ZY_FINANCED_FEE_PCT` (2%) of the rest of it;
+closing; a new mortgage can also lend a lender's fee of up to :data:`ZY_FINANCED_FEE_PCT` (2%) of the rest of it, which
+insures it for two years from 1% on;
 its mortgage insurance (if a test's rules charge one) ends at :data:`ZY_MORTGAGE_INSURANCE_LTV` (75% and
 70%). A ZY resident's mortgage originated by :data:`ZY_GRANDFATHER_MONTH` (2010-06) keeps its balance grandfathered.
 ZY's death rules step every brokerage account's basis up to its value (a stand-in for a deemed
@@ -961,6 +962,10 @@ class ZYPropertyRules(PropertyRulesDefaults):
             return None
         premium = loan * ZY_MORTGAGE_INSURANCE_PCT / 100
         return Charge(premium, self.currency, "ZY: mortgage insurer", "ZY mortgage insurance premium")
+
+    def upfront_insurance_months(self, fee, loan, made):
+        """A lender's fee of 1% or more insures the loan for two years."""
+        return 24 if fee >= loan * 0.01 else None
 
     def mortgage_insurance_ltv(self, home):
         """:data:`ZY_MORTGAGE_INSURANCE_LTV`."""

@@ -38,7 +38,8 @@ them.
 accounts in different currencies it posts the ``kind`` leg out of the source into that currency's FX
 clearing pseudo-account ``FX:<code>``, an :attr:`FlowKind.FX_CONVERSION` pair (an outflow in the source
 currency and an inflow in the destination currency, so each currency conserves on its own), the spread as
-:attr:`FlowKind.FX_COST` (``economy.fx.cost_pct``) and the ``kind`` leg into the destination. Once a model holds
+:attr:`FlowKind.FX_COST` (``economy.fx.cost_pct``) and the ``kind`` leg into the destination. A bill paid to an external
+``sink`` from an account in another currency is one outflow in that currency, and its spread another. Once a model holds
 a second currency, each month starts with an :attr:`FlowKind.FX_REVALUATION` entry per foreign-currency
 balance (in the reporting currency: the balance times the change in its rate), so net worth in the
 reporting currency conserves too. A one-currency model posts none of these and serializes no ``currency``.
@@ -390,6 +391,7 @@ class CashFlowLedger:
         sink: str | None = None,
         cause: str | None = None,
         agent: Any = None,
+        fx_cost: float = 0.0,
     ) -> float:
         """Post ``amount`` (in the source account's currency) moved from ``from_account`` to ``to_account``,
         the one way to post a movement between two household accounts. Returns what reaches the destination,
@@ -398,9 +400,15 @@ class CashFlowLedger:
         Between accounts in one currency it posts the single ``kind`` transfer it always has. Between two
         currencies it posts the legs described in the module docstring, converting at this month's rate (net
         of ``economy.fx.cost_pct``). With either account None it is a one-sided :meth:`post` (an inflow from
-        ``source`` or an outflow to ``sink``), so callers whose destination is optional can use it too.
+        ``source`` or an outflow to ``sink``), so callers whose destination is optional can use it too. An outflow that
+        pays a bill in another currency says in ``fx_cost`` how much of ``amount`` its conversion cost: that part is
+        posted as the spread it is, not as the bill.
         """
         post = self.post
+        if fx_cost and to_account is None:
+            post(amount - fx_cost, kind, from_account=from_account, sink=sink, cause=cause, agent=agent)
+            post(fx_cost, FlowKind.FX_COST, from_account=from_account, sink="fx spread", cause=cause, agent=agent)
+            return amount
         if from_account is None or to_account is None or not self.model.multi_currency:
             post(
                 amount,

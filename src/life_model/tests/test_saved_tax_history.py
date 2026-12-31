@@ -47,6 +47,15 @@ class TestTheTaxHistory(SavedHouseholdCase):
         saved = self.assert_goes_on(household(john, end=2029, estimated_payments=[paid]), 12, 24)
         self.assertGreater(saved[12].people[0].tax_history.january_estimate, 0)
 
+    def test_the_penalty_of_a_year_goes_by_last_years_tax(self):
+        """Withholding covers last year's tax or it does not (Form 2210 line 8), also for somebody who pays no estimates."""
+        john = person("John", "1984-06", jobs=[job(120_000, bonus_pct=40, payroll=W4)])
+        spec = household(john, end=2029, state="CA")
+        saved = self.assert_goes_on(spec, 12, 18, 24)
+        model, _ = self.saves(spec)
+        filed = {one.year: one for one in model.tax_returns.values()}
+        self.assertAlmostEqual(saved[12].people[0].tax_history.returns[-1].tax, filed[2026].tax_for_estimates, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

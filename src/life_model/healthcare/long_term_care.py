@@ -57,6 +57,8 @@ class LongTermCare(LifeModelAgent):
     year's cost is claimed against LTC insurance."""
 
     STATS_OWNED = frozenset({"stat_medical_costs"})
+    #: Each month's cost is converted as it is charged: a move changes the currency it is charged in.
+    STATS_IN_REPORTING_CURRENCY = True
     # The year's claim runs before the tax settlement (0), which deducts the net medical cost.
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"on_year_end": -5}
 
@@ -89,8 +91,8 @@ class LongTermCare(LifeModelAgent):
         self.episode_starts: list[tuple[int, int]] = []
         #: Care months charged over every episode (the elimination period counts these).
         self.care_months_total = 0
-        # This year's care months as ``(care month number, amount charged to the person)``.
-        self._months_this_year: list[tuple[int, float]] = []
+        # This year's care months as ``(care month number, amount charged to the person, its currency)``.
+        self._months_this_year: list[tuple[int, float, str]] = []
         self._charged_period = None
         self._gross_charged_total = 0.0
         #: What the means-tested programs keep about this agent between months, each under its name
@@ -99,10 +101,10 @@ class LongTermCare(LifeModelAgent):
         #: Care cost the means-tested program paid this year.
         self.program_paid_this_year = 0.0
         # Net (after insurance) care cost the person incurred this year; feeds the "Medical Costs"
-        # stat and the unreimbursed-medical itemized deduction.
+        # stat (in the reporting currency) and the unreimbursed-medical itemized deduction.
         self.stat_medical_costs = 0.0
         #: ``stat_medical_costs`` by the currency each charge was booked in (the spending's), for a tax system that
-        #: deducts it in its own currency (a move can change the currency within a year).
+        #: deducts it in its own currency.
         self.costs_by_currency: dict[str, float] = {}
         self.model.registries.long_term_care.register(person, self)
 
@@ -244,21 +246,28 @@ class LongTermCare(LifeModelAgent):
         self.program_state = {name: dict(kept) for name, kept in (program_records or {}).items()}
 
     def year_so_far(self) -> dict[str, Any]:
-        """The year's care months with what each was charged (``charged``, by the month's number over every episode), the costs
+        """The year's care months with what each was charged (``charged``, by the month's number over every episode, in the
+        spending's currency), the costs
         by currency (``costs``) and what the means-tested program paid."""
         figures = {
-            "charged": dict(self._months_this_year),
+            "charged": {
+                number: self._converted(charged, currency, self._spending_currency)
+                for number, charged, currency in self._months_this_year
+            },
             "costs": dict(self.costs_by_currency),
             "program_paid": self.program_paid_this_year,
         }
         return {name: value for name, value in figures.items() if value}
 
     def resume_year(self, figures) -> None:
-        self._months_this_year = sorted(figures.get("charged", {}).items())
+        currency = self._spending_currency
+        self._months_this_year = [
+            (number, charged, currency) for number, charged in sorted(figures.get("charged", {}).items())
+        ]
         self.costs_by_currency = dict(figures.get("costs", {}))
         self.program_paid_this_year = figures.get("program_paid", 0.0)
-        self._gross_charged_total = sum(charged for _, charged in self._months_this_year)
-        self.stat_medical_costs = sum(self.costs_by_currency.values())
+        self._gross_charged_total = sum(charged for _, charged, _ in self._months_this_year)
+        self.stat_medical_costs = sum(self.person.in_reporting(v, code) for code, v in self.costs_by_currency.items())
 
     # --- the means-tested program ---
 
@@ -306,9 +315,10 @@ class LongTermCare(LifeModelAgent):
             self.person.spending.offset_month(100.0 if program_pays else offset_pct, all_lines=program_pays)
         self.care_months_total += 1
         self._charged_period = self.model.period
-        self._months_this_year.append((self.care_months_total, charged))
+        currency = self._spending_currency
+        self._months_this_year.append((self.care_months_total, charged, currency))
         self._gross_charged_total += charged
-        self.stat_medical_costs = snap_money(self.stat_medical_costs + charged)
+        self.stat_medical_costs = snap_money(self.stat_medical_costs + self.person.in_reporting(charged, currency))
         self._book(charged)
         if charged > 0:
             self.person.spending.add_expense(charged, category="long_term_care")
@@ -323,25 +333,32 @@ class LongTermCare(LifeModelAgent):
         The cost was already charged through the bill path, so the claim only credits the payout
         (``charge_loss=False``). Each policy covers the months after its elimination period, up to its
         benefit for the year and its remaining lifetime maximum; a deductible reduces the payout per
-        the claim machinery's single-deductible convention.
+        the claim machinery's single-deductible convention. A claim is in the policy's currency.
         """
         months, self._months_this_year = self._months_this_year, []
         if not months:
             return
-        payout = 0.0
+        payouts: list[tuple[float, str]] = []
         for policy in self.model.registries.general_insurance_policies.get_items(self.person):
             coverage = policy.coverage
             if not isinstance(coverage, LongTermCareCoverage) or not policy.is_coverage_active:
                 continue
-            eligible = sum(charged for number, charged in months if number > coverage.elimination_months)
+            currency = policy.currency
+            eligible = sum(
+                self._converted(charged, booked, currency)
+                for number, charged, booked in months
+                if number > coverage.elimination_months
+            )
             claimable = min(eligible, coverage.claim_limit, coverage.lifetime_benefit_remaining)
             if claimable <= 0:
                 continue
             claim = policy.file_claim(claimable, "Long-term care", charge_loss=False)
             if claim is not None:
-                payout += claim.payout_amount
-        self.stat_medical_costs = max(0.0, self.stat_medical_costs - payout)
-        self._book(-payout)
+                payouts.append((claim.payout_amount, currency))
+        paid = sum(self.person.in_reporting(amount, currency) for amount, currency in payouts)
+        self.stat_medical_costs = max(0.0, self.stat_medical_costs - paid)
+        for amount, currency in payouts:
+            self._book(-amount, currency)
 
     def settle_at_death(self) -> None:
         """Claim the year's care months before the estate is valued (the agent is then retired). A death in
@@ -349,20 +366,36 @@ class LongTermCare(LifeModelAgent):
         claimed."""
         unpaid = self._charged_period == self.model.period and self.person.spending.owes("long_term_care")
         if unpaid and self._months_this_year:
-            _, charged = self._months_this_year.pop()
+            _, charged, currency = self._months_this_year.pop()
             self._gross_charged_total -= charged
-            self.stat_medical_costs = max(0.0, self.stat_medical_costs - charged)
-            self._book(-charged)
+            dropped = self.person.in_reporting(charged, currency)
+            self.stat_medical_costs = max(0.0, self.stat_medical_costs - dropped)
+            self._book(-charged, currency)
         self._claim_care_year()
 
     # --- stages ---
 
-    def _book(self, amount: float) -> None:
-        """Add ``amount`` (a charge, or less a payout) to this year's costs in the spending's currency."""
+    @property
+    def _spending_currency(self) -> str:
+        """The currency care is charged in."""
+        return self.person.spending.currency or self.person.currency
+
+    def _converted(self, amount: float, currency: str, into: str) -> float:
+        return amount if currency == into else self.model.fx.convert(amount, currency, into)
+
+    def _book(self, amount: float, currency: str | None = None) -> None:
+        """Add ``amount`` of ``currency`` (None: the spending's) to this year's costs in it, or take a payout off them:
+        what they do not hold comes off the costs in the other currencies."""
         if amount == 0:
             return
-        currency = self.person.spending.currency or self.person.currency
-        self.costs_by_currency[currency] = max(0.0, self.costs_by_currency.get(currency, 0.0) + amount)
+        costs, currency = self.costs_by_currency, currency or self._spending_currency
+        booked = costs.get(currency, 0.0) + amount
+        costs[currency] = max(0.0, booked)
+        if booked < 0:
+            for other in [code for code in costs if code != currency]:
+                left = costs[other] + self._converted(booked, currency, other)
+                costs[other] = max(0.0, left)
+                booked = self._converted(min(0.0, left), other, currency)
 
     def on_year_start(self):
         self._months_this_year = []
@@ -398,7 +431,7 @@ class LongTermCare(LifeModelAgent):
             f"<li>Person: {self.person.name}</li>"
             f"<li>In care: {self.in_care}</li>"
             f"<li>Episodes: {self.episodes_started}</li>"
-            f"<li>This year's net cost: ${self.stat_medical_costs:,.0f}</li>"
+            f"<li>This year's net cost: {self.model.format_money(self.stat_medical_costs)}</li>"
             "</ul>"
         )
 

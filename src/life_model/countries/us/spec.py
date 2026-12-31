@@ -50,6 +50,7 @@ LEGACY_FIELDS = (
     "people[].year_to_date.roth_conversions",
     "people[].year_to_date.hsa_reimbursed",
     "people[].year_to_date.education_kept_for_credit",
+    "people[].year_to_date.main_homes_sold",
     "people[].year_to_date.qualified_charitable_distributions",
     "estimated_payments",
 )

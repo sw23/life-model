@@ -22,7 +22,17 @@ from pydantic import Field
 from pydantic.fields import FieldInfo
 
 from ..tax.income import IncomeType
-from .schema import BridgeLine, Home, HomeEquityLine, Identifier, NonNegativeMoney, SpecModel, spec_field
+from .schema import (
+    BridgeLine,
+    Home,
+    HomeEquityLine,
+    Identifier,
+    NonNegativeMoney,
+    SpecModel,
+    UpfrontInsuranceKind,
+    YearMonth,
+    spec_field,
+)
 
 __all__ = ["BLOCKS", "IncomeSoFar", "PersonYearToDate", "add_blocks", "blocks_of"]
 
@@ -191,6 +201,11 @@ class PersonYearToDate(YearToDate):
         "child's name.",
         unit="money",
         core="StudentRecord.aotc_reserve",
+    )
+    main_homes_sold: list[Identifier] | None = spec_field(
+        None,
+        description="The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain apart.",
+        core="USProfile.main_homes_sold",
     )
     qualified_charitable_distributions: NonNegativeMoney | None = spec_field(
         None,
@@ -417,6 +432,35 @@ class HomeLoanYearToDate(LoanYearToDate):
     )
 
 
+class EndedInsurance(YearToDate):
+    """Mortgage insurance paid for at once (mortgage.upfront_insurance) that a refinance or a death ended this year: the months
+    until then still count."""
+
+    amount: NonNegativeMoney = spec_field(description="What was paid.", unit="money", core="UpfrontInsurance.amount")
+    paid: YearMonth | None = spec_field(
+        None, description="When (YYYY-MM); default: when the loan was made.", core="UpfrontInsurance.paid"
+    )
+    ended: YearMonth = spec_field(
+        description="The first month it was for nobody any more (YYYY-MM).", core="UpfrontInsurance.ended"
+    )
+    kind: UpfrontInsuranceKind | None = spec_field(
+        None, description="As mortgage.upfront_insurance_kind.", core="UpfrontInsurance.months"
+    )
+    term_months: Annotated[int, Field(ge=1)] | None = spec_field(
+        None, description="The term of the loan it was paid for.", unit="months", core="UpfrontInsurance.term_months"
+    )
+
+
+class MortgageYearToDate(HomeLoanYearToDate):
+    """What has been paid this year before the start on a mortgage, and the balances that its interest deduction goes by."""
+
+    ended_insurance: list[EndedInsurance] | None = spec_field(
+        None,
+        description="Insurance paid for at once that ended this year, the last first.",
+        core="Mortgage.upfront_insurance",
+    )
+
+
 class HomeYearToDate(YearToDate):
     """What has been paid on a home this year before the start."""
 
@@ -585,7 +629,7 @@ BLOCKS: dict[str, type[YearToDate]] = {
     "CreditCard": LoanYearToDate,
     "HomeEquityLine": HomeLoanYearToDate,
     "BridgeLine": HomeLoanYearToDate,
-    "Mortgage": HomeLoanYearToDate,
+    "Mortgage": MortgageYearToDate,
     "Home": HomeYearToDate,
     "HealthInsurance": HealthPolicyYearToDate,
     "DisabilityInsurance": PolicyYearToDate,

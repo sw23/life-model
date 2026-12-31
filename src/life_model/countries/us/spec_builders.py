@@ -471,6 +471,9 @@ def resume_tax_year(context: Any) -> None:
         setattr(record, attribute, figures.get(name, 0.0))
     if "estimated_agi" in figures:
         record.agi_estimate = (context.model.year, figures["estimated_agi"])
+    if record is not None:
+        items = context.builder.built.items
+        record.main_homes_sold += [(items[one], context.model.year) for one in figures.get("main_homes_sold", ())]
     for child in context.person.children:
         if child.name in figures.get("education_kept_for_credit", {}):
             kept = figures["education_kept_for_credit"][child.name]

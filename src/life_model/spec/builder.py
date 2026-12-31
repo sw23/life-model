@@ -1210,6 +1210,8 @@ class _Builder:
                 start_year=self.model.year,
                 pmi=m.pmi,
                 pmi_monthly=m.pmi_monthly,
+                upfront_insurance=m.upfront_insurance,
+                upfront_insurance_kind=m.upfront_insurance_kind,
                 appraised_value=m.appraised_value,
                 escrow_monthly=m.escrow_monthly,
                 rate_compounding=m.rate_compounding,
@@ -1409,13 +1411,25 @@ class _Builder:
 
         def figures(item: Any) -> dict[str, Any]:
             block = getattr(item, "year_to_date", None)
-            return {} if block is None else block.figures()
+            found = {} if block is None else block.figures()
+            if "ended_insurance" in found:
+                found["ended_insurance"] = [_ended_insurance(one) for one in found["ended_insurance"]]
+            return found
 
         since = month_index(self.model.year, self.model.first_month_of_year)
         for p in self.spec.people:
             person = self.person(p.id)
             lived = [one for one in residences_since(p, self.spec.meta, since) if one.month < self.model.month_index]
             person.lived_before({one.month: self.jurisdiction(one.country, one.regions) for one in lived})
+            for sold in figures(p).get("homes_sold", ()):
+                home = self.build_home(person, sold.home)
+                self._register(p, "sold", sold.month, sold.home, home)
+                built = [(sold.home, home), (sold.home.mortgage, home.mortgage)]
+                built += [(line, self.build_debt(person, line)) for line in sold.lines or ()]
+                for item, agent in built:
+                    if agent is not None:
+                        agent.resume_year(figures(item))
+                home.sold_before_the_run(sold.month, [line for _, line in built[2:]])
             self.resume_income(person, figures(p))
         for p in self.spec.people:
             person = self.person(p.id)
@@ -1438,15 +1452,6 @@ class _Builder:
                     if mortgage is not None:
                         mortgage.resume_year(figures(item.mortgage))
             self.resume_healthcare(person, figures(p.healthcare))
-            for sold in figures(p).get("homes_sold", ()):
-                home = self.build_home(person, sold.home)
-                self._register(p, "sold", sold.month, sold.home, home)
-                built = [(sold.home, home), (sold.home.mortgage, home.mortgage)]
-                built += [(line, self.build_debt(person, line)) for line in sold.lines or ()]
-                for item, agent in built:
-                    if agent is not None:
-                        agent.resume_year(figures(item))
-                home.sold_before_the_run(sold.month, [line for _, line in built[2:]])
             written = (plan for plan in p.contribution_plans or () if plan.profit_pct is None)
             for spec_plan, plan in zip(written, person.contribution_plans, strict=True):
                 plan.resume_year(self.model.year, figures(spec_plan).get("contributed", 0.0))
@@ -1670,6 +1675,19 @@ class _Builder:
         for p, i, item in each("accounts", lambda a: a.kind == "cash_reserve"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         return self.built
+
+
+def _ended_insurance(given: Any) -> Any:
+    """The core record of a mortgage's insurance that ended this year."""
+    from ..housing.home import UpfrontInsurance
+
+    return UpfrontInsurance(
+        given.amount,
+        None if given.paid is None else _year_month(given.paid),
+        1 if given.kind == "guarantee_fee" else None,
+        _year_month(given.ended),
+        given.term_months,
+    )
 
 
 def _year_month(text: str) -> tuple[int, int]:

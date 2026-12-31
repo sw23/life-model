@@ -70,6 +70,27 @@ class TestHomes(SavedHouseholdCase):
         saved = self.assert_goes_on(spec, 17, 20, 24)
         self.assertEqual(saved[20].people[0].main_home_sold_in, "2027-05")
 
+    def test_insurance_paid_for_at_once_that_a_refinance_ended(self):
+        """An FHA premium counts for the months to the refinance, and the new loan's from then on (IRC §163(h)(4)(F))."""
+        loan = {"original_amount": 800_000, "rate_pct": 7, "term_years": 30, "origination": "2025-03"}
+        loan["upfront_insurance"] = 14_000
+        home = {**HOUSE, "purchase_price": 900_000, "purchase_year": 2025, "current_value": None, "mortgage": loan}
+        terms = {"rate_pct": 5, "term_years": 30, "costs": 16_000, "upfront_insurance": 13_000}
+        owner = person("John", "1980-06", [bank(200_000)], jobs=[job(80_000)], housing=[home], spend=10_000)
+        events = [event("refinance", "john", 2026, 6, debt="house", **terms)]
+        saved = self.assert_goes_on(household(owner, end=2028, state="CA", events=events), 5, 6, 11, 12)
+        (ended,) = saved[6].people[0].housing[0].mortgage.year_to_date.ended_insurance
+        self.assertEqual((ended.amount, ended.ended), (14_000, "2026-06"))
+
+    def test_a_main_home_that_a_state_taxes(self):
+        """Pennsylvania taxes the gain on a main home that the federal exclusion leaves, apart from other gains."""
+        home = {**HOUSE, "purchase_price": 200_000, "current_value": 700_000, "mortgage": None}
+        spec = household(
+            self.owner(home), end=2027, state="PA", events=[event("sell_home", "john", 2026, 5, home="house")]
+        )
+        saved = self.assert_goes_on(spec, 5, 9, 11)
+        self.assertEqual(saved[9].people[0].year_to_date.main_homes_sold, ["house"])
+
 
 class TestAMove(SavedHouseholdCase):
     def test_two_states_in_one_year(self):

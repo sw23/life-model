@@ -58,7 +58,7 @@ to the cent of the amounts written, but for the following. A save warns of those
 - a student loan somebody inherited counts as their own\*;
 - after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor; and in the year of
   the death, what the person had paid on a home or a loan that passed to somebody other than their spouse is on the heir's
-  return\*;
+  return\*. A death between January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
 - in Canada: an RRSP contribution above the room of an earlier year that is still to be deducted; the parts of a CPP pension that
   is paid with a survivor's pension, which are figured again from what is paid; that a marriage was made in the run (a couple's
   homes then share the years before it too); the children and the child care of somebody who died earlier in the year without a
@@ -82,7 +82,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `people[].year_to_date.withheld`, `people[].year_to_date.additional_medicare_withheld`, `people[].year_to_date.estimated_payments`, `people[].year_to_date.estimated_agi`, `people[].year_to_date.elective_deferrals`, `people[].year_to_date.roth_conversions`, `people[].year_to_date.hsa_reimbursed`, `people[].year_to_date.education_kept_for_credit`, `people[].year_to_date.qualified_charitable_distributions`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `people[].year_to_date.withheld`, `people[].year_to_date.additional_medicare_withheld`, `people[].year_to_date.estimated_payments`, `people[].year_to_date.estimated_agi`, `people[].year_to_date.elective_deferrals`, `people[].year_to_date.roth_conversions`, `people[].year_to_date.hsa_reimbursed`, `people[].year_to_date.education_kept_for_credit`, `people[].year_to_date.main_homes_sold`, `people[].year_to_date.qualified_charitable_distributions`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -1256,8 +1256,10 @@ Builds: `Mortgage`.
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
 | `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false unless its own pmi is true. |
 | `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. A refinance event ends this premium: the new loan's is the configured rate. |
+| `upfront_insurance` | number (optional) | money | — | `Mortgage.upfront_insurance` | What was paid at once for the loan's insurance when it was made, in cash or added to the loan (in the U.S. the FHA's upfront premium, private insurance paid at closing, or a VA or USDA fee). It moves no money: a U.S. return that itemizes deducts it from 2026, as upfront_insurance_kind says. Unset on a purchase whose loan pays its own fee: a fee at the rate of a program (FHA, VA or USDA) is deducted as mortgage insurance. 0: the fee is a charge of the lender, which is not. |
+| `upfront_insurance_kind` | `"premium"` \\| `"guarantee_fee"` (optional) |  | — | `Mortgage.upfront_insurance_kind` | 'premium' (unset): for the months after it, deducted over 84 months from the month of the loan, or its term when that is shorter (the FHA's, or private insurance). 'guarantee_fee': a VA funding fee or a USDA guarantee fee, deducted in the year it is paid. |
 | `appraised_value` | number (optional) | money | — | `Mortgage.appraised_value` | What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured against it instead of purchase_price. A refinance event sets it to the home's value. |
-| `year_to_date` | [HomeLoanYearToDate](#homeloanyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid this year before the start on a debt that a home secures, and the balances that its interest deduction goes by. |
+| `year_to_date` | [MortgageYearToDate](#mortgageyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid this year before the start on a mortgage, and the balances that its interest deduction goes by. |
 
 ## OriginalSchedule
 
@@ -1284,6 +1286,31 @@ Annual cap on lump-sum principal payments.
 | `annual_limit_pct` | number | percent | **required** |  | Percentage of the fixed contract basis allowed per contract year. |
 | `basis_amount` | number (optional) | money | — |  | Fixed contract amount. Defaults to the original mortgage or the balance at renewal. |
 | `used` | number | money | `0.0` |  | Amount already used in the opening contract year. |
+
+## MortgageYearToDate
+
+What has been paid this year before the start on a mortgage, and the balances that its interest deduction goes by.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. |
+| `principal_paid` | number (optional) | money | — | `Loan.principal_paid_this_year` | Principal, extra payments included. |
+| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance. |
+| `balances` | map[integer → number] (optional) | money | — | `HomeLien.month_starts` | The balance at the start of each month so far (the deduction limit goes by the year's average). |
+| `home_debt` | map[integer → number] (optional) | money | — | `HomeLien.home_debt` | The part of each month's balance that bought, built or improved the home, where not all of it did. |
+| `ended_insurance` | list[[EndedInsurance](#endedinsurance)] (optional) |  | — | `Mortgage.upfront_insurance` | Insurance paid for at once that ended this year, the last first. |
+
+## EndedInsurance
+
+Mortgage insurance paid for at once (mortgage.upfront_insurance) that a refinance or a death ended this year: the months until then still count.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `amount` | number | money | **required** | `UpfrontInsurance.amount` | What was paid. |
+| `paid` | string (optional) |  | — | `UpfrontInsurance.paid` | When (YYYY-MM); default: when the loan was made. |
+| `ended` | string |  | **required** | `UpfrontInsurance.ended` | The first month it was for nobody any more (YYYY-MM). |
+| `kind` | `"premium"` \\| `"guarantee_fee"` (optional) |  | — | `UpfrontInsurance.months` | As mortgage.upfront_insurance_kind. |
+| `term_months` | integer (optional) | months | — | `UpfrontInsurance.term_months` | The term of the loan it was paid for. |
 
 ## HomeExpenses
 
@@ -1830,6 +1857,7 @@ The year so far of a person whose household starts part-way through it: their in
 | `roth_conversions` | number (optional) | USD | — | `USProfile.roth_conversions_ytd` | Converted to a Roth IRA so far. |
 | `hsa_reimbursed` | number (optional) | USD | — | `USProfile.hsa_medical_reimbursed` | Medical costs an HSA has reimbursed so far. |
 | `education_kept_for_credit` | map[string → number] (optional) | USD | — | `StudentRecord.aotc_reserve` | College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the child's name. |
+| `main_homes_sold` | list[string] (optional) |  | — | `USProfile.main_homes_sold` | The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain apart. |
 | `qualified_charitable_distributions` | number (optional) | USD | — | `USProfile.charitable_distributions_ytd` | Given straight from the person's IRAs so far. |
 | `canada` | [CanadaYearToDate](#canadayeartodate) (optional) |  | — |  | Canada (CA) fields of this personyeartodate. |
 
@@ -2056,7 +2084,7 @@ Builds: `EstimatedPayments`.
 | `person` | string |  | **required** |  | Who pays them. |
 | `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
 | `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
-| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year. A household saved during a run has that of its last return. |
+| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has that of its last return. |
 | `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
 
 ## MarryEvent
@@ -2428,6 +2456,8 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `cash_out` | number | money | `0.0` |  | Cash taken out above the balance. |
 | `cash_out_for_improvements` | boolean |  | `False` |  | The cash-out pays for improvements to the home (acquisition debt: its interest is deductible). |
 | `pmi` | boolean (optional) |  | — |  | Whether a mortgage's new loan carries private mortgage insurance while it is over 80% of the home's value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled (pmi: false) and the new one needs it; false for a lender-paid policy. |
+| `upfront_insurance` | number (optional) | money | — |  | The part of costs paid at once for the insurance of a mortgage's new loan (in the U.S. the FHA's upfront premium, or the VA's 0.5% on a loan that lowers the rate). Unset: none of the costs is insurance. |
+| `upfront_insurance_kind` | `"premium"` \\| `"guarantee_fee"` (optional) |  | — |  | 'premium' (unset): for the months after it, deducted over 84 months from the month of the loan, or its term when that is shorter (the FHA's, or private insurance). 'guarantee_fee': a VA funding fee or a USDA guarantee fee, deducted in the year it is paid. |
 
 ## MortgageRenewalEvent
 

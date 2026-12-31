@@ -30,6 +30,8 @@ class MedicalCosts(LifeModelAgent):
     """Age-banded out-of-pocket medical costs, charged a twelfth of the year's cost each month."""
 
     STATS_OWNED = frozenset({"stat_medical_costs"})
+    #: Each month's cost is converted as it is charged: a move changes the currency it is charged in.
+    STATS_IN_REPORTING_CURRENCY = True
 
     def __init__(self, person: Person, *, annual_cost: float | None = None):
         """Model age-related medical costs for a person.
@@ -49,8 +51,8 @@ class MedicalCosts(LifeModelAgent):
         self.person = person
         self.annual_cost_override = annual_cost
         self.stat_medical_costs = 0.0
-        #: This year's charges (``stat_medical_costs``) by the currency each was booked in, for a tax system that
-        #: deducts them in its own currency (a move can change the currency within a year).
+        #: This year's charges (``stat_medical_costs``, which is in the reporting currency) by the currency each was
+        #: booked in, for a tax system that deducts them in its own currency.
         self.costs_by_currency: dict[str, float] = {}
         #: This year's costs before cost sharing, and the share charged under a health policy.
         self.gross_costs_ytd = 0.0
@@ -80,7 +82,7 @@ class MedicalCosts(LifeModelAgent):
         for currency, amount in figures.pop("final_costs", {}).items():
             self.final_cost = (amount, currency)
         super().resume_year({**figures, "costs": dict(figures.get("costs", {}))})
-        self.stat_medical_costs = sum(self.costs_by_currency.values())
+        self.stat_medical_costs = sum(self.person.in_reporting(v, code) for code, v in self.costs_by_currency.items())
 
     def _band_cost(self, age: int) -> float:
         """The annual cost for a person of the given age: their own, in start-year money, else the health system's band, in the
@@ -147,7 +149,8 @@ class MedicalCosts(LifeModelAgent):
             self.gross_costs_ytd -= gross
             self.oop_ytd -= oop
             if charged:
-                self.stat_medical_costs = max(0.0, snap_money(self.stat_medical_costs - charged))
+                unpaid = self.person.in_reporting(charged, currency)
+                self.stat_medical_costs = max(0.0, snap_money(self.stat_medical_costs - unpaid))
                 self.costs_by_currency[currency] = max(0.0, self.costs_by_currency[currency] - charged)
             self._month_charge = (None, 0.0, 0.0, 0.0, None)
         remaining = max(0.0, multiplier * self.annual_cost() - self.gross_costs_ytd)
@@ -177,7 +180,7 @@ class MedicalCosts(LifeModelAgent):
         self._month_charge = (self.model.period, gross, share, max(0.0, cost), currency)
         if cost <= 0:
             return
-        self.stat_medical_costs = snap_money(self.stat_medical_costs + cost)
+        self.stat_medical_costs = snap_money(self.stat_medical_costs + self.person.in_reporting(cost, currency))
         self.costs_by_currency[currency] = self.costs_by_currency.get(currency, 0.0) + cost
         self.person.spending.add_expense(cost, category="medical", currency=currency)
 
@@ -185,6 +188,6 @@ class MedicalCosts(LifeModelAgent):
         return (
             "<b>Medical Costs</b><ul>"
             f"<li>Person: {self.person.name}</li>"
-            f"<li>This year: ${self.stat_medical_costs:,.0f}</li>"
+            f"<li>This year: {self.model.format_money(self.stat_medical_costs)}</li>"
             "</ul>"
         )

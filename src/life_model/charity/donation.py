@@ -56,7 +56,7 @@ class Donation(LifeModelAgent):
         Args:
             person: The person making the donation
             charity_name: Name of the charity receiving the donation
-            annual_amount: Amount to donate (per frequency_years)
+            annual_amount: Amount to donate (per frequency_years), in the donor's currency
             donation_type: Type of donation (cash, stock, property, etc.)
             qualified_charity: Whether the recipient is a charity gifts to which can be deducted (in the U.S. an
                 IRC §170(c) organization), rather than a person or another cause
@@ -79,14 +79,14 @@ class Donation(LifeModelAgent):
         self.stat_charitable_donations = 0  # Donations made this year
         self.stat_total_donated = 0  # Total donated over lifetime
         #: This year's gift split by how it is deducted: cash (60% limit), appreciated long-term property
-        #: at fair market value (30% limit), and a QCD (excluded from income instead).
+        #: at fair market value (30% limit), and a QCD (excluded from income instead). In the donor's currency.
         self.cash_given_this_year = 0.0
         self.property_given_this_year = 0.0
         #: The currency of the cash gift (the donor's, which their banks pay it in) and the property gift by the
-        #: currency of the account each share came from, for a tax system that deducts them in its own currency.
+        #: currency of the account each share came from, in it, for a tax system that deducts them in its own currency.
         self.cash_currency: str | None = None
         self.property_by_currency: dict[str, float] = {}
-        #: ``(year, amount)`` last given straight from an account (:meth:`give_from`).
+        #: ``(year, amount)`` last given straight from an account (:meth:`give_from`), in the donor's currency.
         self.given_from_accounts: tuple[int, float] = (0, 0.0)
 
         # Register with the model registry
@@ -170,20 +170,27 @@ class Donation(LifeModelAgent):
 
             # Log the donation event
             model = cast(LifeModel, self.person.model)
-            model.event_log.add(
-                Event(f"{self.person.name} donated {model.format_money(amount_withdrawn)} to {self.charity_name}")
-            )
+            money = model.format_money(self.person.in_reporting(amount_withdrawn, self.person.currency))
+            model.event_log.add(Event(f"{self.person.name} donated {money} to {self.charity_name}"))
 
         return amount_withdrawn
 
+    def _converted(self, amount: float, currency: str, into: str) -> float:
+        """``amount`` of ``currency`` in ``into`` at this month's rate."""
+        return amount if currency == into else self.person.model.fx.convert(amount, currency, into)
+
     def _give_shares(self, amount: float) -> float:
-        """Transfer up to ``amount`` of long-term appreciated lots from the donor's brokerage accounts to
-        the charity (no sale, so no gain). Returns the fair market value given."""
+        """Transfer up to ``amount`` (in the donor's currency) of long-term appreciated lots from the donor's brokerage
+        accounts to the charity (no sale, so no gain). Returns the fair market value given, in the donor's currency."""
+        own = self.person.currency
         given = 0.0
         for account in self.person.brokerage_accounts:
             if given >= amount:
                 break
-            value = account.transfer_long_term_in_kind(amount - given)
+            currency = account.currency
+            left = amount - given
+            wanted = self._converted(left, own, currency)
+            value = account.transfer_long_term_in_kind(wanted)
             if value > 0:
                 self.person.model.ledger.post(
                     value,
@@ -193,15 +200,15 @@ class Donation(LifeModelAgent):
                     cause="charitable donation of appreciated shares",
                     agent=self.person,
                 )
-                given += value
-                currency = account.currency
+                given += left if value == wanted else self._converted(value, currency, own)
                 self.property_by_currency[currency] = self.property_by_currency.get(currency, 0.0) + value
         return given
 
     def give_from(self, account, room: float, *, cause: str) -> float:
         """Make this year's gift straight from ``account``, up to ``room`` and what is left of the gift, before the
         month's :meth:`make_donation` (which then makes none). Several accounts may each give a part. The caller books
-        what the withdrawal means for the donor's taxes. Returns the amount given."""
+        what the withdrawal means for the donor's taxes. ``room`` and the amount given, which is returned, are in the
+        account's currency."""
         model = cast(LifeModel, self.person.model)
         if not self.should_donate_this_year():
             return 0.0
@@ -210,16 +217,20 @@ class Donation(LifeModelAgent):
             given = 0.0
             self.given_from_accounts = (model.year, given)
             self.stat_charitable_donations = 0
-        amount = min(self.annual_amount - given, room, account.balance)
+        own, currency = self.person.currency, account.currency
+        left = self.annual_amount - given
+        wanted = self._converted(left, own, currency)
+        amount = min(wanted, room, account.balance)
         if amount <= 0:
             return 0.0
         taken = account.withdraw(amount)
         model.ledger.post(
             taken, FlowKind.GIFT, from_account=account, sink=self.charity_name, cause=cause, agent=self.person
         )
-        self.given_from_accounts = (model.year, given + taken)
-        self.stat_charitable_donations += taken
-        self.stat_total_donated += taken
+        part = left if taken == wanted else self._converted(taken, currency, own)
+        self.given_from_accounts = (model.year, given + part)
+        self.stat_charitable_donations += part
+        self.stat_total_donated += part
         return taken
 
     def get_tax_deduction_amount(self) -> float:
@@ -230,7 +241,8 @@ class Donation(LifeModelAgent):
         return self.cash_given_this_year
 
     def get_property_deduction_amount(self) -> float:
-        """This year's gift of appreciated long-term shares, deductible at fair market value (30% limit)."""
+        """This year's gift of appreciated long-term shares, deductible at fair market value (30% limit), in the donor's
+        currency (:attr:`property_by_currency` has it in the accounts')."""
         if not self.qualified_charity:
             return 0.0
         return self.property_given_this_year

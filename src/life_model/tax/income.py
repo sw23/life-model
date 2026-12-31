@@ -372,7 +372,7 @@ class IncomeLedger:
         source: str = "social_security",
     ) -> None:
         """Record public pension benefits paid back (``amount``): an entry of a negative gross, so the year's benefits
-        are those received less those repaid. The taxable portion is spread over the benefits received."""
+        are those received less those repaid, and so is the taxable portion."""
         if amount > 0:
             self.append(self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, -amount, source, origin, currency, source_country))
 
