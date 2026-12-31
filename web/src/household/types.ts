@@ -125,6 +125,8 @@ export interface Economy {
   /** "fixed" rates each year, "stochastic" ones that vary around an average, or "path" with rates by year. */
   mode?: string;
   stochastic?: { [field: string]: unknown };
+  /** By rate, such as "wage_growth_pct", and year. */
+  paths?: Record<string, Record<number, number>>;
   [field: string]: unknown;
 }
 
@@ -136,6 +138,8 @@ export interface Housing {
   purchase_price?: number;
   current_value?: number;
   mortgage?: Mortgage;
+  /** Whether a married person's home is their spouse's as well, which it is unless this is false. */
+  joint?: boolean;
   expenses?: HomeExpenses;
   rent_monthly?: number;
   [field: string]: unknown;

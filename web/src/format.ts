@@ -1,5 +1,8 @@
+/** No minus sign before an amount that rounds to zero. */
+const signDisplay = "negative";
+
 export function money(value: number, currency = "USD"): string {
-  return value.toLocaleString("en-US", { style: "currency", currency, maximumFractionDigits: 0 });
+  return value.toLocaleString("en-US", { style: "currency", currency, signDisplay, maximumFractionDigits: 0 });
 }
 
 /** $1.2M, for figures and axes. */
@@ -7,6 +10,7 @@ export function compactMoney(value: number, currency = "USD"): string {
   return value.toLocaleString("en-US", {
     style: "currency",
     currency,
+    signDisplay,
     notation: "compact",
     maximumFractionDigits: Math.abs(value) < 1000 ? 0 : 1,
     minimumFractionDigits: 0,

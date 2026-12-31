@@ -23,6 +23,7 @@ from .countries import default_country as registry_default_country
 from .countries import get_country
 from .currency import format_money, get_currency
 from .frame_columns import StatList
+from .interrupts import check as check_interrupted
 from .ledger import LEDGER_COLUMNS, CashFlowLedger
 from .people.country_profile import accepts_aliases
 from .registry import ModelRegistries
@@ -1349,6 +1350,7 @@ class LifeModel(mesa.Model):
             from the model only when read. ``spec`` (keyword-only) is recorded on the result.
         """
         while not self.is_finished:
+            check_interrupted()
             self.step()
         self.running = False
         return self.result(spec=spec)

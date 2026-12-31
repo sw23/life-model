@@ -276,7 +276,10 @@ match looks harmless, ask the owner.
 - **Agent interface.** `life_model/api.py` (one-call functions; `life_model.run/compare/validate/
   explain`), `life_model/cli.py` (the `life-model` console script and `python -m life_model`),
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
-  simulation logic outside the engine, spec and results modules. Bad input raises `SpecValidationError` or one of
+  simulation logic outside the engine, spec and results modules. A command runs inside `interrupts.kept()`
+  (`life_model/interrupts.py`), which remembers a Ctrl-C whose `KeyboardInterrupt` Python drops (raised in a finalizer
+  or a garbage-collection callback); a new long loop outside `LifeModel.run` and `MonteCarlo` calls
+  `interrupts.check()`. Bad input raises `SpecValidationError` or one of
   `api.invalid_input()` (exit 2, `validation`). The spec's JSON Schema is also given in sections (`spec/sections.py`:
   `life-model schema SECTION | --index`, MCP `get_schema(section)`). A failed MCP call is marked `isError` and keeps the
   body `ok: false`; `validate_household` answers with its findings. The MCP tools run one at a time, because `api.collected_warnings` swaps

@@ -125,6 +125,7 @@ function PlanFields({ household, index, position, person, account, set, onChange
               <NumberField
                 label="Employer adds"
                 suffix="% of that"
+                max={1000}
                 value={tier?.match_pct}
                 placeholder="Nothing"
                 onChange={(match_pct) =>

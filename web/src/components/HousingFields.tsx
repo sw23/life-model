@@ -3,6 +3,9 @@ import { downPayment, financed, merge, owedOn, paidFromBank } from "../household
 import type { HomeExpenses, Housing, LifeEvent, Mortgage } from "../household/types";
 import { NumberField, TextField } from "./fields";
 
+/** The longest mortgage the fields take. */
+const MAX_YEARS = 100;
+
 interface Props {
   item: Housing;
   /** What its shared costs are called where it is. */
@@ -11,6 +14,7 @@ interface Props {
 }
 
 interface OwnedHomeProps extends Props {
+  onRemoveMortgage(): void;
   onEditText(): void;
 }
 
@@ -30,7 +34,7 @@ export function RentalFields({ item, when, onChange }: Props & { when?: string }
 }
 
 /** A home someone has when the simulation starts. */
-export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeProps) {
+export function OwnedHomeFields({ item, fees, onChange, onRemoveMortgage, onEditText }: OwnedHomeProps) {
   const { mortgage } = item;
   const owed = mortgage && owedOn(mortgage);
   const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
@@ -58,11 +62,9 @@ export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeP
           type="checkbox"
           checked={mortgage !== undefined}
           onChange={({ target }) =>
-            onChange({
-              mortgage: target.checked
-                ? { balance: Math.round((item.purchase_price ?? 0) * 0.6), rate_pct: 6, remaining_months: 300 }
-                : undefined,
-            })
+            target.checked
+              ? onChange({ mortgage: { balance: Math.round((item.purchase_price ?? 0) * 0.6), rate_pct: 6, remaining_months: 300 } })
+              : onRemoveMortgage()
           }
         />
         Has a mortgage
@@ -87,6 +89,7 @@ export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeP
             <NumberField
               label="Interest rate"
               suffix="%"
+              max={100}
               value={mortgage.rate_pct}
               onChange={(rate_pct) => setMortgage({ rate_pct })}
             />
@@ -96,6 +99,7 @@ export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeP
               label="Years left"
               value={Math.round((mortgage.remaining_months / 12) * 100) / 100}
               min={1 / 12}
+              max={MAX_YEARS}
               onChange={(years) => setMortgage({ remaining_months: Math.max(1, Math.round(years * 12)) })}
             />
           )}
@@ -151,6 +155,7 @@ export function PurchaseFields({ event, home, fees, when, onChange: onChangeEven
           <NumberField
             label="Mortgage rate"
             suffix="%"
+            max={100}
             value={mortgage.rate_pct}
             onChange={(rate_pct) => onChange({ mortgage: { ...mortgage, rate_pct } })}
           />
@@ -159,6 +164,7 @@ export function PurchaseFields({ event, home, fees, when, onChange: onChangeEven
               label="Mortgage years"
               whole
               min={1}
+              max={MAX_YEARS}
               value={mortgage.term_years}
               onChange={(term_years) => onChange({ mortgage: { ...mortgage, term_years } })}
             />
@@ -188,6 +194,7 @@ function ExpenseFields({ item, fees = "Shared costs", onChange }: Props) {
           <NumberField
             label="Property tax"
             suffix="% of value"
+            max={100}
             value={expenses.property_tax_pct ?? 0}
             onChange={(property_tax_pct) => set({ property_tax_pct })}
           />
@@ -203,6 +210,7 @@ function ExpenseFields({ item, fees = "Shared costs", onChange }: Props) {
           <NumberField
             label="Insurance"
             suffix="% of value"
+            max={100}
             value={expenses.insurance_pct ?? 0}
             onChange={(insurance_pct) => set({ insurance_pct })}
           />

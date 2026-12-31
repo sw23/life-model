@@ -1,7 +1,7 @@
 import { idsIn, merge } from "./base.ts";
 import type { CountryForm } from "./countries/form";
 import { accountKind, COUNTRIES, COUNTRY_CODES, type Country, DEFAULT_COUNTRY, termsIn } from "./countries/index.ts";
-import { withoutUsesOf } from "./edit.ts";
+import { recordsLost, withoutUsesOf } from "./links.ts";
 import type { Account, Household, InsurancePolicy, LifeEvent, Person } from "./types";
 
 /** What a household loses when it changes country. */
@@ -9,8 +9,12 @@ export interface Lost {
   accounts: Account[];
   insurance: InsurancePolicy[];
   events: LifeEvent[];
+  /** What to call the records, such as estimated tax payments, that were for the taxes of one country. */
+  records: string[];
   /** Whether someone who could die at a random age now lives through the whole simulation. */
   randomDeaths: boolean;
+  /** Whether a pension that was to be paid at once, or reduced for a spouse by a life table, is now paid each month as it is. */
+  lumpSums: boolean;
   /** Whether lots that it keeps had tax figures of the old country. */
   lotFigures: boolean;
 }
@@ -65,10 +69,14 @@ export function setCountry(household: Household, country: Country): { household:
   const kept = new Set(next.events?.map(({ id }) => id));
   const events = (household.events ?? []).filter((event) => goes(event) || (event.id !== undefined && !kept.has(event.id)));
   const randomDeaths = !COUNTRIES[country].lifeTable && household.people.some(({ mortality }) => mortality === "stochastic");
+  const lumpSums = !COUNTRIES[country].lifeTable && household.people.some(({ accounts = [] }) => accounts.some(needsLifeTable));
   const lotFigures = household.people.some(({ accounts: held = [] }) =>
     held.some((item) => !foreign.isAccount(item) && Array.isArray(item.lots) && item.lots.some((lot: object) => foreign.fields.some((field) => field in lot))),
   );
-  return { household: next, lost: { accounts, insurance, events, randomDeaths, lotFigures } };
+  return {
+    household: next,
+    lost: { accounts, insurance, events, records: recordsLost(household, next), randomDeaths, lumpSums, lotFigures },
+  };
 }
 
 const without = <T extends object>(item: T, fields: string[]): T =>
@@ -87,6 +95,18 @@ const withParts = (event: LifeEvent, change: (part: object) => object): LifeEven
   ),
 });
 
+const needsLifeTable = ({ lump_sum_option, survivor_reduction_pct }: Account) =>
+  lump_sum_option === true || survivor_reduction_pct === "actuarial";
+
+/** A pension paid as it is each month, without what is worked out from a life table. */
+const PAID_MONTHLY: Partial<Account> = {
+  lump_sum_option: undefined,
+  lump_sum_amount: undefined,
+  lump_sum_rate_pct: undefined,
+  rollover_account: undefined,
+  survivor_reduction_pct: undefined,
+};
+
 /** A person without what only other countries have, and where they and what they have were. */
 function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
@@ -99,7 +119,9 @@ function inCountry(person: Person, country: Country, foreign: Foreign): Person {
     prior_residence: undefined,
     public_pensions: undefined,
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
-    accounts: person.accounts?.filter((item) => !foreign.isAccount(item)).map(account),
+    accounts: person.accounts
+      ?.filter((item) => !foreign.isAccount(item))
+      .map((item) => account(!lifeTable && needsLifeTable(item) ? merge(item, PAID_MONTHLY) : item)),
     insurance: insurance?.length ? insurance : undefined,
     jobs: person.jobs?.map(here),
     debts: person.debts?.map(here),

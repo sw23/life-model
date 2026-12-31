@@ -7,13 +7,13 @@
   --rule: light-dark(#e7e7e7, #303030);
   --rule-strong: light-dark(#c4c4c4, #555555);
   --accent: light-dark(#2370cd, #6aabf1);
-  --critical: #dc3c3d;
+  --critical: light-dark(#c42b2c, #f0686a);
   --series-0: light-dark(#767676, #a0a0a0);
   --series-1: light-dark(#257de0, #338ced);
-  --series-2: light-dark(#f47230, #e76624);
-  --series-3: light-dark(#00b894, #00a888);
-  --series-4: light-dark(#f2a600, #d28e05);
-  --series-5: light-dark(#ee7fac, #e24d8b);
+  --series-2: light-dark(#dd5a14, #e76624);
+  --series-3: light-dark(#009a7b, #00a888);
+  --series-4: light-dark(#b57b00, #d28e05);
+  --series-5: light-dark(#d9568c, #e24d8b);
   font: 15px/1.45 system-ui, sans-serif;
   color: var(--ink);
   background: var(--page);
@@ -74,10 +74,11 @@ footer { max-width: 1360px; margin: 0 auto; padding: 0 20px 24px; font-size: 13p
 .problem { border-color: var(--critical); }
 .problem > * + * { margin-top: 8px; }
 /* Over the page, since it answers a tap that may be anywhere on it. */
-.notice {
+.notices {
   position: fixed; z-index: 3; bottom: 16px; left: 50%; translate: -50%; width: min(560px, calc(100vw - 24px));
-  max-height: 50vh; overflow-y: auto; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25);
+  display: grid; gap: 8px;
 }
+.notice { max-height: 40vh; overflow-y: auto; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25); }
 .note { font-size: 13px; color: var(--ink-2); }
 
 .field { display: grid; align-content: start; gap: 3px; min-width: 0; }
@@ -153,7 +154,8 @@ th, td { padding: 5px 10px; text-align: right; white-space: nowrap; border-botto
 thead th { position: sticky; top: 0; background: var(--surface); }
 
 .findings { display: grid; gap: 8px; margin-top: 10px; padding-left: 18px; font-size: 14px; }
-.findings code { display: block; font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.findings small { display: block; }
+.findings code { overflow-wrap: anywhere; }
 .detail { font-size: 14px; }
 .detail ul { padding-left: 18px; }
 .detail li { overflow-wrap: anywhere; }

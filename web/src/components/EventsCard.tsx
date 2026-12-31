@@ -1,15 +1,17 @@
 import {
+  actionName,
   addEvent,
-  EVENT_ACTIONS,
   type EventAction,
   eventChoices,
   eventYear,
   housingChoices,
+  isEditableEvent,
   jobChoices,
   type Named,
   priceGrowth,
   removeEvent,
   salaryAt,
+  timedBy,
   updateEvent,
 } from "../household/edit";
 import { countryOf, formOf, placeOf } from "../household/countries";
@@ -17,7 +19,7 @@ import type { EventTime, Household, Housing, LifeEvent } from "../household/type
 import { AddMenu, Entry } from "./Entry";
 import type { EditorProps } from "./HouseholdEditor";
 import { PurchaseFields, RentalFields } from "./HousingFields";
-import { NumberField, SelectField, useMoney, YearField } from "./fields";
+import { MAX_AGE, NumberField, SelectField, useMoney, YearField } from "./fields";
 
 export function EventsCard({ household, catalog, onChange, onRemove, onNotice, onEditText }: EditorProps) {
   const events = household.events ?? [];
@@ -37,7 +39,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
             key={event.id ?? position}
             title={title}
             detail={describeTime(event.at, events)}
-            onRemove={() => onRemove(title, removeEvent(household, position), 1)}
+            onRemove={() => onRemove(title, (notes) => removeEvent(household, position, notes), 1)}
           >
             <EventFields
               {...{ household, catalog, event, onEditText }}
@@ -50,11 +52,6 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
     </section>
   );
 }
-
-const isEditable = (action: string): action is EventAction => Object.hasOwn(EVENT_ACTIONS, action);
-
-const actionName = (action: string) =>
-  isEditable(action) ? EVENT_ACTIONS[action] : action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
 
 function eventTitle(event: LifeEvent): string {
   if (event.name) return event.name;
@@ -80,7 +77,7 @@ interface FieldsProps {
 }
 
 function EventFields({ household, catalog, event, onChange, onEditText }: FieldsProps) {
-  if (!isEditable(event.action))
+  if (!isEditableEvent(event.action))
     return (
       <p className="note">
         {actionName(event.action)}.{" "}
@@ -99,9 +96,8 @@ function EventFields({ household, catalog, event, onChange, onEditText }: Fields
 }
 
 function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household" | "event" | "onChange">) {
-  const { people, meta } = household;
+  const { people } = household;
   const { at } = event;
-  const age = people.find(({ id }) => id === event.person)?.age ?? 0;
   const { relative: _r, year, age: atAge, ...rest } = at; // a month, say, stays as it is
   const byAge = atAge !== undefined;
   return (
@@ -125,13 +121,10 @@ function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household
               { value: "year", label: "In the year" },
               { value: "age", label: "At the age of" },
             ]}
-            onChange={(kind) => {
-              const inYear = year ?? meta.start_year + (atAge ?? age) - age;
-              onChange({ at: kind === "age" ? { ...rest, age: age + inYear - meta.start_year } : { ...rest, year: inYear } });
-            }}
+            onChange={(kind) => onChange({ at: timedBy(household, event, kind === "age" ? "age" : "year") })}
           />
           {byAge ? (
-            <NumberField label="Age" whole value={atAge} onChange={(age) => onChange({ at: { ...rest, age } })} />
+            <NumberField label="Age" whole max={MAX_AGE} value={atAge} onChange={(age) => onChange({ at: { ...rest, age } })} />
           ) : (
             <YearField label="Year" value={year} onChange={(year) => onChange({ at: { ...rest, year } })} />
           )}
@@ -201,6 +194,7 @@ function Details({ household, catalog, event, onChange }: Omit<FieldsProps, "onE
           label="Change (a minus sign for less)"
           suffix="%"
           min={-100}
+          max={1000}
           value={event.change_pct}
           onChange={(change_pct) => onChange({ change_pct })}
         />

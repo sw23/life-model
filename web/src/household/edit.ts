@@ -1,8 +1,7 @@
-import { addItem, freeId, idsIn, merge, removeAt, replaceAt, updateItem, updatePerson } from "./base.ts";
+import { addItem, freeId, idsIn, merge, own, removeAt, replaceAt, updateItem, updatePerson } from "./base.ts";
 import {
   accountKind,
   type Country,
-  COUNTRY_CODES,
   countryOf,
   DEFAULT_COUNTRY,
   followed,
@@ -12,11 +11,28 @@ import {
   residencyIn,
   termsIn,
 } from "./countries/index.ts";
+import {
+  counted,
+  debtName,
+  holdsPay,
+  labelOf,
+  listed,
+  nameOf,
+  NO_JOB,
+  type Notes,
+  onTheirOwn,
+  setEvents,
+  spousesOf,
+  withBank,
+  withoutSavingsUsing,
+  withoutUsesOf,
+} from "./links.ts";
 import type {
   Account,
   Child,
   Debt,
   Economy,
+  EventTime,
   Household,
   Housing,
   Job,
@@ -181,30 +197,97 @@ export function addPerson(household: Household): Household {
   return { ...household, people: [...household.people, person] };
 }
 
-/** Remove a person, their marriage and the events that depend on them. */
-export function removePerson(household: Household, index: number): Household {
-  const person = household.people[index];
-  const next = withoutUsesOf(withoutRecordsOf(household, person.id), idsIn(person));
-  return setMarriages(
-    { ...next, people: removeAt(next.people, index) },
-    (next.relationships?.marriages ?? []).filter(({ spouses }) => !spouses.includes(person.id)),
-  );
+const housingName = ({ name, kind }: Housing) => name || (kind === "home" ? "Home" : "Apartment");
+
+type Belongings = Required<Pick<Person, "accounts" | "housing" | "debts">>;
+
+/** What someone has that is their spouse's as well, with the loans on it, and what is only their own. A home of someone who is
+ * married is joint unless it says otherwise. */
+function belongings(household: Household, person: Person): { heir?: Person; shared: Belongings; own: Belongings } {
+  const { accounts = [], housing = [], debts = [] } = person;
+  const spouses = spousesOf(household, person.id);
+  const heir = household.people.find(({ id }) => spouses.includes(id));
+  const none: Belongings = { accounts: [], housing: [], debts: [] };
+  if (!heir) return { shared: none, own: { accounts, housing, debts } };
+  const homes = housing.filter(({ kind, joint }) => kind === "home" && joint !== false);
+  const shared: Belongings = {
+    accounts: accounts.filter(({ joint }) => joint === true),
+    housing: homes,
+    debts: debts.filter(({ home }) => home !== undefined && homes.some(({ id }) => id === home)),
+  };
+  const rest = <T>(items: T[], without: T[]) => items.filter((item) => !without.includes(item));
+  const own = { accounts: rest(accounts, shared.accounts), housing: rest(housing, homes), debts: rest(debts, shared.debts) };
+  return { heir, shared, own };
 }
 
-/** Without what a country's block of the household says of a person, such as a home they sold: `{person: id, ...}` items. */
-function withoutRecordsOf(household: Household, id: string): Household {
-  const change: Partial<Household> = {};
-  for (const field of new Set(COUNTRY_CODES.flatMap((code) => formOf(code)?.fields ?? []))) {
-    const block = household[field];
-    if (typeof block !== "object" || block === null) continue;
-    const kept = Object.entries(block).flatMap(([name, records]) => {
-      if (!Array.isArray(records)) return [[name, records]];
-      const others = records.filter((record) => record?.person !== id);
-      return others.length > 0 || records.length === 0 ? [[name, others]] : [];
-    });
-    change[field] = kept.length > 0 ? Object.fromEntries(kept) : undefined;
+/** What to ask before a person is removed: it says what goes with them, and what their spouse keeps. */
+export function questionToRemove(household: Household, index: number): string {
+  const person = household.people[index];
+  const { heir, shared, own } = belongings(household, person);
+  const events = (household.events ?? []).filter((event) => event.person === person.id);
+  const { jobs = [], children = [] } = person;
+  const goes = Object.entries({ jobs, ...own, children, events }).flatMap(([what, items]) => (items.length > 0 ? [what] : []));
+  const keeps = counted([...shared.accounts.map(labelOf), ...shared.housing.map(housingName)]);
+  return [
+    `Remove ${nameOf(person)}${goes.length > 0 ? `, with their ${listed(goes)}` : ""}?`,
+    ...(heir && keeps.length > 0 ? [`${nameOf(heir)} keeps the ${listed(keeps)}, which ${keeps.length === 1 ? "is" : "are"} joint.`] : []),
+  ].join(" ");
+}
+
+/**
+ * Remove a person, and what depends on them. What they shared with their spouse is the spouse's now. `notes` gets what else
+ * changed.
+ */
+export function removePerson(household: Household, index: number, notes: Notes = []): Household {
+  const person = household.people[index];
+  const spouses = spousesOf(household, person.id);
+  const { heir, shared, own } = belongings(household, person);
+  const children = (person.children ?? []).map(({ name }) => `child ${name}`.trim());
+  const gone = counted([...own.accounts.map(labelOf), ...own.housing.map(housingName), ...own.debts.map(debtName), ...children]);
+  if (gone.length > 0) notes.push(`${nameOf(person)}'s ${listed(gone)} went too.`);
+  const isFirst = heir !== undefined && index < household.people.indexOf(heir);
+  const people = removeAt(household.people, index).map((other) => (other === heir ? inherited(other, shared, isFirst) : other));
+  for (const home of heir ? shared.housing : []) {
+    const debts = shared.debts.filter((debt) => debt.home === home.id).map((debt) => debtName(debt).toLowerCase());
+    const owed = listed([...(home.mortgage ? ["mortgage"] : []), ...counted(debts)]);
+    notes.push(`The ${housingName(home)} is only ${nameOf(heir as Person)}'s now${owed && `, with its ${owed}`}.`);
   }
-  return merge(household, change);
+  const left = withoutUsesOf({ ...household, people }, idsIn({ ...person, ...own }), notes);
+
+  const others = (household.events ?? []).filter((event) => event.person !== person.id && !left.events?.includes(event));
+  if (others.length > 0) {
+    const whose = household.people.filter(({ id }) => others.some((event) => event.person === id)).map((one) => `${nameOf(one)}'s`);
+    const why = `since ${others.length === 1 ? "it" : "they"} depended on ${nameOf(person)}`;
+    notes.push(`${others.length} of ${listed(whose)} events went too, ${why}.`);
+  }
+  return spouses.reduce((next, id) => onTheirOwn(next, id, notes), left);
+}
+
+/** Someone with what was a spouse's as well. `isFirst` says whether the spouse, and so their home, came first. */
+function inherited(heir: Person, { accounts, housing, debts }: Belongings, isFirst: boolean): Person {
+  const person = withAccounts(heir, accounts);
+  const { housing: homes = [], debts: owed = [] } = person;
+  return {
+    ...person,
+    ...(housing.length > 0 && { housing: isFirst ? [...housing, ...homes] : [...homes, ...housing] }),
+    ...(debts.length > 0 && { debts: [...owed, ...debts] }),
+  };
+}
+
+/** Someone with accounts that were a spouse's as well. Their own bank account goes on taking their pay. */
+function withAccounts(person: Person, shared: Account[]): Person {
+  const own = person.accounts ?? [];
+  const [bank, ...more] = own.filter(({ kind }) => kind === "bank");
+  if (bank === undefined || !shared.some(holdsPay)) return { ...person, accounts: [...shared, ...own] };
+  const isPaid = [bank, ...more].some(({ primary }) => primary);
+  const isSettled = isPaid || more.length > 0 || !holdsPay(bank) || shared.some(({ primary }) => primary);
+  return {
+    ...person,
+    accounts: [
+      ...shared.map((account) => (isPaid ? merge(account, { primary: undefined }) : account)),
+      ...own.map((account) => (account === bank && !isSettled ? { ...account, primary: true } : account)),
+    ],
+  };
 }
 
 /** Add a job, or the reason there cannot be one. */
@@ -242,15 +325,6 @@ export function setPlanJob(household: Household, index: number, position: number
     ...(starting && accountKind(account.kind)?.plan),
   });
 }
-
-/** What an employer's plan loses with its job; it keeps its balances. */
-const NO_JOB: Partial<Account> = {
-  job: undefined,
-  pretax_contrib_pct: undefined,
-  roth_contrib_pct: undefined,
-  after_tax_contrib_pct: undefined,
-  match_tiers: undefined,
-};
 
 /** The accounts that take a yearly contribution. */
 export const takesContribution = ({ kind }: Account) => accountKind(kind)?.yearly !== undefined;
@@ -312,6 +386,9 @@ export function setRetirementAge(household: Household, index: number, retirement
   });
   return updatePerson(household, index, followed(before, { ...after, contribution_plans }));
 }
+
+/** Such as "1 event" and "2 events". */
+export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const isLoan = ({ kind }: Debt) => kind === "car" || kind === "student";
 
@@ -425,10 +502,13 @@ export const RATES = {
 } as const;
 export type Rate = keyof typeof RATES;
 
-const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
+/** The field with the average of a rate that varies from year to year. */
+export const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
 
-/** The usual growth rates, in percent a year. */
-export type UsualRates = Partial<Record<Rate, number>>;
+/** The usual growth rates, in percent a year, and what each named scenario sets instead, as a household's `economy` does. */
+export interface UsualRates extends Partial<Record<Rate, number>> {
+  scenarios?: Record<string, Economy>;
+}
 
 const varies = (economy: Economy | undefined) => economy?.mode === "stochastic";
 
@@ -445,13 +525,29 @@ export function ownRate({ economy }: Household, rate: Rate): number | undefined 
 }
 
 /**
- * How many times as high prices are in `year` as at the start; undefined when they do not grow by one rate that the form
- * knows.
+ * The growth rate that the simulator uses in a year, in percent: the household's own, or else its scenario's or the usual one.
+ * Where rates vary at random, their average. Undefined when the form does not know it.
  */
+export function rateIn({ economy = {}, meta }: Household, rate: Rate, year: number, usual: UsualRates): number | undefined {
+  const scenario = typeof meta.scenario === "string" ? own(usual.scenarios ?? {}, meta.scenario) : {};
+  if (scenario === undefined) return undefined;
+  const given = (pick: (from: Economy) => unknown) => [economy, scenario].map(pick).find((value) => value !== undefined && value !== null);
+  const mode = given((from) => from.mode);
+  const listed = mode === "path" ? given((from) => from.paths?.[`${rate}_pct`]?.[year]) : undefined;
+  const field = (from: Economy) => (mode === "stochastic" ? from.stochastic?.[averageOf(rate)] : from[`${rate}_pct`]);
+  const value = listed ?? given(field) ?? usual[rate];
+  return typeof value === "number" ? value : undefined;
+}
+
+/** How many times as high prices are in `year` as at the start; undefined when the form does not know how they grow. */
 export function priceGrowth(household: Household, year: number, usual: UsualRates): number | undefined {
-  const rate = ownRate(household, "inflation") ?? usual.inflation;
-  if (!canEditRates(household) || rate === undefined) return undefined;
-  return (1 + rate / 100) ** Math.max(0, year - household.meta.start_year);
+  let growth = 1;
+  for (let y = household.meta.start_year; y < year; y++) {
+    const rate = rateIn(household, "inflation", y, usual);
+    if (rate === undefined) return undefined;
+    growth *= 1 + rate / 100;
+  }
+  return growth;
 }
 
 /** Set a growth rate, or go back to the usual one. */
@@ -474,8 +570,6 @@ export function hasOwnRates(value: unknown): boolean {
     ([field, item]) => (RATE_FIELDS.has(field) && typeof item === "number") || hasOwnRates(item),
   );
 }
-
-const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;
 
 /** Whether the simulator can do without an account: pay and bills need a bank account. */
 export function canRemoveAccount(person: Person, position: number): boolean {
@@ -508,61 +602,89 @@ export function setSavings(
 
 /**
  * Remove an item and what depends on it. A removed job's 401(k) keeps its balance and stops its
- * contributions; a removed child's 529 plan keeps its balance and has no beneficiary.
+ * contributions; a removed child's 529 plan keeps its balance and has no beneficiary. `notes` gets what else changed.
  */
-export function removeItem(household: Household, index: number, list: keyof PersonLists, position: number): Household {
-  const items = (household.people[index][list] ?? []) as PersonLists[typeof list][];
+export function removeItem(
+  household: Household,
+  index: number,
+  list: keyof PersonLists,
+  position: number,
+  notes: Notes = [],
+): Household {
+  const before = household.people[index];
+  const items = (before[list] ?? []) as PersonLists[typeof list][];
   const next = updatePerson(household, index, { [list]: removeAt(items, position) } as Partial<Person>);
-  const person = followed(household.people[index], next.people[index]);
-  return withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]));
+  const person = followed(before, next.people[index]);
+  const cleaned = withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]), notes);
+  return spousesOf(cleaned, before.id).reduce((left, id) => withBank(left, id, notes), cleaned);
 }
 
-/** Without the events, contributions and links to accounts that depend on any of `ids`, which are gone. */
-export function withoutUsesOf(household: Household, ids: Set<string>): Household {
-  const next = withoutEventsNaming(household, ids);
-  return { ...next, people: next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, ids), ids)) };
-}
+/** The events that a home needs a mortgage for; a refinancing names the home as its debt. */
+const OF_MORTGAGE = new Set(["renew_mortgage", "pay_mortgage_at_maturity", "prepay_mortgage"]);
 
-function withoutLinksTo(person: Person, ids: Set<string>): Person {
-  const gone = (id: unknown) => typeof id === "string" && ids.has(id);
-  if (!person.accounts?.some(({ job, beneficiary }) => gone(job) || gone(beneficiary))) return person;
-  const accounts = person.accounts.map((account) => {
-    if (gone(account.beneficiary)) return merge(account, { beneficiary: undefined });
-    return gone(account.job) ? merge(account, NO_JOB) : account;
-  });
-  return { ...person, accounts };
-}
-
-/** Without the contributions that have lost their account, or the job or business that paid them. */
-function withoutSavingsUsing(person: Person, ids: Set<string>): Person {
-  const { contribution_plans: plans, savings_policy: policy, jobs = [], accounts = [] } = person;
-  const change: Partial<Person> = {};
-  if (plans) {
-    const hasBusiness = jobs.some(({ kind }) => kind === "self_employed");
-    const hasPayroll = jobs.some(({ kind }) => kind !== "self_employed");
-    const kept = plans.filter(({ account, profit_pct, source }) => {
-      if (ids.has(account) || (profit_pct !== undefined && !hasBusiness) || (source === "payroll" && !hasPayroll))
-        return false;
-      const target = accounts.find(({ id }) => id === account);
-      return !(target && accountKind(target.kind)?.plan && target.job === undefined);
-    });
-    if (kept.length < plans.length) change.contribution_plans = kept.length > 0 ? kept : undefined;
-  }
-  if (policy && ids.has(policy.sweep_to)) change.savings_policy = undefined;
-  else if (policy?.source_bank !== undefined && ids.has(policy.source_bank))
-    change.savings_policy = merge(policy, { source_bank: undefined });
-  return Object.keys(change).length > 0 ? merge(person, change) : person;
+/** Remove the mortgage on someone's home, and what is planned for it. `notes` gets what else changed. */
+export function removeMortgage(household: Household, index: number, position: number, notes: Notes = []): Household {
+  const id = household.people[index].housing?.[position].id;
+  const next = updateItem(household, index, "housing", position, { mortgage: undefined });
+  const events = next.events ?? [];
+  const planned = events.filter(({ action, home, debt }) => id !== undefined && (debt === id || (home === id && OF_MORTGAGE.has(action))));
+  if (planned.length === 0) return next;
+  const left = withoutUsesOf(setEvents(next, events.filter((event) => !planned.includes(event))), idsIn(planned), notes);
+  notes.push(`${count(events.length - (left.events?.length ?? 0), "event", "events")} that depended on it went too.`);
+  return left;
 }
 
 export function areMarried(household: Household, a: string, b: string): boolean {
   return (household.relationships?.marriages ?? []).some(({ spouses }) => spouses.includes(a) && spouses.includes(b));
 }
 
-export function setMarried(household: Household, a: string, b: string, married: boolean): Household {
-  const others = (household.relationships?.marriages ?? []).filter(
-    ({ spouses }) => !(spouses.includes(a) && spouses.includes(b)),
-  );
-  return setMarriages(household, married ? [...others, { spouses: [a, b] }] : others);
+/** Marry two people, or end their marriage and what they shared by it. `notes` gets what else changed. */
+export function setMarried(household: Household, a: string, b: string, married: boolean, notes: Notes = []): Household {
+  const couple = [a, b];
+  const marriages = household.relationships?.marriages ?? [];
+  // Nobody can have two marriages.
+  const over = marriages.filter(({ spouses }) => (married ? spouses.some((id) => couple.includes(id)) : couple.every((id) => spouses.includes(id))));
+  const kept = marriages.filter((marriage) => !over.includes(marriage));
+  const next = setMarriages(household, married ? [...kept, { spouses: couple }] : kept);
+  const ended = over.flatMap(({ spouses }) => spouses);
+  const single = [...new Set(ended)].reduce((left, id) => onTheirOwn(left, id, notes), next);
+  const pointless = (single.events ?? []).filter((event) => {
+    const { action, person, home } = event;
+    // They are married now, and to nobody else while both live.
+    if (married) return action === "marry" && isKeptFrom(household, coupleOf(event), couple);
+    // What the law gives someone whose spouse buys a home, such as a withdrawal for it.
+    return action !== "sell_home" && typeof home === "string" && couple.includes(person) && isOfSpouse(single, home, person, couple);
+  });
+  return withoutPointless(single, pointless, notes);
+}
+
+/** Without events that an edit has left without a point, and what depends on them. */
+function withoutPointless(household: Household, pointless: LifeEvent[], notes: Notes): Household {
+  if (pointless.length === 0) return household;
+  const events = household.events ?? [];
+  const left = withoutUsesOf(setEvents(household, events.filter((event) => !pointless.includes(event))), idsIn(pointless), notes);
+  const gone = events.length - (left.events?.length ?? 0);
+  notes.push(`${count(gone, "event", "events")} that no longer ${gone === 1 ? "applies" : "apply"} went too.`);
+  return left;
+}
+
+/** Who a wedding is of. */
+const coupleOf = ({ person, spouse }: LifeEvent): string[] => [person, String(spouse)];
+
+/** Whether the marriage of a couple leaves no room for a wedding: it is theirs, or one of them has a spouse who does not die. */
+function isKeptFrom({ people, events = [] }: Household, wedding: string[], couple: string[]): boolean {
+  const others = couple.filter((id) => !wedding.includes(id));
+  const canDie = (id: string) =>
+    people.some((person) => person.id === id && (person.mortality ?? "immortal") !== "immortal") ||
+    events.some(({ action, person }) => action === "die" && person === id);
+  return others.length < couple.length && !others.some(canDie);
+}
+
+/** Whether the home with an id is, or will be, the other one's of a couple. */
+function isOfSpouse(household: Household, home: string, person: string, couple: string[]): boolean {
+  const other = couple.find((id) => id !== person);
+  const bought = household.events?.some((event) => event.person === other && homeIn(event).id === home);
+  return bought === true || household.people.some(({ id, housing = [] }) => id === other && housing.some((item) => item.id === home));
 }
 
 function setMarriages(household: Household, marriages: Marriage[]): Household {
@@ -621,6 +743,12 @@ export const EVENT_ACTIONS = {
 } as const;
 export type EventAction = keyof typeof EVENT_ACTIONS;
 
+export const isEditableEvent = (action: string): action is EventAction => Object.hasOwn(EVENT_ACTIONS, action);
+
+/** What the form calls a kind of event. */
+export const actionName = (action: string) =>
+  isEditableEvent(action) ? EVENT_ACTIONS[action] : action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
+
 /** The regions that can be simulated, by country. */
 export type Regions = Record<string, string[] | undefined>;
 
@@ -632,6 +760,23 @@ export function eventChoices(household: Household, regions: Regions): Partial<Re
   return form && (regions[country]?.length ?? 0) > 1 ? { ...others, move: `Move to another ${form.region.name}` } : others;
 }
 
+const birthYear = ({ meta }: Household, { birth, age }: Person) => Number(birth?.slice(0, 4) ?? meta.start_year - age);
+
+/** The same year for an event, told by the year or by the age that its person reaches in it. */
+export function timedBy(household: Household, event: LifeEvent, by: "year" | "age"): EventTime {
+  const { meta, people } = household;
+  // A month says when in the year it is. A day needs the date of a year, and another person's age needs an age.
+  const { year: _y, age: _a, person: _p, relative: _r, day, ...month } = event.at;
+  const year = eventYear(household, event) ?? meta.start_year;
+  const person = people.find(({ id }) => id === event.person);
+  if (by === "year" || !person) return { ...month, ...(event.at.year !== undefined && day !== undefined && { day }), year };
+  const age = Math.max(0, year - birthYear(household, person));
+  // Without a month it is the one of the birthday, which can be before the simulation starts.
+  const start = monthOf(meta.start) ?? 1;
+  const early = year === meta.start_year && month.month === undefined && (birthMonth(person) ?? 1) < start;
+  return { ...month, ...(early && { month: start }), age };
+}
+
 /** The year an event happens; undefined when that cannot be told. */
 export function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
   const { year, age, relative } = event.at;
@@ -639,8 +784,7 @@ export function eventYear(household: Household, event: LifeEvent, seen: LifeEven
   if (age !== undefined) {
     const person = household.people.find(({ id }) => id === (event.at.person ?? event.person));
     if (!person) return undefined;
-    const born = Number(person.birth?.slice(0, 4) ?? household.meta.start_year - person.age);
-    return born + Math.ceil(age);
+    return birthYear(household, person) + Math.ceil(age);
   }
   const other = household.events?.find(({ id }) => id !== undefined && id === relative?.after);
   if (!other || seen.includes(other)) return undefined;
@@ -658,19 +802,20 @@ function yearToEnd(household: Household, id: string): number {
 
 /**
  * What the job that `event` changes would pay in that year without it: today's salary, or that of an event in between,
- * with each year's raise. Where the household's growth of pay is not one rate, the raises are the usual ones.
+ * with each year's raise.
  */
 export function salaryAt(household: Household, event: LifeEvent, usual: UsualRates): number {
   const { people, events = [], meta } = household;
   const job = people.flatMap(({ jobs = [] }) => jobs).find(({ id }) => id !== undefined && id === event.job);
-  const yearly = job?.raise_pct === "economy" ? (ownRate(household, "wage_growth") ?? usual.wage_growth) : job?.raise_pct;
+  const raiseAfter = (year: number) =>
+    job?.raise_pct === "economy" ? rateIn(household, "wage_growth", year, usual) : (job?.raise_pct as number | undefined);
   const raises = new Map((job?.raises ?? []) as [number, number][]);
   const changes = events.filter((other) => other !== event && other.job === event.job && other.salary_annual !== undefined);
   const last = eventYear(household, event) ?? meta.start_year;
   let salary = job?.salary_annual ?? 0;
   for (let year = meta.start_year; year < last; year++) {
     salary = changes.find((change) => eventYear(household, change) === year)?.salary_annual ?? salary;
-    salary *= 1 + (raises.get(year + 1) ?? Number(yearly ?? 0)) / 100;
+    salary *= 1 + (raises.get(year + 1) ?? raiseAfter(year) ?? 0) / 100;
   }
   return Math.round(salary);
 }
@@ -766,34 +911,14 @@ export function followPay(
   return household;
 }
 
-/** Remove an event and the events that depend on it: timed after it, or about a home it buys. */
-export function removeEvent(household: Household, position: number): Household {
+/** Remove an event and what depends on it: the events timed after it or about what it brings, savings in an account it opens,
+ * and the wedding that a death makes room for. */
+export function removeEvent(household: Household, position: number, notes: Notes = []): Household {
   const events = household.events ?? [];
-  return withoutEventsNaming(setEvents(household, removeAt(events, position)), idsIn(events[position]));
-}
-
-function setEvents(household: Household, events: LifeEvent[]): Household {
-  return merge(household, { events: events.length > 0 ? events : undefined });
-}
-
-/** Without the events that name any of `ids`, or anything that those events would have brought. */
-function withoutEventsNaming(household: Household, ids: Set<string>): Household {
-  const gone = new Set(ids);
-  let kept = household.events ?? [];
-  for (;;) {
-    const dropped = kept.filter((event) => namesAny(event, gone));
-    if (dropped.length === 0) return household.events ? setEvents(household, kept) : household;
-    idsIn(dropped, gone);
-    kept = kept.filter((event) => !dropped.includes(event));
-  }
-}
-
-/** Fields of an event that hold prose or something's own id, not a reference. */
-const NOT_REFERENCES = new Set(["id", "name", "action", "kind", "company"]);
-
-function namesAny(value: unknown, ids: Set<string>): boolean {
-  if (typeof value === "string") return ids.has(value);
-  if (Array.isArray(value)) return value.some((item) => namesAny(item, ids));
-  if (value === null || typeof value !== "object") return false;
-  return Object.entries(value).some(([field, item]) => !NOT_REFERENCES.has(field) && namesAny(item, ids));
+  const next = withoutUsesOf(setEvents(household, removeAt(events, position)), idsIn(events[position]), notes);
+  const weddings = (next.events ?? []).filter(({ action }) => action === "marry");
+  const couples = [...(next.relationships?.marriages ?? []).map(({ spouses }) => spouses), ...weddings.map(coupleOf)];
+  const isOff = (wedding: string[]) =>
+    couples.some((couple) => isKeptFrom(next, wedding, couple) && !isKeptFrom(household, wedding, couple));
+  return withoutPointless(next, weddings.filter((event) => isOff(coupleOf(event))), notes);
 }
