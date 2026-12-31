@@ -179,8 +179,8 @@ The neutral mechanisms a feature plugs into, so filling one in changes only `cou
   over-contribution base, and `withdrawals_reduce_excess` the TFSA's same-year rule. `RegisteredAccount.contribute(...,
   contributor=)`, the kind's `contributors` and `attribution` rules (the spousal RRSP), and `transfer_to` with the
   kind's `Transfer`s (an FHSA to an RRSP) cover the rest.
-- **Fields on homes and jobs.** `housing[].canada` (`CanadaHome`) and `jobs[].canada` (`CanadaJob`) reach the built
-  home or job (`countries.item_block(agent, "CA")`); a feature may add fields to them.
+- **Fields on purchases and jobs.** A `buy_home` event's `canada` (`CanadaHomePurchase`) and `jobs[].canada` (`CanadaJob`)
+  reach the home's purchase or the job (`countries.item_block(home.purchase, "CA")`); a feature may add fields to them.
 - **Per-run state** belongs in a person's profile or `model.country_state("CA")`, never on the pack's singletons.
 
 ### Running only the Canadian tests
@@ -222,8 +222,7 @@ expected failure until the engine closes it. The known limitations today:
   account then pays out more than was sized for, and the tax on that becomes a debt paid the next month. The year's
   returns and payments are right.
 - **Cash checked at a closing** (`cash_funding`) asks for the land transfer tax without the home or the purchase, so
-  Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). A
-  home's own `canada` block is delivered after the closing, so the municipality is read from the event's. Money from an
+  Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). Money from an
   FHSA or the Home Buyers' Plan is in the check when it is withdrawn before the purchase.
 - **A child added while the run goes on** (`person.add_child`) is not reported to a country's record, so the benefits
   already scheduled do not count the child until the next July. A birth planned in the spec (`children[].birth_year` in a later

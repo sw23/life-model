@@ -12,11 +12,10 @@ Canada contributes:
   claimed: it counts the person's residence, ``people[].prior_residence`` included), items of ``people[].public_pensions``;
 * the tax elections ``pension_split``, ``rrif_spouse_age``, ``hbp_repayment`` and ``fhsa_deduction``, items of ``tax_elections``;
 * the household's block (``canada``, ``CanadaHousehold``: the people's returns from before the run, which the benefits of the
-  first months are figured on, and what the principal residence exemption needs of homes sold or bought before it), recorded in
-  each person's profile and homes (:func:`build_earlier_returns`, :func:`build_home_history`) and written back from them
-  (:func:`household_block`);
-* the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
-  event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
+  first months are figured on, and what the rules on homes need of those sold before it), recorded in each person's profile
+  (:func:`build_earlier_returns`, :func:`build_home_history`) and written back from it (:func:`household_block`);
+* the blocks on a home purchase (a ``buy_home`` event's ``canada``, ``CanadaHomePurchase``: the municipality and
+  first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
   pension adjustment), on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
   first-home plans before the run, and a RRIF taken over from a spouse) and on a brokerage account (``CanadaBrokerage``: the
   adjusted cost base), delivered to the built home, its purchase, the job or the account. An account's is
@@ -58,7 +57,7 @@ def build_earlier_returns(build: Any) -> None:
 
 
 def build_home_history(build: Any) -> None:
-    """Record the years the spec person designated homes sold before the run for, and the months their homes were bought in."""
+    """Record the years the spec person designated homes sold before the run for, and when they last lived in one of theirs."""
     from .profile import ca_profile
 
     block = build.builder.spec.canada
@@ -67,10 +66,9 @@ def build_home_history(build: Any) -> None:
     for one in block.designated_years or ():
         if one.person == build.spec.id:
             ca_profile(build.person).designated_before |= frozenset(one.years)
-    for bought in block.home_purchases or ():
-        if any(getattr(home, "id", None) == bought.home for home in build.spec.housing):
-            year, month = bought.month.split("-")
-            build.builder.built.items[bought.home].purchase_period = (int(year), int(month))
+    for last in block.last_lived_in_own_home or ():
+        if last.person == build.spec.id:
+            ca_profile(build.person).last_lived_in_own_home = last.year
 
 
 def build_funds_taken_over(build: Any) -> None:
@@ -104,23 +102,23 @@ def household_block(extract: Any) -> dict[str, Any]:
 
 
 def home_history(extract: Any) -> dict[str, Any]:
-    """The years each person has designated a sold home for (their spouse's of the marriage too), and the month each home was
-    bought in: a ``purchase_year`` alone is read as January. A home without an id cannot be named, or sold by an event."""
+    """The years each person has designated a sold home for (their spouse's of the marriage too), and the year of the last sale
+    of a home of theirs."""
+    from .first_home import owned_homes
     from .property import years_used
     from .spec_models import models
 
     m = models()
     residents = [person for person in extract.people if "CA" in person.profiles]
     years = [(extract.extractor.pid(person), sorted(years_used(person))) for person in residents]
-    purchases = [
-        m.HomePurchaseMonth(home=extract.item_id(home), month="{:04d}-{:02d}".format(*home.purchase_period))
+    sold = [
+        (extract.extractor.pid(person), max(until))
         for person in residents
-        for home in person.homes
-        if home.purchase_period is not None and home.purchase_period[1] != 1 and extract.item_id(home) is not None
+        if (until := [home.until for home in owned_homes(person) if home.own and home.until is not None])
     ]
     found = {
         "designated_years": [m.DesignatedYears(person=person, years=taken) for person, taken in years if taken],
-        "home_purchases": purchases,
+        "last_lived_in_own_home": [m.LastOwnHome(person=person, year=month // 12) for person, month in sold],
     }
     return {name: items for name, items in found.items() if items}
 
@@ -174,7 +172,6 @@ def fragment() -> Any:
         block_field="canada",
         item_blocks={
             "HouseholdSpec": m.CanadaHousehold,
-            "Home": m.CanadaHome,
             "BuyHomeEvent": m.CanadaHomePurchase,
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,

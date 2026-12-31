@@ -52,7 +52,7 @@ def prepayment_inputs(**prepayment):
             "person": "alex",
             "home": "home",
             "at": {"year": 2026, "month": 1, "day": 31},
-            "cash_fraction": 0.5,
+            "cash_pct": 50,
             "cash_floor": 3000,
             **prepayment,
         },
@@ -60,8 +60,8 @@ def prepayment_inputs(**prepayment):
     return inputs
 
 
-def taxable_prepayment_inputs(month, day, *, floor=0, fraction=1):
-    inputs = prepayment_inputs(at={"year": 2026, "month": month, "day": day}, cash_floor=floor, cash_fraction=fraction)
+def taxable_prepayment_inputs(month, day, *, floor=0, percent=100):
+    inputs = prepayment_inputs(at={"year": 2026, "month": month, "day": day}, cash_floor=floor, cash_pct=percent)
     inputs["meta"]["accepted_warnings"] = ["fixed_growth"]
     del inputs["events"][0]
     person = inputs["people"][0]
@@ -117,7 +117,7 @@ class TestMortgagePrepayment(unittest.TestCase):
             (3000, 5000.01, 3250),
         ):
             with self.subTest(wanted_floor=wanted_floor, opening_cash=opening_cash):
-                inputs = prepayment_inputs(cash_floor=wanted_floor, cash_fraction=0.5 if opening_cash < 6000 else 1)
+                inputs = prepayment_inputs(cash_floor=wanted_floor, cash_pct=50 if opening_cash < 6000 else 100)
                 inputs["people"][0]["accounts"][0]["balance"] = opening_cash
                 built = build_household(spec_of(inputs), config=fixture_config(), collect="month")
                 built.model.step()
@@ -148,7 +148,7 @@ class TestMortgagePrepayment(unittest.TestCase):
         assert_conservation(built.model, monthly=True)
 
     def test_prepayment_holds_back_year_to_date_tax_and_applies_the_floor_to_surplus(self):
-        inputs = taxable_prepayment_inputs(1, 31, floor=3000, fraction=0.5)
+        inputs = taxable_prepayment_inputs(1, 31, floor=3000, percent=50)
         built = build_household(spec_of(inputs), config=fixture_config(), collect="month")
         built.model.step()
         (payment,) = built.model.event_log.of_kind(EventKind.MORTGAGE_PREPAYMENT)
@@ -239,7 +239,7 @@ class TestPrepaymentAfterTheBorrowersDeath(unittest.TestCase):
                 "person": "alex",
                 "home": "home",
                 "at": {"year": 2027, "month": 6, "day": 30},
-                "cash_fraction": 0.5,
+                "cash_pct": 50,
             },
         ]
         if married:

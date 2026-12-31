@@ -738,10 +738,10 @@ class _Extractor:
                     bonus_range_pct=bonus.range_pct if bonus is not None else None,
                     signon_bonus=bonus.signon if bonus is not None and not job._signon_paid else 0.0,
                     raises=sorted((y, p) for y, p in salary.raises.items() if y > self.start) or None,
-                    start_year=_job_month(job.start, first=True)
+                    start_year=_year_or_month(job.start, first=True)
                     if job.start is not None and job.start > (self.start, self.model.month)
                     else None,
-                    end_year=_job_month(job.end, first=False) if job.end is not None else None,
+                    end_year=_year_or_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
                     espp=self.stock_purchase_plan(job.espp),
                     remote_from=list(job.remote_from) or None,
@@ -1324,7 +1324,9 @@ class _Extractor:
                     ),
                     current_value=_none_if(home.home_value, home.purchase_price),
                     cost_basis=_none_if(basis, home.purchase_price),
-                    purchase_year=None if home.purchase_period is None else home.purchase_period[0],
+                    purchase_year=None
+                    if home.purchase_period is None
+                    else _year_or_month(home.purchase_period, first=True),
                     joint=home.joint,
                     community_property=self.community_property(home, home.joint),
                     **self.situs(home),
@@ -1655,8 +1657,8 @@ def _ym(month: "tuple[int, int]") -> str:
     return f"{month[0]:04d}-{month[1]:02d}"
 
 
-def _job_month(month: "tuple[int, int]", *, first: bool) -> "int | str":
-    """A job's start / end month as the spec writes it (a bare year for January / December)."""
+def _year_or_month(month: "tuple[int, int]", *, first: bool) -> "int | str":
+    """The month something starts (``first``) or ends as the spec writes it: a bare year for January / December."""
     if month[1] == (1 if first else 12):
         return month[0]
     return _ym(month)

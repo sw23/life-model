@@ -254,8 +254,8 @@ class TestTheMigration(unittest.TestCase):
         data["people"][0]["housing"][0]["canada"] = {"first_time_buyer": True}
         spec = migrate_data(data)[0]
         first, second = spec["events"]
-        self.assertEqual(second["canada"], {"first_time_buyer": True})
-        self.assertEqual(second["home"]["canada"], {"municipality": "Toronto"})
+        self.assertEqual(second["canada"], {"first_time_buyer": True, "municipality": "Toronto"})
+        self.assertNotIn("canada", second["home"])
         self.assertEqual(first["canada"], {"first_time_buyer": False})
         self.assertNotIn("canada", first["home"])
         self.assertNotIn("canada", spec["people"][0]["housing"][0])

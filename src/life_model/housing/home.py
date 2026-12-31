@@ -22,7 +22,7 @@ from ..debt.lien import PurchaseLien
 from ..debt.terms import MortgageRateCompounding, parse_origination, scheduled_balance
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
-from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, round_money, snap_money
+from ..model import Event, EventKind, LifeModel, LifeModelAgent, month_index, parse_year_month, round_money, snap_money
 from ..parts import PartAttribute
 from ..people.country_profile import accepts_aliases
 from ..people.person import Person
@@ -75,6 +75,15 @@ class OriginalSchedule:
     origination: str | None
 
 
+def _purchase_month(value: "int | str | None") -> "tuple[int, int] | None":
+    """The ``(year, month)`` of a year (its January) or a ``"YYYY-MM"`` month."""
+    if value is None:
+        return None
+    if isinstance(value, str) and not value.isdigit():
+        return parse_year_month(value)
+    return int(value), 1
+
+
 class Home(LifeModelAgent):
     """A home: paid for monthly (a twelfth of the year's property tax, insurance, upkeep, HOA and PMI,
     plus one mortgage payment) with the household's bills, appreciated once a year at year end
@@ -96,7 +105,7 @@ class Home(LifeModelAgent):
         purchase: HomePurchase | None = None,
         current_value: float | None = None,
         cost_basis: float | None = None,
-        purchase_year: int | None = None,
+        purchase_year: int | str | None = None,
         jurisdiction: "Jurisdiction | str | None" = None,
         currency: str | None = None,
         joint: bool = True,
@@ -121,9 +130,10 @@ class Home(LifeModelAgent):
             cost_basis (float, optional): The §121 cost basis (price plus improvements so far).
                 Defaults to ``purchase_price``, plus the costs of buying it now where the buyer's tax system counts them
                 (:attr:`~life_model.tax_system.TaxSystemDefaults.home_costs_in_basis`; the U.S. does not).
-            purchase_year (int, optional): Year bought, for the §121 two-year ownership test. Unknown
-                (None) for a home owned before the run passes the test, and counts from the start of the run where
-                the time as a second home matters (§121(b)(5)); a home bought in the run uses its purchase month.
+            purchase_year (int | str, optional): Year bought, or its ``"YYYY-MM"`` month (a year alone is taken as its
+                January), for the §121 two-year ownership test. Unknown (None) for a home owned before the run passes
+                the test, and counts from the start of the run where the time as a second home matters (§121(b)(5)); a
+                home bought in the run uses its purchase month.
             joint (bool, optional): While the owner is married, the home belongs to both spouses, so half of its
                 basis moves to its value when either dies (IRC §1014(b)(9), §2040(b)). False: it is the owner's
                 alone, and all of it moves at the owner's death, none at the spouse's. On separate U.S. returns it also
@@ -179,7 +189,7 @@ class Home(LifeModelAgent):
         #: On a copy kept for the return of whoever no longer has it (:meth:`pass_on`), the month it left them.
         self.left_in: int | None = None
         #: ``(year, month)`` the home was bought (None: owned before the run, date unknown).
-        self.purchase_period: tuple[int, int] | None = None if purchase_year is None else (int(purchase_year), 1)
+        self.purchase_period: tuple[int, int] | None = _purchase_month(purchase_year)
         if purchase is not None:
             self.purchase_period = (self.model.year, self.model.month)
         #: Whether its owner, or their late spouse, inherited it: :attr:`purchase_period` is then the month of that death.

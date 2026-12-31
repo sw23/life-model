@@ -2627,11 +2627,13 @@ class Home(SpecModel):
         unit="money",
         core="Home.cost_basis",
     )
-    purchase_year: Year | None = spec_field(
+    purchase_year: Year | YearMonth | None = spec_field(
         None,
-        description="Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a "
-        "home owned before the start: the test passes). For a home that becomes the main one later, the gain is divided "
-        "by the time since then (unset: since the start).",
+        description="Year purchased, or its YYYY-MM month (a year alone counts from January). Give the month of a home "
+        "bought in the last few years. In the U.S. a sale less than two years later gets no Section 121 exclusion (unset for a "
+        "home owned before the start: the test passes), and for a home that becomes the main one later, the gain is divided "
+        "by the time since then (unset: since the start). In Canada a home sold within twelve months of its purchase has no "
+        "exemption. The home of a buy_home event is bought in the event's month.",
         unit="year",
         core="Home.purchase_year",
     )
@@ -3895,11 +3897,15 @@ class HomeCashFunding(SpecModel):
         "monthly", description="Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent)."
     )
     term_years: int = spec_field(description="Mortgage amortization in years.", unit="years", ge=1)
-    down_payment_fraction: float = spec_field(
-        1.0, description="Share of available cash to put down after costs and retained cash (0 to 1).", ge=0, le=1
+    cash_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
+        100.0,
+        description="Percent of the bank cash left after the closing costs, cash_floor and the year's unpaid tax to put "
+        "down (not a percent of the price). minimum_down_payment is put down in any case.",
+        unit="percent",
+        typical_above_one=True,
     )
     extra_down_payment: ClosingMoney = spec_field(
-        0.0, description="Cash to add to the chosen share, subject to available funds.", unit="money"
+        0.0, description="Cash to put down on top of cash_pct, subject to available funds.", unit="money"
     )
     pmi: bool = spec_field(
         True,
@@ -4271,8 +4277,11 @@ class MortgagePrepaymentEvent(EventBase):
 
     action: Literal["prepay_mortgage"]
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
-    cash_fraction: float = spec_field(
-        1.0, description="Fraction of cash above the tax holdback and floor to pay, from zero to one.", ge=0, le=1
+    cash_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
+        100.0,
+        description="Percent of the bank cash above the tax holdback and cash_floor to pay.",
+        unit="percent",
+        typical_above_one=True,
     )
     cash_floor: NonNegativeMoney = spec_field(
         0.0, description="Spendable cash to retain in addition to the tax holdback.", unit="money", allow_inf_nan=False

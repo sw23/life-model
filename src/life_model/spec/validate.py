@@ -1996,6 +1996,8 @@ class _SpecChecker:
             self.check_policies(p, path)
             self.at("person:policies", i, p, path)
             for j, item in enumerate(p.housing):
+                if isinstance(item, s.Home):
+                    self.check_bought_before(item, f"{path}.housing[{j}]")
                 if isinstance(item, s.Rental) and "rent_growth_pct" not in item.model_fields_set:
                     self.warn(
                         f"{path}.housing[{j}].rent_growth_pct",
@@ -2278,6 +2280,17 @@ class _SpecChecker:
                 f"{field.removesuffix('_year')} {end} is before the start, {start}.",
                 f"set {field} to {start} or later, or leave it out.",
                 "end_before_start",
+            )
+
+    def check_bought_before(self, home: s.Home, path: str) -> None:
+        """A home owned at the start was bought by then (a year alone: by its January)."""
+        first = f"{self.start}-{self.start_month:02d}"
+        if home.purchase_year is not None and str(home.purchase_year) > first:
+            self.error(
+                f"{path}.purchase_year",
+                f"a home owned at the start ({first}) cannot have been bought in {home.purchase_year}.",
+                "correct purchase_year, or buy the home with a buy_home event.",
+                "purchase_after_start",
             )
 
     def check_grants(self, job: s.Job, path: str, entered: int) -> None:

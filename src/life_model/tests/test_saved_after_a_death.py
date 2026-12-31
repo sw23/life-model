@@ -127,7 +127,7 @@ class TestSavedAfterADeath(unittest.TestCase):
             {"action": "refinance", "debt": "car", "rate_pct": 3, "term_years": 5},
             {"action": "renew_mortgage", "home": "home", "rate_pct": 3, "amortization_months": 240},
             {"action": "pay_mortgage_at_maturity", "at": may_3, "home": "home", "interest_due": 100},
-            {"action": "prepay_mortgage", "at": may_31, "home": "home", "cash_fraction": 0.5, "cash_floor": 10_000},
+            {"action": "prepay_mortgage", "at": may_31, "home": "home", "cash_pct": 50, "cash_floor": 10_000},
             {"action": "heloc_draw", "heloc": "line", "amount": 10_000},
         ]
         for married in (True, False):
