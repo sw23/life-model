@@ -596,9 +596,16 @@ class USTaxSystem(TaxSystemDefaults):
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """The last earnings test of the person's Social Security, and the repayment of what it finds overpaid
         (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`); the end of the interest
-        in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`)."""
+        in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`); the end of
+        the mark-to-market of their foreign funds (:func:`~life_model.countries.us.cross_border.end_fund_at_death`; of joint
+        ones, which have passed by now, in :meth:`basis_at_death`)."""
         from .tax.payments import end_penalty_at_death
 
+        if person.model.multi_country:
+            from .cross_border import end_fund_at_death
+
+            for account in person.brokerage_accounts:
+                end_fund_at_death(person, account, 1.0)
         end_penalty_at_death(person, datetime.date(*month, 1))
         claim = person.public_pension("social_security")
         if claim is not None:
@@ -628,6 +635,12 @@ class USTaxSystem(TaxSystemDefaults):
         nothing to step up."""
         from .estate import us_basis_at_death
 
+        if asset.model.multi_country and getattr(asset, "joint_owner", None) is not None:
+            from .cross_border import end_fund_at_death
+
+            for owner in (asset.person, asset.joint_owner):
+                if owner.is_deceased:
+                    end_fund_at_death(owner, asset, share)
         return us_basis_at_death(asset, share=share)
 
     def estate_tax(self, estate: Any) -> Any:

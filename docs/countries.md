@@ -1056,7 +1056,10 @@ order:
    its value by `basis_at_death(asset, share=)` (the fraction, or None to carry it over). It is asked for each account
    of the decedent and each home the decedent owned or shared (`Home.share_of`), with the decedent's `share`: 0.5 of
    what the spouses own jointly, whoever it is titled to. The U.S. rule is §1014: the share, or all of it for
-   community property. An account or a home has one basis, so the first system with a rule for it moves it for all;
+   community property. An account or a home has one basis, so the first system with a rule for it moves it for all. When
+   none has a rule for a brokerage account and each keeps a basis of its own (`keeps_basis`, as Canada does), the other systems that
+   tax whoever takes the account are asked: a U.S. citizen has the §1014 basis of what a Canadian spouse leaves them, while Canada
+   goes on from the cost. A home and a bond fund, whose one basis Canada reads too, keep the cost for both countries;
 2. the transfers: an account passing to someone other than the spouse goes first through its kind's country's
    `inherit_deferred(decedent, beneficiary, accounts)` (each country's accounts together);
 3. **estate taxes**: each death tax system's `estate_tax(estate)`, then that of each other system that taxes a

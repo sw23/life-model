@@ -551,6 +551,8 @@ class USIncomeView:
         """The taxable brokerage accounts outside the U.S. the person owns, each with their share of it (funds: PFICs for a
         U.S. person): their own, and half of one held jointly, whichever owner it is titled to."""
         person = self.person
+        if person.is_deceased:
+            return []  # what the last return has of them is settled at the death (end_fund_at_death)
         titled = person.brokerage_accounts
         accounts = person.model.registries.brokerage_accounts.get_all_items()
         joint = [a for a in accounts if a.joint_owner is person and not any(a is mine for mine in titled)]
@@ -560,21 +562,26 @@ class USIncomeView:
             if account.jurisdiction.country != US
         ]
 
+    @staticmethod
+    def unrealized(account: Any) -> float:
+        """The unrealized gain of a foreign fund ``account``, in dollars."""
+        from ...cross_border import LotBasis
+
+        if account.currency == US_TAX_CURRENCY:
+            return account.balance - account.cost_basis
+        value = account.model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
+        return value - LotBasis(US_TAX_CURRENCY).cost(account)
+
     def pfic_inclusion(self, account: Any, share: float = 1.0) -> float:
         """The year's mark-to-market inclusion of the person's ``share`` of a foreign fund account (IRC §1296), in dollars:
         the change in its unrealized gain since the last year's end (its value at this month's rate less its dollar
         basis: each lot's cost at the rate of the month it was bought, the run's first month for a lot bought before the
         run), a loss only up to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary
-        income too, so the year's total is the fund's return."""
-        from ...cross_border import LotBasis
-
+        income too, so the year's total is the fund's return. The first one of somebody who took the fund over has what a U.S.
+        person left untaxed (:func:`end_fund_at_death`)."""
         profile = us_profile(self.person)
-        model = self.person.model
-        unrealized = account.balance - account.cost_basis
-        if account.currency != US_TAX_CURRENCY:
-            value = model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
-            unrealized = value - LotBasis(US_TAX_CURRENCY).cost(account)
-        change = unrealized * share - profile.pfic_unrealized.get(account.unique_id, 0.0)
+        change = self.unrealized(account) * share - profile.pfic_unrealized.get(account.unique_id, 0.0)
+        change += _left_untaxed(self.person.model).get(account.unique_id, 0.0)
         if change < 0:
             change = max(change, -profile.pfic_inclusions.get(account.unique_id, 0.0))
         return change
@@ -618,6 +625,8 @@ class USIncomeView:
             inclusion = self.pfic_inclusion(account, share)
             if inclusion:
                 added.append(_december(inclusion, PFIC_SOURCE, account.jurisdiction.country))
+        for country, amount in us_profile(self.person).pfic_sold_in_last_year:
+            added.append(_december(-amount, PFIC_SOURCE, country))
         for account, source in self.foreign_accounts():
             if source != "default":
                 continue
@@ -640,7 +649,8 @@ class USIncomeView:
         for account, share in self.foreign_brokerage():
             inclusion = self.pfic_inclusion(account, share)
             key = account.unique_id
-            profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion
+            left = _left_untaxed(self.person.model).pop(key, 0.0)
+            profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion - left
             profile.pfic_inclusions[key] = profile.pfic_inclusions.get(key, 0.0) + inclusion
         for account, source in self.foreign_accounts():
             if source == "treaty":
@@ -677,6 +687,43 @@ class USIncomeView:
     def nonresident_tax(self) -> "NonresidentTax":
         """The year's tax on the non-resident months' FDAP income (:data:`US_NONRESIDENT`)."""
         return US_NONRESIDENT.tax_on(self.fdap_entries(), self.person, self.person.model.year)
+
+
+def _left_untaxed(model: Any) -> dict[int, float]:
+    """What the foreign funds of U.S. persons who died had risen since the last inclusion, in dollars, by the account's
+    ``unique_id``, until the taker's first inclusion has it."""
+    return model.country_state(US).setdefault("pfic_left_untaxed", {})
+
+
+def end_fund_at_death(decedent: Any, account: Any, share: float) -> None:
+    """End the mark-to-market of the ``share`` of a foreign fund ``account`` that ``decedent``, a U.S. person, leaves, before its
+    basis moves to its value (once; nothing for any other account).
+
+    The last return has the gains of the year's sales less what was already included of what was sold: the part of the earlier
+    inclusions that the realized gain is of the realized and the unrealized gain (the engine's lots of an account rise alike). The
+    fund is not marked at the death. The rest of the adjusted basis is the taker's, unless the value is less (IRC §1296(i), 26 CFR
+    §1.1296-1(d)(4)): what the fund had risen since the last inclusion is in the first inclusion of a taker who is a U.S. person."""
+    model = decedent.model
+    profile, key = us_profile(decedent), account.unique_id
+    if key in profile.pfic_ended or account.jurisdiction.country == US or not hasattr(account, "lots"):
+        return
+    if not is_us_person(decedent, model.year, model.month):
+        return
+    profile.pfic_ended.add(key)
+    included = profile.pfic_unrealized.pop(key, 0.0)
+    realized = sum(
+        model.fx.convert(entry.amount, entry.currency, US_TAX_CURRENCY, when=(model.year, entry.month or model.month))
+        for entry in decedent.income.entries
+        if entry.origin is account and entry.income_type in _PFIC_TYPES and entry.source == "brokerage_sale"
+    )
+    unrealized = USIncomeView.unrealized(account) * share
+    whole = realized + unrealized
+    part = 0.0 if not realized else min(1.0, max(0.0, realized / whole)) if whole else 1.0
+    if included * part:
+        profile.pfic_sold_in_last_year.append((account.jurisdiction.country, included * part))
+    risen = unrealized - included * (1.0 - part)
+    if risen > 0:
+        _left_untaxed(model)[key] = risen
 
 
 def _december(amount: float, source: str, country: str) -> IncomeEntry:

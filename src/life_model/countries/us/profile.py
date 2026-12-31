@@ -108,6 +108,10 @@ class USProfile(CountryProfile):
         #: A U.S. person's foreign fund accounts under mark-to-market (IRC §1296), by the account's ``unique_id``: the
         #: unrealized gain already taxed and the net inclusions not yet reversed by a loss (dollars).
         self.pfic_unrealized: dict[int, float] = {}
+        #: The same accounts at the person's death: those settled, and what the last return takes back of the earlier inclusions
+        #: for what was sold in its year, ``(country, dollars)`` (:func:`~life_model.countries.us.cross_border.end_fund_at_death`).
+        self.pfic_ended: set[int] = set()
+        self.pfic_sold_in_last_year: list[tuple[str, float]] = []
         self.pfic_inclusions: dict[int, float] = {}
         #: The U.S. basis of each treaty-deferred foreign pension, by the account's ``unique_id`` (the account's
         #: currency).

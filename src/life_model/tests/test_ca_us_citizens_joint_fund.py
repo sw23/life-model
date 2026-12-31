@@ -111,7 +111,7 @@ class TestTheTitleOfAJointFund(unittest.TestCase):
         self.assertEqual(*previews)
 
     def test_the_survivor_goes_on_from_their_half(self):
-        """The late citizen's half has its value for its basis (IRC §1014, §1296(i)), so a fund that no longer grows adds nothing
+        """The late citizen's half has the basis it was marked to (IRC §1296(i)), so a fund that no longer grows adds nothing
         to the couple's income after the year it was first taxed, whichever of them dies before a sale of the next year."""
         for late in ("pat", "robin"):
             with self.subTest(late=late):

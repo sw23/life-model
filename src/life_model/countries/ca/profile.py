@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...cross_border import PoolBasis
 from ...people.country_profile import CountryProfile
-from ...tax_system import ACQUIRED, DISPOSED
+from ...tax_system import ACQUIRED, DISPOSED, STEPPED_UP
 from .benefits import EarlierReturn, HousingPaid, family_of, refigure
 from .facts import NO_CARRYFORWARDS, Carryforwards
 from .first_home import has_started
@@ -104,10 +104,14 @@ class ACBPools(PoolBasis):
     def record(self, change: Any) -> float | None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
-        rule), a gift to a charity (no gain: listed securities) and a step-up."""
+        rule) and a gift to a charity (no gain: listed securities). Not a step-up: what a death does is :meth:`pass_on`'s."""
         account = change.account
         if id(account) in self._passed:
-            return None  # the step-up at the death: the heir's pools have the new cost
+            return None  # the heir's pools have the new cost
+        if change.kind == STEPPED_UP:
+            # Another country's step-up at a death. The pool keeps its cost, which it has from the lots before they change.
+            self._pool(account, change.basis_before, change.month)
+            return None
         year, m = change.month
         month = year * 12 + m
         cad = _convert(account, 1.0, "CAD", change.month)
