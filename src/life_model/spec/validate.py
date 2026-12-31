@@ -481,7 +481,11 @@ def _unknown_codes(spec: s.HouseholdSpec, found: set[str]) -> list[Finding]:
         if code in known or code in found:
             continue
         like = difflib.get_close_matches(code, sorted(known), n=1)
-        fix = f"did you mean {like[0]}?" if like else "remove it, or use a code 'life-model validate --json' shows."
+        fix = (
+            f"did you mean {like[0]}?"
+            if like
+            else "remove it, or use a code that 'life-model validate --json' (or the tool validate_household) shows."
+        )
         message = f"no warning has the code {code!r} (an error cannot be accepted, only corrected)."
         unknown.append(Finding(ERROR, "meta.accepted_warnings", message, fix, "unknown_warning_code"))
     return unknown

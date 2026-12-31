@@ -77,6 +77,18 @@ class InputError(ValueError):
     change path, refused output location."""
 
 
+class MissingRecordsError(InputError):
+    """:func:`reconcile` has no actual records of the year. ``argument`` is what the caller passes them as: the command
+    line and the MCP server name their own (:meth:`passed_as`)."""
+
+    def __init__(self, year: int, argument: str = "actuals"):
+        self.year = year
+        super().__init__(f"No actual records for {year}: add actuals.{year} to the spec, or pass {argument}")
+
+    def passed_as(self, argument: str) -> "MissingRecordsError":
+        return MissingRecordsError(self.year, argument)
+
+
 def invalid_input() -> tuple[type[Exception], ...]:
     """What bad input other than an invalid spec raises, which the command line (exit code 2) and the MCP server
     report as ``validation`` with the error's one-line message."""
@@ -780,7 +792,7 @@ def parse_assignment(text: str) -> tuple[str, Any]:
     from .spec.text import read_text
 
     if "=" not in text:
-        raise InputError(f"Expected PATH=VALUE, got {text!r}")
+        raise InputError(f"Expected path=value, got {text!r}")
     path, raw = text.split("=", 1)
     try:
         value = read_text(raw, "yaml") if raw.strip() else ""
@@ -1151,6 +1163,7 @@ def reconcile(
         ``to_dict()``).
 
     Raises:
+        MissingRecordsError: Neither ``actuals`` nor the spec has records of ``year``.
         UnsupportedJurisdictionError: The household involves a country whose pack does not reconcile (checked before the
             records are read).
     """
@@ -1169,9 +1182,7 @@ def reconcile(
         )
     records = load_actuals(actuals, year).get(year) if actuals is not None else (spec.actuals or {}).get(year)
     if records is None:
-        raise InputError(
-            f"No actual records for {year}: add actuals.{year} to the spec or pass actuals (--actuals FILE)"
-        )
+        raise MissingRecordsError(year)
     if checks == "strict":
         from .spec import WARNING, SpecValidationError, validate_spec
 
