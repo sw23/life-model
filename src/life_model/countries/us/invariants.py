@@ -60,12 +60,16 @@ def _over_compensation(
 ) -> list[Violation]:
     """The returns whose members put more in IRAs (``ira``, by person), after what was taken out again at the year end, than
     their compensation (IRC §219(b)(1)(B), (c)): wages, and each business's profit less the deductions for half the
-    self-employment tax and the owner's plan. A return that excludes foreign earned income is left out: it does not show
-    the compensation left. So are a run's part first year, whose earlier pay the model does not know, the contributions of somebody who died (an heir has the account) and those of somebody
-    who has nothing left in the ``accounts`` they went to (there was nothing more to take out)."""
+    self-employment tax and the owner's plan. Left out are:
+
+    * the year a run starts within, whose earlier pay the model does not know;
+    * a return that excludes foreign earned income, which does not show the compensation left;
+    * the contributions of somebody who died (an heir has the account);
+    * those of somebody who has nothing left in the ``accounts`` they went to, nor of the year's conversions from them in a
+      Roth IRA (there was nothing more to take out)."""
     from .compensation import compensation_known
     from .cross_border import EXCLUSION_SOURCE
-    from .tax.household import RETURNED_IRA_CONTRIBUTIONS
+    from .tax.returned_contributions import RETURNED_IRA_CONTRIBUTIONS
 
     if not compensation_known(ctx.model, ctx.year):
         return []
@@ -79,9 +83,7 @@ def _over_compensation(
         holders = [
             m
             for m in r.member_ids
-            if m in people
-            and not people[m].is_deceased
-            and any(a.balance > MONEY_TOLERANCE for a in accounts.get(m, ()))
+            if m in people and not people[m].is_deceased and _still_holds(ctx, accounts.get(m, []))
         ]
         kept = sum(ira.get(member, 0.0) - returned.get(member, 0.0) for member in holders)
         if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
@@ -100,6 +102,20 @@ def _over_compensation(
                 )
             )
     return violations
+
+
+def _still_holds(ctx: YearContext, accounts: "list[Any]") -> bool:
+    """Whether the IRAs ``accounts`` that took the year's contributions have money left, or a Roth IRA has some of what was
+    converted from them after a contribution."""
+    from ...ledger import account_label
+    from .tax.returned_contributions import conversions_after_contributions
+
+    if any(account.balance > MONEY_TOLERANCE for account in accounts):
+        return True
+    agents = ctx.agents_by_label()
+    converted_to = conversions_after_contributions(ctx.entries, {account_label(a) for a in accounts})
+    conversions = [getattr(agents.get(label), "conversions", None) for label in converted_to]
+    return any(c is not None and c.of_year(ctx.year) > MONEY_TOLERANCE for c in conversions)
 
 
 def contribution_limits(ctx: YearContext) -> list[Violation]:

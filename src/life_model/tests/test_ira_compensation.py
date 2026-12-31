@@ -30,7 +30,7 @@ from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.person_rules import withdraw_from_traditional_iras
 from ..countries.us.profile import us_profile
 from ..countries.us.tax.federal import FilingStatus
-from ..countries.us.tax.household import RETURNED_IRA_CONTRIBUTIONS
+from ..countries.us.tax.returned_contributions import RETURNED_IRA_CONTRIBUTIONS
 from ..invariants import check_model
 from ..ledger import FlowKind, account_label
 from ..lifeevents import LifeEvent, LifeEvents
@@ -45,6 +45,14 @@ from ..work.pay import BusinessProfit
 from .spec_helpers import minimal
 
 JOINT, SEPARATE = FilingStatus.MARRIED_FILING_JOINTLY, FilingStatus.MARRIED_FILING_SEPARATELY
+
+
+def without_returned_causes(model) -> None:
+    """Take away what says in ``model``'s ledger that the money over a limit was a returned contribution."""
+    entries = model.ledger.entries
+    for i, entry in enumerate(entries):
+        if entry.cause in RETURNED_IRA_CONTRIBUTIONS:
+            entries[i] = replace(entry, cause="another withdrawal")
 
 
 class _Case(unittest.TestCase):
@@ -397,11 +405,7 @@ class TestInvariant(_Case):
         ira.contribute(7_500)
         self.model.step_year()
         self.assertEqual(check_model(self.model, only=["contribution_limits"]), [])
-        # Take away what says that the money over the compensation was a returned contribution.
-        entries = self.model.ledger.entries
-        for i, entry in enumerate(entries):
-            if entry.cause in RETURNED_IRA_CONTRIBUTIONS:
-                entries[i] = replace(entry, cause="another withdrawal")
+        without_returned_causes(self.model)
         (found,) = check_model(self.model, only=["contribution_limits"])
         self.assertIn("over the year's compensation: 7,500.00 contributed, limit 3,000.00", found.message)
 

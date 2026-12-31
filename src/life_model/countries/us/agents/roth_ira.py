@@ -67,6 +67,30 @@ class Conversions:
                 self.lots.pop(0)
         return max(0.0, remaining), young
 
+    def of_year(self, year: int) -> float:
+        """What is still in the account of the conversions of ``year``."""
+        return sum(lot.amount for lot in self.lots if lot.year == year)
+
+    def untaxed_share(self, year: int) -> float:
+        """The share of :meth:`of_year` that was not included in income."""
+        amount = self.of_year(year)
+        return 1 - sum(lot.taxable for lot in self.lots if lot.year == year) / amount if amount > 0 else 0.0
+
+    def undo(self, amount: float, taxable: float, year: int) -> None:
+        """Take ``amount`` off the conversions of ``year``, the last first, and ``taxable`` off what of them was included in
+        income: a contribution that is returned was never converted."""
+        for lot in [lot for lot in reversed(self.lots) if lot.year == year]:
+            take = min(amount, lot.amount)
+            taxed = min(taxable, lot.taxable) if take == amount else min(taxable, lot.taxable, take)
+            lot.amount -= take
+            lot.taxable -= taxed
+            amount -= take
+            taxable -= taxed
+            if lot.amount <= 1e-9:
+                self.lots.remove(lot)
+            if amount <= 0:
+                break
+
     def seasoned_amount(self, year: int) -> float:
         """What can come out in ``year`` before a conversion less than five years old would (the oldest come first)."""
         total = 0.0

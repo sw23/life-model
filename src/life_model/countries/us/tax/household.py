@@ -53,6 +53,13 @@ from .federal import FilingStatus
 from .net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
 from .net_operating_loss import net_operating_loss
 from .qbi import QBIDeduction, qbi_deduction
+from .returned_contributions import (
+    EXCESS_ROTH_OVER_COMPENSATION,
+    EXCESS_ROTH_OVER_MAGI,
+    RETURNED_INCOME_SOURCE,
+    return_excess_roth,
+    return_excess_traditional,
+)
 from .self_employment import self_employment_tax
 
 if TYPE_CHECKING:
@@ -61,13 +68,6 @@ if TYPE_CHECKING:
     from ..filing_unit import USFilingUnit
     from .tax import TaxesDue
 
-#: Ledger causes of an IRA contribution taken out again at the year end, by the limit it was over.
-EXCESS_TRADITIONAL_OVER_COMPENSATION = "excess traditional IRA contribution returned (over compensation)"
-EXCESS_ROTH_OVER_COMPENSATION = "excess Roth IRA contribution returned (over compensation)"
-EXCESS_ROTH_OVER_MAGI = "excess Roth IRA contribution returned (MAGI over the limit)"
-RETURNED_IRA_CONTRIBUTIONS = frozenset(
-    {EXCESS_TRADITIONAL_OVER_COMPENSATION, EXCESS_ROTH_OVER_COMPENSATION, EXCESS_ROTH_OVER_MAGI}
-)
 #: Ledger sources of the year-end adjustments posted by :func:`post_year_end_adjustments`.
 SE_DEDUCTION_SOURCE = "se_tax_deduction"
 #: What is business income for a net operating loss: an employee's wages count too (Form 172 instructions).
@@ -252,7 +252,7 @@ def amt_credit_carryforward(member: "Person") -> float:
 
 
 #: Sources of pre-tax distributions that the saver's credit does not count (:func:`retirement_distributions`).
-_NOT_SAVERS_DISTRIBUTIONS = frozenset({"hsa", "roth_conversion", "inherited"})
+_NOT_SAVERS_DISTRIBUTIONS = frozenset({"hsa", "roth_conversion", "inherited", RETURNED_INCOME_SOURCE})
 
 
 def _distribution_history(member: "Person") -> dict:
@@ -262,8 +262,8 @@ def _distribution_history(member: "Person") -> dict:
 def retirement_distributions(member: "Person") -> float:
     """The year's distributions, taxed or not, from retirement plans and IRAs (Form 8880 line 4; IRC §25B(d)(2)): 401(k)
     and IRA withdrawals, Roth ones included, and pensions and qualified annuities. An HSA is not such a plan; conversions
-    (§25B(d)(2)(C)(ii)) and accounts inherited from somebody other than a spouse are left out, as the form says, and so is
-    a plan of another country. A military pension would be left out too, but a pension does not say that it is one."""
+    (§25B(d)(2)(C)(ii)), a returned contribution's net income (§25B(d)(2)(C)(i)) and accounts inherited from somebody other
+    than a spouse are left out, as the form says, and so is a plan of another country. A military pension would be left out too, but a pension does not say that it is one."""
     taxed = sum(
         # A pension's payment can hold the employee's own after-tax money.
         e.received if e.income_type is IncomeType.PENSION else e.amount
@@ -760,9 +760,9 @@ def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
         limit = ira_compensation_limit(unit, member)
         roth_excess = roth - max(0.0, limit - traditional)
         if roth_excess > 0.005:
-            _return_excess_roth(member, roth_excess, EXCESS_ROTH_OVER_COMPENSATION)
+            return_excess_roth(member, roth_excess, EXCESS_ROTH_OVER_COMPENSATION)
         if traditional - limit > 0.005:
-            _return_excess_traditional(member, traditional - limit)
+            return_excess_traditional(member, traditional - limit)
     # The account of somebody who died may be an heir's by now, and keeps its money: only the deduction is cut.
     died = next((m for m in unit.members if m.is_deceased), None)
     if died is not None:
@@ -826,6 +826,16 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     params = unit.config.tax.federal.ira_phaseouts
     if params is None:
         return
+    # The net income of a returned Roth contribution is in both MAGIs, so the limits are read again after a return.
+    nondeductible: dict[int, float] = {}
+    while _apply_ira_income_limits(unit, params, nondeductible):
+        pass
+
+
+def _apply_ira_income_limits(unit: "USFilingUnit", params, nondeductible: "dict[int, float]") -> bool:
+    """:func:`_apply_ira_phaseouts` at the return's income as it stands: post what of the traditional contributions is not
+    deductible, beyond the ``nondeductible`` posted before (by member, kept up to date), and return the Roth contributions
+    over the limit. Returns whether that added income to the return."""
     status = unit.filing_status
     with unit.capital_losses_netted():
         base, benefits_before = _agi_before_ira_deduction(unit)
@@ -844,18 +854,21 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         contributed = _ira_contributions(member, "traditional")
         if contributed > 0:
             eligible = min(contributed, ira_compensation_limit(unit, member))
-            nondeductible = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
-            if nondeductible > 0:
-                member.income.add(IncomeType.ORDINARY, nondeductible, source="ira_deduction", currency=US_TAX_CURRENCY)
-                _add_nondeductible_basis(member, nondeductible)
+            total = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
+            more = total - nondeductible.get(member.unique_id, 0.0)
+            if more > 0:
+                member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
+                _add_nondeductible_basis(member, more)
+                nondeductible[member.unique_id] = total
         roth = _ira_contributions(member, "roth")
         if roth > 0:
             roth_contributions.append((member, min(limit, ira_compensation_limit(unit, member)), roth))
     if not roth_contributions:
-        return
+        return False
     with unit.capital_losses_netted():
         benefits_after = unit.taxable_social_security()  # Worksheet 3
     roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
+    taxed = False
     for member, limit, roth in roth_contributions:
         range_ = (
             params.separate
@@ -867,7 +880,8 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         fraction = range_.fraction_allowed(roth_magi)
         allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
         if roth - allowed > 0.005:
-            _return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI)
+            taxed = return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI) or taxed
+    return taxed
 
 
 def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
@@ -893,60 +907,6 @@ def _add_nondeductible_basis(member: "Person", amount: float) -> None:
         if take > 0:
             ira.form_8606.contribute(take)
             remaining -= take
-
-
-def _return_excess_traditional(member: "Person", excess: float) -> None:
-    """A traditional IRA contribution over the compensation limit is withdrawn before the due date (a corrective
-    distribution; its earnings are ignored): its deduction is reversed and the money lands back in the bank. What the
-    account no longer holds was withdrawn already; it is not deducted either."""
-    from ....ledger import FlowKind
-
-    remaining = excess
-    for ira in member.traditional_iras:
-        take = min(remaining, ira.contributions_ytd, ira.balance)
-        if take <= 0:
-            continue
-        ira.balance -= take
-        ira.contributions_ytd -= take
-        destination = member.cash_destination
-        arrived = member.model.ledger.post_transfer(
-            take,
-            ira,
-            destination,
-            FlowKind.WITHDRAWAL,
-            cause=EXCESS_TRADITIONAL_OVER_COMPENSATION,
-            agent=member,
-        )
-        member.receive_cash(arrived, post=False)
-        member.income.add(IncomeType.ORDINARY, take, source="ira_deduction", currency=US_TAX_CURRENCY)
-        remaining -= take
-
-
-def _return_excess_roth(member: "Person", excess: float, cause: str) -> None:
-    """A Roth contribution over the limit is withdrawn before the due date (a corrective distribution; its earnings are
-    ignored) and lands back in the bank. ``cause`` names the limit: :data:`EXCESS_ROTH_OVER_MAGI` or
-    :data:`EXCESS_ROTH_OVER_COMPENSATION`."""
-    from ....ledger import FlowKind
-
-    remaining = excess
-    for ira in member.roth_iras:
-        take = min(remaining, ira.contributions_ytd, ira.balance)
-        if take <= 0:
-            continue
-        ira.balance -= take
-        ira.contributions_ytd -= take
-        ira.basis.contribute(-take)
-        destination = member.cash_destination
-        arrived = member.model.ledger.post_transfer(
-            take,
-            ira,
-            destination,
-            FlowKind.WITHDRAWAL,
-            cause=cause,
-            agent=member,
-        )
-        member.receive_cash(arrived, post=False)
-        remaining -= take
 
 
 def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False) -> None:
