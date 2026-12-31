@@ -1,0 +1,140 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The second life of a spec's joint-and-survivor annuity that names no ``joint_annuitant``: the owner's spouse when the
+payments begin, or when a contract already in payout enters the run."""
+
+import copy
+import unittest
+import warnings
+
+from ..insurance.annuity import Annuity, AnnuityPayoutType
+from ..spec import build_household, validate_spec
+from .spec_helpers import fixture_config, minimal, spec_of
+
+BANK = {"kind": "bank", "id": "bank", "balance": 50000, "interest_pct": 0}
+#: Alex (40 in 2026) is paid from 2028.
+DEFERRED = {
+    "kind": "annuity",
+    "id": "annuity",
+    "annuity_type": "deferred",
+    "balance": 50000,
+    "payout_start_age": 42,
+    "payout_type": "joint_and_survivor",
+}
+PAYING = {
+    "kind": "annuity",
+    "id": "annuity",
+    "annuity_type": "immediate",
+    "in_payout": True,
+    "payout_monthly": 200,
+    "payout_type": "joint_and_survivor",
+}
+MARRIED = {"marriages": [{"spouses": ["alex", "sam"], "year": 2020}]}
+WIDOWED = {"widowed": [{"person": "alex", "year": 2020}]}
+
+
+def _event(action: str, at, person: str = "alex", **fields) -> dict:
+    return {"action": action, "person": person, "at": at, **fields}
+
+
+def _household(*events: dict, accounts: tuple = (), relationships: dict | None = None) -> dict:
+    data = copy.deepcopy(minimal())
+    data["meta"]["end_year"] = 2030
+    alex = data["people"][0]
+    alex["jobs"] = []
+    data["people"].append({**copy.deepcopy(alex), "id": "sam", "name": "Sam", "accounts": [{**BANK, "id": "other"}]})
+    alex["accounts"] = [BANK, *accounts]
+    data["events"] = list(events)
+    if relationships is not None:
+        data["relationships"] = relationships
+    return data
+
+
+def _errors(data: dict) -> list:
+    return [f for f in validate_spec(data, config=fixture_config()) if f.level == "error"]
+
+
+class TestTheSecondLife(unittest.TestCase):
+    def _annuity(self, data: dict) -> Annuity:
+        """The annuity after the household, which validates, has run to the end."""
+        self.assertEqual(_errors(data), [])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built = build_household(spec_of(data), config=fixture_config())
+            built.model.checks = "strict"
+            built.model.run()
+        annuity = built.items["annuity"]
+        self.assertTrue(annuity.is_annuitized)
+        self.assertGreater(annuity.stat_payouts_received, 0)
+        return annuity
+
+    def _refused(self, data: dict, path: str, *words: str) -> None:
+        (finding,) = _errors(data)
+        self.assertEqual((finding.code, finding.path), ("no_joint_annuitant", f"{path}.joint_annuitant"))
+        for word in words:
+            self.assertIn(word, f"{finding.message} {finding.fix}")
+
+    def test_a_widowed_person_is_paid_for_one_life(self):
+        """The contract named the spouse who has died, so the payments that have not begun are for the owner's life."""
+        for name, data in {
+            "from the start": _household(accounts=(DEFERRED,), relationships=WIDOWED),
+            "by an event": _household(_event("add_account", 2027, account=DEFERRED), relationships=WIDOWED),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self._annuity(data).payout_type, AnnuityPayoutType.LIFE_ONLY)
+
+    def test_the_spouse_of_a_contract_in_payout(self):
+        for name, data in {
+            "from the start": _household(accounts=(PAYING,), relationships=MARRIED),
+            "by an event": _household(_event("add_account", 2027, account=PAYING), relationships=MARRIED),
+            "after a wedding": _household(
+                _event("marry", 2027, spouse="sam"), _event("add_account", 2028, account=PAYING)
+            ),
+            "named": _household(accounts=({**PAYING, "joint_annuitant": "sam"},)),
+        }.items():
+            with self.subTest(name):
+                annuity = self._annuity(data)
+                self.assertEqual(annuity.payout_type, AnnuityPayoutType.JOINT_AND_SURVIVOR)
+                self.assertEqual(annuity.joint_annuitant.name, "Sam")
+
+    def test_a_contract_in_payout_after_the_second_life_has_died_pays_for_one(self):
+        """The owner's payments are the same for as long as they live, and nothing follows them."""
+        for named in ({}, {"joint_annuitant": "sam"}):
+            with self.subTest(named=named):
+                opens = _event("add_account", 2028, account={**PAYING, **named})
+                data = _household(_event("die", 2027, "sam"), opens, relationships=MARRIED)
+                self.assertEqual(self._annuity(data).payout_type, AnnuityPayoutType.LIFE_ONLY)
+
+    def test_a_contract_in_payout_without_a_second_life(self):
+        opens, weds = _event("add_account", 2027, account=PAYING), _event("marry", 2028, spouse="sam")
+        for name, path, data, words in (
+            ("widowed", "people[0].accounts[1]", _household(accounts=(PAYING,), relationships=WIDOWED), ("has died",)),
+            ("weds later", "people[0].accounts[1]", _household(weds, accounts=(PAYING,)), ("2026-01", "2028-01")),
+            ("opened first", "events[0].account", _household(opens, weds), ("2027-01", "2028-01")),
+            (
+                "opened first in a later marriage",
+                "events[0].account",
+                _household(opens, relationships={"marriages": [{"spouses": ["alex", "sam"], "year": 2028}]}),
+                ("2027-01", "2028-01"),
+            ),
+            ("never", "events[0].account", _household(opens), ("never has a spouse",)),
+        ):
+            with self.subTest(name):
+                self._refused(data, path, "life_only", *words)
+
+    def test_payments_that_begin_before_the_wedding(self):
+        weds = _event("marry", 2029, spouse="sam")
+        self._refused(_household(weds, accounts=(DEFERRED,)), "people[0].accounts[1]", "2028-01", "2029-01")
+        for data in (
+            _household(_event("marry", 2027, spouse="sam"), accounts=(DEFERRED,)),
+            _household(weds, accounts=({**DEFERRED, "payout_start_age": 44},)),
+            _household(weds, accounts=({**DEFERRED, "annuity_type": "fixed", "payout_start_age": None},)),
+        ):
+            self.assertEqual(_errors(data), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

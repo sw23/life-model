@@ -647,13 +647,14 @@ class _Builder:
             self.build_stage(stage, p, self.person(p.id), **context)
 
     def start_spouse(self, person_spec: s.Person):
-        """The person's spouse by a marriage in effect at the start (a joint account's co-owner)."""
+        """The person's spouse by a marriage in effect at the start (a joint account's co-owner), or None. The two are not
+        married yet when the accounts they have at the start are built."""
         start = self.model.start_year
         for marriage in self.spec.relationships.marriages:
             if person_spec.id in marriage.spouses and (marriage.year is None or marriage.year <= start):
                 other = next(pid for pid in marriage.spouses if pid != person_spec.id)
                 return self.built.people[other]
-        raise ValueError(f"{person_spec.id}: a joint account needs a marriage in effect at the start")
+        return None
 
     def job_agent(self, person_spec: s.Person, job_id: str | None):
         if job_id is None:
@@ -889,6 +890,8 @@ class _Builder:
         if getattr(account, "expense_ratio_pct", None) is not None:
             invest["expense_ratio_pct"] = account.expense_ratio_pct
         joint_owner = self.start_spouse(person_spec) if getattr(account, "joint", False) else None
+        if joint_owner is None and getattr(account, "joint", False):
+            raise ValueError(f"{person_spec.id}: a joint account needs a marriage in effect at the start")
         if kind == "bank":
             from ..account.bank import BankAccount
 
@@ -995,12 +998,19 @@ class _Builder:
             from ..insurance.annuity import Annuity, AnnuityPayoutType, AnnuityType
 
             joint = self.person(account.joint_annuitant) if account.joint_annuitant is not None else None
+            payout_type = AnnuityPayoutType[account.payout_type.upper()]
+            if account.in_payout and payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
+                widowed = person.spouse_death_year is not None
+                joint = joint or person.spouse or (None if widowed else self.start_spouse(person_spec))
+                if joint.is_deceased if joint is not None else widowed:
+                    # Nothing follows the owner's payments, which are the same for as long as they live.
+                    payout_type, joint = AnnuityPayoutType.LIFE_ONLY, None
             return Annuity(
                 owner=person,
                 annuity_type=AnnuityType[account.annuity_type.upper()],
                 balance=account.balance,
                 rate_pct=account.interest_pct,
-                payout_type=AnnuityPayoutType[account.payout_type.upper()],
+                payout_type=payout_type,
                 payout_start_age=account.payout_start_age,
                 payout_monthly=account.payout_monthly,
                 period_certain_years=account.period_certain_years,

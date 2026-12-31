@@ -2088,28 +2088,77 @@ class _SpecChecker:
                 "Leave start_age out: payout_start dates the start.",
             )
 
+    def spouse_since(self, p: s.Person) -> tuple | None:
+        """When ``p`` first has a spouse in the run, as a :meth:`firing_order`: ``()`` for a marriage in effect at the
+        start, None without a marriage."""
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        found: list[tuple] = []
+        for marriage in self.spec.relationships.marriages:
+            if p.id in marriage.spouses:
+                year = marriage.year
+                # (A later one is compiled as the first event of its year.)
+                found.append(() if year is None or year <= self.start else (year, 1, 0))
+        for event in self.spec.events:
+            if isinstance(event, s.MarryEvent) and p.id in (event.person, event.spouse):
+                order = self.firing_order(event, by_id, self.positions[id(event)])
+                if order is not None:
+                    found.append(order)
+        return min(found, default=None)
+
+    def check_second_life(self, account: s.Annuity, p: s.Person, path: str, entered: tuple[int, int]) -> None:
+        """A joint_and_survivor annuity without a ``joint_annuitant`` pays for the life of the owner's spouse too: the one
+        they have when its payments begin or, already in payout, when it enters the run in the month ``entered``
+        (``no_joint_annuitant``). A widowed person's contract that has not begun to pay then pays for one life."""
+        if account.payout_type != "joint_and_survivor" or account.joint_annuitant is not None or entered[0] > self.end:
+            return
+        since = self.spouse_since(p)
+        widowed = any(gone.person == p.id for gone in self.spec.relationships.widowed or ())
+        begins: tuple[int, int] | None = entered
+        if account.in_payout:
+            opened = next((e for e in self.spec.events if getattr(e, "account", None) is account), None)
+            by_id = {e.id: e for e in self.spec.events if e.id is not None}
+            order = () if opened is None else self.firing_order(opened, by_id, self.positions[id(opened)])
+            covered = since == () or (since is not None and order is not None and since < order)
+        elif widowed:
+            return
+        else:
+            age = account.payout_start_age
+            if age is None and account.annuity_type == "deferred":
+                age = self.config.base.insurance.annuity.default_payout_start_age
+            if age is not None:
+                year, month = self._birth(p)
+                begins = max(entered, (year + age, month))
+            elif account.annuity_type != "immediate":
+                begins = None  # it stays in accumulation
+            # (A month's payments come before its events.)
+            covered = since is not None and (begins is None or begins[0] > self.end or since[:2] < begins)
+        if covered:
+            return
+        if since is not None and begins is not None:
+            message = (
+                f"{p.name} has no spouse yet when it {'enters the run in payout' if account.in_payout else 'starts to pay'}"
+                f", in {begins[0]}-{begins[1]:02d}: the marriage is in {since[0]}-{since[1]:02d}."
+            )
+        elif widowed:
+            message = f"{p.name}'s spouse has died: one already in payout then pays for one life."
+        else:
+            message = f"{p.name} never has a spouse."
+        self.error(
+            f"{path}.joint_annuitant",
+            f"a joint_and_survivor annuity pays for two lives, and {message}",
+            "name the joint_annuitant, or set payout_type: life_only.",
+            "no_joint_annuitant",
+        )
+
     def check_annuities_pensions_and_benefits(self, index: int, p: s.Person, path: str) -> None:
         """Cross-field checks of annuities in payout and pension rollovers, the country checks at
         ``person:pensions``, then disability."""
         from ..model import parse_year_month
 
         ira_ids = {pid for pid, a in self._person_accounts(p).items() if a.kind == "traditional_ira"}
-        weds = any(isinstance(e, s.MarryEvent) and p.id in (e.person, e.spouse) for e in self.spec.events) or any(
-            p.id in marriage.spouses for marriage in self.spec.relationships.marriages
-        )
         for apath, account, entered in self.accounts_of(p):
-            if (
-                isinstance(account, s.Annuity)
-                and account.payout_type == "joint_and_survivor"
-                and account.joint_annuitant is None
-                and not weds
-            ):
-                self.error(
-                    f"{apath}.joint_annuitant",
-                    f"a joint_and_survivor annuity pays for two lives, and {p.name} never has a spouse.",
-                    "name the joint_annuitant, or set payout_type: life_only.",
-                    "no_joint_annuitant",
-                )
+            if isinstance(account, s.Annuity):
+                self.check_second_life(account, p, apath, entered)
             if isinstance(account, s.Annuity) and account.in_payout:
                 if not account.payout_monthly:
                     self.error(f"{apath}.payout_monthly", "an annuity in payout needs its payout_monthly.")
@@ -2689,6 +2738,13 @@ class _SpecChecker:
                 return self.event_day(anchor, by_id, (*stack, relative.after))
         return None
 
+    @functools.cached_property
+    def positions(self) -> dict[int, int]:
+        """The place of each event (by its ``id()``) in the builder's canonical order."""
+        from .builder import _sorted
+
+        return {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
+
     def firing_order(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], position: int) -> tuple | None:
         """A sort key matching the engine's firing order: the month an event is due, its stage, its day,
         then the compiled order (undated before dated, anchors before dependents, canonical position).
@@ -2713,8 +2769,6 @@ class _SpecChecker:
     def check_bridges(self, by_id: Mapping[str, s.EventBase]) -> None:
         """A bridge is drawn before it matures, and one with no maturity is repaid after its last draw: by a repayment, or
         by the sale of the home securing it."""
-        from .builder import _sorted
-
         lines = [
             (f"people[{i}].debts[{j}]", debt)
             for i, person in enumerate(self.spec.people)
@@ -2723,9 +2777,9 @@ class _SpecChecker:
         ]
         if not lines:
             return
-        position = {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
         dated = [
-            (i, event, self.firing_order(event, by_id, position[id(event)])) for i, event in enumerate(self.spec.events)
+            (i, event, self.firing_order(event, by_id, self.positions[id(event)]))
+            for i, event in enumerate(self.spec.events)
         ]
         for path, debt in lines:
             due = debt.maturity
@@ -2756,8 +2810,6 @@ class _SpecChecker:
     def check_event_order(self, by_id: Mapping[str, s.EventBase]) -> None:
         """An event acting on a home, an account or a job that another event adds must fire after it, and what a person
         has from the start cannot name one."""
-        from .builder import _sorted
-
         added_by = {
             item.id: (event, _ADDED[collection])
             for event in self.spec.events
@@ -2780,14 +2832,13 @@ class _SpecChecker:
                         "(change_contribution, convert_to_roth) after it opens.",
                         "event_order",
                     )
-        position = {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
         for i, event in enumerate(self.spec.events):
             for field, target in _event_targets(event):
                 if target not in added_by:
                     continue
                 source, noun = added_by[target]
-                mine = self.firing_order(event, by_id, position[id(event)])
-                theirs = self.firing_order(source, by_id, position[id(source)])
+                mine = self.firing_order(event, by_id, self.positions[id(event)])
+                theirs = self.firing_order(source, by_id, self.positions[id(source)])
                 if mine is not None and theirs is not None and mine < theirs:
                     self.error(
                         f"events[{i}].{field}",
