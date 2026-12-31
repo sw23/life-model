@@ -144,6 +144,7 @@ def _citizenships(person) -> list[tuple[int, str]]:
 
 def _involves_canada(spec) -> bool:
     from ...spec.residence import residences
+    from ...spec.validate import _event_items
 
     if spec.canada is not None:
         return True
@@ -162,7 +163,7 @@ def _involves_canada(spec) -> bool:
     if any(made.election in _ELECTION_FEATURES for made in spec.tax_elections):
         return True
     for event in spec.events:
-        if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
+        if any(getattr(item, "country", None) == CA for item in (event, *(item for _, item in _event_items(event)))):
             return True
         if any(getattr(item, "canada", None) is not None for item in (event, getattr(event, "home", None))):
             return True
@@ -175,6 +176,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
     """Each feature ``spec`` needs, with ``(path, why)`` for every use, in the order found (``config``: the
     ``FinancialConfig`` it runs with, for the Canadian year table; the packaged one when None)."""
     from ...spec import schema as s
+    from ...spec.validate import _event_items
 
     needs: dict[str, list[tuple[str, str]]] = {}
 
@@ -285,6 +287,12 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
         program = _claimed_program(event)
+        for name, item in _items_by_field(event, _event_items(event)):
+            where = getattr(item, "country", None)
+            if event.person not in residents and where == CA:
+                need("cross_border", f"{path}.{name}", "a Canadian item of a non-resident")
+            elif event.person in residents and where not in (None, CA) and name != "account":
+                need("cross_border", f"{path}.{name}", f"an item in {where}")
         if event.person not in residents:
             if isinstance(event, s.MoveEvent) and event.country == CA:
                 need("cross_border", path, "a move to Canada")
@@ -332,6 +340,14 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if published and last // 12 > published[-1]:
             need("indexation", "meta.end_year", f"years after {published[-1]}, the last in tax_years")
     return needs
+
+
+def _items_by_field(event: Any, items: list) -> Iterator[tuple[str, Any]]:
+    """``items``, what ``event`` opens, buys or starts, each with the event's field it is given in."""
+    for name in type(event).model_fields:
+        for _, item in items:
+            if getattr(event, name) is item:
+                yield name, item
 
 
 def _account_features(account: Any) -> Iterator[tuple[str, str]]:
