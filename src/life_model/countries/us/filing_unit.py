@@ -1850,12 +1850,12 @@ class USFilingUnit:
     )
 
     def _fold_decedent_stats(self) -> None:
-        """Someone who died this year is not reported on their own: their share of the return's stats goes to the
-        spouse or heir who settles it (whose own return is settled first)."""
+        """Someone who died this year is not reported on their own: their share of the return's stats, and the gains
+        they realized, go to the spouse or heir who settles it (whose own return is settled first)."""
         for member in self.members:
             heir = member.settled_by
             if member.is_deceased and heir is not None:
-                for name in self._TAX_STATS:
+                for name in (*self._TAX_STATS, "stat_capital_gains"):
                     setattr(heir, name, getattr(heir, name, 0) + getattr(member, name, 0))
                     setattr(member, name, 0)
 
