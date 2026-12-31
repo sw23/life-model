@@ -423,6 +423,10 @@ class CAProfile(CountryProfile):
         if spouse.spouse is self.person and self.country in spouse.profiles:
             refigure(family_of(self.person))
 
+    def on_child(self, child: Any) -> None:
+        """Count a child added to the family in the benefits still to be paid, from the next month."""
+        refigure(family_of(self.person))
+
     def payments_for(self, year: int) -> CAPayments:
         """The payments toward tax year ``year`` (created empty the first time)."""
         found = self.payments.get(year)

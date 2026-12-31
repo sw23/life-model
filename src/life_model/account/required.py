@@ -21,6 +21,8 @@ successor rule says that it is still due (:meth:`YearlyMinimum.settle_at_death`)
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, Protocol
 
+from ..currency import format_money
+from ..ledger import describe_account
 from ..model import Event, EventKind, snap_money
 
 if TYPE_CHECKING:
@@ -89,6 +91,8 @@ class YearlyMinimum:
         self.settled = False
         # What each person received this year, in the reporting currency (an account can change hands mid-year).
         self._received: dict[Person, float] = {}
+        # What the account was called when it last paid each of them: it can pass to somebody else within the year.
+        self._paid_from: dict[Person, str] = {}
 
     def start_year(self, balance: float, *, other: float = 0.0) -> None:
         """Figure the year's minimum from ``balance``, what the rule applies to at the start of the year. ``other`` is
@@ -196,10 +200,19 @@ class YearlyMinimum:
         self.taken += paid
         account.stat_required_min_distrib = snap_money(account.stat_required_min_distrib + paid)
         self._received[person] = self._received.get(person, 0.0) + person.in_reporting(paid, account.currency)
+        self._paid_from[person] = describe_account(account)
 
     def close_year(self) -> None:
         """Log one event for each person who received any of the year's minimum, with their total in the reporting
         currency (each payment at its month's rate)."""
+        account = self.account
         for person, amount in self._received.items():
-            self.account.model.event_log.add(Event(EventKind.RMD, person=person, amount=amount, account=self.account))
-        self._received = {}
+            name = message = None
+            if getattr(account, "described_as", None) is not None:  # (named by its kind, and so is its minimum)
+                name = self._paid_from[person]
+                shown = format_money(amount, account.model.reporting_currency)
+                message = f"{person.name} took {shown} from {name}, the year's {account.kind.minimum_name}"
+            account.model.event_log.add(
+                Event(EventKind.RMD, person=person, amount=amount, account=account, account_name=name, message=message)
+            )
+        self._received, self._paid_from = {}, {}

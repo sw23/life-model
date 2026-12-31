@@ -579,6 +579,10 @@ class AccountKind:
     rules: AccountRules
     #: Display name (``"Traditional IRA"``).
     name: str = ""
+    #: What an account of the kind is called in the ledger and in ``explain`` (``"RRIF"``); empty: :attr:`name`.
+    short_name: str = ""
+    #: What the kind's country calls the year's required withdrawal, in ``explain``.
+    minimum_name: str = "required minimum withdrawal"
     #: The kind's class for another country's tax system (``"pension"``, ``"tax_free_savings"``, ``"education"``;
     #: ``countries.treaties.ACCOUNT_CLASSES``), which a treaty can recognize as deferred; None: none.
     account_class: str | None = None
@@ -635,6 +639,9 @@ class KindedAccount:
     instance."""
 
     kind: "AccountKind | None" = None
+    #: Whether its owner died and left it to somebody other than the spouse, who has its money in another account or in cash:
+    #: it is empty and takes no new money, whoever has it now.
+    left_to_heir: bool = False
 
     @property
     def rules(self) -> AccountRules:

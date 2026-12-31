@@ -458,7 +458,8 @@ class USTaxSystem(TaxSystemDefaults):
 
     def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
         """The Form 1040-ES installments ``unit``'s living members pay in ``month``, each recorded on the payer's
-        payments for its tax year as it is figured (a spouse's later installment counts it).
+        payments for its tax year as it is figured: a spouse's later installment counts it
+        (``USFilingUnit.estimated_payers``).
 
         April, June and September pay this year's: the policy's fixed quarter, or the share of the year's
         required payment due by now less the withholding expected and the estimates already paid
@@ -474,10 +475,7 @@ class USTaxSystem(TaxSystemDefaults):
         tax_year = year - 1 if index == 3 else year
         due = self.calendar.instalment_due_dates(tax_year)[index]
         found = []
-        for member in tax_unit.living_members:
-            policy = getattr(us_record(member), "estimated_payments", None)
-            if policy is None:
-                continue
+        for member, policy in tax_unit.estimated_payers():
             if index == 3:
                 profile = us_profile(member)
                 stashed, profile.estimated_q4 = profile.estimated_q4, None

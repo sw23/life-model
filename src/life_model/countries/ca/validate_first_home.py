@@ -10,7 +10,7 @@ among the neutral checks (the CA fragment's ``SpecFragment.check_points``: :func
   the years before the run, on one opened in it;
 * ``first_home_field_repeated`` (an error): one person's history under a plan on two accounts, of which one is read;
 * ``fhsa_opened_before_plan``, ``hbp_balance_above_limit``, ``hbp_withdrawn_below_balance``,
-  ``hbp_from_spouse_above_balance`` (errors): a value of those fields that cannot be;
+  ``hbp_from_spouse_above_balance``, ``hbp_from_spouse_above_limit`` (errors): a value of those fields that cannot be;
 * ``fhsa_room_above_limit`` (an error): more ``opening_room``, or a larger ``carry_forward``, than the law can give an FHSA;
 * ``fhsa_history_not_given`` (an error): an FHSA with a balance that does not say when it was opened;
 * ``fhsa_contributed_above_limits`` (a warning): more ``contributed`` than the limits of the years since then allow;
@@ -369,6 +369,14 @@ class _Checks:
                 f"{block.hbp_from_spouse:,.0f} left by a spouse is more than the {owed:,.0f} still to be repaid in all.",
                 "give the part of hbp_balance that the spouse left, at most the whole of it.",
                 "hbp_from_spouse_above_balance",
+            )
+        if block.hbp_from_spouse > most + HALF_CENT:
+            yield refuse(
+                "hbp_from_spouse",
+                f"a spouse cannot have left {name} {block.hbp_from_spouse:,.0f} to repay to the Home Buyers' Plan: a person can withdraw "
+                f"{most:,.0f}.",
+                "give what the spouse who died still had to repay.",
+                "hbp_from_spouse_above_limit",
             )
         if withdrawn is not None and withdrawn < owed - HALF_CENT:
             yield refuse(

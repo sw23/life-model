@@ -218,6 +218,11 @@ class Job401kAccount(RetirementAccount):
         """Whether this is a plan without a job (an old employer's 401(k))."""
         return self.job is None
 
+    @property
+    def is_solo(self) -> bool:
+        """Whether this is the plan of a self-employed owner's business."""
+        return self.job is not None and self.job.self_employed
+
     def pretax_contrib(self, salary: float):
         return salary * (self.pretax_contrib_percent / 100)
 

@@ -18,7 +18,7 @@ unit (:mod:`life_model.people.country_profile`'s alias tables).
 """
 
 import math
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -40,6 +40,7 @@ from ..account.classes import (
     prospective_entries,
     prospective_taxable,
     sizes_as_one_entry,
+    steps_arriving,
     steps_balance,
     withdraw_from_class,
 )
@@ -240,6 +241,18 @@ def _shares_waterfall(family, member: "Person") -> bool:
     return True if rule is None else rule(member)
 
 
+def _require_one_unit_each(units: "list[PaymentUnit]", members: "list[Person]") -> None:
+    """Raise an AssertionError unless each of the family's ``members`` is in one of ``units``, and nobody in two."""
+    counts = Counter(member.unique_id for unit in units for member in unit.members)
+    missing = [member.name for member in members if member.unique_id not in counts]
+    twice = {member.name: None for unit in units for member in unit.members if counts[member.unique_id] > 1}
+    if missing or twice:
+        raise AssertionError(
+            "each person of a family pays in one payment unit: "
+            + "; ".join(f"{', '.join(names)} in {what}" for names, what in ((missing, "none"), (twice, "two")) if names)
+        )
+
+
 class PaymentUnit:
     """A payment unit: a single person, or a married couple who pool their money.
 
@@ -352,6 +365,10 @@ class PaymentUnit:
         heir who settles their final return (``Person.final_returns``), last; they pay no bills. Filing statuses are the tax
         systems' business: each groups a unit's members into filing units (``USTaxSystem.filing_units``: joint or
         separate, head of household, qualifying surviving spouse; a stub system files everyone individually).
+
+        Raises:
+            AssertionError: somebody would be in no unit or in two, and their bills be paid never or twice (a rule that
+                answers differently for the two spouses).
         """
         units: list[PaymentUnit] = []
         seen = set()
@@ -387,6 +404,7 @@ class PaymentUnit:
                 seen.add(member.unique_id)
         for unit in units:
             unit.members.extend([d for member in unit.members for d in getattr(member, "final_returns", ())])
+        _require_one_unit_each(units, household_members)
         return units
 
     #: ``TaxUnit``'s legacy name for :meth:`build`.
@@ -1540,6 +1558,9 @@ class PaymentUnit:
         moves what another unit can use.
         """
         model = self.members[0].model
+        model.paid_together.setdefault((model.year, model.month), []).append(
+            tuple(member.unique_id for member in self.living_members)
+        )
         spending_by_member: dict[int, float] = {}
         housing_by_member: dict[int, float] = {}
         interest_by_member: dict[int, float] = {}
@@ -2046,16 +2067,17 @@ class PaymentUnit:
         (:func:`~life_model.account.classes.prospective_entries`)."""
         currency = self.currency if self.members[0].model.multi_currency else None
         entries = []
-        remaining = gross
+        remaining = beyond = gross  # (a member's accounts bring less than their balance when tax is withheld)
         for member, steps in self._turns("tax_deferred"):
             if remaining <= 0:
                 break
             kept = self._kept_of_draw(member, steps)
             take = min(remaining, steps_balance(steps) * kept)
             entries.extend(prospective_entries(member, take / kept, currency=currency, steps=steps))
-            remaining -= take
-        if remaining > 0:
-            entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, remaining, currency=currency)))
+            remaining -= min(take, steps_arriving(steps, take / kept) * kept)
+            beyond -= take
+        if beyond > 0:
+            entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, beyond, currency=currency)))
         return entries
 
     def _kept_of_draw(self, member: "Person", steps: list) -> float:

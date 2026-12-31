@@ -216,17 +216,6 @@ expected failure until the engine closes it. The known limitations today:
 - **The spec** has no event for a contribution by someone other than the owner (a spousal RRSP contribution) or for a
   transfer between registered accounts, except an FHSA's (`fhsa_transfer`): both exist in the engine
   (`contribute(..., contributor=)`, `transfer_to`) and need a spec event.
-- **A RRIF withdrawal toward the year's minimum** has tax withheld when the owner asks for it: `pay_out` figures the
-  withholding after the withdrawal has counted toward the minimum. The year's return is right either way.
-- **An account that a December withdrawal empties** is sized at its whole balance, though tax is withheld from it: the next
-  account then pays out more than was sized for, and the tax on that becomes a debt paid the next month. The year's
-  returns and payments are right.
-- **Cash checked at a closing** (`cash_funding`) asks for the land transfer tax without the home or the purchase, so
-  Toronto's tax and a first-time buyer's refund are left out of the check (the purchase itself pays the right tax). Money from an
-  FHSA or the Home Buyers' Plan is in the check when it is withdrawn before the purchase.
-- **A child added while the run goes on** (`person.add_child`) is not reported to a country's record, so the benefits
-  already scheduled do not count the child until the next July. A birth planned in the spec (`children[].birth_year` in a later
-  year) is counted from the month after it.
 - **A country's child cost bands** come with their costs: a pack that publishes the ages and no costs has to give costs of
   0. The Canadian pack refuses a child without entered costs itself, but the spec reference shows its bands at CA$0.
 - **A home has one cost basis** (`Home.cost_basis`), which the first system taxing the buyer decides. For a U.S. citizen in

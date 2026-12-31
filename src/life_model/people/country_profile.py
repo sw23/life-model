@@ -138,6 +138,10 @@ class CountryProfile:
     def on_marriage(self, spouse: "Person") -> None:
         """The person married ``spouse``: a pack's profile updates the elections that follow a marriage (none here)."""
 
+    def on_child(self, child: Any) -> None:
+        """The person has ``child`` from now on (:meth:`Person.add_child <life_model.people.person.Person.add_child>`; not a child the
+        household was built with): a pack's profile updates what goes by the family (nothing here)."""
+
     def on_widowhood_over(self) -> None:
         """The year of a spouse's death has ended: a pack's profile updates the elections that followed the marriage
         (none here)."""

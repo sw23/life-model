@@ -301,8 +301,8 @@ def special_distributions(ledger: "IncomeLedger") -> dict[str, float]:
 
 def employer_plan_income(ledger: "IncomeLedger") -> float:
     """The part of :func:`ledger_retirement_income` that an employer's plan paid: pensions, and what comes out of 401(k)s
-    (withdrawals, required minimums and conversions inside the plan). Not an IRA, an annuity bought from an insurer, an HSA
-    or an inherited account."""
+    (withdrawals, required minimums and conversions inside the plan). Not an IRA, an annuity bought from an insurer, an HSA,
+    an inherited account or a self-employed person's own plan, a solo 401(k)."""
     from .agents.job401k import Job401kAccount
 
     return sum(
@@ -312,6 +312,7 @@ def employer_plan_income(ledger: "IncomeLedger") -> float:
         or (
             entry.income_type is IncomeType.PRETAX_DISTRIBUTION
             and (entry.source == "401k" or isinstance(entry.origin, Job401kAccount))
+            and not getattr(entry.origin, "is_solo", False)
         )
     )
 

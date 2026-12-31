@@ -603,7 +603,11 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
                 price=price,
                 closing_costs=cash_funding.closing_costs,
                 transfer_tax=closing_transfer_tax(
-                    person, home.purchase_price, jurisdiction=getattr(home, "country", None)
+                    person,
+                    home.purchase_price,
+                    jurisdiction=getattr(home, "country", None),
+                    currency=getattr(home, "currency", None),
+                    purchase=purchase,
                 ),
                 cash_floor=cash_funding.cash_floor,
                 minimum_down_payment=cash_funding.minimum_down_payment,

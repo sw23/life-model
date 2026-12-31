@@ -48,14 +48,6 @@ __all__ = [
 _ONTARIO = "CA: Ontario Ministry of Finance"
 
 
-def _first_year() -> Any:
-    """The first published year of the packaged table."""
-    from .config import CAConfigModel
-
-    config = CAConfigModel.load_defaults()
-    return config.tax_years[min(config.tax_years)]
-
-
 class CALongTermCare:
     """Ontario's long-term care (a :class:`~life_model.health_system.MeansTestedCare`): the province funds the care in a
     long-term care home, and the resident pays the accommodation co-payment, reduced for a resident whose income is
@@ -121,24 +113,18 @@ class CAPropertyRules(PropertyRulesDefaults):
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
         """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds
         (:func:`~life_model.countries.ca.property.land_transfer_tax`). The purchase's ``canada`` block has the
-        ``municipality`` and ``first_time_buyer``, and Toronto's rates are those of the month. The engine asks without a ``home`` when it sizes a down payment from
-        bank cash: the answer is then Ontario's tax in the first published year, with no refund."""
+        ``municipality`` and ``first_time_buyer``, and Toronto's rates are those of the month."""
         from ...death import Charge
         from .. import item_block
 
-        if home is None:
-            law = _first_year()
-            block = None
-        else:
-            require_pack(home.jurisdiction.region)
-            law = year_law(home, home.model.year)
-            block = item_block(home.purchase, "CA")
+        require_pack(home.jurisdiction.region)
+        block = item_block(home.purchase, "CA")
         tax = land_transfer_tax(
-            price if home is None or home.currency == "CAD" else home.model.fx.convert(price, home.currency, "CAD"),
-            law.housing,
+            price if home.currency == "CAD" else home.model.fx.convert(price, home.currency, "CAD"),
+            year_law(home, home.model.year).housing,
             toronto=is_toronto(getattr(block, "municipality", None)),
             first_time=bool(getattr(block, "first_time_buyer", None)),
-            month=1 if home is None else home.model.month,
+            month=home.model.month,
         )
         return Charge(tax, "CAD", _ONTARIO, "land transfer tax")
 

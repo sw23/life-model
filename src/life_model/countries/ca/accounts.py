@@ -359,10 +359,12 @@ def taxable_withdrawal(account: Any, amount: float) -> float:
     from ...ledger import FlowKind
     from .tax_system import CA_TAX_SYSTEM
 
-    gross = account.distribute(min(amount, account.balance))
+    gross = max(0.0, min(amount, account.balance))
+    # (Before the money is out: what a RRIF pays toward the year's minimum has nothing withheld.)
+    items = [item for item in account.withholding_on(gross) if item.employee > 0]
+    gross = account.distribute(gross)
     if gross <= 0:
         return 0.0
-    items = [item for item in account.withholding_on(gross) if item.employee > 0]
     for item in items:
         account.model.ledger.post_transfer(
             item.employee, account, None, FlowKind.TAX, sink=item.paid_to, cause=item.cause, agent=account.person
@@ -636,7 +638,7 @@ _RRIF = AccountRules(
 
 #: Every Canadian account kind, in the order the spec lists them.
 CA_ACCOUNT_KINDS = (
-    AccountKind("rrsp", "CA", _RRSP, name="Registered Retirement Savings Plan"),
+    AccountKind("rrsp", "CA", _RRSP, name="Registered Retirement Savings Plan", short_name="RRSP"),
     AccountKind(
         "spousal_rrsp",
         "CA",
@@ -644,15 +646,27 @@ CA_ACCOUNT_KINDS = (
         replace(_RRSP, contributors=_spouse_contributes, attribution=spousal_attribution, transfers=()),
         name="Spousal RRSP",
     ),
-    AccountKind("rrif", "CA", _RRIF, name="Registered Retirement Income Fund"),
     AccountKind(
-        "tfsa", "CA", AccountRules(room=TFSARoom(), eligibility=_tfsa_eligible), name="Tax-Free Savings Account"
+        "rrif",
+        "CA",
+        _RRIF,
+        name="Registered Retirement Income Fund",
+        short_name="RRIF",
+        minimum_name="minimum amount",
+    ),
+    AccountKind(
+        "tfsa",
+        "CA",
+        AccountRules(room=TFSARoom(), eligibility=_tfsa_eligible),
+        name="Tax-Free Savings Account",
+        short_name="TFSA",
     ),
     AccountKind(
         "fhsa",
         "CA",
         AccountRules(room=FHSARoom(), eligibility=fhsa_eligible, transfers=_FHSA_TRANSFERS),
         name="First Home Savings Account",
+        short_name="FHSA",
         # Kept for the home: a household short of cash draws its RRSPs and RRIFs first.
         draw_rank=DEFAULT_DRAW_RANK + 1,
     ),
