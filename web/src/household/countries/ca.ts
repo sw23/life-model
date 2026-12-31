@@ -106,8 +106,8 @@ export function setOldAgeSecurityAge(household: Household, index: number, claim_
   return updatePerson(household, index, claimed);
 }
 
-/** The most years someone can have lived anywhere since they were 18. */
-export const adultYears = (age: number) => Math.max(0, age - 18);
+/** The most years someone can have lived anywhere since they were 18, of which the simulator takes up to 100. */
+export const adultYears = (age: number) => Math.min(100, Math.max(0, age - 18));
 
 export const yearsInCanada = ({ prior_residence }: Person) => prior_residence?.find(({ country }) => country === "CA")?.years;
 

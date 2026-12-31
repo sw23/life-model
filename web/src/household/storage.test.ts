@@ -43,7 +43,7 @@ it.each(EARLIER)("keeps one with any edit (%#)", (text) => {
 
 it("saves a household only once it is edited", () => {
   const household = newHousehold(2026);
-  expect(save(household)).toBe(true);
+  expect(save(household)).toBe("saved");
   expect(savedText()).toBeNull();
   const edited: Household = { ...household, meta: { ...household.meta, name: "Ours" } };
   save(edited);

@@ -33,12 +33,15 @@ const started = startPython(
   bridgeSource,
   (message) => send({ type: "progress", message }),
 );
-started.then(
-  () => send({ type: "ready" }),
-  (error) => send({ type: "failed", message: error instanceof Error ? error.message : String(error) }),
-);
+const fail = (error: unknown) => send({ type: "failed", message: error instanceof Error ? error.message : String(error) });
+started.then(() => send({ type: "ready" }), fail);
 
 self.onmessage = async ({ data }: MessageEvent<Request>) => {
   const python = await started.catch(() => null);
-  if (python) send({ type: "reply", id: data.id, reply: python.call(data.method, data.arguments) });
+  if (!python) return;
+  try {
+    send({ type: "reply", id: data.id, reply: python.call(data.method, data.arguments) });
+  } catch (error) {
+    fail(error); // `call` returns what goes wrong in the simulator, so this is Python itself, which has to start again
+  }
 };

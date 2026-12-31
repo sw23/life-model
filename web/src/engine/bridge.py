@@ -16,12 +16,15 @@ import yaml
 import life_model
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
+from life_model.config.scenarios import get_scenario, list_scenarios
 from life_model.countries import Country, known_countries
 from life_model.countries.us.config import DEFAULT_STATE_KEY
 from life_model.model import LifeModel
 from life_model.spec import SpecValidationError, dumps, json_schema
 from life_model.spec.io import to_data
 from life_model.spec.migrate import MigrationError, migrate_data, outdated
+from life_model.spec.text import DuplicateKeyError, read_text
+from life_model.spec.validate import duplicate_key
 
 #: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
 DEFAULT_SEED = 1
@@ -29,36 +32,117 @@ DEFAULT_SEED = 1
 #: The growth rates the editor shows.
 _RATES = ("equity_return", "inflation", "wage_growth", "home_appreciation", "cash_yield")
 
-#: What the package warns of that has no code there: the page's code for it, and the names that its text needs.
+#: Messages of the package that the page has its own text for: the page's code, and the names that the text needs. A message
+#: that has changed matches nothing, and is then shown as it is. ``_DETAILS`` has the codes whose names do not depend on it.
 _CODES = {
+    "years": r"end_year (?P<end>\d+) is before start_year (?P<start>\d+): the run has no months\.",
     "event_after_end": r"'\w+' resolves to (?P<year>\d+), after end_year (?P<end>\d+); it never fires\.",
+    "event_before_start": r"'\w+' (?:resolves to|is dated) (?P<year>[\d-]+), before (?:start_year|the first simulated month) "
+    r"(?P<start>[\d-]+); it would never fire\.",
+    "event_until_before_at": r"'until' \((?P<until>\d+)\) is before 'at' \((?P<at>\d+)\)\.",
     "event_out_of_run": r"Life event .* is dated \d+, after the simulation's end year \d+; it will not fire\.",
     "spouses_in_different_regions": r"TaxUnit members declare .* taxed in the head's state '(?P<region>[^']*)'\. .*",
     "supplement_not_paid": r"(?P<names>.*)'s income is low enough in at least one year for (?P<benefit>.*), which the "
     r"model does not pay: .*",
+    "retirement_before_age": r"retirement_age (?P<retires>\S+) is below age (?P<age>\d+); .*",
+    "ss_claim_too_early": r"Social Security claim age (?P<age>.+) is below (?P<earliest>\d+) \(core raises\)\.",
+    "loan_never_paid": r"(?P<payment>\S+) never pays the loan off \(below the interest\)",
+    "unmatched_accepted_warning": r"['\"](?P<entry>.*)['\"] accepts no warning: it names .*",
+    "no_mortgage": r"(?:home '.*'|the home) has no mortgage to (?:refinance|renew|prepay|pay off)",
+    "no_bank_account": r"(?P<name>.*) has no bank account.*; income would go to an untracked cash bucket\.",
+    "only_reserve_banks": r"(?P<name>.*)'s only bank accounts are emergency reserves; .*",
+    "no_primary_bank": r"(?P<name>.*) has (?P<number>\d+) bank accounts and none is primary; .*",
+    "joint_without_spouse": r"a joint account needs (?P<name>.*)'s spouse: .*",
+    "unmarried_adults": r"\d+ adults in one family are not married at the start \((?P<names>.*)\); .*",
+    "birth_assumed": r"(?P<name>.*) has no birth month; January is assumed, .*",
+    "default_child_costs": r"(?P<child>.*) gets the configured child costs by default, at start-year prices and on top of "
+    r"(?P<parent>.*)'s spending \(.*?\): (?P<costs>.*)\.",
+    "child_cost_not_given": r"the Canadian pack has no cost for a child, and (?P<child>.*) is (?P<ages>.*) in the run\.",
+    "no_health_coverage": r"(?P<name>.*) retires before Medicare and the spec has (?P<gaps>.*)\.",
+    "ss_estimate_assumes_work": r"the SSA statement's estimate assumes (?P<name>.*) keeps working at .* full retirement age "
+    r"\((?P<full>\S+)\), but they retire at (?P<retires>\S+): .*",
+    "ira_without_compensation": r".* puts nothing in the IRA.*: an IRA takes no more than .*, and (?P<name>.*) has none in "
+    r"those years\.",
+    "financed_fee": r".* (?P<more>\S+) more than the price of (?P<price>\S+): taken as a fee that the loan pays .*",
+    "country_data_partial": r"(?P<country>.*?)'s '\w+' feature \(.*?\) is only partly filled in: (?P<what>.*)\. Used by: .*",
+    "country_data_incomplete": r"(?P<country>.*?)'s '\w+' feature \(.*?\) is not filled in yet, and this household needs it: "
+    r"(?P<what>.*) \(.*\)\.",
+    "earlier_returns_not_given": r".*, and some are not given \((?P<whose>.*)\): what they set is not paid\.",
+    "opening_room_not_given": r"(?P<account>.*) has no opening_room, so (?P<known>.*) can be contributed in the first .*",
+    "oas_residence_not_given": r"(?P<name>.*) has no prior_residence in Canada, so .*",
+    "oas_residence_too_short": r"(?P<name>.*) does not reach the (?P<years>\S+) years in Canada .*",
+    "prior_residence_too_long": r"(?P<years>\S+) years lived after age 18 is more than (?P<name>.*) has had at (?P<age>\d+)\.",
+}
+
+
+def _at(household: Any, path: str) -> Any:
+    """What a household has at a finding's path, such as ``people[0].accounts[1].kind``; None when there is nothing."""
+    value = household
+    for name, position in re.findall(r"([^.\[\]]+)|\[(\d+)\]", path):
+        try:
+            value = value[int(position)] if position else value[name]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return value
+
+
+def _of_percent(household: Any, path: str) -> dict[str, str]:
+    """A percentage that may have been meant as a fraction or a multiple: the percent, and what it would be then."""
+    found = _at(household, path)
+    values = found.values() if isinstance(found, dict) else (found,)  # one, or one for each year
+    value = max((each for each in values if isinstance(each, (int, float))), key=abs, default=None)
+    if value is None:
+        return {}
+    return {"value": f"{value:g}", "meant": f"{value * 100:g}"}
+
+
+def _of_order(household: Any, path: str) -> dict[str, str]:
+    """An event about what a later one brings: the ``name`` or ``action`` of both."""
+    match = re.match(r"events\[\d+\]", path)
+    event, target = _at(household, match[0]) if match else None, _at(household, path)
+    if not isinstance(event, dict) or not isinstance(target, str):
+        return {}
+    for other in household.get("events") or ():
+        if any(isinstance(part, dict) and part.get("id") == target for part in other.values()):
+            return {"event": event.get("name") or event["action"], "source": other.get("name") or other["action"]}
+    return {}
+
+
+def _of_plan(household: Any, path: str) -> dict[str, str]:
+    """A contribution plan: whose it is, and the kind of account it is for."""
+    match = re.match(r"(people\[\d+\])\.contribution_plans\[\d+\]", path)
+    if match is None:
+        return {}
+    person, plan = _at(household, match[1]), _at(household, match[0])
+    kinds = [item["kind"] for item in person.get("accounts") or () if item.get("id") == plan["account"]]
+    return {"name": person["name"], "account_kind": kinds[0]} if kinds else {}
+
+
+#: What the page's text for a code of the validator's names, from the household itself.
+_DETAILS = {
+    "fraction_percent": _of_percent,
+    "event_order": _of_order,
+    "contribution_plan_never_runs": _of_plan,
 }
 
 _last_result: Any = None
 
 
-def _coded(finding: dict[str, Any]) -> dict[str, Any]:
+def _coded(finding: dict[str, Any], household: Any = None) -> dict[str, Any]:
     """The finding with a code for the page to have its own text, and the ``details`` that the text names."""
+    if details := _DETAILS.get(finding["code"]):
+        return {**finding, "details": details(household, finding["path"])}
     for code, pattern in _CODES.items():
         if match := re.fullmatch(pattern, finding["message"], re.DOTALL):
+            # Only its advice tells a fee at the rate of a loan program, which can lower taxes.
+            if code == "financed_fee" and "upfront_insurance: 0" in (finding["fix"] or ""):
+                code = "financed_fee_insurance"
             return {**finding, "code": code, "details": match.groupdict()}
     return finding
 
 
 def _findings(household: Any) -> list[dict[str, Any]]:
-    findings = [_coded(api.finding_dict(finding)) for finding in api.validate(household)]
-    meta = household.get("meta")
-    if not isinstance(meta, dict):  # the findings say so
-        return findings
-    start, end = meta.get("start_year"), meta.get("end_year")
-    if isinstance(start, int) and isinstance(end, int) and end < start:  # the package runs no years, and then fails
-        message = f"The last year ({end}) is before the first year ({start})."
-        findings.append({"level": "error", "path": "meta.end_year", "message": message, "fix": None, "code": "years"})
-    return findings
+    return [_coded(api.finding_dict(finding), household) for finding in api.validate(household)]
 
 
 def _found_running(caught: list[warnings.WarningMessage]) -> list[dict[str, Any]]:
@@ -121,8 +205,18 @@ def _simulated_regions(country: Country, model: LifeModel) -> list[str]:
     return sorted(filter(accepted, country.regions))
 
 
+def _scenario_economy(name: str) -> dict[str, Any]:
+    """The growth rates that a named scenario sets, as a household's ``economy`` block has them."""
+    block = get_scenario(name).get("economy", {})
+    rates = {f"{rate}_pct": block[rate] for rate in _RATES if rate in block}
+    paths = {f"{rate}_pct": years for rate, years in block.get("paths", {}).items()}
+    stochastic = {f"{field}_pct": value for field, value in block.get("stochastic", {}).items()}
+    return {"mode": block.get("mode"), **rates, "paths": paths, "stochastic": stochastic}
+
+
 def catalog() -> dict[str, Any]:
-    """What the editor offers: the example households, the regions of each country and the usual growth rates."""
+    """What the editor offers: the example households, the regions of each country, and the usual growth rates with those of
+    each named scenario."""
     config = FinancialConfig()
     model = LifeModel(start_year=2026, end_year=2026)  # what a pack's check of a region takes
     regions = {country.code: _simulated_regions(country, model) for country in known_countries() if country.simulated}
@@ -131,7 +225,8 @@ def catalog() -> dict[str, Any]:
     ]
     # By country, the rate for a person whose region has no data, where the country has one.
     flat_rates = {"US": config.tax.state.packs[DEFAULT_STATE_KEY].flat_rate}
-    rates = {name: getattr(config.economy, name) for name in _RATES}
+    rates: dict[str, Any] = {name: getattr(config.economy, name) for name in _RATES}
+    rates["scenarios"] = {name: _scenario_economy(name) for name in list_scenarios()}
     return {"examples": examples, "regions": regions, "flatRates": flat_rates, "rates": rates}
 
 
@@ -147,7 +242,9 @@ def upgrade(household: dict[str, Any]) -> dict[str, Any]:
 def parse(text: str) -> dict[str, Any]:
     """A household from YAML or JSON text; ``household`` is None when the text does not match the schema."""
     try:
-        data = yaml.safe_load(text)
+        data = read_text(text, "yaml")
+    except DuplicateKeyError as error:
+        return {"household": None, "findings": [api.finding_dict(duplicate_key(error))]}
     except yaml.YAMLError as error:
         return {"household": None, "findings": [_text_finding(f"This is not valid YAML: {error}")]}
     if not isinstance(data, dict):

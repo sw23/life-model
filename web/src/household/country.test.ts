@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accountKind, accountName, COUNTRIES, COUNTRY_CODES, formOf, householdCountry, isCountry } from "./countries";
 import type { CountryForm } from "./countries/form";
+import { adultYears } from "./countries/ca";
 import { setOwnInsurance } from "./countries/us";
 import { foreignTo, setCountry } from "./country";
 import { addAccount, addItem, addPerson, newChild, newDebt, newHome, newHousehold, setContribution, setHomeRegion, setSavings, updatePerson } from "./edit";
@@ -15,7 +16,15 @@ describe("changing the country", () => {
       for (const to of COUNTRY_CODES) {
         const { household, lost } = setCountry(newHousehold(2026, from), to);
         expect(household, `${from} to ${to}`).toEqual(newHousehold(2026, to));
-        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false, lotFigures: false });
+        expect(lost).toEqual({
+          accounts: [],
+          insurance: [],
+          events: [],
+          records: [],
+          randomDeaths: false,
+          lumpSums: false,
+          lotFigures: false,
+        });
       }
   });
 
@@ -34,7 +43,7 @@ describe("changing the country", () => {
     const foreign = ["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => there.isAccount({ kind }));
     expect(foreign).toEqual(["401k", "rrsp"]);
     const inCanada = foreignTo(COUNTRIES.CA, [COUNTRIES.US, third]);
-    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "us", "third"]);
+    expect(inCanada.fields).toEqual([...COUNTRIES.US.fields, "third"]);
     expect(["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => inCanada.isAccount({ kind }))).toEqual(["401k", "isa", "annuity"]);
   });
 
@@ -144,4 +153,8 @@ describe("a name that every object has", () => {
       expect(accountName(name)).toBe(name);
     }
   });
+});
+
+it("takes no more years in a country than the simulator does", () => {
+  expect([adultYears(10), adultYears(50), adultYears(119)]).toEqual([0, 32, 100]);
 });

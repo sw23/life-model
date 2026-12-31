@@ -27,7 +27,8 @@ def catalog() -> dict:
     return bridge.catalog()
 
 
-def edited_households() -> dict:
+def edit_results() -> dict:
+    """What form_edits.mjs prints: the edited households, and what it works out for some (``paid with``, ``timed in``)."""
     examples = {row["name"]: to_data(api.example_spec(row["name"])) for row in api.list_examples()}
     known = catalog()
     given = {"examples": examples, "regions": known["regions"], "rates": known["rates"]}
@@ -35,6 +36,10 @@ def edited_households() -> dict:
     if done.returncode != 0:
         raise RuntimeError(done.stderr)
     return json.loads(done.stdout)
+
+
+def edited_households() -> dict:
+    return {name: household for name, household in edit_results().items() if "people" in household}
 
 
 class TestFormEdits(unittest.TestCase):

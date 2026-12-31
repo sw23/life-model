@@ -40,6 +40,12 @@ The arrows beside **Edit as text**, or at the bottom of a phone's screen, are **
 too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, opening another one included, until you close or
 reload the page.
 
+Removing something also changes what depends on it. The loans on a home go with it, for example, and a joint account is only one
+person's once the marriage ends. Removing a person leaves their spouse the joint accounts, and the couple's home with its mortgage
+and the loans on it, whoever's card they are on. It takes everything else of that person, and the events of others that were timed
+on them. The page asks before, and a message says what else changed, and its **Undo** brings everything back. On a keyboard, the next Tab
+leads to the message, and Escape closes it.
+
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
 
@@ -90,7 +96,7 @@ The figures at the top sum up the whole simulation, and the charts below show ea
 - **Years with unpaid bills** is the one to look at first. If it is 0, the household can pay for everything under these
   assumptions. If the money runs out for good, a notice says in which year, and the charts stop there.
 - **Show money in** switches between the first year's dollars and each year's own. The first year's dollars are easier to
-  judge: $6.7 million in 2072 is worth $1.7 million in 2026.
+  judge: $6.8 million in 2072 is worth $1.7 million in 2026.
 - A line such as "2 assumptions to check" appears when the simulator had to assume something that matters. Open it to
   see what, and how to replace the assumption.
 - **All years as a table** has the exact amounts, which the figures at the top round.
@@ -107,7 +113,7 @@ example, choose it above the figures, then change John's **Retires at** from 60 
 
 ![The comparison: a table of both results with their difference, both lines of net worth on one chart, and the income and costs before and now side by side](../img/web-app-compare.png)
 
-Two years less of pay leave the couple with $78,647 less in 2072, in 2026 dollars, and every bill is still paid. Your
+Two years less of pay leave the couple with $78,654 less in 2072, in 2026 dollars, and every bill is still paid. Your
 amounts can differ a little, since tax data and rules are updated.
 
 - Every edit counts from the same start, so change one thing at a time to see what each is worth.
@@ -128,6 +134,18 @@ that only just works here may fail in practice. The command line's `montecarlo` 
 The app keeps your household in this browser, so it is there on your next visit. Clearing the browser's data deletes it,
 and some private windows do not keep it at all. **Save file** downloads a copy, which **Open file** reads on any computer.
 The file holds everything you entered, so store it as you would a bank statement.
+
+A number is saved when you leave its field or press Enter, a second after the last digit, and when you close or leave the page or
+switch to another tab or app. So if you close the page in the middle of a number, the digits typed so far are what it keeps:
+look at that field on your next visit. Once you finish the number there, what depends on it comes out as if you had typed it in
+one go. The line at the bottom of the page says when something is not saved yet.
+
+If you have the page open in two tabs, a change in one shows in the other, so you can go from one to the other. When you open
+another household in one of them, the other shows that one too, and **Undo** in its message brings back the one it had. A tab stops
+saving and asks which household to go on with, the one from the other tab or its own, when the other tab's would take the place of
+something that is only on its page: a number that you are typing, a change that the other tab does not have, or the start of a
+comparison. **Undo**, in the message that follows or at the top of the page, brings back the one that you did not choose, with its
+comparison.
 
 ## Go beyond the form
 

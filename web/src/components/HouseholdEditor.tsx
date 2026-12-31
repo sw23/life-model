@@ -1,4 +1,5 @@
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
+import { followAccepted } from "../household/accepted";
 import {
   addAccount,
   addItem,
@@ -8,6 +9,7 @@ import {
   birthMonth,
   canRemoveAccount,
   contributionTo,
+  count,
   followPay,
   freeId,
   homeRegion,
@@ -17,7 +19,9 @@ import {
   newDebt,
   newHome,
   newRental,
+  questionToRemove,
   removeItem,
+  removeMortgage,
   removePerson,
   savingsChoices,
   setAge,
@@ -32,6 +36,7 @@ import {
   updatePerson,
 } from "../household/edit";
 import { type Lost, setCountry } from "../household/country";
+import type { Notes } from "../household/links";
 import {
   accountChoices,
   accountKind,
@@ -46,6 +51,7 @@ import {
 } from "../household/countries";
 import type { Catalog } from "../engine/types";
 import type { Account, Household, Housing, Person, PersonLists } from "../household/types";
+import { goOn, type Unfinished } from "../household/unfinished";
 import { COUNTRY_FIELDS } from "./countries";
 import { DebtEntry } from "./DebtEntry";
 import { AddMenu, Entry } from "./Entry";
@@ -53,10 +59,7 @@ import { EventsCard } from "./EventsCard";
 import { GrowthFields } from "./GrowthFields";
 import { RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
-import { CurrencySymbol, type DraftRef, EditingContext, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
-
-/** The oldest the simulator takes. */
-const MAX_AGE = 119;
+import { CurrencySymbol, type DraftRef, EditingContext, MAX_AGE, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
 
 const MONTHS = [
   "January",
@@ -83,8 +86,6 @@ const OTHER_ITEMS = [
   ["giving", "donation", "donations"],
 ] as const;
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 interface Props {
   household: Household;
   catalog: Catalog;
@@ -94,33 +95,51 @@ interface Props {
   onEditText(): void;
   /** Holds the number that is being typed. */
   draft: DraftRef;
+  /** The number that the last visit left half typed. */
+  unfinished: RefObject<Unfinished | null>;
 }
 
 export interface EditorProps extends Props {
-  /** Change to `next`, asking first when that drops more than `expected` events. */
-  onRemove(what: string, next: Household, expected?: number): void;
+  /** Change to `next`, which `remove` makes with notes of what else changed, asking first when that drops more than `expected`
+   * events. */
+  onRemove(what: string, remove: (notes: Notes) => Household, expected?: number): void;
 }
 
 export function HouseholdEditor(props: Props) {
-  const { household, catalog, draft } = props;
+  const { household, catalog, draft, unfinished } = props;
   const edited = useRef(household);
   const restore = (next: Household) => {
     edited.current = next;
     props.onChange(next);
   };
+  const change = (edit: Household) => {
+    const { from, next } = goOn(unfinished.current, household, edit);
+    restore(followAccepted(from, followPay(from, next, catalog.rates)));
+  };
   return (
     <EditingContext value={{ household, edited, restore, draft }}>
-      <Cards {...props} onChange={(next) => restore(followPay(household, next, catalog.rates))} />
+      <Cards {...props} onChange={change} />
     </EditingContext>
   );
 }
 
 function Cards(props: Props) {
-  const { household, onChange } = props;
-  const onRemove: EditorProps["onRemove"] = (what, next, expected = 0) => {
+  const { household, onChange, onNotice } = props;
+  const tell = (what: string, next: Household, notes: Notes) => {
+    onChange(next);
+    if (notes.length > 0) onNotice([what, ...notes].join(" "), household);
+  };
+  const onRemove: EditorProps["onRemove"] = (what, remove, expected = 0) => {
+    const notes: Notes = [];
+    const next = remove(notes);
     const lost = (household.events?.length ?? 0) - (next.events?.length ?? 0) - expected;
     const also = `${count(lost, "event that depends", "events that depend")} on it`;
-    if (lost === 0 || confirm(`Remove “${what}”, and ${also}?`)) onChange(next);
+    if (lost <= 0 || confirm(`Remove “${what}”, and ${also}?`)) tell(`Removed “${what}”.`, next, notes);
+  };
+  const marry = (married: boolean) => {
+    const notes: Notes = [];
+    const next = setMarried(household, first.id, second.id, married, notes);
+    tell(`${first.name} and ${second.name} are ${married ? "married" : "no longer married"}.`, next, notes);
   };
   const { meta, people } = household;
   const [first, second] = people;
@@ -152,7 +171,7 @@ function Cards(props: Props) {
             <input
               type="checkbox"
               checked={areMarried(household, first.id, second.id)}
-              onChange={({ target }) => onChange(setMarried(household, first.id, second.id, target.checked))}
+              onChange={({ target }) => marry(target.checked)}
             />
             {first.name} and {second.name} are married
           </label>
@@ -211,7 +230,9 @@ function describeMove(from: Country | undefined, to: Country, moved: Household, 
     ...lost.accounts.map(({ kind }) => accountName(kind)),
     ...(lost.insurance.length > 0 ? ["insurance"] : []),
     ...(lost.events.length > 0 ? [count(lost.events.length, "event", "events")] : []),
+    ...lost.records,
     ...(lost.randomDeaths ? ["random ages at death"] : []),
+    ...(lost.lumpSums ? ["what a pension works out from a life table, such as a lump sum"] : []),
     ...(lost.lotFigures ? ["tax figures of investment lots"] : []),
   ]);
   const hasChildren = moved.people.some(({ children = [] }) => children.length > 0);
@@ -270,7 +291,7 @@ function PersonCard({
   const update = <L extends keyof PersonLists>(list: L, position: number, change: Partial<PersonLists[L]>) =>
     onChange(updateItem(household, index, list, position, change));
   const drop = (list: keyof PersonLists, position: number, what: string) =>
-    onRemove(what, removeItem(household, index, list, position));
+    onRemove(what, (notes) => removeItem(household, index, list, position, notes));
   const country = countryOf(household, person);
   const form = formOf(country);
   const Fields = isCountry(country) ? COUNTRY_FIELDS[country] : undefined;
@@ -298,7 +319,8 @@ function PersonCard({
     else onChange(next);
   };
   const remove = () => {
-    if (confirm(`Remove ${person.name}, with their jobs, accounts and events?`)) onChange(removePerson(household, index));
+    if (!confirm(questionToRemove(household, index))) return;
+    onRemove(person.name || "Unnamed", (notes) => removePerson(household, index, notes), Infinity);
   };
   return (
     <section className="card" aria-label={person.name}>
@@ -436,7 +458,15 @@ function PersonCard({
             onRemove={() => drop("housing", h, title)}
           >
             {owned ? (
-              <OwnedHomeFields item={item} fees={form?.homeFees} onChange={change} onEditText={onEditText} />
+              <OwnedHomeFields
+                item={item}
+                fees={form?.homeFees}
+                onChange={change}
+                onRemoveMortgage={() =>
+                  onRemove(`${title}: mortgage`, (notes) => removeMortgage(household, index, h, notes), Infinity)
+                }
+                onEditText={onEditText}
+              />
             ) : (
               <RentalFields item={item} onChange={change} />
             )}

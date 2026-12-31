@@ -3,11 +3,24 @@
 // must work too, a reload must show the last results at once, a change must be compared with what was before,
 // undo must bring back what was typed over, in one step, and the household must be able to live in another country.
 // Then `typeInForm` types into fields a digit at a time, on a page whose simulator could not start at first, and
-// `replaceWhileTyping` has the household replaced in the middle of that.
+// `replaceWhileTyping` has the household replaced in the middle of that. smoke_saving.mjs leaves the page in every way, edits the
+// household in two tabs and goes through the page's messages with the keyboard, and `crash` has Python stop while the page is in use.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
+import {
+  answerByKeyboard,
+  compareInTwoTabs,
+  editInTwoTabs,
+  finishOnNextVisit,
+  keepWithoutRoom,
+  leaveInEveryWay,
+  openAnotherInTwoTabs,
+} from "./smoke_saving.mjs";
 
 const APP = "http://localhost:4319/life-model/";
+
+/** Milliseconds after which a number is saved, though its field has not been left. */
+const NUMBER_IS_SAVED = 1200;
 
 /** A household as the app saved it at first, with the state on the person. */
 const SAVED_EARLIER = {
@@ -35,7 +48,10 @@ async function typeInForm() {
     const [is, wanted] = [actual, expected].map((value) => JSON.stringify(value));
     if (is !== wanted) throw new Error(`${what} is ${is}, not ${wanted}`);
   };
-  const household = () => page.evaluate(() => JSON.parse(localStorage.getItem("life-model.household")));
+  const household = async () => {
+    await page.waitForTimeout(NUMBER_IS_SAVED);
+    return page.evaluate(() => JSON.parse(localStorage.getItem("life-model.household")));
+  };
   const type = async (field, text) => {
     await field.click();
     await field.press("ControlOrMeta+A");
@@ -126,7 +142,10 @@ async function replaceWhileTyping() {
     const [is, wanted] = [actual, expected].map((value) => JSON.stringify(value));
     if (is !== wanted) throw new Error(`${what} is ${is}, not ${wanted}`);
   };
-  const person = async () => (await page.evaluate(() => JSON.parse(localStorage.getItem("life-model.household")))).people[0];
+  const person = async () => {
+    await page.waitForTimeout(NUMBER_IS_SAVED);
+    return (await page.evaluate(() => JSON.parse(localStorage.getItem("life-model.household")))).people[0];
+  };
   const undo = page.getByRole("button", { name: "Undo" }).first();
   const policy = { kind: "health", premium_annual: 6000, coverage_amount: 1000000, coverage_end_age: 64 };
   const saved = { ...SAVED_EARLIER, people: [{ ...SAVED_EARLIER.people[0], insurance: [policy] }] };
@@ -177,6 +196,30 @@ async function replaceWhileTyping() {
     await change();
     equal("The household after an agent's change", [(await person()).name, (await person()).jobs[0].salary_annual], ["Sam", 1200000]);
   }
+  await page.close();
+}
+
+/** When Python itself stops, the page says so and can start it again. */
+async function crash() {
+  const page = await browser.newPage();
+  let crashes = true;
+  await page.route("**/assets/worker-*.js", async (route) => {
+    const response = await route.fetch();
+    const script = await response.text();
+    // Not an exception of the simulator, which the bridge would return.
+    const broken = script.replace(": explain,", ": lambda year: (_ for _ in ()).throw(SystemExit(year)),");
+    if (broken === script) throw new Error("The worker has no explain to break");
+    await route.fulfill({ response, body: crashes ? broken : script });
+  });
+  await page.goto(APP);
+  await page.locator(".status").first().waitFor({ state: "detached", timeout: 90_000 });
+  await page.locator('.output[aria-busy="false"]').waitFor({ timeout: 30_000 });
+  await page.locator(".plot").first().click();
+  await page.getByRole("heading", { name: "The simulator stopped working" }).waitFor({ timeout: 10_000 });
+  crashes = false;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.locator(".detail h3").first().waitFor({ timeout: 90_000 });
+  if ((await page.locator(".problem[role=alert]").count()) > 0) throw new Error("The page did not recover");
   await page.close();
 }
 
@@ -253,6 +296,14 @@ try {
   console.log((await page.locator(".tiles").innerText()).replace(/\n+/g, " "));
   await typeInForm();
   await replaceWhileTyping();
+  await leaveInEveryWay(browser, APP);
+  await editInTwoTabs(browser, APP);
+  await compareInTwoTabs(browser, APP);
+  await openAnotherInTwoTabs(browser, APP);
+  await keepWithoutRoom(browser, APP);
+  await finishOnNextVisit(browser, APP);
+  await answerByKeyboard(browser, APP);
+  await crash();
 } finally {
   await browser.close();
   await server.close();
