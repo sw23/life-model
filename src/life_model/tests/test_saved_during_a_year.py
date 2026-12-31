@@ -51,6 +51,19 @@ class TestTheYearsTaxes(SavedHouseholdCase):
         saved = self.assert_goes_on(household(john, end=2028, state="CA", estimated_payments=[paid]), 5, 7, 18)
         self.assertEqual(sorted(saved[7].people[0].year_to_date.estimated_payments), [1, 2])
 
+    def test_a_business_with_a_loss(self):
+        """A business spends the year at a loss, and another person has one whose plan takes a part of its profit."""
+        losing = {"kind": "self_employed", "id": "job", "business": "Example Analytics"}
+        losing |= {"gross_receipts_annual": 30_000, "expenses_annual": 90_000}
+        john = person("John", "1975-06", [bank(300_000)], jobs=[losing])
+        solo = {"kind": "self_employed", "id": "shop", "business": "Bargain Ben", "net_profit_annual": 90_000}
+        plan = {"kind": "401k", "id": "solo", "job": "shop", "pretax_balance": 5_000, "pretax_contrib_pct": 10}
+        jane = person("Jane", "1976-06", [bank(), plan], jobs=[solo])
+        jane["contribution_plans"] = [{"account": "solo", "profit_pct": 10}]
+        saved = self.assert_goes_on(household(john, jane, married=True, end=2028, state="CA"), 1, 6, 11, 18)
+        (business,) = saved[6].people[0].jobs
+        self.assertAlmostEqual(business.year_to_date.net_profit, -30_000)
+
     def test_a_home_its_debts_and_its_gifts(self):
         mortgage = {
             "original_amount": 900_000,

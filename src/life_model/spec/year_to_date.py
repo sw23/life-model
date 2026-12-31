@@ -252,6 +252,17 @@ class JobYearToDate(YearToDate):
     )
 
 
+class BusinessYearToDate(YearToDate):
+    """What a business has made this year before the start."""
+
+    net_profit: Money | None = spec_field(
+        None,
+        description="Net profit: the receipts less the expenses, negative for a loss (Schedule C line 31, so far).",
+        unit="money",
+        core="Payroll.gross",
+    )
+
+
 class _Contributed(YearToDate):
     contributed: NonNegativeMoney | None = spec_field(
         None,
@@ -617,7 +628,7 @@ class PlanYearToDate(YearToDate):
 BLOCKS: dict[str, type[YearToDate]] = {
     "Person": PersonYearToDate,
     "Job": JobYearToDate,
-    "SelfEmployment": JobYearToDate,
+    "SelfEmployment": BusinessYearToDate,
     "Job401k": EmployerPlanYearToDate,
     "TraditionalIRA": IraYearToDate,
     "RothIRA": RothIraYearToDate,

@@ -457,9 +457,12 @@ class Job(LifeModelAgent):
 
     def year_so_far(self) -> dict[str, Any]:
         """The year's paychecks: the gross pay and the bonus in it, each pay part's items by name, the pay the plans'
-        formulas apply to, and the payroll wages, of which some were paid beside the regular pay."""
+        formulas apply to, and the payroll wages, of which some were paid beside the regular pay. For a business, its
+        ``net_profit``."""
         if self._booked_year != self.model.year:
             return {}
+        if self.self_employed:
+            return {"net_profit": self.year_to_date.gross} if self.year_to_date.gross else {}
         payments = [payment for payment in self.employer_pay.payments if payment.job is self]
         paid = self.year_to_date
         figures = {
@@ -474,6 +477,8 @@ class Job(LifeModelAgent):
 
     def resume_year(self, figures) -> None:
         """Take over the year's paychecks. The employer's payments are those of the owner's income, by month."""
+        if "net_profit" in figures:
+            figures = dict.fromkeys(("gross_pay", "plan_pay", "payroll_wages"), figures["net_profit"])
         if not figures.get("gross_pay"):
             return
         year, payroll_wages = self.model.year, figures.get("payroll_wages", 0.0)
