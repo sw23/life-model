@@ -360,6 +360,7 @@ def benefit_terms(ss: Any) -> dict[str, Any]:
         "spousal_benefit": ss.spousal_benefit,
         "earnings_test": ss.earnings_test,
         "survivor_claim_age": ss.survivor_claim_age,
+        "statement_year": ss.statement_year,
     }
 
 

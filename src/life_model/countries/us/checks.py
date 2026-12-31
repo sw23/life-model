@@ -360,6 +360,13 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             "pia_override_monthly (the statement's benefit), which counts the earlier earnings.",
             "ss_earnings_before_1978",
         )
+    if ss.statement_year is not None and ss.statement_year > checker.start:
+        checker.error(
+            f"{ss_path}.statement_year",
+            f"the statement of {ss.statement_year} is from after the start of the run ({checker.start}).",
+            "give the year the statement was made, or leave it out for one of the start year.",
+            "statement_after_start",
+        )
     over = []
     for year, amount in (ss.earnings_history or {}).items():
         base = checker.config.tax_year(year).ss_wage_base

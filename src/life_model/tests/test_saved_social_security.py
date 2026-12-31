@@ -143,6 +143,52 @@ class TestTheEarningsTest(SavedHouseholdCase):
         self.assertTrue(saved[24].people[1].public_pensions[0].spousal_months_charged)
 
 
+class TestAStatementsBenefitAndRecord(SavedHouseholdCase):
+    """A statement's estimate assumes work at its latest earnings until full retirement age, and is scaled for what the record
+    has instead: the years of the run are the record's, not the statement's."""
+
+    ENTRY = social_security(67, 2050, earnings_history={year: 60_000 for year in range(1995, 2026)})
+
+    def test_the_statement_keeps_its_year(self):
+        # 7,500 earned in January 2026 is no yearly wage; in 2028 work ends in June.
+        john = person("John", "1966-06", public_pensions=[self.ENTRY], jobs=[job(90_000)], retire=62)
+        saved = self.assert_goes_on(household(john, end=2036), 1, 6, 12, 25, 30, 61)
+        entry = saved[30].people[0].public_pensions[0]
+        self.assertEqual((entry.pia_override_monthly, entry.statement_year), (2050, 2026))
+        self.assertAlmostEqual(entry.earnings_history[2027], 91_800, places=2)
+        (again,) = self.saves(saved[30].model_dump(mode="json", by_alias=True), 12)[1].values()
+        self.assertEqual(again.people[0].public_pensions[0].statement_year, 2026)
+
+    def test_a_late_spouses(self):
+        john = {**self.ENTRY, "pia_override_monthly": 3000}
+        spec = couple(john, social_security(67, 500), born=("1966-03", "1968-05"), death=(2029, 8), end=2037)
+        spec["people"][0] |= {"jobs": [job(90_000)], "retirement_age": 62}
+        saved = self.assert_goes_on(spec, 46, 60)
+        self.assertEqual(saved[60].relationships.widowed[0].public_pensions[0].statement_year, 2026)
+
+    def test_a_statement_from_before_the_start(self):
+        """A statement of 2024 is in the dollars of 2024."""
+        benefits = {}
+        for year, amount in ((2024, 2000), (None, 2000)):
+            entry = {**self.ENTRY, "pia_override_monthly": amount} | ({} if year is None else {"statement_year": year})
+            john = person("John", "1966-06", public_pensions=[entry], jobs=[job(60_000)], retire=67)
+            model = build_model(HouseholdSpec.model_validate(household(john, end=2036)))
+            benefits[year] = model.household.people["john"].social_security.primary_insurance_amount(2033)
+        self.assertGreater(benefits[2024], 1.05 * benefits[None])
+
+    def test_what_is_refused(self):
+        def codes(**fields) -> set:
+            john = person("John", "1966-06", public_pensions=[social_security(67, 2050, **fields)])
+            return {f.code for f in validate_spec(HouseholdSpec.model_validate(household(john))) if f.level == "error"}
+
+        self.assertIn("statement_after_start", codes(statement_year=2027))
+        self.assertNotIn("statement_after_start", codes(statement_year=2026))
+        with self.assertRaisesRegex(ValueError, "statement_year"):
+            HouseholdSpec.model_validate(
+                household(person("John", "1966-06", public_pensions=[social_security(67, statement_year=2025)]))
+            )
+
+
 class TestIndexing(SavedHouseholdCase):
     def test_the_wages_and_prices_since_the_published_tables(self):
         """The wage index and the cost-of-living adjustments of the run's years go on into the loaded household."""

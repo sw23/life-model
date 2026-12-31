@@ -197,7 +197,8 @@ def benefit_state(ss: Any) -> dict[str, Any]:
 
 
 def social_security_entry(ss: Any, claim: "float | None", year: int, **fields: Any) -> Any:
-    """The entry of the claim ``ss`` with the claim age ``claim``, a statement's benefit in the dollars of ``year``."""
+    """The entry of the claim ``ss`` with the claim age ``claim``, a statement's benefit in the dollars of ``year`` (of the statement's year when it
+    came with its record)."""
     from ...spec import schema as s
 
     flags = {
@@ -210,13 +211,18 @@ def social_security_entry(ss: Any, claim: "float | None", year: int, **fields: A
         **fields,
     }
     if ss.pia_override is not None:
-        history = (
-            {income.year: income.amount for income in ss.income_history}
-            if getattr(ss, "_statement_history", None)
-            else None
+        if not ss._statement_history:
+            return s.SocialSecurity(claim_age=claim, pia_override_monthly=ss.statement_benefit(year), **flags)
+        # The statement as it was given: its estimate is of its own record, and is scaled for the years since.
+        history = {income.year: income.amount for income in ss.income_history}
+        as_given = ss.statement_year == year and len(history) == len(ss._statement_history)
+        return s.SocialSecurity(
+            claim_age=claim,
+            pia_override_monthly=ss.pia_override,
+            statement_year=None if as_given else ss.statement_year,
+            earnings_history=history,
+            **flags,
         )
-        pia = ss.statement_benefit(year)
-        return s.SocialSecurity(claim_age=claim, pia_override_monthly=pia, earnings_history=history, **flags)
     synthesized = getattr(ss, "spec_synthesized_history", None)
     if synthesized is not None and len(ss.income_history) == synthesized[1]:
         return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)

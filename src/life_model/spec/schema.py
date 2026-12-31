@@ -3146,6 +3146,7 @@ class SocialSecurity(SpecModel):
         "spousal_months_charged",
         "withholding_due",
         "grace_year",
+        "statement_year",
     )
 
     program: Literal["social_security"]
@@ -3182,6 +3183,13 @@ class SocialSecurity(SpecModel):
         "before full retirement age (the validator warns).",
         unit="money/month",
         core="SocialSecurity.pia_override",
+    )
+    statement_year: Year | None = spec_field(
+        None,
+        description="The year of the SSA statement that pia_override_monthly is from, in whose dollars it then is. The "
+        "statement's record is the earnings_history of the years before it; later years there are what was earned since. "
+        "Default: the start year (for a late spouse, the year of the death).",
+        core="SocialSecurity.statement_year",
     )
     spousal_benefit: bool = spec_field(
         False,
@@ -3263,6 +3271,8 @@ class SocialSecurity(SpecModel):
                 "pia_override_monthly comes from the SSA statement: give it with the statement's earnings_history "
                 "(or alone), not with a synthesized assumed_career_start_age record"
             )
+        if self.statement_year is not None and self.pia_override_monthly is None:
+            raise ValueError("statement_year is the year of the statement that pia_override_monthly is from: give both")
         return self
 
 
