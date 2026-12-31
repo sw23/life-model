@@ -138,6 +138,7 @@ def fragment() -> Any:
         ),
         events=(s.ConvertToRothEvent, s.ClaimSocialSecurityEvent, expatriate_event()),
         event_builders={**EVENT_BUILDERS, "expatriate": _build_expatriate},
+        event_accounts={"convert_to_roth": ("source", "target")},
         account_builders=ACCOUNT_BUILDERS,
         person_builders=PERSON_BUILDERS,
         extractors=EXTRACTORS,

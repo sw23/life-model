@@ -25,7 +25,8 @@ and before its bills are paid, so an event's cash, salary, state and marriage ef
 the month it is dated (and to that year's return). Events in the same month fire by day (default
 day 1), then anchors before their dependents, then in canonical order, except that one which names an
 account or a job that another event of the day adds fires after it
-(:class:`~life_model.spec.firing.FiringOrder`; not the events a country fragment declares).
+(:class:`~life_model.spec.firing.FiringOrder`; a country's own events too, by the fields that their fragment declares in
+``SpecFragment.event_accounts``).
 The builder never creates a past-dated ``LifeEvent`` (see
 :mod:`life_model.spec.builder`).
 

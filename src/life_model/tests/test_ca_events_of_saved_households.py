@@ -16,7 +16,8 @@ import unittest
 import yaml
 
 from ..api import build
-from ..spec import dumps, loads, spec_from_model
+from ..spec import build_model, dumps, loads, spec_from_model
+from ..spec.schema import HouseholdSpec
 from ..spec.validate import validate_spec
 from .test_ca_accounts import account
 from .test_ca_death import household
@@ -130,10 +131,11 @@ class TestTheOrderOfTheEvents(unittest.TestCase):
         late = [event("convert_rrsp_to_rrif", 2029), event("convert_rrsp_to_rrif", 2030, account="r2")]
         self.assertEqual(errors(self.spec(*late)), [("events[2]", "event_after_rrsp_became_rrif")])
 
-    def test_a_conversion_before_the_rrsp_is_opened_does_nothing(self):
+    def test_a_conversion_before_the_rrsp_is_opened_is_refused(self):
+        """A household built without the validator runs, and the event does nothing."""
         spec = self.spec(event("convert_rrsp_to_rrif", 2027, account="r2"))
-        self.assertEqual(errors(spec), [])
-        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        self.assertEqual(errors(spec), [("events[1].account", "event_order")])
+        model = build_model(HouseholdSpec.model_validate(spec), seed=1, check=False)
         model.run()
         self.assertEqual(model.household.items["r2"].kind.code, "rrsp")
         self.assertTrue(any("has not opened r2 yet" in one.message for one in model.event_log.list))

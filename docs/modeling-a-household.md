@@ -126,11 +126,11 @@ sale of the collateral clears the bridge through the sale date before depositing
 Set `maturity` to the date the lender must be repaid: everything owed is then paid from spendable cash,
 any gap is carried like a `repay_bridge` event's, and the line closes. A bridge that is drawn with no
 `maturity`, `repay_bridge` or sale of the home after the last draw gets a `bridge_without_repayment` warning.
-A `contribute`, `change_contribution`, `stop_contribution`, `convert_to_roth`, `reserve_cash` or `change_job` event that
-names an account or a job which another event of the same day adds fires after it, and so does the `add_account` event of a
-401(k) or a pension, so one month can open an account and contribute to it. For other same-day events that rely on one
-another, such as the purchase and sale of a home or a country's own events (`convert_rrsp_to_rrif`, `fhsa_transfer`), give
-them IDs that sort in the intended order.
+An event that names an account or a job which another event of the same day adds fires after it: `contribute`,
+`change_contribution`, `stop_contribution`, `reserve_cash`, `change_job`, a country's own events (`convert_to_roth`,
+`convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`), and the `add_account` event of a 401(k) or a
+pension. So one month can open an account and contribute to it. For other same-day events that rely on one another, such as
+the purchase and sale of a home, give them IDs that sort in the intended order.
 
 To set cash aside for a later date, such as a deposit held for a closing, schedule `reserve_cash`
 with the funding `bank` (an account the person owns), the `amount` and a `release_on` date in a

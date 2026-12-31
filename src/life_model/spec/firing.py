@@ -9,13 +9,13 @@
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from .fragments import event_account_fields
 from .schema import (
     AddAccountEvent,
     BuyHomeEvent,
     ChangeContributionEvent,
     ChangeJobEvent,
     ContributeEvent,
-    ConvertToRothEvent,
     EndRentalEvent,
     Job401k,
     MortgageMaturityEvent,
@@ -62,12 +62,12 @@ def event_targets(event: Any) -> list[tuple[str, str]]:
         found = [("account", event.account)]
     elif isinstance(event, ReserveCashEvent):
         found = [("bank", event.bank)]
-    elif isinstance(event, ConvertToRothEvent):
-        found = [("source", event.source), ("target", event.target)]
     elif isinstance(event, ChangeJobEvent):
         found = [("job", event.job)]
     elif isinstance(event, AddAccountEvent):
         found = [(f"account.{field}", target) for field, target in account_targets(event.account)]
+    else:  # a country's own event says which of its fields name accounts
+        found = [(field, getattr(event, field)) for field in event_account_fields(event.action)]
     return [(field, target) for field, target in found if target is not None]
 
 

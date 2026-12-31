@@ -84,6 +84,7 @@ __all__ = [
     "check_point_functions",
     "close_registration",
     "discriminator_values",
+    "event_account_fields",
     "event_builder",
     "extractor_functions",
     "fragment_for",
@@ -228,6 +229,9 @@ class SpecFragment:
     #: The builder of each of ``events``, by action: ``(FragmentEventContext) -> LifeEvents`` (see the module
     #: docstring). An event without one is refused when the household is built.
     event_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
+    #: The fields of ``events`` that name accounts by id, by action (``{"fhsa_transfer": ("account", "to")}``). On a day
+    #: that an ``add_account`` event opens the account, such an event fires after it; one dated before it is an error.
+    event_accounts: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
     #: Election models, each with an ``election`` literal.
     elections: tuple[type[BaseModel], ...] = ()
     #: Public pension entry models, each with a ``program`` literal.
@@ -278,6 +282,8 @@ class SpecFragment:
         for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
+        named = {action: tuple(fields) for action, fields in self.event_accounts.items()}
+        object.__setattr__(self, "event_accounts", MappingProxyType(named))
         kinds = {value for model in self.accounts for value in discriminator_values(model, "kind")}
         for kind, build in self.account_builders.items():
             if kind not in kinds:
@@ -309,6 +315,15 @@ class SpecFragment:
                 raise ValueError(f"fragment {self.country}: a builder for {action!r}, which is not one of its events")
             if not callable(build):
                 raise TypeError(f"fragment {self.country}: the builder for {action!r} is not callable")
+        for action, fields in self.event_accounts.items():
+            model = next((m for m in self.events if action in discriminator_values(m, "action")), None)
+            if model is None:
+                raise ValueError(
+                    f"fragment {self.country}: event_accounts names {action!r}, which is not one of its events"
+                )
+            for name in fields:
+                if name not in model.model_fields:
+                    raise ValueError(f"fragment {self.country}: {action!r} has no field {name!r} to name an account")
         for models, key in (
             (self.accounts, "kind"),
             (self.events, "action"),
@@ -416,6 +431,14 @@ def event_builder(action: str) -> Callable[[Any], Any] | None:
         if build is not None:
             return build
     return None
+
+
+def event_account_fields(action: str) -> tuple[str, ...]:
+    """The fields of a fragment's event ``action`` that name accounts (``SpecFragment.event_accounts``)."""
+    for fragment in _FRAGMENTS.values():
+        if action in fragment.event_accounts:
+            return fragment.event_accounts[action]
+    return ()
 
 
 def account_builder(kind: str) -> Callable[[Any], Any] | None:

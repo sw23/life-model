@@ -268,6 +268,7 @@ is empty by default.
 | `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. |
 | `account_builders` | `{kind: (AccountBuild) -> account}` for each of `accounts`; an account of a kind without one is refused when the household is built. |
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
+| `event_accounts` | `{action: field names}`: the fields of `events` that name accounts by id (`{"fhsa_transfer": ("account", "to")}`). Such an event fires after the `add_account` event of its day that opens the account, and one dated before it is the validator error `event_order`. |
 | `public_pensions` | Public pension entry models with a `program` literal, items of `people[].public_pensions`. |
 | `elections` | Tax election models with an `election` literal (`schema.ElectionBase`), items of `tax_elections`. |
 | `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
