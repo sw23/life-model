@@ -677,8 +677,10 @@ tax:
             retirement_exclusion: {amount: 41200, min_age: 65, less_social_security: true, employer_plans_only: true}
           # vintage: 2026, source: Comptroller of Maryland payroll memo "2026 Maryland State and Local Income Tax Withholding
           # Information" (2026-02-04; same brackets); Employer Withholding Guide (Dec 2025: $3,400 standard deduction).
-          # The 2026 maximum pension exclusion: Comptroller's tax guidance of 2026-04-08, as reported by Bloomberg Tax
-          # on 2026-04-09.
+          # The 2026 maximum pension exclusion ($40,600) is from a secondary report: Bloomberg Tax, 2026-04-09, on the
+          # Comptroller's guidance of 2026-04-08.
+          # TODO(verify): check it by hand against the Comptroller's page, "Tax Guidance - Maryland Pension Exclusion"
+          # (services.marylandcomptroller.gov, KB0010012), which loads by script only.
           # TODO(verify): the joint / head of household standard deduction ($6,850 by TG §10-217(c)'s rule) is not
           # published yet.
           2026:
