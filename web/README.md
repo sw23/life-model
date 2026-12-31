@@ -15,7 +15,7 @@ You need Python 3.12 or later and Node 22.18 or later. From `web/`:
 ```bash
 npm install
 python scripts/build_wheels.py   # builds life-model from this checkout; repeat after changing src/life_model
-npm run warm-start               # optional: lets the app start sooner; repeat after build_wheels.py
+npm run warm-start               # optional: lets the app start sooner; run it after build_wheels.py and before a build
 npm run dev
 ```
 
@@ -96,7 +96,8 @@ A page load starts Python again, which takes seconds. `scripts/warm_start.mjs` p
 Pyodide that the browser runs:
 
 - the modules the app imports, already compiled, so that the browser does not compile them on each load;
-- what the form offers and the results of a new household, which the page shows while Python starts.
+- what the form offers and the results of a new household, which the page shows while Python starts. The build also has the
+  usual growth rates from it: in one made without them, a new salary added before Python has started has no raises.
 
 The page also saves its last results in the browser, and shows them on the next visit if the household and the build
 are the same.
