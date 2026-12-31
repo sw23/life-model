@@ -12,12 +12,11 @@ so households written in Python get them as well.
 
 Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 
-Errors (the builder refuses to build): schema errors, unknown state pack, person without a bank
-account, negative balance, a home purchase whose price the mortgage and the down payment do not cover, event before the
-start year or before the event that adds what it names, a run, a job or a contribution plan that ends before it starts, a
-tax basis above its balance, ``retirement_age < age`` for a person who
-still has a job, a key given twice in the text of a file, Social Security claim age below 62, a ``not_yet_supported`` field set, duplicate
-ids and dangling references.
+Errors (the builder refuses to build): schema errors, a key given twice in the text of a file, unknown state pack,
+person without a bank account, negative balance, a tax basis above its balance, a home purchase whose price the mortgage
+and the down payment do not cover, event before the start year or before the event that adds what it names, a run, a job
+or a contribution plan that ends before it starts, ``retirement_age < age`` for a person who still has a job, Social
+Security claim age below 62, a ``not_yet_supported`` field set, duplicate ids and dangling references.
 
 Warnings: fraction-looking percent, two unmarried adults in one family, every investment account
 on fixed growth (Monte Carlo becomes a no-op for them), mortgage term/origination/balance
@@ -2773,8 +2772,8 @@ class _SpecChecker:
                     source, noun = added_by[target]
                     self.error(
                         f"people[{i}].{path}",
-                        f"{target!r} is added by a '{source.action}' event, so the {noun} would not exist yet when the "
-                        "run starts.",
+                        f"an event ('{source.action}') adds {target!r}, so the {noun} would not exist yet when the run "
+                        "starts.",
                         "add the account with an add_account event after the job starts."
                         if noun == "job"
                         else "list the account in the person's accounts with a balance of 0, or start with an event "
