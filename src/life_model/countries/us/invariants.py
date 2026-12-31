@@ -307,7 +307,8 @@ def _hsa_excess(
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:
     """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}, "iras":
     {account label}, "spouses": {account label: age}}``, the prior year-end pre-tax balance of each living owner's
-    401(k) and traditional IRA, which are IRAs, and the age this year of a spouse who is the account's beneficiary."""
+    401(k) and traditional IRA, which are IRAs, and the age this year of a spouse who is the account's beneficiary. For a run
+    that goes on with a year, ``"left"`` is what each one's minimum still lacks."""
     from ...account.required import spouse_beneficiary
     from ...ledger import account_label
     from .agents.job401k import Job401kAccount
@@ -331,7 +332,14 @@ def pretax_balances(model: "LifeModel") -> dict[str, Any]:
             spouse = spouse_beneficiary(agent)
             if spouse is not None:
                 spouses[account_label(agent)] = spouse.age_in(model.year)
-    return {"pretax": pretax, "iras": iras, "spouses": spouses}
+    snapshot: dict[str, Any] = {"pretax": pretax, "iras": iras, "spouses": spouses}
+    if model.year_in_progress and model.year == model.start_year:
+        # What the year's minimum still lacks: its first months are from before the run.
+        minimums = (agent for agent in model.agents if isinstance(agent, (Job401kAccount, TraditionalIRA)))
+        snapshot["left"] = {
+            account_label(agent): agent.minimum.amount - agent.minimum.taken - agent.minimum.other for agent in minimums
+        }
+    return snapshot
 
 
 @snapshots_at_year_start(pretax_balances)
@@ -374,6 +382,8 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
             required_min_distrib(age, balance, config=ctx.model.config, start_age=start, spouse_age=spouses.get(each))
             for each, _, balance in accounts
         )
+        if "left" in ctx.snapshot:
+            required = sum(ctx.snapshot["left"].get(each, 0.0) for each, _, _ in accounts)
         taken = sum(paid.get(each, 0.0) for each, _, _ in accounts)
         names = " and ".join(ctx.model.ledger.describe(each) for each, _, _ in accounts)
         if required > 0 and taken < required - MONEY_TOLERANCE:

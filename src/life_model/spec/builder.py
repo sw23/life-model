@@ -1463,7 +1463,7 @@ class _Builder:
 
         income, year = person.income, self.model.year
         for one in figures.get("income", ()):
-            payer = None if one.item is None else self.built.items[one.item]
+            payer = None if one.item is None else self.built.items.get(one.item)  # (earmarked cash is built last)
             currency = one.currency or getattr(payer, "currency", None) or person.currency
             place = getattr(payer, "jurisdiction", None) or person.residence_at(year, one.month)
             entry = IncomeEntry(

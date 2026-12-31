@@ -180,6 +180,9 @@ class TestTheYearsLimits(SavedHouseholdCase):
         ira = next(a for a in saved[6].people[0].accounts if a.kind == "traditional_ira")
         self.assertEqual(ira.year_to_date.opening_balance, 900_000)
         self.assertAlmostEqual(ira.year_to_date.minimum_paid, ira.year_to_date.minimum_due / 2)
+        loaded = build_model(saved[6])
+        loaded.checks = "strict"  # (the check of the minimum counts what was paid before the save)
+        loaded.run()
 
     def test_the_earnings_test_of_the_year(self):
         entry = {

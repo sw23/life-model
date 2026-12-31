@@ -1428,8 +1428,8 @@ class _Extractor:
             out.append(s.UnpaidBills(kind="unpaid_bills_debt", balance=person.debt))
         return out
 
-    def home_line(self, line, home_id: str) -> s.HomeEquityLine | s.BridgeLine:
-        """A line of credit secured by the home ``home_id``."""
+    def home_line(self, line, home_id: str, *, repaid: "date | None" = None) -> s.HomeEquityLine | s.BridgeLine:
+        """A line of credit secured by the home ``home_id``: as it stood before the home's sale ``repaid`` it, when it did."""
         from ..debt.bridge import DatedBridgeLine
 
         if isinstance(line, DatedBridgeLine):
@@ -1444,7 +1444,7 @@ class _Extractor:
                 drawn_principal=float(line.drawn_principal),
                 capitalized_interest=float(line.capitalized_interest),
                 accrued_interest=float(line.accrued_interest),
-                accrued_through=line.accrued_through,
+                accrued_through=line.accrued_through or (repaid if line.drawn_principal else None),
                 # A line past its maturity is closed (no credit, nothing owed).
                 maturity=line.maturity
                 if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
@@ -1525,11 +1525,12 @@ class _Extractor:
             home_id = self.item_id(home, self.sold_home_id(person, home) or f"{self.pid(person)}_sold_{number}")
             assert home_id is not None
             lines = [line for line in kept.home_equity_lines if line.home.unique_id == home.unique_id]
+            when = date(self.start, home.left_in, 1)
             out.append(
                 {
                     "month": home.left_in,
                     "home": self.home(person, home, number),
-                    "lines": [self.home_line(line, home_id) for line in lines] or None,
+                    "lines": [self.home_line(line, home_id, repaid=when) for line in lines] or None,
                 }
             )
         return out
