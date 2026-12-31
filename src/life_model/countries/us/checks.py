@@ -11,7 +11,8 @@ the U.S. config only when the spec gives it something to check:
 * ``run:countries``: every state named (``meta.default_state``, a residency entry or a move in the
   U.S.) needs a state tax pack (``unknown_state``);
 * ``person:retirement_age``: the Social Security claim age is not below the earliest (``ss_claim_too_early``);
-* ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person;
+* ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person; an
+  IRA's plan, sweep or dated contribution has a year with compensation;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
   to it;
 * ``person:pensions``: a pension's after-tax contributions with a start before December 1996; Social Security's earnings record (no year before 1978), birth-year full retirement age and
@@ -132,13 +133,111 @@ def check_conversion_refs(checker: Any, accounts: dict, source: Any, target: Any
 
 
 def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
-    """The standing Roth conversion's accounts, then the payroll checks (:func:`check_payroll`)."""
+    """The standing Roth conversion's accounts, IRA contributions without compensation (:func:`check_ira_compensation`),
+    then the payroll checks (:func:`check_payroll`)."""
     rc = p.roth_conversion
     if rc is not None:
         accounts = checker._person_accounts(p)
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
     check_business_plan(checker, p, path)
+    check_ira_compensation(checker, p, path)
     check_payroll(checker, p, path)
+
+
+#: The kinds that take no more than the year's compensation (IRC §219(b)(1)(B), §408A(c)(2)).
+_IRA_KINDS = ("traditional_ira", "roth_ira")
+
+
+def _year_of(value: Any, default: int) -> int:
+    """The year of a year or a ``YYYY-MM`` month; ``default`` when unset."""
+    return default if value is None else int(str(value)[:4])
+
+
+def _work_spans(checker: Any, p: Any) -> "list[tuple[int, int]]":
+    """The years, first and last, in which ``p`` can have pay from each job or business: up to the retirement, and from an
+    event that starts one on (to the end of the run when it starts after the retirement, which ends only the jobs of the
+    time). A job that an event stops counts to its own end."""
+    from ...spec import schema as s
+
+    birth_year, birth_month = checker._birth(p)
+    retirement = checker._month(birth_year, birth_month) + round(p.retirement_age * 12)
+    last = retirement // 12  # the month the retirement age is reached is still paid
+
+    def span(job: Any, first: int, latest: int) -> tuple[int, int]:
+        # A business has no first and last month of its own.
+        start = _year_of(getattr(job, "start_year", None), first)
+        return max(first, start), min(latest, _year_of(getattr(job, "end_year", None), latest))
+
+    spans = [span(job, checker.start, last) for job in p.jobs]
+    by_id = _events_by_id(checker)
+    for event in checker.spec.events:
+        if isinstance(event, s.ChangeJobEvent) and event.person == p.id and event.new_job is not None:
+            starts = checker._event_index(event, by_id)
+            if starts is not None:
+                spans.append(span(event.new_job, starts // 12, checker.end if starts > retirement else last))
+    return spans
+
+
+def _events_by_id(checker: Any) -> dict:
+    return {event.id: event for event in checker.spec.events if event.id is not None}
+
+
+def _joint_partners(checker: Any, p: Any) -> list:
+    """Everyone ``p`` is or gets married to, unless the couple files separately for the whole run."""
+    spec = checker.spec
+    pairs = [tuple(m.spouses) for m in spec.relationships.marriages]
+    pairs += [(e.person, e.spouse) for e in spec.events if e.action == "marry"]
+    ids = {other for pair in pairs if p.id in pair for other in pair} - {p.id}
+    for item in spec.tax_elections or ():
+        if item.election == "married_filing_separately" and item.from_ is None and item.until is None:
+            if item.person == p.id:
+                return []
+            ids.discard(item.person)
+    return [checker.people[i] for i in ids if i in checker.people]
+
+
+def check_ira_compensation(checker: Any, p: Any, path: str) -> None:
+    """Warn of a contribution plan, a savings sweep or a dated contribution into an IRA that would put nothing in: neither
+    the person nor a spouse on a joint return has compensation in any of its years. The year a run starts within is not held
+    to the compensation (:mod:`~life_model.countries.us.compensation`), so there the years after it count."""
+    from ...spec import schema as s
+
+    accounts = checker._person_accounts(p)
+
+    def is_ira(account_id: Any) -> bool:
+        account = accounts.get(account_id)
+        return account is not None and account.kind in _IRA_KINDS
+
+    found: list[tuple[str, str, int, int]] = []
+    for k, plan in enumerate(p.contribution_plans or ()):
+        if plan.profit_pct is None and is_ira(plan.account):
+            last = _year_of(plan.end, checker.end)
+            if plan.until_age is not None:
+                last = min(last, checker._year_at(p, plan.until_age))
+            found.append((f"{path}.contribution_plans[{k}]", "the plan", _year_of(plan.start, checker.start), last))
+    if p.savings_policy is not None and is_ira(p.savings_policy.sweep_to):
+        found.append((f"{path}.savings_policy.sweep_to", "the sweep", checker.start, checker.end))
+    for k, event in enumerate(checker.spec.events):
+        if isinstance(event, s.ContributeEvent) and event.person == p.id and is_ira(event.account):
+            year = checker.resolve(event.at, event.person, _events_by_id(checker))
+            if year is not None:
+                found.append((f"events[{k}]", "the contribution", year, year))
+    if not found:
+        return
+    spans = [span for who in (p, *_joint_partners(checker, p)) for span in _work_spans(checker, who)]
+    whole = checker.start if checker.start_month == 1 else checker.start + 1
+    for where, what, first, last in found:
+        begins = max(first, checker.start)
+        first, last = max(first, whole), min(last, checker.end)
+        when = "" if begins == first else f" after {checker.start}"
+        if first <= last and not any(start <= last and first <= end for start, end in spans):
+            checker.warn(
+                where,
+                f"{what} puts nothing in the IRA{when}: an IRA takes no more than the year's compensation (wages or business "
+                f"profit; a spouse's counts on a joint return), and {p.name} has none in those years.",
+                "send the money to a brokerage or bank account, or remove it.",
+                "ira_without_compensation",
+            )
 
 
 def check_business_plan(checker: Any, p: Any, path: str) -> None:

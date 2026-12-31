@@ -536,12 +536,16 @@ tax:
           2026: *nj
       VA:
         # One schedule for every status. The age deduction ($12,000 per filer 65 or older, against any income) is
-        # reduced a dollar per dollar of AGI over $50,000 ($75,000 married; Social Security not subtracted here).
+        # reduced a dollar per dollar of AFAGI over $50,000 ($75,000 married): federal AGI less the taxable Social
+        # Security benefits (Form 760 instructions, Age 65 and Older Deduction Worksheet, p.10; Va. Code 58.1-322.03(5)(b)).
+        # Married filers measure it on the income of both, also on separate returns, each taking half of the couple's
+        # deduction (the worksheet's lines 1 to 15). Born on or before January 1, 1939: no income limit (Va. Code
+        # 58.1-322.03(5)(a); the instructions, p.11).
         # A qualifying surviving spouse files as single (Virginia Tax, Filing Status). For 2025 a filer is 65 if born on or
         # before January 1, 1961 (Form 760 instructions, pp.9 and 11).
         years:
-          # vintage: 2025, source: Virginia Tax 2025 Form 760 Instructions p.35 (rates), p.9 (exemptions), p.11 (standard and
-          # age deductions)
+          # vintage: 2025, source: Virginia Tax 2025 Form 760 Instructions p.35 (rates), p.9 (exemptions), pp.10-11 (standard
+          # and age deductions)
           2025: &va
             brackets:
               single: [[0, 3000, 2.0], [3001, 5000, 3.0], [5001, 17000, 5.0], [17001, .inf, 5.75]]
@@ -552,7 +556,9 @@ tax:
             additional_exemption_65: 800
             age_attained_day_before_birthday: true
             retirement_exclusion:
-              - {amount: 12000, min_age: 65, applies_to: any, phaseout_start: {single: 50000, married_filing_jointly: 75000, married_filing_separately: 75000}}
+              - {amount: 12000, min_age: 65, applies_to: any, born_through: 1938, january_1_as_year_before: true}
+              - {amount: 12000, min_age: 65, applies_to: any, born_from: 1939, january_1_as_year_before: true, phaseout_start: {single: 50000, married_filing_jointly: 75000, married_filing_separately: 75000}, separate_spouses_share: true}
+            income_limits_on: federal_agi_less_social_security
           # vintage: 2026, source: Virginia Tax 2026 Form 760ES (Rev. 09/25); Va. Code 58.1-322.03 (standard deduction through
           # 2026)
           2026: *va

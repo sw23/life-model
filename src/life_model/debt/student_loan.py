@@ -274,6 +274,10 @@ class StudentLoan(Loan):
             return StudentLoanRepaymentPlan.REPAYMENT_ASSISTANCE_PLAN
         return StudentLoanRepaymentPlan.STANDARD
 
+    @property
+    def owed(self) -> float:
+        return self.principal + self.deferred_interest
+
     def service_year(self) -> float:
         """Service the loan for one year (twelve monthly payments, then the year-end
         capitalization of deferred interest). For direct callers; the engine services it monthly."""
@@ -299,6 +303,15 @@ class StudentLoan(Loan):
         if self.deferred_interest:
             # Unsubsidized interest accrued during deferment capitalizes onto the principal.
             self.principal += self.deferred_interest
+            capitalized = f"interest capitalized: {self.school_name}"
+            self.model.ledger.post(
+                self.deferred_interest,
+                FlowKind.DEBT_SERVICE,
+                from_account=self,
+                sink=capitalized,
+                cause=capitalized,
+                agent=self.person,
+            )
             self.deferred_interest = 0.0
         if self.in_deferment and self.deferment_until is not None and self.model.year >= self.deferment_until:
             # Deferment ends: repayment starts in January, the payment re-amortizing the (capitalized)
@@ -366,7 +379,7 @@ class StudentLoan(Loan):
         """What ``borrower`` owes on federal loans, in this loan's currency. A loan counts whatever plan it is on (34 CFR
         685.209(b)(5)); a PLUS loan counts as a graduate student's (a parent's would not, nor be allowed on the plan)."""
         return math.fsum(
-            self.model.fx.convert(loan.principal + loan.deferred_interest, loan.currency, self.currency)
+            self.model.fx.convert(loan.owed, loan.currency, self.currency)
             for loan in self._loans_in_country(borrower)
             if loan.loan_type not in _NOT_FEDERAL
         )

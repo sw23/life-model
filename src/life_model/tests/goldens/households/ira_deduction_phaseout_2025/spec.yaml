@@ -34,6 +34,7 @@ people:
     job: sam_job
     pretax_balance: 10000
     pretax_contrib_pct: 0
+    after_tax_contrib_pct: 1
     growth_pct: 0
   - kind: traditional_ira
     id: sam_ira

@@ -15,7 +15,7 @@ You need Python 3.12 or later and Node 22.18 or later. From `web/`:
 ```bash
 npm install
 python scripts/build_wheels.py   # builds life-model from this checkout; repeat after changing src/life_model
-npm run warm-start               # optional: lets the app start sooner; repeat after build_wheels.py
+npm run warm-start               # optional: lets the app start sooner; run it after build_wheels.py and before a build
 npm run dev
 ```
 
@@ -26,12 +26,21 @@ Then open <http://localhost:5173/life-model/>. Pyodide and its packages come fro
 ```bash
 npm test                      # household edits and formatting
 npm run build                 # type check and production build, in web/dist
-npm run smoke                 # runs the build in your installed Chrome
+npm run smoke                 # runs the build in your installed Chrome, and types into the form
 python -m pytest web/tests    # the Python bridge, and every edit the form offers; from the repository root
 ```
 
 `web/tests/form_edits.mjs` applies each edit to a new household and to every example, and `test_form_edits.py` checks
 that the simulator accepts the results. When the form gains an edit, add it there.
+
+An edit can depend on what it changes: a new age moves the years someone has lived in Canada. So a `NumberField` makes each
+text typed in it an edit of the household as it was before the first one, and typing 46 over 45 never goes through an age
+of 4. `typeInForm` in `scripts/smoke.mjs` types a digit at a time to check it.
+
+`HouseholdEditor` keeps each new salary that nobody has entered at what the job would pay, after every edit (`followPay`).
+
+A warning that the simulator gives while it runs is for its developers. `bridge.py` gives each a code, and `Findings.tsx` a text
+for visitors. A test fails when `src/life_model` gains a warning without a code.
 
 ## AI agents
 
@@ -46,8 +55,9 @@ The page offers tools to an AI agent in the browser through [WebMCP](https://dev
 | `change_household` | Apply a JSON merge patch, and return the new results |
 | `replace_household` | Start from YAML, an example or a new household in any country the form knows |
 
-A change that the simulator would refuse is not made, and the page offers to undo one that is. The tools are only for
-agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
+A change that the simulator would refuse is not made, nor is one while the visitor is typing a number. The page offers to undo
+one that is made, until it is closed or reloaded. The tools are only for agents that the visitor runs: the page sends nothing
+itself, but an agent sends what it reads to its provider.
 
 WebMCP is experimental. On <https://sw23.github.io> Chrome has it through an origin trial, whose token is in `index.html`
 and expires on March 30, 2027. Anywhere else, such as on localhost, turn on `chrome://flags/#enable-webmcp-testing`. Other
@@ -86,7 +96,8 @@ A page load starts Python again, which takes seconds. `scripts/warm_start.mjs` p
 Pyodide that the browser runs:
 
 - the modules the app imports, already compiled, so that the browser does not compile them on each load;
-- what the form offers and the results of a new household, which the page shows while Python starts.
+- what the form offers and the results of a new household, which the page shows while Python starts. The build also has the
+  usual growth rates from it: in one made without them, a new salary added before Python has started has no raises.
 
 The page also saves its last results in the browser, and shows them on the next visit if the household and the build
 are the same.

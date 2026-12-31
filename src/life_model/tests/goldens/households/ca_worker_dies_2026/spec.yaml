@@ -1,0 +1,27 @@
+# An Ontario employee who dies in June, and the heir, who runs a business: the CPP and EI of both.
+meta: {name: ca-worker-dies-2026, start_year: 2026, end_year: 2026, default_country: CA, accepted_warnings: [zero_growth, unmarried_adults]}
+people:
+  - id: pat
+    name: Pat
+    age: 45
+    birth: '1980-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 24000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: bank, company: Community Bank, balance: 40000, interest_pct: 0}
+    jobs:
+      - {id: job, company: Example Analytics, salary_annual: 120000}
+  - id: robin
+    name: Robin
+    age: 45
+    birth: '1980-06'
+    retirement_age: 65
+    residency: [{country: CA, province: 'ON'}]
+    spending: {amount_annual: 12000, growth_pct: 0}
+    accounts:
+      - {kind: bank, id: savings, company: Credit Union, balance: 50000, interest_pct: 0}
+    jobs:
+      - {kind: self_employed, id: shop, business: Example Consulting LLC, net_profit_annual: 45000}
+events:
+  - {action: die, person: pat, at: {year: 2026, month: 6}}

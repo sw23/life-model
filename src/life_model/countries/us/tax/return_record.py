@@ -286,8 +286,10 @@ class TaxReturn:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "TaxReturn":
-        """Rebuild a record from :meth:`to_dict` output."""
+        """Rebuild a record from :meth:`to_dict` output. A record without the gross pension line (one that 0.6.0 wrote)
+        has the taxable part for it, all that the record knows of the payments."""
         data = dict(data)
+        data.setdefault("pensions_and_annuities_gross", data["pensions_and_annuities"])
         data["member_ids"] = tuple(data["member_ids"])
         data["member_names"] = tuple(data["member_names"])
         data["ordinary_brackets"] = tuple(tuple(row) for row in data["ordinary_brackets"])

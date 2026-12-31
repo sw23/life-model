@@ -1,3 +1,4 @@
+import { own } from "../base.ts";
 import type { Household, Meta, Person, Residence } from "../types";
 import { CA } from "./ca.ts";
 import type { AccountKind, CountryForm } from "./form";
@@ -11,7 +12,7 @@ export const COUNTRY_CODES = Object.keys(COUNTRIES) as Country[];
 /** Where the simulator has people live when a household does not say. */
 export const DEFAULT_COUNTRY: Country = "US";
 
-export const isCountry = (code: unknown): code is Country => typeof code === "string" && code in COUNTRIES;
+export const isCountry = (code: unknown): code is Country => typeof code === "string" && Object.hasOwn(COUNTRIES, code);
 
 /** What the form knows about a country; undefined for one it does not know. */
 export const formOf = (code: string | undefined): CountryForm | undefined => (isCountry(code) ? COUNTRIES[code] : undefined);
@@ -34,7 +35,7 @@ const ALL_ACCOUNTS: Record<string, AccountKind | undefined> = Object.assign(
   COMMON_ACCOUNTS,
 );
 
-export const accountKind = (kind: string): AccountKind | undefined => ALL_ACCOUNTS[kind];
+export const accountKind = (kind: string): AccountKind | undefined => own(ALL_ACCOUNTS, kind);
 export const accountName = (kind: string): string => accountKind(kind)?.name ?? kind;
 
 /** The accounts the form can add for someone in a country. */

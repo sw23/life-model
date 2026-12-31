@@ -192,10 +192,11 @@ class ACBPools(PoolBasis):
 
 @dataclass(frozen=True)
 class Withheld:
-    """One contribution an employer withheld (``employer``: the record its jobs share), in CAD: its item ``name``, the
-    ``month``, the ``amount`` and the ``wages`` it was figured on."""
+    """One contribution an employer withheld (``employer``: the record its jobs share) from a payment for ``job``, in CAD: its
+    item ``name``, the ``month``, the ``amount`` and the ``wages`` it was figured on."""
 
     employer: Any
+    job: Any
     month: int
     name: str
     amount: float
@@ -218,6 +219,24 @@ class CAPayments:
     def employer_wages(self, employer: Any, name: str, months: range) -> float:
         """The wages ``employer`` withheld the contribution ``name`` on in ``months``."""
         return sum(w.wages for w in self.by_employer if w.employer is employer and w.name == name and w.month in months)
+
+    def wages(self, model: Any, year: int) -> list[dict[int, float]]:
+        """What each employer that withheld a contribution paid in ``year``, the current one: its payroll wages by month, in
+        CAD at the rate of each month. A job counts when something was withheld from its pay for this person, so whoever
+        inherits the job of somebody who dies has none of its wages."""
+        if year != model.year:
+            return []
+        jobs = {id(one.job) for one in self.by_employer}
+        paid = []
+        for employer in {id(one.employer): one.employer for one in self.by_employer}.values():
+            by_month: dict[int, float] = {}
+            for payment in employer.payments:
+                if id(payment.job) in jobs:
+                    month = model.month - (model.period - payment.period)
+                    wages = model.fx.convert(payment.payroll_wages, payment.job.currency, "CAD", when=(year, month))
+                    by_month[month] = by_month.get(month, 0.0) + wages
+            paid.append(by_month)
+        return paid
 
 
 @dataclass
@@ -290,6 +309,8 @@ class CAProfile(CountryProfile):
         self.designated_before: frozenset[int] = frozenset()
         #: The year the person married their spouse, None for a marriage from before the run.
         self.married_in: int | None = None
+        #: The year and month of that marriage, None for one from before the run.
+        self.married_on: tuple[int, int] | None = None
         #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.
         self.cpp = CPPStanding()
         #: Old Age Security: the years stated and the pension awarded.
@@ -304,6 +325,13 @@ class CAProfile(CountryProfile):
         self.probate_value: float | None = None
         #: The children the person left to an heir, for their last return (``children.leave_children``).
         self.children_left: tuple[Any, ...] = ()
+        #: What the household had paid for the care of each of its children in the year by the person's death, for the
+        #: same.
+        self.care_paid: tuple[tuple[Any, float], ...] = ()
+        #: The homes of spouses who died, with the month of the death (``first_home.keep_homes``).
+        self.late_spouses_homes: tuple[tuple[int, Any], ...] = ()
+        #: Which payer was given the person's personal amounts on Form TD1, ``(month, {id(payer): whether it was})``.
+        self.td1: tuple[int, dict[int, bool]] = (-1, {})
         #: Returns from before the run, by year (:meth:`add_earlier_return`).
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
@@ -363,7 +391,8 @@ class CAProfile(CountryProfile):
         """Keep the year of a marriage in the run. The couple's benefits are figured on both incomes from the next month (once
         both are married: the engine tells each in turn)."""
         model = self.person.model
-        self.married_in = model.year if has_started(model) else None
+        self.married_on = (model.year, model.month) if has_started(model) else None
+        self.married_in = None if self.married_on is None else self.married_on[0]
         if spouse.spouse is self.person and self.country in spouse.profiles:
             refigure(family_of(self.person))
 

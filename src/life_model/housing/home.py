@@ -132,6 +132,13 @@ class Home(LifeModelAgent):
                 at the first death (IRC §1014(b)(6)). None: by the law of the state in its ``jurisdiction``
                 (:func:`~life_model.property_rules.is_community_property`).
         """
+        if purchase is not None and not isinstance(purchase, HomePurchase):
+            instead = (
+                "for a home already owned, leave it out"
+                if purchase is False
+                else "for a home being bought now, write purchase=HomePurchase(down_payment=..., closing_cost_pct=...)"
+            )
+            raise TypeError(f"Home purchase must be a HomePurchase or None, not {purchase!r}: {instead}")
         person = owner
         if purchase is not None and purchase.cash_only:
             from .closing import check_cash_purchase, closing_transfer_tax

@@ -1,4 +1,4 @@
-import type { Rate, Regions } from "../household/edit";
+import type { Regions, UsualRates } from "../household/edit";
 import type { Household } from "../household/types";
 
 export interface Finding {
@@ -7,6 +7,8 @@ export interface Finding {
   message: string;
   fix: string | null;
   code: string;
+  /** What the page's own text for some codes names, such as a year. */
+  details?: Record<string, string>;
 }
 
 export interface YearRow {
@@ -62,8 +64,7 @@ export interface Catalog {
   regions: Regions;
   /** Percent, by country, for a person in a region that is not in `regions`; a country may have none. */
   flatRates: Partial<Record<string, number>>;
-  /** The usual growth rates, in percent a year. */
-  rates: Partial<Record<Rate, number>>;
+  rates: UsualRates;
 }
 
 /** A household and what it comes to. */

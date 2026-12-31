@@ -324,8 +324,14 @@ Maryland and Massachusetts too, whose forms do not say. Where the older spouse d
 first, also when that spouse died in the year.
 
 **Income limits.** `income_limits_on` says which income the pack's limits, bands
-and phase-outs read: `federal_agi` (the default), or `state_income`, the state's
+and phase-outs read: `federal_agi` (the default), `federal_agi_less_social_security`,
+without the taxable benefits in it (Virginia's age deduction), or `state_income`, the state's
 own total, without Social Security and Treasury interest (New Jersey, Ohio).
+With `separate_spouses_share: true` on a `retirement_exclusion` with a `phaseout_start`, a couple's separate
+returns are limited on the income of both and each takes half of what the two are left with (Virginia; the
+return figured first counts the spouse's income before their December withdrawals). `born_from` / `born_through` say
+whom a rule covers; with `january_1_as_year_before: true` a birth on January 1 counts for the year before (Virginia: no
+income limit for those born on or before January 1, 1939).
 
 **Part-year residents.** Income entries carry the month they were booked in;
 each month's income belongs to the head's state that month (wages by the
@@ -393,7 +399,8 @@ Additional Medicare Tax starts to be withheld and the $1,000,000 go by employer:
 person's jobs with the same `company` in the same country are one employer.
 `tax.federal.estimated_tax` holds Form 2210's rules (90% / 100% / 110% over
 $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
-by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`
+by quarter (later quarters reuse the latest). The return of someone who died, or of a couple who both died, is
+charged only for the installments due before the (later) death, with interest to it. `tax_years.<year>.premium_tax_credit`
 holds Form 8962's applicable percentage bands, the poverty guideline the year's
 return uses, the 400% cap (none 2021-2025) and the repayment limits (none from
 2026). Under 100% of the poverty line the credit is allowed only when some of it was paid in
@@ -437,7 +444,7 @@ The 2024-2027 entries also carry (each stamped with its Rev. Proc., IRS notice o
 | `eitc` | earned income credit: earned income amount, maximum credit, phase-out thresholds (joint and other) for 0-3+ children, the investment income limit | Rev. Proc. §32 table |
 | `dependent_care` | §129 exclusion ($5,000; $7,500 from 2026) and the §21 rate schedule (35%-20%; OBBBA's 50%-35%-20% from 2026) | IRC §21, §129; OBBBA §§70404-70405 |
 | `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026, 2026-66 for 2027); Form 8880 line 4 |
-| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
+| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts. A worker is covered in a year in which anything goes into the 401(k) or self-employed plan of one of their jobs, also one that ended in it (a plan that nobody pays into covers nobody), and in a year in which a job with a pension that still accrues pays them; on a separate return the spouse's coverage counts too (the $0-$10,000 range), since the model's spouses live together | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
 | `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security (which this deduction does not lower), plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet); IRC §86(b)(2)(A) |
 | `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k from 2026) and the minimum deduction ($400 in 2026, $415 in 2027) | Rev. Proc.; OBBBA §70105 |
@@ -600,6 +607,18 @@ Contribution limits are enforced per person per year and reset at year end:
   counts only the months it simulated. A solo 401(k) is not affected, since a business's profit is not wages.
 - `retirement.ira.contribution_limit` — one limit shared by a person's Roth and Traditional
   IRAs, plus the year's `limit_ira_catch_up` from age 50.
+  They take no more than the year's compensation, on a joint return the couple's (IRC §219(b)(1)(B) and (c), §408A(c)(2)):
+  wages, and business profit less half the self-employment tax and the owner's own plan contributions, but not a pension,
+  interest or Social Security. A non-resident alien's pay counts only for work done in the U.S. A contribution plan, a
+  sweep or a dated contribution puts nothing in an IRA in a year in which nobody on the return has been paid, has a job
+  still to pay, or may be paid by an event scheduled for later in the year (a new job, a severance, a marriage to somebody
+  with a job, or a Python event, which does not say what it does). What a year puts in over its compensation goes back to
+  the bank at the year end, the Roth IRA's first, and is not deducted; what was converted to a Roth IRA in the meantime
+  comes out of that one, and that part of the conversion is not income. So does a Roth contribution over the income
+  limit. The contribution comes out with its net income (IRC §408(d)(4); Treas. Reg. §1.408-11, the last contributions
+  first), which is income of the year without the 10% additional tax. In a run that starts within a year, that year's
+  contributions are not held to the compensation, since the model does not know what was paid before the start. The
+  validator warns of an IRA contribution that would put nothing in (`ira_without_compensation`).
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus
   `catch_up_amount` from `catch_up_age`. Employer contributions count against the same limit. Both are
   prorated by the months of HDHP coverage an HSA states (`hdhp_start` / `hdhp_end`): a twelfth for each

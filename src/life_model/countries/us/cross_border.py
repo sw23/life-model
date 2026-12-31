@@ -66,7 +66,7 @@ from ...cross_border import (
 )
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
-from .income_rules import US_TAX_CURRENCY, ledger_self_employment_income, ledger_wages
+from .income_rules import US_TAX_CURRENCY
 from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
@@ -737,30 +737,6 @@ class USReturnAbroad:
         head = self.unit.members[0]
         year = head.model.year
         return sum(head.residence_at(year, month).country == US for month in range(1, 13)) > 6
-
-    @staticmethod
-    def taxable_compensation(member: Any) -> float:
-        """``member``'s compensation the U.S. taxes this year: wages and self-employment income the return sees,
-        less what the exclusion leaves out (an IRA contribution's limit, §219(b)(1)(B), §911(d)(9))."""
-        ledger = member.income
-        view = view_of(member)
-        compensation = ledger_wages(ledger) + max(0.0, ledger_self_employment_income(ledger))
-        return max(0.0, compensation - (view.excluded if view is not None else 0.0))
-
-    def compensation_limit(self, member: Any) -> float:
-        """The most ``member`` may put in IRAs on this return by the compensation test: their own U.S.-taxable
-        compensation (:meth:`taxable_compensation`, §219(b)(1)(B)) or, on a joint return when the spouse's is larger,
-        that plus the spouse's less the spouse's own IRA contributions, traditional and Roth (§219(c)(1))."""
-        own = self.taxable_compensation(member)
-        others = [m for m in self.unit.members if m is not member]
-        if not others or self.unit.filing_status.name != "MARRIED_FILING_JOINTLY":
-            return own
-        (spouse,) = others
-        theirs = self.taxable_compensation(spouse)
-        if theirs <= own:
-            return own
-        contributed = sum(a.contributions_ytd for a in (*spouse.traditional_iras, *spouse.roth_iras))
-        return own + max(0.0, theirs - contributed)
 
     def foreign_income(self) -> "dict[str, float]":
         """The return's foreign-source income by income category, in dollars, as the return sees it (before the

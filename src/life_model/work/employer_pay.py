@@ -15,13 +15,14 @@ paid *before* a payment is therefore the same however often it is figured: never
 after it.
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
     from .job import Job
 
-__all__ = ["EmployerPay", "EmployerPayment", "PaidBefore", "employer_pay_for"]
+__all__ = ["EmployerPay", "EmployerPayment", "MonthBefore", "PaidBefore", "employer_pay_for"]
 
 
 @dataclass(eq=False)
@@ -43,6 +44,14 @@ class PaidBefore(NamedTuple):
     supplemental: float
 
 
+class MonthBefore(NamedTuple):
+    """What an employer paid earlier in the month, for whichever job."""
+
+    regular: float
+    supplemental: float
+    payroll_wages: float
+
+
 class EmployerPay:
     """An employer's payments to one person in the current year, in the order they were made."""
 
@@ -62,18 +71,39 @@ class EmployerPay:
         self._this_year().append(payment)
         return payment
 
-    def before(self, payment: EmployerPayment | None = None, *, currency: str | None = None) -> PaidBefore:
-        """The year's payments made before ``payment`` (all of them when it is None or not recorded this year), in
-        ``currency`` at this month's rate (default: as paid)."""
-        payroll_wages = supplemental = 0.0
+    @property
+    def payments(self) -> tuple[EmployerPayment, ...]:
+        """The year's payments so far."""
+        return tuple(self._this_year())
+
+    def _earlier(
+        self, payment: EmployerPayment | None, currency: str | None
+    ) -> "Iterator[tuple[EmployerPayment, float]]":
+        """The year's payments made before ``payment``, each with the rate into ``currency`` this month."""
         for earlier in self._this_year():
             if earlier is payment:
                 break
             paid_in = earlier.job.currency
-            rate = 1.0 if currency is None or paid_in == currency else self.model.fx.rate(paid_in, currency)
+            yield earlier, 1.0 if currency is None or paid_in == currency else self.model.fx.rate(paid_in, currency)
+
+    def before(self, payment: EmployerPayment | None = None, *, currency: str | None = None) -> PaidBefore:
+        """The year's payments made before ``payment`` (all of them when it is None or not recorded this year), in
+        ``currency`` at this month's rate (default: as paid)."""
+        payroll_wages = supplemental = 0.0
+        for earlier, rate in self._earlier(payment, currency):
             payroll_wages += earlier.payroll_wages * rate
             supplemental += earlier.supplemental * rate
         return PaidBefore(payroll_wages, supplemental)
+
+    def month_before(self, payment: EmployerPayment | None = None, *, currency: str | None = None) -> MonthBefore:
+        """The payments of :meth:`before` that were made this month."""
+        regular = supplemental = payroll_wages = 0.0
+        for earlier, rate in self._earlier(payment, currency):
+            if earlier.period == self.model.period:
+                regular += earlier.regular * rate
+                supplemental += earlier.supplemental * rate
+                payroll_wages += earlier.payroll_wages * rate
+        return MonthBefore(regular, supplemental, payroll_wages)
 
     def this_month(self, job: "Job") -> list[EmployerPayment]:
         """The payments made for ``job`` this month."""
