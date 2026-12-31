@@ -885,6 +885,9 @@ class USFilingUnit:
         benefits = {m.unique_id: ledger_social_security_benefits(m.income) for m in self.members}
         total = sum(benefits.values())
         if total <= 0:
+            # Repaid in full: nothing is taxable (§86(d)(2)(A)), whatever an earlier computation recorded.
+            for member in self.members:
+                set_taxable_social_security(member.income, 0.0)
             return
         taxable = self.taxable_social_security(additional_income, additional_preferential)
         for member in self.members:

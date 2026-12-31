@@ -9,8 +9,14 @@ return for the year it asks about."""
 
 import unittest
 
+from ..countries.us.filing_unit import USFilingUnit
 from ..countries.us.profile import us_profile
+from ..countries.us.tax.federal import FilingStatus
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
 from ..spec import HouseholdSpec, build_household
+from ..tax.income import IncomeType
 
 
 def _person(pid: str, *, pension: float = 0.0, claim_age: int = 67, birth: str = "1956-01", **fields) -> dict:
@@ -101,6 +107,22 @@ class TestTheIncomeMedicareReadsFirst(unittest.TestCase):
         self.assertIsNotNone(estimates["fixed"])
         self.assertAlmostEqual(estimates["projected"][1], estimates["fixed"][1], places=2)
         self.assertAlmostEqual(costs["projected"], costs["fixed"], places=2)
+
+
+class TestBenefitsPaidBack(unittest.TestCase):
+    def test_none_is_taxable_when_all_of_them_are_repaid(self):
+        """Net benefits of nothing or less leave nothing in the income (§86(d)(2)(A)), also after a tax figured before."""
+        model = LifeModel(start_year=2026, end_year=2026)
+        person = Person(Family(model), "Alex", 70, 95, Spending(model, 0), state="TX")
+        unit = USFilingUnit([person], FilingStatus.SINGLE)
+        person.income.add(IncomeType.PENSION, 60_000, source="pension")
+        person.income.add_social_security(30_000)
+        unit.get_income_taxes_due()
+        self.assertAlmostEqual(unit.agi(), 60_000 + 0.85 * 30_000, places=2)
+        for repaid in (30_000, 10_000):
+            person.income.repay_social_security(repaid)
+            unit.get_income_taxes_due()
+            self.assertEqual(unit.agi(), 60_000)
 
 
 if __name__ == "__main__":
