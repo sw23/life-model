@@ -18,6 +18,7 @@ from .employer_pay import EmployerPayment, employer_pay_for
 from .pay import PayArrangement, Wages
 
 if TYPE_CHECKING:
+    from ..tax_system import StockPurchaseLimits
     from .employer_plan import EmployerPlan, PayPart
     from .stock import ESPP, StockPlan
 
@@ -603,6 +604,12 @@ class Job(LifeModelAgent):
 
             work = self._work_system = get_country(self.jurisdiction.country).tax_system
         return work
+
+    def stock_purchase_limits(self) -> "StockPurchaseLimits | None":
+        """What the law of the job's country lets an employee stock purchase plan give this year, or None for no limit
+        (:meth:`TaxSystem.stock_purchase_limits <life_model.tax_system.TaxSystem.stock_purchase_limits>`)."""
+        work = self._work_tax_system()
+        return None if work is None else work.stock_purchase_limits(self.model.year)
 
     def record_coverage(self, wages: float, *, kind: str = "wages", items: tuple = ()) -> None:
         """Write one payment's public pension coverage to the owner's records: the work system's

@@ -450,7 +450,7 @@ Builds: `ESPP`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `contribution_pct` | number | percent (typically > 1) | **required** | `ESPP.contribution_pct` | Contribution, percent of gross pay (after tax). |
-| `discount_pct` | number | percent (typically > 1) | `15.0` | `ESPP.discount_pct` | Purchase discount (at most 15, IRC §423(b)(6)). |
+| `discount_pct` | number | percent (typically > 1) | `15.0` | `ESPP.discount_pct` | Purchase discount, up to what the law of the job's country allows (15 in the U.S., IRC §423(b)(6)). |
 | `purchase_months` | list[integer] |  | `[6, 12]` | `ESPP.purchase_months` | Months the plan buys in. |
 | `lookback` | boolean |  | `False` | `ESPP.lookback` | The price uses the lower of the offering-start and purchase prices. |
 | `disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `ESPP.disposition` | Sell the shares at purchase, or hold them in the first brokerage account. |

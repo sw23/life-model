@@ -904,12 +904,11 @@ class EmployeeStockPurchasePlan(SpecModel):
         le=100,
         typical_above_one=True,
     )
-    discount_pct: NonNegativePercent = spec_field(
+    discount_pct: Annotated[float, Field(ge=0, lt=100)] = spec_field(
         15.0,
-        description="Purchase discount (at most 15, IRC §423(b)(6)).",
+        description="Purchase discount, up to what the law of the job's country allows (15 in the U.S., IRC §423(b)(6)).",
         unit="percent",
         core="ESPP.discount_pct",
-        le=15,
         typical_above_one=True,
     )
     purchase_months: list[Annotated[int, Field(ge=1, le=12)]] = spec_field(

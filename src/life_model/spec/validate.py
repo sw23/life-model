@@ -2376,6 +2376,7 @@ class _SpecChecker:
                 self.check_order_of_dates(where, "end_year", job.start_year, job.end_year)
                 if entered is not None and entered <= self._month(self.end, 12):
                     self.check_grants(job, where, entered)
+                    self.check_stock_purchases(job, where, job.country or self.country_in(p, entered))
             job_ids = {job.id for job in (*p.jobs, *(new for _, new, _ in new_jobs)) if job.id is not None}
             child_ids = {c.id for c in p.children if c.id is not None}
             for where, account, entered in self.accounts_of(p):
@@ -2704,6 +2705,23 @@ class _SpecChecker:
                 "a home that a buy_home event buys is not inherited.",
                 "leave inherited_from out, or list a home inherited before the run in the person's housing.",
                 "bought_and_inherited",
+            )
+
+    def check_stock_purchases(self, job: s.Job, path: str, country: str) -> None:
+        """An employee stock purchase plan's discount is one that the law of the job's ``country`` allows
+        (``TaxSystem.stock_purchase_limits``)."""
+        try:
+            system = get_country(country).tax_system
+        except UnknownCountryError:
+            return  # (reported by the situs checks)
+        limits = None if system is None or job.espp is None else system.stock_purchase_limits(self.start)
+        if limits is not None and job.espp.discount_pct > limits.discount_pct:
+            self.error(
+                f"{path}.espp.discount_pct",
+                f"a discount of {job.espp.discount_pct:g}% is more than the {limits.discount_pct:g}% that the law of "
+                f"{get_country(country).name} ({country}) lets a stock purchase plan give ({limits.source}).",
+                f"correct it: the plan's document gives the discount, at most {limits.discount_pct:g}.",
+                "stock_purchase_discount",
             )
 
     def check_grants(self, job: s.Job, path: str, entered: int) -> None:
