@@ -84,8 +84,9 @@ class LifeEvents(LifeModelAgent):
             return life_event.month
         return self.model.start_month if life_event.year == self.model.start_year else 1
 
-    def add(self, life_event: "LifeEvent", *, before_same_day: bool = False) -> None:
-        """Schedule an event, optionally before events already queued for its day and stage."""
+    def add(self, life_event: "LifeEvent", *, before_same_day: bool = False, warn_after_end: bool = True) -> None:
+        """Schedule an event, optionally before events already queued for its day and stage. One dated after the run warns
+        that it will not fire, unless ``warn_after_end`` is false (the caller has said so)."""
         if (life_event.year, self.due_month(life_event)) < (self.model.year, self.model.month):
             if not self.allow_past:
                 when = life_event.year if life_event.month is None else f"{life_event.year}-{life_event.month:02d}"
@@ -96,7 +97,7 @@ class LifeEvents(LifeModelAgent):
                 )
             self._fire_one(life_event, stage="construction")
             return
-        if life_event.year > self.model.end_year:
+        if warn_after_end and life_event.year > self.model.end_year:
             warnings.warn(
                 f"Life event {life_event.name!r} is dated {life_event.year}, after the simulation's end year "
                 f"{self.model.end_year}; it will not fire.",

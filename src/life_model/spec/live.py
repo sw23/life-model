@@ -102,10 +102,7 @@ def _schedule(model: "LifeModel", built, event: s.EventBase, *, this_month: bool
     for life_event in life_events:
         fixed_month = getattr(life_event, "fixed_month", None)
         life_event.set_date(fixed_month or month, day if fixed_month in (None, month) else None)
-    if life_events:
-        schedule = builder.event_schedule()
-        for life_event in life_events:
-            schedule.add(life_event)
+    builder.schedule_events(life_events)
     built.live_events.append(event)
     return life_events
 
