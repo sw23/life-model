@@ -11,7 +11,7 @@ import unittest
 import warnings
 
 from ..insurance.annuity import Annuity, AnnuityPayoutType
-from ..spec import build_household, validate_spec
+from ..spec import build_household, spec_from_model, validate_spec
 from .spec_helpers import fixture_config, minimal, spec_of
 
 BANK = {"kind": "bank", "id": "bank", "balance": 50000, "interest_pct": 0}
@@ -30,6 +30,13 @@ PAYING = {
     "annuity_type": "immediate",
     "in_payout": True,
     "payout_monthly": 200,
+    "payout_type": "joint_and_survivor",
+}
+IMMEDIATE = {
+    "kind": "annuity",
+    "id": "annuity",
+    "annuity_type": "immediate",
+    "balance": 50000,
     "payout_type": "joint_and_survivor",
 }
 MARRIED = {"marriages": [{"spouses": ["alex", "sam"], "year": 2020}]}
@@ -125,6 +132,48 @@ class TestTheSecondLife(unittest.TestCase):
             if "annuity" in f"{entry.cause} {entry.source}".lower():
                 paid[entry.year] += entry.amount
         self.assertEqual({year: round(amount) for year, amount in paid.items()}, dict.fromkeys(paid, 2400))
+
+    def test_a_contract_opened_in_the_month_of_the_wedding(self):
+        """An account that an event opens is paid from the month after, when the two are married."""
+        for name, account in {
+            "immediate": IMMEDIATE,
+            "deferred, at its age": DEFERRED,
+            "fixed, at its age": {**DEFERRED, "annuity_type": "fixed"},
+        }.items():
+            for month in ("2026-01", "2028-06"):
+                if month == "2026-01" and account is not IMMEDIATE:
+                    continue
+                events = _event("marry", month, spouse="sam"), _event("add_account", month, account=account)
+                for order in (events, events[::-1]):
+                    with self.subTest(name, month=month, first=order[0]["action"]):
+                        self.assertEqual(self._annuity(_household(*order)).joint_annuitant.name, "Sam")
+
+    def test_payments_that_begin_in_the_month_of_the_wedding(self):
+        """A month's payments come before its events."""
+        opens = _event("add_account", 2027, account=DEFERRED)
+        for name, path, data in (
+            (
+                "there from the start",
+                "people[0].accounts[1]",
+                _household(_event("marry", "2026-01", spouse="sam"), accounts=(IMMEDIATE,)),
+            ),
+            ("opened earlier", "events[0].account", _household(opens, _event("marry", "2028-01", spouse="sam"))),
+        ):
+            with self.subTest(name):
+                self._refused(data, path, "no spouse yet")
+
+    def test_a_widowed_persons_contract_opened_in_payout_pays_for_one_life(self):
+        """As it does in the household that was saved before the account opened."""
+        opens = _event("add_account", 2028, account=PAYING)
+        saved = _built(_household(_event("die", "2027-02", "sam"), opens, relationships=MARRIED))
+        for _ in range(20):
+            saved.model.step()
+        for name, data in {
+            "stated": _household(opens, relationships=WIDOWED),
+            "saved": spec_from_model(saved.model).model_dump(mode="json", exclude_none=True, by_alias=True),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self._annuity(data).payout_type, AnnuityPayoutType.LIFE_ONLY)
 
     def test_a_contract_in_payout_without_a_second_life(self):
         opens, weds = _event("add_account", 2027, account=PAYING), _event("marry", 2028, spouse="sam")

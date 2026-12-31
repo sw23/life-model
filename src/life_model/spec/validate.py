@@ -2121,16 +2121,18 @@ class _SpecChecker:
     def check_second_life(self, account: s.Annuity, p: s.Person, path: str, entered: tuple[int, int]) -> None:
         """A joint_and_survivor annuity without a ``joint_annuitant`` pays for the life of the owner's spouse too: the one
         they have when its payments begin or, already in payout, when it enters the run in the month ``entered``
-        (``no_joint_annuitant``). A widowed person's contract that has not begun to pay then pays for one life."""
+        (``no_joint_annuitant``). A widowed person's contract that has not begun to pay, or that an event opens, then pays
+        for one life."""
         if account.payout_type != "joint_and_survivor" or account.joint_annuitant is not None or entered[0] > self.end:
             return
         since = self.spouse_since(p)
         widowed = any(gone.person == p.id for gone in self.spec.relationships.widowed or ())
         begins: tuple[int, int] | None = entered
+        opened = next((e for e in self.spec.events if getattr(e, "account", None) is account), None)
         if account.in_payout:
-            opened = next((e for e in self.spec.events if getattr(e, "account", None) is account), None)
             order = () if opened is None else self.firing_order(opened)
             covered = since == () or (since is not None and order is not None and since < order)
+            covered = covered or (widowed and opened is not None)
         elif widowed:
             return
         else:
@@ -2142,8 +2144,9 @@ class _SpecChecker:
                 begins = max(entered, (year + age, month))
             elif account.annuity_type != "immediate":
                 begins = None  # it stays in accumulation
-            # (A month's payments come before its events.)
             covered = since is not None and (begins is None or begins[0] > self.end or since[:2] < begins)
+            # (A month's payments come before its events, so an account that an event opens is paid from the next month.)
+            covered = covered or (opened is not None and since is not None and since[:2] == begins == entered)
         if covered:
             return
         if since is not None and begins is not None:
