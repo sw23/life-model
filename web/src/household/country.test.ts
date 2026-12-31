@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { accountKind, accountName, COUNTRIES, COUNTRY_CODES, formOf, householdCountry, isCountry } from "./countries";
 import type { CountryForm } from "./countries/form";
+import { adultYears } from "./countries/ca";
 import { setOwnInsurance } from "./countries/us";
 import { foreignTo, setCountry } from "./country";
 import { addAccount, addItem, addPerson, newChild, newDebt, newHome, newHousehold, setContribution, setHomeRegion, setSavings, updatePerson } from "./edit";
@@ -134,4 +135,8 @@ describe("a name that every object has", () => {
       expect(accountName(name)).toBe(name);
     }
   });
+});
+
+it("takes no more years in a country than the simulator does", () => {
+  expect([adultYears(10), adultYears(50), adultYears(119)]).toEqual([0, 32, 100]);
 });

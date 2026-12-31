@@ -582,7 +582,8 @@ export function setMarried(household: Household, a: string, b: string, married: 
   const single = [...new Set(ended)].reduce((left, id) => onTheirOwn(left, id, notes), next);
   const pointless = (single.events ?? []).filter((event) => {
     const { action, person, spouse, home } = event;
-    if (married) return action === "marry" && couple.includes(person) && couple.includes(String(spouse));
+    // They are married now, and to nobody else while both live.
+    if (married) return action === "marry" && isKeptFrom(household, [person, String(spouse)], couple);
     // What the law gives someone whose spouse buys a home, such as a withdrawal for it.
     return action !== "sell_home" && typeof home === "string" && couple.includes(person) && isOfSpouse(single, home, person, couple);
   });
@@ -590,6 +591,15 @@ export function setMarried(household: Household, a: string, b: string, married: 
   notes.push(`${count(pointless.length, "event", "events")} that no longer ${pointless.length === 1 ? "applies" : "apply"} went too.`);
   const left = setEvents(single, (single.events ?? []).filter((event) => !pointless.includes(event)));
   return withoutUsesOf(left, idsIn(pointless), notes);
+}
+
+/** Whether the marriage of a couple leaves no room for a wedding: it is theirs, or one of them has a spouse who does not die. */
+function isKeptFrom({ people, events = [] }: Household, wedding: string[], couple: string[]): boolean {
+  const others = couple.filter((id) => !wedding.includes(id));
+  const canDie = (id: string) =>
+    people.some((person) => person.id === id && (person.mortality ?? "immortal") !== "immortal") ||
+    events.some(({ action, person }) => action === "die" && person === id);
+  return others.length < couple.length && !others.some(canDie);
 }
 
 /** Whether the home with an id is, or will be, the other one's of a couple. */

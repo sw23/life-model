@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { followAccepted } from "../household/accepted";
 import {
   addAccount,
   addItem,
@@ -108,7 +109,7 @@ export function HouseholdEditor(props: Props) {
   };
   return (
     <EditingContext value={{ household, edited, restore, draft }}>
-      <Cards {...props} onChange={(next) => restore(followPay(household, next, catalog.rates))} />
+      <Cards {...props} onChange={(next) => restore(followAccepted(household, followPay(household, next, catalog.rates)))} />
     </EditingContext>
   );
 }
