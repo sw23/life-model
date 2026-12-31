@@ -18,7 +18,8 @@ from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
 from ....base_classes import Investment
 from ....ledger import FlowKind
-from ..accounts import US_IRA_LIMIT, may_have_compensation
+from ..accounts import US_IRA_LIMIT
+from ..compensation import may_have_compensation
 
 if TYPE_CHECKING:
     from ....jurisdiction import Jurisdiction
@@ -116,7 +117,7 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         account is credited with what ``post_transfer`` delivers.
 
         An IRA takes nothing from a household account (a contribution plan, a sweep, a dated contribution) in a year in
-        which its owner cannot have compensation (:func:`~life_model.countries.us.accounts.may_have_compensation`).
+        which its owner cannot have compensation (:func:`~life_model.countries.us.compensation.may_have_compensation`).
         """
         if amount <= 0:
             return 0.0

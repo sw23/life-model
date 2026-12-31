@@ -61,11 +61,14 @@ def _over_compensation(
     """The returns whose members put more in IRAs (``ira``, by person), after what was taken out again at the year end, than
     their compensation (IRC §219(b)(1)(B), (c)): wages, and each business's profit less the deductions for half the
     self-employment tax and the owner's plan. A return that excludes foreign earned income is left out: it does not show
-    the compensation left. So are the contributions of somebody who died (an heir has the account) and those of somebody
+    the compensation left. So are a run's part first year, whose earlier pay the model does not know, the contributions of somebody who died (an heir has the account) and those of somebody
     who has nothing left in the ``accounts`` they went to (there was nothing more to take out)."""
+    from .compensation import compensation_known
     from .cross_border import EXCLUSION_SOURCE
     from .tax.household import RETURNED_IRA_CONTRIBUTIONS
 
+    if not compensation_known(ctx.model, ctx.year):
+        return []
     people = ctx.people()
     returned: dict[int | None, float] = {}
     for entry in ctx.entries:

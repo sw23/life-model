@@ -36,7 +36,7 @@ from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..policies import ContributionPlan, SavingsPolicy
-from ..spec import HouseholdSpec, build_household, validate_spec
+from ..spec import HouseholdSpec, build_household, spec_from_model, validate_spec
 from ..tax.income import IncomeType
 from ..work.job import Job, Salary
 from ..work.pay import BusinessProfit
@@ -49,8 +49,8 @@ class _Case(unittest.TestCase):
     def setUp(self):
         self.start()
 
-    def start(self, end_year: int = 2026) -> None:
-        self.model = LifeModel(start_year=2026, end_year=end_year, checks="strict")
+    def start(self, end_year: int = 2026, *, month: int = 1) -> None:
+        self.model = LifeModel(start_year=2026, end_year=end_year, start_month=month, checks="strict")
         self.family = Family(self.model)
 
     def person(self, name="Alex", wages=0.0, *, profit=0.0, age=40, end=None) -> Person:
@@ -211,6 +211,71 @@ class TestPlans(_Case):
         self.assertGreaterEqual(roth.balance, 7_500)
 
 
+class TestAPartFirstYear(_Case):
+    """The limit is the whole year's compensation, and a run that starts within a year does not know what was paid before
+    it: that year's contributions are not held to it."""
+
+    def test_a_contribution_in_the_first_year(self):
+        # 60,000 a year: 5,000, 10,000 and 30,000 of it in the run.
+        for month in (12, 11, 7):
+            for kind in (TraditionalIRA, RothIRA):
+                with self.subTest(month=month, kind=kind.__name__):
+                    self.start(2027, month=month)
+                    alex = self.person(wages=60_000)
+                    ira = self.ira(kind, alex)
+                    alex.add_contribution_plan(ContributionPlan(ira, amount_annual=7_500))
+                    self.model.step_year()
+                    self.assertAlmostEqual(ira.balance, 7_500)
+                    deducted = self.filed()[0].adjustments.get("ira_deduction", 0)
+                    self.assertAlmostEqual(deducted, 7_500 if kind is TraditionalIRA else 0)
+                    self.model.step_year()
+                    self.assertAlmostEqual(ira.balance, 15_000)
+
+    def test_the_next_year_is_held_to_it(self):
+        self.start(2027, month=12)
+        alex = self.person(wages=3_000)
+        roth = self.ira(RothIRA, alex)
+        alex.add_contribution_plan(ContributionPlan(roth, amount_annual="max"))
+        self.model.run()
+        self.assertAlmostEqual(roth.balance, 7_500 + 3_000)
+
+    def test_somebody_who_worked_before_the_start(self):
+        self.start(2027, month=7)
+        alex = self.person()
+        roth = self.ira(RothIRA, alex)
+        alex.add_contribution_plan(ContributionPlan(roth, amount_annual=7_500))
+        self.model.run()
+        self.assertAlmostEqual(roth.balance, 7_500)
+
+    def test_a_death_in_it(self):
+        self.start(month=11)
+        alex = self.person("Alex", 24_000)
+        alex.get_married(self.person("Bo"))
+        self.ira(TraditionalIRA, alex, 7_500)
+        LifeEvents(self.model, [LifeEvent(2026, "death", alex.die, month=12)])
+        self.model.run()
+        self.assertAlmostEqual(self.filed()[0].adjustments["ira_deduction"], 7_500)
+
+    def test_a_household_saved_within_a_year(self):
+        # The job ended in March; the household saved after July knows nothing of its pay.
+        data = minimal(accounts=[{"kind": "bank", "balance": 90_000}, {"kind": "roth_ira", "id": "roth", "balance": 0}])
+        person = data["people"][0]
+        person["jobs"][0]["end_year"] = "2026-03"
+        person["contribution_plans"] = [{"account": "roth", "amount_annual": 6_000}]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built = build_household(HouseholdSpec.model_validate({"spec_version": 2, **data}))
+            built.model.checks = "strict"
+            for _ in range(7):
+                built.model.step()
+            saved = spec_from_model(built.model)
+            again = build_household(saved)
+            again.model.checks = "strict"
+            again.model.step_year()
+        (roth,) = again.people["alex"].roth_iras
+        self.assertGreater(roth.contribution_basis, built.people["alex"].roth_iras[0].contribution_basis)
+
+
 class TestADeathInTheYear(_Case):
     def filed_after(self, heir: str):
         """The 2026 return of Alex, who puts 7,500 in an IRA in February and dies in March, after three months of 2,000."""
@@ -297,6 +362,18 @@ class TestValidator(unittest.TestCase):
         self.assertEqual(self.findings(self.spec(plan=plan, spouse_works=True)), [])
         separate = self.spec(plan=plan, spouse_works=True, separate=True)
         self.assertEqual(self.findings(separate), ["people[0].contribution_plans[0]"])
+
+    def test_a_run_that_starts_within_a_year(self):
+        # The first year's contributions are not held to the compensation: only what comes after puts nothing in.
+        data = self.spec(plan={"max_out": True})
+        data["meta"]["start"] = "2026-07"
+        data["people"][0]["birth"] = "1964-01"
+        self.assertEqual(self.findings(data), ["people[0].contribution_plans[0]"])
+        self.assertEqual(list(self.contributions(data)), [2026])
+        (found,) = [f for f in validate_spec(HouseholdSpec.model_validate(data)) if f.code == self.CODE]
+        self.assertIn("puts nothing in the IRA after 2026", found.message)
+        data["people"][0]["contribution_plans"][0]["end"] = "2026-12"
+        self.assertEqual(self.findings(data), [])
 
     def test_a_dated_contribution(self):
         event = {"action": "contribute", "person": "alex", "account": "roth", "amount": 5_000, "at": {"year": 2027}}

@@ -198,7 +198,8 @@ def _joint_partners(checker: Any, p: Any) -> list:
 
 def check_ira_compensation(checker: Any, p: Any, path: str) -> None:
     """Warn of a contribution plan, a savings sweep or a dated contribution into an IRA that would put nothing in: neither
-    the person nor a spouse on a joint return has compensation in any of its years."""
+    the person nor a spouse on a joint return has compensation in any of its years. The year a run starts within is not held
+    to the compensation (:mod:`~life_model.countries.us.compensation`), so there the years after it count."""
     from ...spec import schema as s
 
     accounts = checker._person_accounts(p)
@@ -224,13 +225,16 @@ def check_ira_compensation(checker: Any, p: Any, path: str) -> None:
     if not found:
         return
     spans = [span for who in (p, *_joint_partners(checker, p)) for span in _work_spans(checker, who)]
+    whole = checker.start if checker.start_month == 1 else checker.start + 1
     for where, what, first, last in found:
-        first, last = max(first, checker.start), min(last, checker.end)
+        begins = max(first, checker.start)
+        first, last = max(first, whole), min(last, checker.end)
+        when = "" if begins == first else f" after {checker.start}"
         if first <= last and not any(start <= last and first <= end for start, end in spans):
             checker.warn(
                 where,
-                f"{what} puts nothing in the IRA: an IRA takes no more than the year's compensation (wages or business "
-                f"profit; a spouse's counts on a joint return), and {p.name} has none in its years.",
+                f"{what} puts nothing in the IRA{when}: an IRA takes no more than the year's compensation (wages or business "
+                f"profit; a spouse's counts on a joint return), and {p.name} has none in those years.",
                 "send the money to a brokerage or bank account, or remove it.",
                 "ira_without_compensation",
             )

@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ..ages import age_at_year_end, attained_age
+from ..compensation import compensation_known
 from ..income_rules import (
     RETIREMENT_INCOME_TYPES,
     STUDENT_LOAN_INTEREST_SOURCE,
@@ -726,7 +727,9 @@ def _compensation(member: "Person") -> float:
 def ira_compensation_limit(unit: "USFilingUnit", member: "Person") -> float:
     """The most ``member`` may put in IRAs for the year by the compensation test: their own compensation (§219(b)(1)(B))
     or, on a joint return when the spouse's is larger, that plus the spouse's less the spouse's own IRA contributions,
-    traditional and Roth (§219(c)(1))."""
+    traditional and Roth (§219(c)(1)). No limit in a year whose compensation is not known (:func:`_compensation_test`)."""
+    if not _compensation_test(unit):
+        return float("inf")
     own = _compensation(member)
     if unit.filing_status != FilingStatus.MARRIED_FILING_JOINTLY:
         return own
@@ -737,9 +740,19 @@ def ira_compensation_limit(unit: "USFilingUnit", member: "Person") -> float:
     return own
 
 
+def _compensation_test(unit: "USFilingUnit") -> bool:
+    """Whether the return holds IRA contributions to the year's compensation: not in a run's part first year
+    (:mod:`~life_model.countries.us.compensation`), unless the return excludes foreign earned income, which leaves none of
+    the pay excluded for an IRA in any month."""
+    abroad = getattr(unit, "abroad", None)
+    return compensation_known(unit.members[0].model) or (abroad is not None and abroad.excluded > 0)
+
+
 def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
     """Take out what the members put in IRAs above the compensation test, before the return is due (§408(d)(4)). A Roth
     IRA may take what the limit leaves after the contributions to other IRAs (§408A(c)(2)), so its money goes first."""
+    if not _compensation_test(unit):
+        return
     for member in unit.members:
         traditional, roth = _ira_contributions(member, "traditional"), _ira_contributions(member, "roth")
         if traditional + roth <= 0:
