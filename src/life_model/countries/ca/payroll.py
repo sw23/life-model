@@ -13,8 +13,8 @@
   employers, or an exemption not used in full) is refunded, and a self-employed person pays both halves.
 * :func:`paycheque_tax`, :func:`pension_tax` and :func:`lump_sum_tax`: the withholding. A periodic payment is taxed as a
   twelfth of the tax on twelve of them, with the credits Form TD1 lets the payee claim from their own age and income (no
-  spouse amount, no low-income credit); a bonus, at the tax it adds to the year's. The CPP and EI credited are never less
-  than the employer has withheld.
+  spouse amount, no low-income credit), at one payer (:mod:`~life_model.countries.ca.td1`); a bonus, at the tax it adds
+  to the year's. The CPP and EI credited are never less than the employer has withheld.
 """
 
 from dataclasses import dataclass, replace

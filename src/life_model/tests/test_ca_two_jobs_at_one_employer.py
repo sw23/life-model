@@ -21,6 +21,7 @@ import yaml
 from ..api import build
 from ..countries.ca.config import CAConfigModel
 from ..countries.ca.payroll import PaidEarlier, contributions_on
+from .test_ca_more_than_one_payer import NO_CLAIM_ON_24000
 from .test_ca_payroll import employee, model_checks
 
 LAW = CAConfigModel.load_defaults().for_year(2026).this_year.payroll
@@ -106,8 +107,9 @@ class TestTheIncomeTax(unittest.TestCase):
         self.assertAlmostEqual(payments.withheld, self.one(36000, **raised(72000)), places=4)
 
     def test_two_employers_each_withhold_on_their_own_pay(self):
+        # The second without the personal amounts (Form TD1).
         _, payments = paid(two(60000, 24000, "Example Consulting LLC"))
-        self.assertAlmostEqual(payments.withheld, self.one(60000) + self.one(24000), places=4)
+        self.assertAlmostEqual(payments.withheld, self.one(60000) + NO_CLAIM_ON_24000, places=2)
 
 
 class TestTheArithmetic(unittest.TestCase):

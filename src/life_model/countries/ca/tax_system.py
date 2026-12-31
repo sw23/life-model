@@ -103,6 +103,7 @@ from .returns import NO_PART, CAIncome, CAIncomeItem, CAReturn, TaxPart
 from .spousal import settle_at_death, settle_attribution
 from .supplements import warn_missed
 from .t1 import SINGLE, federal_return
+from .td1 import withholding_law
 
 __all__ = ["CA_TAX_SYSTEM", "PAY_TYPES", "CATaxSystem"]
 
@@ -528,7 +529,7 @@ class CATaxSystem(TaxSystemDefaults):
         """The federal and Ontario income tax withheld from one payment to a Canadian resident by a Canadian employer
         (:func:`~life_model.countries.ca.payroll.paycheque_tax`). The formulas take all that the employer pays in the pay
         period (T4127, factor I), so the paycheque of a second job at the same employer has the tax that it adds to the
-        month's.
+        month's. A second employer withholds without the personal amounts (:mod:`~life_model.countries.ca.td1`).
 
         Raises:
             CountryFeatureMissing: the employer is in another country (``cross_border``).
@@ -538,7 +539,7 @@ class CATaxSystem(TaxSystemDefaults):
         if job.jurisdiction.country != self.country:
             raise missing("cross_border")
         require_pack(owner.residence.region)
-        law = year_law(owner, model.year)
+        law = withholding_law(owner, job.employer_pay, year_law(owner, model.year))
         rate = self._cad_rate(model, pay.currency)
         months = len(pensionable_months(owner.birth_year, owner.birth_month, model.year, law.payroll))
 
@@ -629,9 +630,10 @@ class CATaxSystem(TaxSystemDefaults):
 
     def payment_withholding(self, payer: Any, person: Any, amount: float, category: str) -> list[PayrollItem]:
         """What a Canadian payer withholds from a payment to ``person``: a pension plan withholds income tax from each
-        monthly payment as if it were the person's only income, with the age and pension amounts they qualify for
-        (:func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum. From the OAS pension
-        the recovery tax is withheld, by an earlier year's return
+        monthly payment as if it were the person's only income, with the age and pension amounts they qualify for unless
+        a larger payer has them (:mod:`~life_model.countries.ca.td1`,
+        :func:`~life_model.countries.ca.payroll.pension_tax`), and the lump-sum rate from a lump sum. From the OAS
+        pension the recovery tax is withheld, by an earlier year's return
         (:meth:`~life_model.countries.ca.pensions.OldAgeSecurity.recovery_withheld`).
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a non-resident (the non-resident tax
@@ -648,6 +650,7 @@ class CATaxSystem(TaxSystemDefaults):
         law = year_law(person, model.year)
         if category == "pension_lump_sum":
             return self._lump_sum_items(payer, person, amount, law, record=True)
+        law = withholding_law(person, payer, law)
         federal, ontario = pension_tax(age=person.age_in(model.year), amount=amount * rate, law=law)
         return [
             PayrollItem("income_tax", amount / rate, system=self.country, sink=_CRA, description=label)

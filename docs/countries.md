@@ -1530,7 +1530,11 @@ of both spouses:
 - *Payroll.* Income tax is withheld on the payee's own claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
   employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
-  withheld on the two together. Two employers each withhold on their own pay, with the basic claim, so tax is due in April.
+  withheld on the two together. Two employers each withhold on their own pay. The personal amounts are claimed at one payer, as
+  Form TD1 asks: the employer or pension plan that pays the most a year, from month to month. The others withhold with a claim
+  of 0, or nothing when all the payers together pay no more than the claim. Tax can still be due in April, since each withholds
+  at the rates of its own pay. The claim goes by that payer's own pay: other income does not lower the age amount in it, and an
+  employer's does not have the pension income amount.
   Instalments follow the prior-year option.
 - *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
   monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts

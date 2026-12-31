@@ -330,6 +330,8 @@ class CAProfile(CountryProfile):
         self.care_paid: tuple[tuple[Any, float], ...] = ()
         #: The homes of spouses who died, with the month of the death (``first_home.keep_homes``).
         self.late_spouses_homes: tuple[tuple[int, Any], ...] = ()
+        #: Which payer was given the person's personal amounts on Form TD1, ``(month, {id(payer): whether it was})``.
+        self.td1: tuple[int, dict[int, bool]] = (-1, {})
         #: Returns from before the run, by year (:meth:`add_earlier_return`).
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
