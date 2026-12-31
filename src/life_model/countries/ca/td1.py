@@ -79,7 +79,7 @@ def _cpp_and_oas(person: Any) -> float:
 
 def _payers(person: Any) -> "list[tuple[Any, float, bool]]":
     """Who in Canada pays ``person`` wages or a pension this month, going on after it: what they pay a year, in CAD, and
-    whether it is a pension."""
+    whether it is a pension. A pension taken as a lump sum is not one of them: its rate has no claim in it."""
 
     def in_cad(amount: float, currency: str) -> float:
         return amount if currency == "CAD" else person.model.fx.convert(amount, currency, "CAD")
@@ -94,6 +94,6 @@ def _payers(person: Any) -> "list[tuple[Any, float, bool]]":
     pensions = [
         (pension, in_cad(pension.get_annual_benefit(), pension.currency), True)
         for pension in person.pensions
-        if pension.jurisdiction.country == "CA"
+        if pension.jurisdiction.country == "CA" and not pension.lump_sum
     ]
     return [one for one in (*employers.values(), *pensions) if one[1] > 0]

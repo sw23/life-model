@@ -131,6 +131,14 @@ class TestAPension(unittest.TestCase):
         both = withheld(self.pensioner(60000, 24000))
         self.assertAlmostEqual(both, withheld(self.pensioner(60000)) + NO_CLAIM_ON_24000, places=2)
 
+    def test_a_job_beside_a_pension_taken_as_a_lump_sum(self):
+        # A lump sum has a rate of its own, with no claim in it (Guide RC4157, lump sums), here 30% of 100,000. So the job is
+        # the only payer that asks for a Form TD1, and has the claim in the month of the lump sum too.
+        spec = self.pensioner(40000, 30000)
+        alone = withheld(employee(birth="1959-01", age=67, retirement_age=75, jobs=jobs(30000)))
+        spec["people"][0]["accounts"][-1] |= {"start_age": 67, "lump_sum_option": True, "lump_sum_amount": 100000}
+        self.assertAlmostEqual(withheld(spec), alone + 30000, places=2)
+
 
 class TestCPPAndOAS(unittest.TestCase):
     """The person's CPP and OAS are in "your total income from all sources" (Form TD1, page 2), which decides whether the
