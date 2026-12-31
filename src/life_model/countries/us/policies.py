@@ -145,18 +145,18 @@ def _conversion_room(person: "Person", rate_pct: float) -> float:
     return low
 
 
-def _gross_to_fill(person: "Person", rate_pct: float, available: float, plan=None) -> float:
-    """The conversion from the person's traditional IRAs, or in a 401(k) ``plan``, at most ``available`` dollars, that brings
-    the return's ordinary taxable income at the year end to the top of the ``rate_pct`` bracket. What of it is not taxed, and
-    every deduction and other income that the year end figures, are as the return will have them
-    (:func:`~.tax.household.return_with_conversion`)."""
+def _gross_to_fill(person: "Person", rate_pct: float, available: float, plan=None, target=None) -> float:
+    """The conversion from the person's traditional IRAs to the Roth IRA ``target`` (None: a new one), or in a 401(k)
+    ``plan``, at most ``available`` dollars, that brings the return's ordinary taxable income at the year end to the top of
+    the ``rate_pct`` bracket. What of it is not taxed, and every deduction and other income that the year end figures, are as
+    the return will have them (:func:`~.tax.household.return_with_conversion`)."""
     from .tax.household import return_with_conversion
 
     unit = us_return_of(person)
     top = bracket_top(person, rate_pct)
 
     def ordinary(gross: float) -> float:
-        return return_with_conversion(unit, person, gross, plan).taxable_ordinary
+        return return_with_conversion(unit, person, gross, plan, target).taxable_ordinary
 
     # Post the taxable Social Security share for the year's income without the prospective amount.
     unit.get_income_taxes_due()
@@ -232,8 +232,10 @@ def convert_to_roth(
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
+    if plan is None and target is None:
+        target = model.registries.roth_iras.first(person)
     if fill_bracket_pct is not None:
-        gross = _gross_to_fill(person, fill_bracket_pct, available, plan)
+        gross = _gross_to_fill(person, fill_bracket_pct, available, plan, target)
     else:
         gross = float(amount or 0.0)
     gross = min(gross, available)
@@ -245,7 +247,7 @@ def convert_to_roth(
         converted = plan.convert_pretax_to_roth(gross)
     else:
         if target is None:
-            target = model.registries.roth_iras.first(person) or _open_roth_ira(person, sources[0])
+            target = _open_roth_ira(person, sources[0])
         converted = _convert_iras(person, sources, target, gross, taxable_fraction, cause)
     us_profile(person).roth_conversions_ytd += converted
     money = format_money(converted, US_TAX_CURRENCY) if model.multi_currency else model.format_money(converted)

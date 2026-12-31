@@ -389,11 +389,13 @@ class InheritedIRAYear:
 
 
 class ReturnedContribution(NamedTuple):
-    """A contribution returned in the month ``period`` (the model's), with its net income."""
+    """A contribution returned in the month ``period`` (the model's), with its net income. ``seq``: the position in the money
+    ledger after its entries."""
 
     period: int
     amount: float
     income: float
+    seq: int = 0
 
 
 @dataclass(eq=False)

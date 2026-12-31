@@ -799,15 +799,24 @@ def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
     if not _compensation_test(unit):
         return
     for member in unit.members:
-        traditional, roth = _ira_contributions(member, "traditional"), _ira_contributions(member, "roth")
-        if traditional + roth <= 0:
+        traditional = _ira_contributions(member, "traditional")
+        if traditional + _ira_contributions(member, "roth") <= 0:
             continue
         limit = ira_compensation_limit(unit, member)
-        roth_excess = roth - max(0.0, limit - traditional)
+        roth_excess = _roth_over_the_compensation(unit, member)
         if roth_excess > 0.005:
             return_excess_roth(member, roth_excess, EXCESS_ROTH_OVER_COMPENSATION)
         if traditional - limit > 0.005:
             return_excess_traditional(member, traditional - limit)
+
+
+def _roth_over_the_compensation(unit: "USFilingUnit", member: "Person") -> float:
+    """What ``member`` has in Roth IRAs this year over what the compensation test leaves after their traditional ones."""
+    roth = _ira_contributions(member, "roth")
+    if roth <= 0:
+        return 0.0
+    left = ira_compensation_limit(unit, member) - _ira_contributions(member, "traditional")
+    return max(0.0, roth - max(0.0, left))
 
 
 def _spouse_covered(unit: "USFilingUnit", member: "Person") -> bool:
@@ -1072,11 +1081,11 @@ def _roth_limit_at(unit: "USFilingUnit", limit: float, magi: float) -> float:
     return _round_ira_limit(limit * fraction) if fraction > 0 else 0.0
 
 
-def _post_ira_year(unit: "USFilingUnit", member: "Person", gross: float) -> None:
+def _post_ira_year(unit: "USFilingUnit", member: "Person", gross: float, target: Any = None) -> None:
     """Post on the ledgers what :func:`_apply_ira_phaseouts` makes of the year with a conversion of ``gross`` more dollars
-    from ``member``'s traditional IRAs: its taxable part, what it takes off the members' IRA deductions, what the year's
-    Form 8606 makes of the earlier distributions, and the net income of the Roth contributions that then come out. Only the
-    ledgers change."""
+    from ``member``'s traditional IRAs to the Roth IRA ``target``: its taxable part, what it takes off the members' IRA
+    deductions, what the year's Form 8606 makes of the earlier distributions, and the net income of the Roth contributions
+    that then come out. Only the ledgers change."""
     income = {person.unique_id: _ira_distribution_income(person) for person in unit.members}
     returned = 0.0
     while True:
@@ -1084,8 +1093,10 @@ def _post_ira_year(unit: "USFilingUnit", member: "Person", gross: float) -> None
         with unit.capital_losses_netted():
             base, _ = _agi_before_ira_deduction(unit)
             magi = base + _excluded_abroad(unit) + unit.taxable_social_security() - _roth_ira_conversion_income(unit)
-        over = _roth_over_the_income_limit(unit, magi)
-        more = sum(returned_roth_income(person, excess) for person, excess in over) - returned
+        over = {person: _roth_over_the_compensation(unit, person) for person in unit.members}
+        for person, excess in _roth_over_the_income_limit(unit, magi):
+            over[person] = max(over[person], excess)
+        more = sum(returned_roth_income(person, excess, gross, target) for person, excess in over.items()) - returned
         if more <= 0.005:
             return
         # It is in the income that sets the limits.
@@ -1271,10 +1282,12 @@ def _post_adjustments(unit: "USFilingUnit", settle_iras: "Callable[[USFilingUnit
     post(_student_loan_deduction)
 
 
-def return_with_conversion(unit: "USFilingUnit", member: "Person", gross: float, plan: Any = None) -> "TaxesDue":
+def return_with_conversion(
+    unit: "USFilingUnit", member: "Person", gross: float, plan: Any = None, target: Any = None
+) -> "TaxesDue":
     """The return as the year end will figure it on the income so far when ``member`` converts ``gross`` more dollars from
-    their traditional IRAs, or in a 401(k) ``plan``: with every adjustment of the year end (:func:`_post_adjustments`) and
-    the year's capital losses netted. Nothing changes."""
+    their traditional IRAs to the Roth IRA ``target`` (None: a new one), or in a 401(k) ``plan``: with every
+    adjustment of the year end (:func:`_post_adjustments`) and the year's capital losses netted. Nothing changes."""
     records = [us_profile(person) for person in unit.members]
     posted = [record.year_end_adjustments for record in records]
     try:
@@ -1284,7 +1297,7 @@ def return_with_conversion(unit: "USFilingUnit", member: "Person", gross: float,
                 from_iras = 0.0
                 amount = from_dollars(plan.model, gross, plan.currency)
                 member.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="roth_conversion", origin=plan)
-            _post_adjustments(unit, lambda unit: _post_ira_year(unit, member, from_iras))
+            _post_adjustments(unit, lambda unit: _post_ira_year(unit, member, from_iras, target))
             with unit.capital_losses_netted():
                 return unit.get_income_taxes_due()
     finally:

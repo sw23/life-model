@@ -103,9 +103,15 @@ class _IRAYear:
             balance += -entry.amount if entry.to_account == self.label else entry.amount
         return balance
 
-    def earned(self, since: int, until: "int | None" = None) -> float:
-        """The net income of a dollar that went in with the entry at ``since``, up to the entry at ``until`` (None: now):
-        (adjusted closing balance - adjusted opening balance) / adjusted opening balance (Treas. Reg. §1.408-11(a))."""
+    def last_received(self) -> int:
+        """The position in the ledger of the last entry that brought money in, without earnings (-1: none)."""
+        received = (e.seq for e in reversed(self.entries) if e.to_account == self.label and e.kind not in _EARNINGS)
+        return next(received, -1)
+
+    def earned(self, since: int, until: "int | None" = None, coming: float = 0.0) -> float:
+        """The net income of a dollar that went in with the entry at ``since``, up to the entry at ``until`` (None: now, after
+        a transfer of ``coming`` to the account): (adjusted closing balance - adjusted opening balance) / adjusted opening
+        balance (Treas. Reg. §1.408-11(a))."""
         earnings = taken_out = 0.0
         for entry in self.entries:
             if entry.seq < since or (until is not None and entry.seq >= until):
@@ -116,7 +122,7 @@ class _IRAYear:
             elif not into:
                 taken_out += entry.amount
         closing = self.account.balance if until is None else self.balance_before(until)
-        opening = closing + taken_out - earnings
+        opening = closing + coming + taken_out - earnings
         return max(-1.0, earnings / opening) if opening > 0 else 0.0
 
     def grown(self, since: int) -> float:
@@ -173,11 +179,12 @@ def _passed_on(ira: Any) -> "tuple[_IRAYear, int] | None":
     return year, next(entry.seq for entry in year.entries if entry.from_account == label)
 
 
-def _earned_since(ira: Any, since: int) -> float:
-    """The net income of a dollar that went into ``ira`` at ``since``, up to now, wherever it is."""
+def _earned_since(ira: Any, since: int, coming: float = 0.0) -> float:
+    """The net income of a dollar that went into ``ira`` at ``since``, up to now, wherever it is. ``coming``: see
+    :meth:`_IRAYear.earned`."""
     passed = _passed_on(ira)
     if passed is None:
-        return _IRAYear(ira).earned(since)
+        return _IRAYear(ira).earned(since, coming=coming)
     heirs, seq = passed
     return (1 + _IRAYear(ira).earned(since, seq)) * (1 + heirs.earned(seq)) - 1
 
@@ -191,21 +198,24 @@ def _grown_since(ira: Any, since: int) -> float:
     return _IRAYear(ira).grown(since) * heirs.grown(seq)
 
 
-def _returnable(member: "Person", ira: Any, excess: float) -> tuple[float, float]:
+def _returnable(member: "Person", ira: Any, excess: float, coming: float = 0.0) -> tuple[float, float]:
     """How much of ``excess`` of ``member``'s last contributions to ``ira`` can still come out with its net income, and
-    that income.
+    that income. ``coming``: as it will be after a conversion of so much to ``ira``.
 
     What comes out with an earlier return of this month is figured with it, as one return of them all: its period begins
-    before the first of the contributions returned (Treas. Reg. §1.408-11(b)(3))."""
+    before the first of the contributions returned (Treas. Reg. §1.408-11(b)(3)). After a conversion to the IRA in between
+    they are two distributions, each with a period up to its own removal: the later one's net income is figured by itself,
+    with the conversion in the opening balance (§1.408-11(b)(1))."""
     returned = us_profile(member).ira_year.returned.get(ira.unique_id, [])
     earlier = sum(r.amount for r in returned)
-    together = [r for r in returned if r.period == ira.model.period]
+    held = money_of(ira).balance + coming
+    received = _IRAYear(money_of(ira)).last_received()
+    together = [r for r in returned if r.period == ira.model.period and r.seq > received and not coming]
     before, income_before = sum(r.amount for r in together), sum(r.income for r in together)
-    held = money_of(ira).balance
 
     def most(amount: float) -> tuple[float, float]:
         """The rate for a return of ``amount``, and what the account can pay at it."""
-        rate = _earned_since(ira, _IRAYear(ira).held_since(member, earlier + amount))
+        rate = _earned_since(ira, _IRAYear(ira).held_since(member, earlier + amount), coming)
         return rate, max(0.0, (held + income_before - rate * before) / (1 + rate)) if rate > -1 else 0.0
 
     amount = excess
@@ -274,14 +284,16 @@ def return_excess_roth(member: "Person", excess: float, cause: str) -> bool:
     return taxed
 
 
-def returned_roth_income(member: "Person", excess: float) -> float:
-    """The net income, in dollars, that :func:`return_excess_roth` would bring out with ``excess``. Nothing moves."""
+def returned_roth_income(member: "Person", excess: float, converted: float = 0.0, target: Any = None) -> float:
+    """The net income, in dollars, that :func:`return_excess_roth` would bring out with ``excess`` after a conversion of
+    ``converted`` dollars to the Roth IRA ``target``. Nothing moves."""
     total = 0.0
     for ira in contributed_iras(member, "roth"):
         amount = min(from_dollars(ira.model, excess, ira.currency), ira.contributions_of(member))
-        if amount <= 0 or money_of(ira).balance <= 0:
+        coming = from_dollars(ira.model, converted, ira.currency) if ira is target else 0.0
+        if amount <= 0 or money_of(ira).balance + coming <= 0:
             continue
-        amount, income = _returnable(member, ira, amount)
+        amount, income = _returnable(member, ira, amount, coming)
         total += in_dollars(ira.model, max(0.0, income), ira.currency)
         excess -= in_dollars(ira.model, amount, ira.currency)
     return total
@@ -290,7 +302,7 @@ def returned_roth_income(member: "Person", excess: float) -> float:
 def _note_returned(member: "Person", ira: Any, amount: float, income: float) -> None:
     """Take a returned contribution of ``amount`` to ``ira`` off ``member``'s contributions of the year."""
     ira.take_back_contribution(member, amount)
-    returned = ReturnedContribution(ira.model.period, amount, income)
+    returned = ReturnedContribution(ira.model.period, amount, income, len(ira.model.ledger.entries))
     us_profile(member).ira_year.returned.setdefault(ira.unique_id, []).append(returned)
 
 
