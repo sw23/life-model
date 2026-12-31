@@ -153,7 +153,8 @@ events+:                     # "key+" appends to the list "key"
 
 `null` deletes a key (or, in the by-id form, the list item); anything else replaces. `--change`
 may be repeated: each file is applied to what the one before it left (`changes.patch` in the JSON payload is then the
-list of patches). A change that makes no difference, to the runs or to the Monte Carlo trials, is reported on a `note:` line (`note` in the payload). `--set PATH=VALUE` assigns one value after the patches:
+list of patches). A change that makes no difference, to the runs or to the Monte Carlo trials, is reported
+on a `note:` line (`note` in the payload). `--set PATH=VALUE` assigns one value after the patches:
 the path is dotted keys with list selectors (`people[0].age`, `people[jane].age` or
 `people.jane.age` for the item with that id, `events[+]` to append), and the value is read as YAML
 (`62`, `economy`, `null`, `'{action: retire, ...}'`). Examples:
