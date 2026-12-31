@@ -66,6 +66,7 @@ from .residence import (
     residences,
 )
 from .text import DuplicateKeyError, read_text
+from .year_to_date import blocks_of
 
 if TYPE_CHECKING:
     from ..debt.terms import LoanTerms
@@ -396,6 +397,7 @@ class _SpecChecker:
         self.check_opening_rooms()
         self.check_foreign_accounts()
         self.check_economy_blocks()
+        self.check_year_to_date()
         self.check_correlations()
         self.check_fx_series()
         self.check_markets()
@@ -2741,6 +2743,59 @@ class _SpecChecker:
                 out.setdefault(a, b)
                 out.setdefault(b, a)
         return out
+
+    def check_year_to_date(self) -> None:
+        """The ``year_to_date`` blocks are for a start after January, cover months before it, and name what the person has."""
+        meta, start = self.spec.meta, self.start_month
+        first = meta.year_to_date_from or 1
+        if not blocks_of(self.spec):
+            if meta.year_to_date_from is not None:
+                self.error(
+                    "meta.year_to_date_from", "there is no year_to_date block it could be about.", "leave it out."
+                )
+            return
+        if first >= start:
+            self.error(
+                "meta.start",
+                f"a year_to_date block says what happened before the start in the start's own year, and the run starts in "
+                f"{self.start}-{start:02d}" + (f", its figures in month {first}." if first > 1 else "."),
+                "set meta.start to the first month to simulate (YYYY-MM), or remove the year_to_date blocks.",
+                "year_to_date_without_months",
+            )
+            return
+        written = {
+            item.id
+            for p in self.spec.people
+            for items in (p.jobs, p.accounts, p.insurance, p.housing, p.debts)
+            for item in items
+            if getattr(item, "id", None) is not None
+        }
+        for i, p in enumerate(self.spec.people):
+            path = f"people[{i}].year_to_date"
+            if p.year_to_date is None:
+                self.warn(
+                    path,
+                    f"{p.name} has none, while somebody or something in the household has: the first year is taken as a whole "
+                    f"one, in which {p.name} had no income before {self.start}-{start:02d}.",
+                    "give the person's income of the year so far, or {} when there was none.",
+                    "year_to_date_missing",
+                )
+                continue
+            for k, entry in enumerate(p.year_to_date.income or ()):
+                if not first <= entry.month <= start:
+                    self.error(
+                        f"{path}.income[{k}].month",
+                        f"month {entry.month} is not one of the year's months so far.",
+                        f"use a month from {first} to {start}.",
+                        "year_to_date_month",
+                    )
+                if entry.item is not None and entry.item not in written:
+                    self.error(
+                        f"{path}.income[{k}].item",
+                        f"unknown item {entry.item!r} (the id of a job, an account or a policy)",
+                        "leave it out for something the household no longer has.",
+                        "unknown_reference",
+                    )
 
     def check_marriages(self) -> None:
         married: dict[str, str] = {}

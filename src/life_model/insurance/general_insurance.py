@@ -129,6 +129,17 @@ class Insurance(LifeModelAgent):
         # Register with model
         self.model.registries.general_insurance_policies.register(person, self)
 
+    def year_so_far(self) -> dict:
+        """The premium paid for the year, and what its coverage counts over it."""
+        year, premium = self.premium_paid_year
+        paid = {"premium_paid": premium} if year == self.model.year and premium else {}
+        return {**paid, **self.coverage.year_so_far()}
+
+    def resume_year(self, figures) -> None:
+        if figures.get("premium_paid"):
+            self.premium_paid_year = (self.model.year, figures["premium_paid"])
+        self.coverage.resume_year(figures)
+
     @property
     def insurance_type(self) -> InsuranceType:
         """What the policy insures (its coverage's type)."""

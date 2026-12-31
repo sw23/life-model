@@ -12,6 +12,7 @@ they can be drawn without a penalty (``is_useable``) from their kind's U.S. trea
 """
 
 from abc import ABC
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ....account.basis import ContributionsFirst
@@ -79,6 +80,8 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         self._register_kind()
         #: Contributions still in the account, for a class whose withdrawals take them first (None otherwise).
         self.basis = basis
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"contributed": "contributions_ytd"}
 
     def annual_contribution_limit(self) -> float:
         """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's

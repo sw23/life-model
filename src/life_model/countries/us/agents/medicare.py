@@ -87,8 +87,12 @@ def medicare_lookback_status(person: Person, year: int | None = None) -> FilingS
     person files under now."""
     record = us_profile(person)
     lookback_year = _lookback_year(person, year)
-    tax_return = None if lookback_year is None else record.tax_returns.get(lookback_year)
-    return record.filing_status if tax_return is None else FilingStatus[tax_return.filing_status]
+    if lookback_year is None:
+        return record.filing_status
+    tax_return = record.tax_returns.get(lookback_year)
+    if tax_return is None:
+        return record.earlier_filing_status.get(lookback_year, record.filing_status)
+    return FilingStatus[tax_return.filing_status]
 
 
 def medicare_amounts(model, year: int):

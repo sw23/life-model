@@ -171,7 +171,7 @@ def planned_contributions(person: Any, year: int, most: float, *, overridden: bo
     if not hsas:
         return planned
     model = person.model
-    simulated = range(model.start_month if year == model.start_year else 1, 13)
+    simulated = range(model.first_month_in(year), 13)
     by_account = {id(account): [0.0] * 13 for account in hsas}
     #: Plans up to a limit: the account, the months they spread it over, and those in which they pay.
     fills: list[tuple[HealthSavingsAccount, list[int], list[int]]] = []

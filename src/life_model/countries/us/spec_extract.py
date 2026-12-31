@@ -15,7 +15,8 @@
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
-* ``person``: the standing Roth conversion (``roth_conversion``);
+* ``person``: the standing Roth conversion (``roth_conversion``), and what earlier returns leave (``tax_history``);
+* ``year_to_date``: the taxes the person has paid this year, and what counts toward its limits;
 * ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
 * ``widowed``: the late spouses whose Social Security records the person's widow(er)'s benefits are on;
 * ``household``: the ``estimated_payments`` entries;
@@ -66,21 +67,88 @@ def roth_conversion_accounts(context: Any) -> list:
 
 
 def person_fields(context: Any) -> dict[str, Any]:
-    """The person's standing Roth conversion (``roth_conversion``)."""
+    """The person's standing Roth conversion (``roth_conversion``), and what their earlier returns leave
+    (``tax_history``)."""
     from ...spec import schema as s
 
+    history = tax_history(context)
+    fields = {} if history is None else {"tax_history": history}
     rc = context.person.roth_conversion_policy
     if rc is None:
-        return {}
+        return fields
     return {
+        **fields,
         "roth_conversion": s.RothConversion(
             fill_bracket_pct=rc.fill_bracket_pct,
             amount_annual=rc.amount_annual,
             source=context.item_id(rc.source) if rc.source is not None else None,
             target=context.item_id(rc.target) if rc.target is not None else None,
             until_age=rc.until_age,
-        )
+        ),
     }
+
+
+def tax_history(context: Any) -> Any:
+    """What the person's earlier U.S. returns leave for later ones, None when they leave nothing."""
+    from ...spec import schema as s
+    from .profile import us_record
+
+    record, start = us_record(context.person), context.extractor.start
+    if record is None:
+        return None
+    by_year: dict[int, dict[str, float]] = {}
+    for name, gifts in (
+        ("cash", record.charitable_carryforwards),
+        ("property", record.charitable_property_carryforwards),
+    ):
+        for year, amount in gifts:
+            given = by_year.setdefault(year, {"cash": 0.0, "property": 0.0})
+            given[name] += amount
+    stashed = record.estimated_q4
+    history = {
+        "returns": earlier_returns(context.person, record, start),
+        "capital_loss": record.capital_loss_carryforward or None,
+        "net_operating_loss": record.net_operating_loss_carryforward or None,
+        "qualified_business_loss": record.qbi_loss_carryforward or None,
+        "minimum_tax_credit": record.amt_credit_carryforward or None,
+        "charitable_gifts": [s.CharitableCarryover(year=year, **by_year[year]) for year in sorted(by_year)] or None,
+        "unrecovered_annuity_basis": {y: left for y, left in record.unrecovered_annuity_basis.items() if y >= start}
+        or None,
+        "estate_exemption_used": record.estate_exemption_used or None,
+        "last_excluded_home_sale": _ym(record.last_excluded_home_sale),
+        "january_estimate": stashed[1] if stashed is not None and stashed[0] == start - 1 else None,
+    }
+    return s.TaxHistory(**history) if any(value is not None for value in history.values()) else None
+
+
+#: How many years back a later return, premium or loan payment looks.
+LOOKBACK_YEARS = 3
+
+
+def earlier_returns(person: Any, record: Any, start: int) -> "list | None":
+    """The person's returns of the last years, as far as later rules read them."""
+    from ...spec import schema as s
+    from .earlier_income import agi_by_year
+
+    returns = []
+    for year, agi in sorted(agi_by_year(person).items()):
+        if not start - LOOKBACK_YEARS <= year < start:
+            continue
+        filed, household = record.tax_returns.get(year), record.return_households.get(year)
+        known = record.earlier_filing_status.get(year)
+        status = filed.filing_status if filed is not None else None if known is None else known.name
+        last = record.last_year_for_estimates(start) if year == start - 1 else None
+        returns.append(
+            s.PastReturn(
+                year=year,
+                agi=agi,
+                tax=None if last is None else max(0.0, last[0]),
+                filing_status=None if status is None else status.lower(),
+                dependents=None if household is None else household.dependents or None,
+                retirement_distributions=record.retirement_distribution_history.get(year) or None,
+            )
+        )
+    return returns or None
 
 
 def public_pensions(context: Any) -> list[Any]:
@@ -103,7 +171,7 @@ def social_security(context: Any) -> Any:
         event = record["event"]
         if is_claim(event) and event.claimed_program == "social_security" and event.person == pid:
             claim = record["previous"]["claim_age"]
-    return social_security_entry(ss, claim, context.extractor.start)
+    return social_security_entry(ss, claim, context.extractor.start, **context.year_to_date(ss))
 
 
 def benefit_state(ss: Any) -> dict[str, Any]:
@@ -122,7 +190,7 @@ def benefit_state(ss: Any) -> dict[str, Any]:
     }
 
 
-def social_security_entry(ss: Any, claim: "float | None", year: int) -> Any:
+def social_security_entry(ss: Any, claim: "float | None", year: int, **fields: Any) -> Any:
     """The entry of the claim ``ss`` with the claim age ``claim``, a statement's benefit in the dollars of ``year``."""
     from ...spec import schema as s
 
@@ -133,6 +201,7 @@ def social_security_entry(ss: Any, claim: "float | None", year: int) -> Any:
         "earnings_test": ss.earnings_test,
         "survivor_claim_age": ss.survivor_claim_age,
         **benefit_state(ss),
+        **fields,
     }
     if ss.pia_override is not None:
         history = (
@@ -147,6 +216,40 @@ def social_security_entry(ss: Any, claim: "float | None", year: int) -> Any:
         return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
     history = {income.year: income.amount for income in ss.income_history}
     return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
+
+
+def year_to_date_fields(context: Any) -> dict[str, Any]:
+    """The U.S. part of the person's ``year_to_date``: the taxes withheld by employer and the estimated tax paid this year,
+    and what counts toward the year's limits."""
+    from .profile import us_record
+
+    record = us_record(context.person)
+    if record is None:
+        return {}
+    figures = {name: getattr(record, attribute) or None for name, attribute in record.YEAR_FIGURES.items()}
+    estimate = record.agi_estimate
+    if estimate is not None and estimate[0] == context.extractor.start:
+        figures["estimated_agi"] = estimate[1]
+    paid = record.tax_payments.get(context.extractor.start)
+    if paid is None:
+        return figures
+    books = {
+        "federal": paid.federal_by_employer,
+        "federal_on_regular": paid.federal_on_regular_by_employer,
+        "social_security": paid.ss_by_employer,
+        "medicare": paid.medicare_by_employer,
+        "state": paid.state_by_employer,
+    }
+    employers = dict.fromkeys(employer for book in books.values() for employer in book)
+    figures["withheld"] = [
+        {"employer": employer, **{name: book.get(employer) for name, book in books.items()}} for employer in employers
+    ] or None
+    figures["additional_medicare_withheld"] = paid.additional_medicare_withheld or None
+    estimated: dict[int, float] = {}
+    for installment, amount in paid.estimated:
+        estimated[installment + 1] = estimated.get(installment + 1, 0.0) + amount
+    figures["estimated_payments"] = estimated or None
+    return figures
 
 
 def widowed(context: Any) -> list[Any]:
@@ -194,6 +297,7 @@ def self_employment(context: Any) -> list[Any]:
         expenses_annual=job.pay.expenses_this_year,
         growth_pct=context.growth(job.salary._yearly_increase_override),
         sstb=job.pay.sstb,
+        **context.year_to_date(job),
     )
     return [business]
 
@@ -483,6 +587,7 @@ EXTRACTORS = {
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
     "person": person_fields,
+    "year_to_date": year_to_date_fields,
     "marriage": marriage_fields,
     "widowed": widowed,
     "household": household_fields,

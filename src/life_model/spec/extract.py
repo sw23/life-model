@@ -102,8 +102,13 @@ class PersonExtract:
         return self.extractor.item_id(agent)
 
     def situs(self, agent: Any) -> dict[str, Any]:
-        """An item's ``country`` / ``currency`` fields, where they differ from the builder's defaults."""
+        """An item's ``country`` / ``currency`` fields, where they differ from the builder's defaults, and its
+        ``year_to_date``."""
         return self.extractor.situs(agent)
+
+    def year_to_date(self, agent: Any) -> dict[str, Any]:
+        """The ``year_to_date`` field of an item without a ``country``, when there is anything to say of its year."""
+        return self.extractor.year_to_date(agent)
 
     @staticmethod
     def growth(override: float | None) -> "float | Literal['economy']":
@@ -136,6 +141,9 @@ class _Extractor:
         self.start = model.year
         self.build_time = [] if self.stepped else list(getattr(model, "household_build_time_events", []) or [])
         self.spec_built = household is not None
+        #: Whether the household is saved part-way through a year whose earlier months it says (the ``year_to_date``
+        #: blocks): one that has begun, or was given them.
+        self.year_under_way = model.month > 1 and (self.stepped or model.year_in_progress)
         self.person_ids: dict[int, str] = {}
         self.item_ids: dict[int, str] = {}
         #: The spec ids of the jobs written.
@@ -195,6 +203,7 @@ class _Extractor:
             dividends_annual=child.dividends_annual,
             cost_override_annual=self.in_todays_money(cost),
             college_cost_annual=self.in_todays_money(college),
+            **self.year_to_date(child),
         )
 
     def moves_abroad(self, person) -> bool:
@@ -247,9 +256,20 @@ class _Extractor:
             for c in held
         ]
 
+    def year_to_date(self, agent) -> dict[str, Any]:
+        """The ``year_to_date`` field of the item ``agent`` was built from: its year so far, when there is anything to say of
+        it."""
+        figures = agent.year_so_far() if self.year_under_way else {}
+        return {"year_to_date": figures} if figures else {}
+
     def situs(self, agent) -> dict[str, Any]:
-        """An item's ``country`` / ``currency``, written only when they differ from what the builder
-        defaults to: the owner's first-residence country and that country's currency."""
+        """The fields every kind of item can have: its ``year_to_date`` (:meth:`year_to_date`), and its ``country`` /
+        ``currency``, written only when they differ from what the builder defaults to: the owner's first-residence country
+        and that country's currency."""
+        return {**self.year_to_date(agent), **self.place(agent)}
+
+    def place(self, agent) -> dict[str, Any]:
+        """An item's ``country`` and ``currency`` (:meth:`situs`)."""
         owner = getattr(agent, "person", None) or getattr(agent, "owner", None) or getattr(agent, "grantor", None)
         place, currency = getattr(agent, "jurisdiction", None), getattr(agent, "currency", None)
         if owner is None or place is None:
@@ -282,6 +302,7 @@ class _Extractor:
         for agent in self.model.registries.registered_accounts.get_items(person):
             kind = agent.kind
             opening_room = None
+            so_far = agent.year_so_far() if self.year_under_way else {}
             state = agent.room_state()
             key = (kind.country, kind.room_key())
             if state is not None and key not in rooms_written:
@@ -289,8 +310,11 @@ class _Extractor:
                 default = kind.rules.room.open(person, state.year).available
                 if abs(state.available - default) >= 0.005:
                     opening_room = state.available
+                if self.year_under_way:
+                    so_far |= state.so_far(self.model.month)
             of_countries = {
                 "opening_room": opening_room,
+                "year_to_date": so_far or None,
                 **self.item_blocks(agent, "RegisteredAccount"),
                 **self.fragment_fields("account", person, item=agent),
             }
@@ -370,6 +394,7 @@ class _Extractor:
             **self.fragment_fields("household", people=tuple(people)),
             events=self.events(),
         )
+        household = self.without_gone_payers(household)
         if not self.stepped or not household.events:
             return household
         spent = self.fragment_items("events", household=household)
@@ -402,6 +427,7 @@ class _Extractor:
             as_of=src.as_of if src is not None else None,
             start_year=self.start,
             start=f"{self.start}-{self.model.month:02d}" if self.model.month != 1 else None,
+            year_to_date_from=_none_if(self.model.first_month_of_year, 1) if self.year_under_way else None,
             end_year=max(self.model.end_year, self.start),
             seed=src.seed if src is not None else None,
             scenario=self.config.scenario,
@@ -528,6 +554,7 @@ class _Extractor:
             mortality, death_age = "immortal", None  # events() gives the month
         default_state = self.source_meta.default_state if self.source_meta is not None else None
         self.name_policy_accounts(person, pid)
+        self.name_payers(person, pid)
         jobs, job_ids = self.jobs(person)
         referenced = {id(plan.beneficiary) for plan in person.plan_529s if plan.beneficiary is not None}
         children = [
@@ -573,9 +600,81 @@ class _Extractor:
                     for d in person.qualifying_relatives
                 ]
             ),
+            tax_balances=self.tax_balances(person),
             **self.policies(person),
             **self.fragment_fields("person", person, job_ids=job_ids),
+            **self.person_year_to_date(person),
         )
+
+    def tax_balances(self, person) -> "list[s.TaxBalance] | None":
+        """The balance due or the refund of the person's last return, in each country, not settled yet."""
+        from ..people.payment_unit import tax_balance
+
+        found = []
+        for country in person.profiles:
+            system = get_country(country).tax_system
+            if system is None:
+                continue
+            due, refund = (tax_balance(person, label) for label in system.balance_labels(person))
+            if due or refund:
+                found.append(s.TaxBalance(country=country, due=due, refund=refund))
+        return found or None
+
+    def person_year_to_date(self, person) -> dict[str, Any]:
+        """The person's ``year_to_date``: their income so far, and what each country adds to it. An empty block says that
+        there was none."""
+        if not self.year_under_way:
+            return {}
+        income = person.income
+        currency = person.currency
+        entries = []
+        for entry in income.so_far():
+            payer = entry.origin
+            held = getattr(payer, "currency", None) or currency
+            place = getattr(payer, "jurisdiction", None) or person.residence_at(self.start, entry.month)
+            entries.append(
+                {
+                    "type": entry.income_type.value,
+                    "month": entry.month,
+                    "amount": entry.amount or None,
+                    "payroll_wages": entry.fica_wages or None,
+                    "received": entry.gross or None,
+                    "source": entry.source,
+                    "item": None if payer is None else self.item_ids.get(id(payer)) or getattr(payer, "spec_id", None),
+                    "currency": _none_if(entry.currency, held),
+                    "country": _none_if(entry.source_country, place.country),
+                    "details": entry.attributes or None,
+                }
+            )
+        figures = {
+            "income": entries or None,
+            "penalties": dict(income.penalties_by_source) or None,
+            "other_amounts": {name: amount for name, amount in income.memos.items() if amount} or None,
+            **self.fragment_fields("year_to_date", person),
+        }
+        return {"year_to_date": figures}
+
+    def name_payers(self, person, pid: str) -> None:
+        """Give every job, account and policy that has paid the person this year an id, by which its income names it."""
+        payers = {id(e.origin): e.origin for e in person.income.entries if e.origin is not None}
+        unnamed = [p for key, p in payers.items() if key not in self.item_ids and getattr(p, "spec_id", None) is None]
+        for n, payer in enumerate(unnamed if self.year_under_way else (), start=1):
+            self.item_ids[id(payer)] = f"{pid}_payer{n}"
+
+    def without_gone_payers(self, household: s.HouseholdSpec) -> s.HouseholdSpec:
+        """``household`` with the ``item`` of the income only where it is written: a job that has ended is not."""
+        written = {
+            item.id
+            for person in household.people
+            for items in (person.jobs, person.accounts, person.insurance, person.housing, person.debts)
+            for item in items
+            if getattr(item, "id", None) is not None
+        }
+        for person in household.people:
+            for entry in (person.year_to_date.income if person.year_to_date is not None else None) or ():
+                if entry.item not in written:
+                    entry.item = None
+        return household
 
     @staticmethod
     def item_blocks(agent, model_name: str) -> dict[str, Any]:
@@ -710,6 +809,7 @@ class _Extractor:
                 bucket=cast(Any, plan.bucket),
                 months=len(plan.months) if plan.months == tuple(range(1, len(plan.months) + 1)) else list(plan.months),
                 **window(plan),
+                **self.plan_year_to_date(plan),
             )
             for plan in person.contribution_plans
             if self.is_paid(person, plan)
@@ -729,6 +829,11 @@ class _Extractor:
                 end_year=policy.end_year,
             )
         return out
+
+    def plan_year_to_date(self, plan) -> dict[str, Any]:
+        """The ``year_to_date`` field of a contribution plan that has put something in this year."""
+        contributed = plan.contributed_ytd(self.start) if self.year_under_way else 0.0
+        return {"year_to_date": {"contributed": contributed}} if contributed else {}
 
     def is_paid(self, person, plan) -> bool:
         """Whether a contribution plan still has something to pay it: one from payroll needs the job that offers the plan,
@@ -1290,6 +1395,7 @@ class _Extractor:
                         maturity=line.maturity
                         if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
                         else None,
+                        **self.year_to_date(line),
                     )
                 )
                 continue
@@ -1305,6 +1411,7 @@ class _Extractor:
                     improvement_balance=line.improvement_balance,
                     payment_strategy=cast(Any, line.payment_strategy.value),
                     payment_monthly=line.fixed_payment,
+                    **self.year_to_date(line),
                 )
             )
         if person.debt:
@@ -1344,6 +1451,7 @@ class _Extractor:
                     acquisition_debt=m.acquisition_cap,
                     grandfathered_debt=m.lien.carried_grandfathered_debt,
                     prepayment_privilege=privilege,
+                    **self.year_to_date(m),
                     **terms,
                 )
             e = home.expenses
@@ -1493,9 +1601,26 @@ class _Extractor:
                 None,
             ),
             **extra,
+            **self.healthcare_year_to_date(person),
         )
         active = flags.medical_costs or flags.long_term_care or override is not None or any(extra.values())
         return flags if active else None
+
+    def healthcare_year_to_date(self, person) -> dict[str, Any]:
+        """The ``healthcare.year_to_date`` field: what the person's care has cost them this year."""
+        from ..healthcare.public_coverage import PublicHealthCoverage
+
+        if not self.year_under_way:
+            return {}
+        care = next((agent.year_so_far() for agent in person.medical_costs), {})
+        covered = (a for a in self.model.agents if isinstance(a, PublicHealthCoverage) and a.person is person)
+        figures = {
+            "medical_costs": care.get("costs"),
+            "gross_medical_costs": care.get("gross_costs"),
+            "costs_under_policy": care.get("under_policy"),
+            "public_premiums": next((agent.year_so_far().get("costs") for agent in covered), None),
+        }
+        return {"year_to_date": figures} if any(figures.values()) else {}
 
     def giving(self, person) -> list:
         def keeps_years(d) -> bool:
@@ -1513,6 +1638,7 @@ class _Extractor:
                 # A gift made every few years keeps its years.
                 start_year=_none_if(d.start_year, self.start) if keeps_years(d) else None,
                 end_year=_none_if(d.end_year, self.model.end_year),
+                **self.year_to_date(d),
             )
             for d in person.donations
         ]

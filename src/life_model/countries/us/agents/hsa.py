@@ -127,6 +127,17 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         self.contributed_ytd_by: dict[int, float] = {}
         self.model.registries.hsa_accounts.register(person, self)
 
+    def year_so_far(self) -> dict:
+        """The owner's contributions of the year by month, 0 for its start."""
+        months = self.contributed_by.get(self.person.unique_id, {})
+        return {**super().year_so_far(), **({"contributed_by_month": dict(months)} if months else {})}
+
+    def resume_year(self, figures) -> None:
+        months = figures.get("contributed_by_month", {})
+        super().resume_year({"contributed": figures.get("contributed", sum(months.values()))})
+        self.contributed_by = {self.person.unique_id: dict(months)}
+        self.contributed_ytd_by = {self.person.unique_id: sum(months.values())}
+
     @property
     def own_override(self) -> float | None:
         """The account's ``contribution_limit_annual``, None without one or once a surviving spouse has the account."""

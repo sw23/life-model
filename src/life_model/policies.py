@@ -240,6 +240,10 @@ class ContributionPlan:
     def contributed_ytd(self, year: int) -> float:
         return self._ytd[1] if self._ytd[0] == year else 0.0
 
+    def resume_year(self, year: int, contributed: float) -> None:
+        """Go on with ``year`` after ``contributed`` in the months before the run."""
+        self._ytd = (year, contributed)
+
     def _record(self, year: int, amount: float) -> None:
         self._ytd = (year, self.contributed_ytd(year) + amount)
 

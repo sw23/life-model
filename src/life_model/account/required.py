@@ -107,6 +107,41 @@ class YearlyMinimum:
         self.other = other
         self.taken_early = self.settled = False
 
+    #: The figures of :meth:`so_far` and :meth:`resume`.
+    FIGURES = frozenset(
+        {"opening_balance", "minimum_due", "minimum_paid", "minimum_met_by_others", "minimum_paid_early"}
+    )
+
+    def so_far(self) -> dict[str, float]:
+        """The year's minimum so far, when one is due (:meth:`resume`)."""
+        if self.amount <= 0:
+            return {}
+        return {
+            "opening_balance": self.balance,
+            "minimum_due": self.amount,
+            "minimum_paid": self.taken,
+            "minimum_met_by_others": self.other,
+            "minimum_paid_early": self.taken_early,
+        }
+
+    def resume(
+        self,
+        *,
+        opening_balance: float = 0.0,
+        minimum_due: float = 0.0,
+        minimum_paid: float = 0.0,
+        minimum_met_by_others: float = 0.0,
+        minimum_paid_early: bool = False,
+    ) -> None:
+        """Go on with the minimum of a year under way: figured from ``opening_balance``, ``minimum_due`` for the year (less
+        what a gift straight from the account met), ``minimum_paid`` of it, and other withdrawals that count toward it.
+        ``minimum_paid_early``: the rest was paid before its months (:meth:`pay_rest`)."""
+        self.owner = self.account.person
+        self.balance, self.amount = opening_balance, minimum_due
+        self._months = self.account.model.months_in_year()
+        self.taken, self.other = minimum_paid, minimum_met_by_others
+        self.taken_early = minimum_paid_early
+
     def reduce(self, amount: float) -> None:
         """Take ``amount`` off the year's minimum: it was met before the monthly payments were set. Any more than the
         minimum counts as another withdrawal."""

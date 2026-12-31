@@ -7,6 +7,7 @@ import copy
 import html
 import math
 from calendar import monthrange
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
@@ -660,6 +661,13 @@ class Home(LifeModelAgent):
         self.year_payment = lines
         self.property_tax_paid_this_year += lines.get("property_tax", 0.0)
         return total
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"property_tax_paid": "property_tax_paid_this_year"}
+
+    def resume_year(self, figures) -> None:
+        bought = self.purchase_period
+        self.months_before = bought[1] - 1 if bought is not None and bought[0] == self.model.year else 0
+        super().resume_year(figures)
 
     def on_year_start(self):
         self.property_tax_paid_this_year = 0.0

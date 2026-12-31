@@ -21,8 +21,9 @@ The U.S. alias table (:mod:`life_model.countries.us.aliases`) gives ``Person`` t
 they connect later. A person nothing U.S. asks about has none.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ...people.country_profile import CountryProfile, ElectionTerm
 from .tax.federal import FilingStatus
@@ -69,6 +70,8 @@ class USProfile(CountryProfile):
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
         self.agi_estimate: tuple[int, float] | None = None
+        #: The filing status of the returns from before the run (``tax_history.returns`` of the household spec).
+        self.earlier_filing_status: dict[int, FilingStatus] = {}
         #: The return the person was on each year (shared by both spouses of a joint return).
         self.tax_returns: dict[int, TaxReturn] = {}
         #: The choice of a couple filing separately, ``(tax year, whether both itemize, what it saves)``: made once a
@@ -130,8 +133,18 @@ class USProfile(CountryProfile):
         months: what the safe harbor of ``year``'s estimated tax goes by. None without such a return."""
         last = self.tax_returns.get(year - 1)
         if last is None:
-            return None
+            if year - 1 not in self.full_year_tax:
+                return None
+            return self.full_year_tax[year - 1], self.agi_history.get(year - 1, 0.0)
         return self.full_year_tax.get(last.year, last.tax_for_estimates), self.full_year_agi.get(last.year, last.agi)
+
+    #: What :meth:`on_year_end` starts again, by the names of the household spec (``year_to_date``).
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "elective_deferrals": "elective_deferrals_ytd",
+        "roth_conversions": "roth_conversions_ytd",
+        "hsa_reimbursed": "hsa_medical_reimbursed",
+        "qualified_charitable_distributions": "charitable_distributions_ytd",
+    }
 
     def on_year_end(self) -> None:
         """Start the next year's limits empty."""

@@ -1,0 +1,222 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""A household saved part-way through a year goes on with the year: its ``year_to_date`` blocks say what it earned, paid,
+contributed and gave in the months before, so the year's return covers all of it, its limits count what went in, and what is
+done once a year is not done twice. A household that is described in July can say the same from its statements.
+"""
+
+import unittest
+
+from ..model import LifeModel
+from ..spec import HouseholdSpec, build_model, canonical, dumps, loads, spec_from_model
+from ..spec import year_to_date as blocks
+from ..spec.validate import validate_spec
+from .saved_household_helpers import SavedHouseholdCase, bank, household, job, person
+
+W4 = {"withholding": "w4_default"}
+
+
+def codes(spec: dict) -> set[str]:
+    return {finding.code for finding in validate_spec(HouseholdSpec.model_validate(spec))}
+
+
+class TestTheYearsTaxes(SavedHouseholdCase):
+    def test_a_salary_taxed_in_december(self):
+        life = {"kind": "life", "policy": "term", "death_benefit": 500_000, "premium_monthly": 300, "term_years": 20}
+        john = person("John", "1984-06", [bank(80_000)], jobs=[job(120_000)], insurance=[life])
+        saved = self.assert_goes_on(household(john, end=2028), 1, 6, 11, 18)
+        income = saved[6].people[0].year_to_date.income
+        self.assertEqual(
+            {(entry.type, entry.item) for entry in income}, {("wages", "job"), ("interest", "john_payer1")}
+        )
+        self.assertAlmostEqual(sum(entry.amount for entry in income if entry.type == "wages"), 60_000)
+
+    def test_withholding_and_an_additional_medicare_tax(self):
+        john = person("John", "1984-06", jobs=[job(260_000, bonus_pct=10, payroll=W4)])
+        saved = self.assert_goes_on(household(john, end=2028, state="CA"), 6, 11, 18)
+        ((withheld,), block) = saved[11].people[0].year_to_date.withheld, saved[11].people[0].year_to_date
+        self.assertEqual(withheld.employer, "Example Analytics")
+        self.assertGreater(block.additional_medicare_withheld, 0)
+
+    def test_estimated_tax_of_a_business(self):
+        business = {"kind": "self_employed", "id": "job", "business": "Example Analytics", "net_profit_annual": 120_000}
+        accounts = [bank(80_000), {"kind": "traditional_ira", "id": "ira", "balance": 50_000, "growth_pct": 5}]
+        john = person(
+            "John", "1970-06", accounts, jobs=[business], contribution_plans=[{"account": "ira", "profit_pct": 15}]
+        )
+        paid = {"person": "john", "policy": "safe_harbor", "prior_year_tax": 24_000, "prior_year_agi": 110_000}
+        saved = self.assert_goes_on(household(john, end=2028, state="CA", estimated_payments=[paid]), 5, 7, 18)
+        self.assertEqual(sorted(saved[7].people[0].year_to_date.estimated_payments), [1, 2])
+
+    def test_a_home_its_debts_and_its_gifts(self):
+        mortgage = {
+            "original_amount": 900_000,
+            "rate_pct": 6.5,
+            "term_years": 30,
+            "origination": "2025-03",
+            "pmi": True,
+        }
+        home = {
+            "kind": "home",
+            "id": "home",
+            "purchase_price": 1_000_000,
+            "mortgage": mortgage,
+            "expenses": {"property_tax_pct": 1.5, "improvement_annual": 1_200},
+        }
+        line = {"kind": "heloc", "home": "home", "credit_limit": 50_000, "balance": 20_000, "rate_pct": 8}
+        gift = {"kind": "donation", "charity": "Community Food Bank", "amount_annual": 12_000}
+        john = person("John", "1980-06", jobs=[job(240_000)], housing=[home], debts=[line], giving=[gift])
+        saved = self.assert_goes_on(household(john, end=2028, state="CA"), 1, 6, 11)
+        block = saved[6].people[0].housing[0].mortgage.year_to_date
+        self.assertEqual(len(block.balances), 6)
+        self.assertGreater(block.interest_paid, 25_000)
+
+    def test_a_couple_with_a_child_in_care(self):
+        child = {"name": "Kit", "birth_year": 2021, "birth_month": 6, "care_expenses_annual": 9_000}
+        john = person("John", "1984-06", jobs=[job(95_000, payroll={**W4, "dependent_care_fsa_annual": 5_000})])
+        john["children"] = [child]
+        jane = person("Jane", "1985-06", jobs=[job(85_000, id="job2", company="Bargain Ben", payroll=W4)], spend=20_000)
+        self.assert_goes_on(household(john, jane, married=True, end=2028, state="CA"), 6, 11)
+
+
+class TestTheYearsLimits(SavedHouseholdCase):
+    def test_contributions_to_an_ira_and_an_hsa(self):
+        accounts = [
+            bank(50_000),
+            {"kind": "traditional_ira", "id": "ira", "balance": 1_000, "growth_pct": 5},
+            {"kind": "hsa", "id": "hsa", "balance": 1_000, "growth_pct": 5},
+        ]
+        plans = [{"account": "ira", "max_out": True}, {"account": "hsa", "max_out": True}]
+        john = person("John", "1984-06", accounts, jobs=[job(60_000)], contribution_plans=plans)
+        saved = self.assert_goes_on(household(john, end=2028), 1, 6, 18)
+        ira = next(a for a in saved[6].people[0].accounts if a.kind == "traditional_ira")
+        self.assertAlmostEqual(ira.year_to_date.contributed, 3_750)  # half of 7,500
+
+    def test_deferrals_and_their_match(self):
+        plan = {
+            "kind": "401k",
+            "id": "plan",
+            "job": "job",
+            "pretax_contrib_pct": 30,
+            "match_tiers": [{"match_pct": 50, "up_to_pay_pct": 6}],
+            "growth_pct": 5,
+        }
+        john = person("John", "1984-06", [bank(), plan], jobs=[job(150_000, bonus_pct=10)])
+        saved = self.assert_goes_on(household(john, end=2028), 4, 7, 11)
+        self.assertEqual(saved[11].people[0].year_to_date.elective_deferrals, 24_500)  # the 402(g) limit of 2026
+
+    def test_a_retiree_without_pay_contributes_nothing(self):
+        """The compensation test of an IRA counts the months before the save (IRC §219(b)(1)(B))."""
+        accounts = [bank(200_000), {"kind": "traditional_ira", "id": "ira", "balance": 1_000, "growth_pct": 0}]
+        john = person(
+            "John", "1960-01", accounts, spend=10_000, contribution_plans=[{"account": "ira", "max_out": True}]
+        )
+        self.assert_goes_on(household(john, end=2028), 6, 18)
+
+    def test_a_required_minimum_distribution(self):
+        accounts = [
+            bank(80_000),
+            {"kind": "traditional_ira", "id": "ira", "balance": 900_000, "growth_pct": 5},
+            {"kind": "401k", "id": "plan", "pretax_balance": 200_000, "growth_pct": 5},
+        ]
+        gift = {"kind": "donation", "charity": "Community Food Bank", "amount_annual": 12_000, "donation_type": "qcd"}
+        john = person("John", "1951-06", accounts, spend=60_000, giving=[gift])
+        saved = self.assert_goes_on(household(john, end=2028, state="CA"), 1, 6, 11)
+        ira = next(a for a in saved[6].people[0].accounts if a.kind == "traditional_ira")
+        self.assertEqual(ira.year_to_date.opening_balance, 900_000)
+        self.assertAlmostEqual(ira.year_to_date.minimum_paid, ira.year_to_date.minimum_due / 2)
+
+    def test_the_earnings_test_of_the_year(self):
+        entry = {
+            "program": "social_security",
+            "claim_age": 63,
+            "pia_override_monthly": 2_600,
+            "fra_from_birth_year": True,
+        }
+        john = person("John", "1963-03", public_pensions=[entry], jobs=[job(60_000)], retire=70)
+        self.assert_goes_on(household(john, end=2029), 6, 11, 18)
+
+
+class TestAStartInJuly(SavedHouseholdCase):
+    """What somebody who describes the household in July has at hand."""
+
+    def worker(self, **fields) -> dict:
+        john = person("John", "1984-06", jobs=[job(120_000)], **fields)
+        john["age"] = 42
+        spec = household(john, end=2027)
+        spec["meta"]["start"] = "2026-07"
+        return spec
+
+    def tax(self, spec: dict) -> float:
+        return build_model(HouseholdSpec.model_validate(spec)).run().tax_returns[2026].total_tax
+
+    def test_the_return_is_the_whole_years(self):
+        wages = {"type": "wages", "amount": 10_000, "payroll_wages": 10_000, "source": "wages", "item": "job"}
+        income = [{**wages, "month": month} for month in range(1, 7)]
+        half = self.worker()
+        whole = self.worker(year_to_date={"income": income})
+        january = self.worker()
+        del january["meta"]["start"]
+        january["people"][0] |= {"age": 41, "accounts": [bank(interest_pct=0)]}
+        for spec in (half, whole):
+            spec["people"][0]["accounts"] = [bank(interest_pct=0)]
+        self.assertAlmostEqual(self.tax(whole), self.tax(january), places=2)
+        self.assertLess(self.tax(half), self.tax(january) / 2)
+
+    def test_an_empty_block_is_a_year_without_income(self):
+        model = build_model(HouseholdSpec.model_validate(self.worker(year_to_date={})))
+        self.assertEqual((model.months_in_year(), model.is_year_start), (12, False))
+        self.assertEqual(build_model(HouseholdSpec.model_validate(self.worker())).months_in_year(), 6)
+
+    def test_what_the_validator_says(self):
+        self.assertNotIn("year_to_date_missing", codes(self.worker(year_to_date={})))
+        spec = self.worker(year_to_date={})
+        spec["people"].append(person("Jane", "1985-06") | {"age": 41})
+        self.assertIn("year_to_date_missing", codes(spec))
+        august = {"income": [{"type": "wages", "month": 8, "amount": 1}]}
+        self.assertIn("year_to_date_month", codes(self.worker(year_to_date=august)))
+        unknown = {"income": [{"type": "wages", "month": 5, "amount": 1, "item": "shop"}]}
+        self.assertIn("unknown_reference", codes(self.worker(year_to_date=unknown)))
+        spec = self.worker(year_to_date={})
+        del spec["meta"]["start"]
+        self.assertIn("year_to_date_without_months", codes(spec))
+
+    def test_a_start_in_july_saved_in_october(self):
+        """The first year stays a part year, of the months from July on."""
+        saved = self.assert_goes_on(self.worker(), 3)
+        self.assertEqual((saved[3].meta.start, saved[3].meta.year_to_date_from), ("2026-10", 7))
+
+    def test_saved_before_it_runs(self):
+        """A household with the blocks reads back as it was given."""
+        contributed = [{"kind": "roth_ira", "id": "roth", "balance": 9_000, "year_to_date": {"contributed": 3_000}}]
+        spec = self.worker(year_to_date={"withheld": [{"employer": "Example Analytics", "federal": 9_000}]})
+        spec["people"][0]["accounts"] += contributed
+        given = canonical(HouseholdSpec.model_validate(spec))
+        self.assertEqual(dumps(spec_from_model(build_model(given))), dumps(loads(dumps(given))))
+
+
+class TestTheEngine(unittest.TestCase):
+    def test_a_year_under_way(self):
+        model = LifeModel(start_year=2026, start_month=7, end_year=2027)
+        self.assertEqual((model.months_in_year(), model.first_month_of_year), (6, 7))
+        model.resume_year()
+        self.assertEqual(
+            (model.months_in_year(), model.first_month_of_year, model.simulated_months_in(2026)), (12, 1, 6)
+        )
+        for months in (0, 7):
+            with self.assertRaises(ValueError):
+                model.resume_year(months)
+
+    def test_every_block_is_on_a_model_that_leaves_it_out_when_unset(self):
+        from ..spec import schema
+
+        for name in blocks.BLOCKS:
+            with self.subTest(model=name):
+                self.assertIn("year_to_date", getattr(schema, name)._OMIT_WHEN_NONE)
+
+
+if __name__ == "__main__":
+    unittest.main()

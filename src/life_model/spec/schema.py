@@ -236,6 +236,13 @@ class Meta(SpecModel):
         unit="YYYY-MM",
         core="LifeModel.start",
     )
+    year_to_date_from: Annotated[int, Field(ge=1, le=11)] | None = spec_field(
+        None,
+        description="The first month (1-11) of the first year that the year_to_date blocks cover, for a household that itself "
+        "began part-way through that year; default 1 (January).",
+        unit="month",
+        core="LifeModel.year_known_from",
+    )
     seed: int | None = spec_field(
         None, description="Random seed (stochastic economy and mortality draws).", core="LifeModel.seed"
     )
@@ -274,7 +281,7 @@ class Meta(SpecModel):
     def _sorted_codes(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else sorted(set(value))
 
-    _OMIT_WHEN_NONE = ("default_country", "reporting_currency")
+    _OMIT_WHEN_NONE = ("year_to_date_from", "default_country", "reporting_currency")
 
 
 class StochasticEconomy(SpecModel):
@@ -3326,6 +3333,139 @@ class EstimatedPayments(SpecModel):
         return self
 
 
+class TaxBalance(SpecModel):
+    """What is still to be settled of the last return a person filed: a balance due or a refund, until the month its country
+    settles in (the U.S. and Canada: April)."""
+
+    country: str = spec_field(description="The country of the return (ISO 3166-1 alpha-2).")
+    due: NonNegativeMoney = spec_field(0.0, description="The balance still to pay.", unit="money")
+    refund: NonNegativeMoney = spec_field(0.0, description="The refund still to come.", unit="money")
+
+
+#: The filing status of an earlier U.S. return.
+EarlierFilingStatus = Literal[
+    "single",
+    "married_filing_jointly",
+    "married_filing_separately",
+    "head_of_household",
+    "qualifying_surviving_spouse",
+]
+
+
+class PastReturn(SpecModel):
+    """What later years read of a U.S. return a person filed before the start."""
+
+    _OMIT_WHEN_NONE = ("tax", "filing_status", "dependents", "retirement_distributions")
+
+    year: Year = spec_field(description="The tax year.", unit="year")
+    agi: float = spec_field(
+        description="Adjusted gross income (Form 1040 line 11) of the return the person was on, with a spouse's on a joint "
+        "one. Medicare's surcharges go by it two years later, and income-driven student loan payments the next year.",
+        unit="money",
+        core="USProfile.agi_history",
+    )
+    tax: NonNegativeMoney | None = spec_field(
+        None,
+        description="The year's tax for the next year's estimated tax (Form 2210 line 8).",
+        unit="money",
+        core="USProfile.full_year_tax",
+    )
+    filing_status: EarlierFilingStatus | None = spec_field(
+        None, description="Its filing status; default: today's.", core="USProfile.earlier_filing_status"
+    )
+    dependents: Annotated[int, Field(ge=0)] | None = spec_field(
+        None, description="How many dependents it claimed.", core="USProfile.return_households"
+    )
+    retirement_distributions: NonNegativeMoney | None = spec_field(
+        None,
+        description="The person's own withdrawals from retirement plans and IRAs that year, which lower the saver's credit for "
+        "two years.",
+        unit="money",
+        core="USProfile.retirement_distribution_history",
+    )
+
+
+class CharitableCarryover(SpecModel):
+    """Gifts of one year above its limits, still to be deducted (a U.S. return carries them five years)."""
+
+    year: Year = spec_field(description="The year of the gift.", unit="year")
+    cash: NonNegativeMoney = spec_field(0.0, description="In cash.", unit="money")
+    property: NonNegativeMoney = spec_field(0.0, description="In appreciated property.", unit="money")
+
+
+class TaxHistory(SpecModel):
+    """What a person's earlier U.S. returns leave for later ones: amounts carried forward, and what later rules look back
+    at."""
+
+    _OMIT_WHEN_NONE = (
+        "returns",
+        "capital_loss",
+        "net_operating_loss",
+        "qualified_business_loss",
+        "minimum_tax_credit",
+        "charitable_gifts",
+        "unrecovered_annuity_basis",
+        "estate_exemption_used",
+        "last_excluded_home_sale",
+        "january_estimate",
+    )
+
+    returns: list[PastReturn] | None = spec_field(None, description="The returns of the last three years.")
+    capital_loss: NonNegativeMoney | None = spec_field(
+        None,
+        description="Capital losses carried to this year (Schedule D's carryover worksheet); a couple's may be on one of "
+        "them.",
+        unit="money",
+        core="USProfile.capital_loss_carryforward",
+    )
+    net_operating_loss: NonNegativeMoney | None = spec_field(
+        None,
+        description="Net operating losses carried to this year.",
+        unit="money",
+        core="USProfile.net_operating_loss_carryforward",
+    )
+    qualified_business_loss: NonNegativeMoney | None = spec_field(
+        None,
+        description="Qualified business losses carried to this year (Form 8995 line 3).",
+        unit="money",
+        core="USProfile.qbi_loss_carryforward",
+    )
+    minimum_tax_credit: NonNegativeMoney | None = spec_field(
+        None,
+        description="Minimum tax credit carried to this year (Form 8801 line 26).",
+        unit="money",
+        core="USProfile.amt_credit_carryforward",
+    )
+    charitable_gifts: list[CharitableCarryover] | None = spec_field(
+        None, description="Gifts above the yearly limits, by the year given.", core="USProfile.charitable_carryforwards"
+    )
+    unrecovered_annuity_basis: dict[Year, NonNegativeMoney] | None = spec_field(
+        None,
+        description="After-tax money that an annuity or a pension ending with a life had not paid back, by the year it is "
+        "deducted in.",
+        unit="money",
+        core="USProfile.unrecovered_annuity_basis",
+    )
+    estate_exemption_used: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of the estate tax exemption that taxable gifts have used (Form 709).",
+        unit="money",
+        core="USProfile.estate_exemption_used",
+    )
+    last_excluded_home_sale: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) of the last sale of a home whose gain was excluded: another one's is not for two "
+        "years.",
+        core="USProfile.last_excluded_home_sale",
+    )
+    january_estimate: NonNegativeMoney | None = spec_field(
+        None,
+        description="For a start in January: last year's fourth estimated tax installment, paid that month.",
+        unit="money",
+        core="USProfile.estimated_q4",
+    )
+
+
 class Child(SpecModel):
     """A child dependent: age-banded costs, the Child Tax Credit, 529 beneficiary.
 
@@ -3676,7 +3816,7 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence")
+    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_balances", "tax_history")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3771,6 +3911,17 @@ class Person(SpecModel):
     children: list[Child] = spec_field(default_factory=list, description="Child dependents.")
     dependents: list[Dependent] = spec_field(
         default_factory=list, description="Dependents other than children (e.g. a supported parent)."
+    )
+    tax_balances: list[TaxBalance] | None = spec_field(
+        None,
+        description="The balance due or the refund of the last return, by country, for a start before it is settled.",
+        core="Person.tax_balances",
+    )
+    tax_history: TaxHistory | None = spec_field(
+        None,
+        description="What the person's earlier U.S. returns leave for later ones: income that later rules look back at, "
+        "losses and credits carried forward.",
+        core="USProfile",
     )
     contribution_plans: list[ContributionPlan] | None = spec_field(
         None, description="Recurring contributions (person.add_contribution_plan).", core="ContributionPlan"
@@ -4537,7 +4688,11 @@ WithdrawalFloorSource = Literal[
 # --- Top level -----------------------------------------------------------------------------------
 
 from . import actuals as _actuals  # (imported here: the records read the unit types above)
+from . import year_to_date as _year_to_date  # (the same)
 from .actuals import ActualsByYear
+
+_year_to_date.add_blocks(globals())
+Home.model_rebuild(force=True)  # (its mortgage took a block after it was built)
 
 
 class HouseholdSpec(SpecModel):

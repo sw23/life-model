@@ -354,7 +354,7 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
         ):
             paid[entry.from_account] = paid.get(entry.from_account, 0.0) + entry.amount
     people = ctx.people()
-    share = ctx.model.months_in_year(ctx.year) / 12
+    share = ctx.model.simulated_months_in(ctx.year) / 12
     # What each minimum covers: one 401(k), or all of an owner's IRAs.
     iras = ctx.snapshot.get("iras", ())
     spouses = ctx.snapshot.get("spouses", {})

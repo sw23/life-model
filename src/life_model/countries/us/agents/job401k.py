@@ -203,6 +203,13 @@ class Job401kAccount(RetirementAccount):
             job.retirement_account = self
         self.model.registries.job_401k_accounts.register(participant, self)
 
+    def year_so_far(self) -> dict:
+        """The year's required minimum."""
+        return self.minimum.so_far()
+
+    def resume_year(self, figures) -> None:
+        self.minimum.resume(**figures)
+
     @property
     def roth_basis(self) -> float | None:
         """Roth contributions still in the Roth money, or None when they are not tracked."""

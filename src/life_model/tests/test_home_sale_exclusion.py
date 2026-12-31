@@ -185,12 +185,12 @@ class TestTheMainHome(_Sales):
         self.assertAlmostEqual(sale.details["taxable_gain"], 240_000 - expected)
 
     def test_a_household_saved_during_the_run(self):
-        # The save does not say when the cabin became the main home, or that the exclusion was used: the first home of a
-        # household counts as the main one since its purchase.
+        # The exclusion used on the house is kept with the person's tax history: none is left for two years.
         homes = self.kim(_home("House", 200_000), _home("Cabin", 240_000, 2020))
         self.taxed(homes, _sell("House", 2027), end=2027)
         again = build_model(HouseholdSpec.model_validate(spec_from_model(self.model).model_dump(mode="json")))
-        self.assertEqual(again.household.items["Cabin"].section_121_exclusion(), 250_000)
+        self.assertEqual(self.model.household.items["Cabin"].section_121_exclusion(), 0)
+        self.assertEqual(again.household.items["Cabin"].section_121_exclusion(), 0)
 
 
 class TestACouple(_Sales):

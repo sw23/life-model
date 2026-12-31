@@ -17,7 +17,8 @@ The curve is the health system's of the country the person lives in that month
 ``annual_cost``.
 """
 
-from typing import cast
+from collections.abc import Mapping
+from typing import ClassVar, cast
 
 from ..health_system import active_health_system
 from ..model import LifeModel, LifeModelAgent, snap_money
@@ -60,6 +61,18 @@ class MedicalCosts(LifeModelAgent):
         #: and its currency.
         self.final_cost: tuple[float, str | None] = (0.0, None)
         self.model.registries.medical_costs.register(person, self)
+
+    #: ``costs`` are this year's charges by currency, ``gross_costs`` what they were before a health policy's cost sharing, and
+    #: ``under_policy`` the person's share of them under it.
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "costs": "costs_by_currency",
+        "gross_costs": "gross_costs_ytd",
+        "under_policy": "oop_ytd",
+    }
+
+    def resume_year(self, figures) -> None:
+        super().resume_year({**figures, "costs": dict(figures.get("costs", {}))})
+        self.stat_medical_costs = sum(self.costs_by_currency.values())
 
     def _band_cost(self, age: int) -> float:
         """Real (start-year-dollar) annual cost for a person of the given age."""

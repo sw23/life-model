@@ -213,6 +213,10 @@ def _item_with(item, other, item_type, subtract: bool):
     )
 
 
+#: The period of a payment made before the run's first month.
+_BEFORE_THE_RUN = -1
+
+
 class Job(LifeModelAgent):
     """A person's work, paid monthly: an employer's job, or a business of their own.
 
@@ -453,6 +457,35 @@ class Job(LifeModelAgent):
     def last_paid_year(self) -> int | None:
         """The last year in which the job paid (None before its first paycheck)."""
         return self._booked_year
+
+    def year_so_far(self) -> dict[str, Any]:
+        """The year's paychecks: the gross pay and the bonus in it, each pay part's items by name, the pay the plans'
+        formulas apply to, and the payroll wages, of which some were paid beside the regular pay."""
+        if self._booked_year != self.model.year:
+            return {}
+        payments = [payment for payment in self.employer_pay.payments if payment.job is self]
+        paid = self.year_to_date
+        figures = {
+            "gross_pay": paid.gross,
+            "bonus": paid.bonus,
+            "items": {name: amount for name, amount in paid.items.items() if amount},
+            "plan_pay": self._ytd_compensation if self._ytd_year == self.model.year else 0.0,
+            "payroll_wages": sum(payment.payroll_wages for payment in payments),
+            "supplemental_wages": sum(payment.supplemental for payment in payments),
+        }
+        return {name: value for name, value in figures.items() if value}
+
+    def resume_year(self, figures) -> None:
+        if not figures.get("gross_pay"):
+            return
+        year, payroll_wages = self.model.year, figures.get("payroll_wages", 0.0)
+        self._ytd = Payroll(figures["gross_pay"], figures.get("bonus", 0.0), dict(figures.get("items", {})))
+        self._ytd_compensation = figures.get("plan_pay", 0.0)
+        self._ytd_year = self._booked_year = year
+        self._payroll_wages[year] = payroll_wages
+        supplemental = figures.get("supplemental_wages", 0.0)
+        paid = EmployerPayment(self, _BEFORE_THE_RUN, 0.0, supplemental, payroll_wages)
+        self.employer_pay.add(paid)
 
     def pay_this_year(self) -> "Payroll":
         """:attr:`year_to_date` plus this month's paycheck when it is not booked yet (a job still paying)."""

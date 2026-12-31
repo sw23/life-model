@@ -88,6 +88,20 @@ class HomeLien:
         if self.debt.principal > 0:
             self.month_starts.append(MonthStart(self.debt.model.month, self.debt.principal, self.home_debt, self._kept))
 
+    def so_far(self) -> "dict[str, dict[int, float]]":
+        """The balances of the year's months so far (:attr:`month_starts`), and the part of each that bought, built or
+        improved the home where that is not all of it: ``{"balances": {month: amount}, "home_debt": {...}}``."""
+        balances = {start.month: start.balance for start in self.month_starts}
+        home_debt = {start.month: start.home_debt for start in self.month_starts if start.home_debt != start.balance}
+        return {name: months for name, months in (("balances", balances), ("home_debt", home_debt)) if months}
+
+    def resume(self, balances: Mapping[int, float], home_debt: Mapping[int, float]) -> None:
+        """Take over the year from :meth:`so_far`'s figures."""
+        self.month_starts = [
+            MonthStart(month, balance, home_debt.get(month, balance), self._kept)
+            for month, balance in sorted(balances.items())
+        ]
+
     @property
     def home_debt(self) -> float:
         """The part of today's balance that bought, built or improved the home."""

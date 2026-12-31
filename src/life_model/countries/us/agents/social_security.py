@@ -53,6 +53,7 @@ from ....model import Event, LifeModelAgent, snap_money
 from ....people.country_profile import CountryProfile
 from ....people.person import Person
 from ....public_pension import CoveredYear
+from ....tax.income import IncomeType
 from ..ages import attained_period
 from ..income_rules import (
     ledger_benefit_test_income,
@@ -1434,6 +1435,26 @@ class SocialSecurity(LifeModelAgent):
         self._spousal_by_month = {}
         self._charged_by_month = {}
         self._self_employed_months = set()
+
+    def year_so_far(self) -> dict:
+        """The year's benefits by month, before any withholding, and the spousal part of them."""
+        benefits = {
+            "benefits": {month: amount for month, amount in self._benefits_by_month.items() if amount},
+            "spousal_benefits": {month: amount for month, amount in self._spousal_by_month.items() if amount},
+        }
+        return {name: months for name, months in benefits.items() if months}
+
+    def resume_year(self, figures) -> None:
+        """Take over the year's benefits; its earnings by month are those of the person's income."""
+        self._benefits_by_month = dict(figures.get("benefits", {}))
+        self._spousal_by_month = dict(figures.get("spousal_benefits", {}))
+        income = self.person.income
+        if self.earnings_test and income.entries:
+            for month in range(self.model.first_month_of_year, self.model.month):
+                so_far = income.through(month)
+                self._earnings_by_month[month] = ledger_fica_wages(so_far) + ledger_self_employment_income(so_far)
+            business = IncomeType.SELF_EMPLOYMENT
+            self._self_employed_months = {e.month for e in income.entries if e.income_type is business and e.month}
 
     @property
     def months_withheld(self) -> int:

@@ -20,7 +20,8 @@ The classes people build (``Mortgage``, ``CarLoan``, ``StudentLoan``, ``CreditCa
 
 import copy
 import math
-from typing import TYPE_CHECKING
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, ClassVar
 
 from ..death import PaidThrough
 from ..model import LifeModelAgent
@@ -189,6 +190,23 @@ class Debt(LifeModelAgent):
     def close(self, paid: float) -> None:
         """Clear the balance: ``paid`` just repaid all of it at once (a home's sale)."""
         self.principal = 0.0
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "interest_paid": "interest_paid_this_year",
+        "insurance_paid": "insurance_paid_this_year",
+    }
+
+    def year_so_far(self) -> dict:
+        """The year's payments, and for a debt secured by a home what its interest deduction goes by
+        (:meth:`HomeLien.so_far <life_model.debt.lien.HomeLien.so_far>`)."""
+        return {**super().year_so_far(), **({} if self.lien is None else self.lien.so_far())}
+
+    def resume_year(self, figures) -> None:
+        figures = dict(figures)
+        balances, home_debt = figures.pop("balances", {}), figures.pop("home_debt", {})
+        if self.lien is not None:
+            self.lien.resume(balances, home_debt)
+        super().resume_year({"interest_paid": 0.0, "insurance_paid": 0.0, **figures})
 
     def on_year_start(self):
         # The year's interest accumulates from zero (the deduction and stats read it at year end).

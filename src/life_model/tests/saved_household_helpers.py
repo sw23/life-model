@@ -83,13 +83,13 @@ class SavedHouseholdCase(unittest.TestCase):
         """The household saved after each of ``months`` is valid and has the future of the run it was saved from. Returns
         what was saved."""
         model, saved = self.saves(spec, *months)
-        run = _seen(model)
+        run, began = _seen(model), model.start_year * 12 + model.start_month - 1
         for month, copy in saved.items():
             with self.subTest(saved_after=month):
                 self.assertEqual([(f.path, f.message) for f in validate_spec(copy) if f.level == "error"], [])
                 loaded = build_model(copy)
                 loaded.run()
-                self.assertEqual(_differences(run, _seen(loaded), 2026 * 12 + month), [])
+                self.assertEqual(_differences(run, _seen(loaded), began + month), [])
         return saved
 
 

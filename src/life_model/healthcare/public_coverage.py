@@ -21,7 +21,8 @@ The U.S. spelling is :class:`~life_model.countries.us.agents.medicare.Medicare`,
 from the Medicare eligibility age and charges Part B and Part D with IRMAA.
 """
 
-from typing import cast
+from collections.abc import Mapping
+from typing import ClassVar, cast
 
 from ..health_system import active_health_system, coverage_now
 from ..model import LifeModel, LifeModelAgent, snap_money
@@ -48,6 +49,12 @@ class PublicHealthCoverage(LifeModelAgent):
         self.costs_by_currency: dict[str, float] = {}
         # The last month's premium, as ``(period, amount, currency, spending category)``.
         self._month_charge: tuple | None = None
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"costs": "costs_by_currency"}
+
+    def resume_year(self, figures) -> None:
+        super().resume_year({"costs": dict(figures.get("costs", {}))})
+        self.stat_medical_costs = sum(self.costs_by_currency.values())
 
     def on_year_start(self):
         self.costs_by_currency = {}

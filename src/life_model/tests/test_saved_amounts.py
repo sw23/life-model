@@ -305,6 +305,7 @@ _REPORTED = {"Form1040", "StateReturnActuals", "W2", "InformationReturn", "Payst
 #: The yearly and monthly amounts no case needs, by why: they are the same number of dollars every year.
 NOT_INDEXED = {
     "what a paper of a past date says": {(model, None) for model in _REPORTED},
+    "the year before the start, in its own dollars": {("HealthPolicyYearToDate", "advance_monthly")},
     "a loan's payments": {
         (model, name)
         for model in (

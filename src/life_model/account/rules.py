@@ -38,9 +38,9 @@ their rules (:mod:`life_model.countries.us.accounts`).
 This module is neutral: it reaches a country only through the registry (:func:`account_kinds`).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 __all__ = [
     "ELIGIBLE",
@@ -196,6 +196,32 @@ class RoomState:
             if earlier in self.excess_after:
                 return self.excess_after[earlier]
         return self.excess_carried
+
+    #: The figures of :meth:`so_far` and :meth:`resume`.
+    FIGURES: ClassVar[frozenset[str]] = frozenset({"room_contributed", "room_withdrawn", "room_excess"})
+
+    def so_far(self, month: int) -> dict[str, Any]:
+        """What the year has used of the room before ``month``, those figures that are not empty."""
+        excess = {earlier: self.highest_excess(earlier) for earlier in range(1, month)}
+        figures = {
+            "room_contributed": self.contributed,
+            "room_withdrawn": self.withdrawn,
+            "room_excess": {when: amount for when, amount in excess.items() if amount > 0},
+        }
+        return {name: value for name, value in figures.items() if value}
+
+    def resume(
+        self,
+        *,
+        room_contributed: float = 0.0,
+        room_withdrawn: float = 0.0,
+        room_excess: "Mapping[int, float] | None" = None,
+    ) -> None:
+        """Go on with the year from :meth:`so_far`'s figures."""
+        self.contributed, self.withdrawn = room_contributed, room_withdrawn
+        self.lifetime += room_contributed
+        self.excess_by_month = dict(room_excess or {})
+        self.excess_after = dict(self.excess_by_month)
 
 
 @runtime_checkable

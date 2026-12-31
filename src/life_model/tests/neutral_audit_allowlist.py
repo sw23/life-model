@@ -59,6 +59,7 @@ ALLOWLIST = (
 #: class defines (the audit checks both).
 TIER_B_SHARED = {
     "estimated_payments": "HouseholdSpec.estimated_payments, the spec's list; the person's spelling is the pack's alias",
+    "fica_wages": "IncomeEntry.fica_wages, the payroll wages of an entry; the ledger's spelling is the pack's alias",
     "pay_bills": "PaymentUnit.pay_bills, the household's payment; the person's spelling is the pack's alias",
     "social_security": "a section of the U.S. config tree; the person's spelling is the pack's alias",
     "state": "FilingUnit.state, a system's own record of a filing unit; the payment unit's spelling is the pack's alias",

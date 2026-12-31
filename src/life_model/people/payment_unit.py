@@ -1650,13 +1650,8 @@ class PaymentUnit:
         ledger = model.ledger
         lines = [line for line in lines if line.amount != 0.0]
         net = snap_money(sum(line.amount for line in lines))
-        due_label, refund_label = system.balance_labels(head)
+        due_label, refund_label = name_balance_labels(system, head)
         label = due_label if net >= 0 else refund_label
-        own = due_label == tax_due_label(head)
-        currency = None if own and not model.multi_currency else system.currency
-        what = "" if own else f"{system.country} "
-        ledger.name_label(due_label, f"{head.name}'s {what}taxes owed", currency=currency)
-        ledger.name_label(refund_label, f"{head.name}'s {what}tax refund due", currency=currency)
         for line in lines:
             line.from_account = label
             line.post(ledger, None)
@@ -2000,6 +1995,19 @@ def tax_due_label(person) -> str:
 def tax_refund_label(person) -> str:
     """Label of a person's own tax refund receivable (an asset), ``TaxRefund:<id>`` (see :func:`tax_due_label`)."""
     return f"TaxRefund:{person.unique_id}"
+
+
+def name_balance_labels(system, person) -> tuple[str, str]:
+    """``system``'s labels of ``person``'s balance due and refund (``TaxSystem.balance_labels``), named in the ledger, in the
+    system's currency; the person's own bare labels register none in a one-currency model."""
+    due_label, refund_label = labels = system.balance_labels(person)
+    model = person.model
+    own = due_label == tax_due_label(person)
+    currency = None if own and not model.multi_currency else system.currency
+    what = "" if own else f"{system.country} "
+    model.ledger.name_label(due_label, f"{person.name}'s {what}taxes owed", currency=currency)
+    model.ledger.name_label(refund_label, f"{person.name}'s {what}tax refund due", currency=currency)
+    return labels
 
 
 def _two_part_record(person, label: str, *, make: bool):

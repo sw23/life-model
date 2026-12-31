@@ -121,6 +121,8 @@ class FragmentRegistrationError(RuntimeError):
 #: * ``public_pensions``: after the claims applied when the household is built are resolved (``claims``); a builder
 #:   removes the claims it builds, and the builder makes a ``PublicPensionClaim`` for each claim left;
 #: * ``policies``: after the person's contribution plans and savings sweep;
+#: * ``year_to_date``: for a household that starts part-way through a year with ``year_to_date`` blocks, after everything
+#:   but the marriages is built and has its figures (the person's own country figures);
 #: * ``marriage``: when the person marries, at the start or by an event (``spouse``; ``item``: the spec's marriage,
 #:   its ``relationships.marriages`` entry or its ``marry`` event).
 BUILD_STAGES = (
@@ -132,6 +134,7 @@ BUILD_STAGES = (
     "healthcare",
     "public_pensions",
     "policies",
+    "year_to_date",
     "marriage",
 )
 
@@ -152,6 +155,8 @@ BUILD_STAGES = (
 #: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
 #:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
+#: * ``year_to_date``: extra ``PersonYearToDate`` fields of a household saved part-way through a year (the taxes the person
+#:   has paid, what counts toward the year's limits);
 #: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
 #: * ``widowed``: the ``relationships.widowed`` entries of the person's late spouses whose records the country's programs
 #:   go by (a country without one leaves the latest death, which the extractor writes itself);
@@ -170,6 +175,7 @@ EXTRACT_STAGES = (
     "healthcare",
     "public_pensions",
     "person",
+    "year_to_date",
     "marriage",
     "widowed",
     "household",

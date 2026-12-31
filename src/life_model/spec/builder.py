@@ -68,6 +68,7 @@ from ..people.family import Family
 from . import fragments
 from . import schema as s
 from .residence import default_region_country, residence_country, residences
+from .year_to_date import blocks_of
 
 if TYPE_CHECKING:
     from ..housing.home import HomePurchase
@@ -448,6 +449,8 @@ def create_model(
     )
     if collect_positions:
         model.collect_positions = True
+    if start_month not in (None, 1) and blocks_of(spec):
+        model.resume_year(meta.year_to_date_from or 1)
     return model
 
 
@@ -713,7 +716,20 @@ class _Builder:
         self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)
+        self.open_tax_balances(person, p)
         return person
+
+    @staticmethod
+    def open_tax_balances(person, p: s.Person) -> None:
+        """Put the balance due or the refund of the person's last return on their balances for its country, to be settled
+        in the month that system settles in."""
+        from ..people.payment_unit import name_balance_labels, set_tax_balance
+
+        for balance in p.tax_balances or ():
+            system = get_country(balance.country).tax_system
+            for label, amount in zip(name_balance_labels(system, person), (balance.due, balance.refund), strict=True):
+                if amount:
+                    set_tax_balance(person, label, amount)
 
     @staticmethod
     def deliver_pension_entries(person, p: s.Person) -> None:
@@ -1370,6 +1386,82 @@ class _Builder:
             )
         self.build_stage("policies", p, person)
 
+    # --- a year under way ---
+
+    def resume_year(self) -> None:
+        """Give everyone and everything the first year's figures from before the run (the ``year_to_date`` blocks): the
+        people's income first, which other figures go by."""
+
+        def figures(item: Any) -> dict[str, Any]:
+            block = getattr(item, "year_to_date", None)
+            return {} if block is None else block.figures()
+
+        for p in self.spec.people:
+            self.resume_income(self.person(p.id), figures(p))
+        for p in self.spec.people:
+            person = self.person(p.id)
+            for collection in (
+                "jobs",
+                "accounts",
+                "debts",
+                "housing",
+                "insurance",
+                "children",
+                "giving",
+                "public_pensions",
+            ):
+                for index, item in enumerate(getattr(p, collection)):
+                    agent = self.built.items.get(getattr(item, "id", None) or f"{p.id}.{collection}[{index}]")
+                    if agent is None:
+                        continue
+                    agent.resume_year(figures(item))
+                    mortgage = getattr(agent, "mortgage", None)
+                    if mortgage is not None:
+                        mortgage.resume_year(figures(item.mortgage))
+            self.resume_healthcare(person, figures(p.healthcare))
+            written = (plan for plan in p.contribution_plans or () if plan.profit_pct is None)
+            for spec_plan, plan in zip(written, person.contribution_plans, strict=True):
+                plan.resume_year(self.model.year, figures(spec_plan).get("contributed", 0.0))
+        self.build_stage_for_all("year_to_date")
+
+    def resume_income(self, person, figures: dict[str, Any]) -> None:
+        """The person's income of the year before the run, with what else its return reads from their ledger."""
+        from ..tax.income import IncomeEntry, IncomeType
+
+        income, year = person.income, self.model.year
+        for one in figures.get("income", ()):
+            payer = None if one.item is None else self.built.items[one.item]
+            currency = one.currency or getattr(payer, "currency", None) or person.currency
+            place = getattr(payer, "jurisdiction", None) or person.residence_at(year, one.month)
+            entry = IncomeEntry(
+                IncomeType(one.type),
+                one.amount or 0.0,
+                one.payroll_wages or 0.0,
+                one.received or 0.0,
+                source=one.source,
+                month=one.month,
+                currency=currency,
+                source_country=one.country or place.country,
+                year=None if currency == income.legacy_currency else year,
+                attributes=dict(one.details) if one.details else None,
+                origin=payer,
+            )
+            income.append(entry)
+        income.penalties_by_source.update(figures.get("penalties", {}))
+        income.memos.update(figures.get("other_amounts", {}))
+        income.touch()
+
+    def resume_healthcare(self, person, figures: dict[str, Any]) -> None:
+        """What the person has paid for their health this year before the run."""
+        from ..healthcare.public_coverage import PublicHealthCoverage
+
+        names = {"medical_costs": "costs", "gross_medical_costs": "gross_costs", "costs_under_policy": "under_policy"}
+        for care in person.medical_costs:
+            care.resume_year({names[name]: value for name, value in figures.items() if name in names})
+        for coverage in list(self.model.agents):
+            if isinstance(coverage, PublicHealthCoverage) and coverage.person is person:
+                coverage.resume_year({"costs": figures.get("public_premiums", {})})
+
     # --- marriages ---
 
     def marry(self, head, spouse, marriage: Any, *, log_event: bool = True) -> None:
@@ -1483,6 +1575,8 @@ class _Builder:
             self._register(p, "giving", i, item, self.build_donation(self.person(p.id), item))
         for p in people:
             self.attach_policies(self.person(p.id), p)
+        if self.model.year_in_progress:
+            self.resume_year()
 
         for marriage in spec.relationships.marriages:
             if marriage.year is None or marriage.year <= self.model.start_year:

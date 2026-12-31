@@ -32,7 +32,7 @@ EXPATRIATION_NOT_MODELED = (
 
 #: The U.S. fields placed outside a country block, by spec path (documentation and the docs section): at the top
 #: level of the spec or the person, or on a neutral model (the healthcare block's Medicare and Medicaid switches, a
-#: job's payroll).
+#: job's payroll, the taxes paid in a year under way).
 LEGACY_FIELDS = (
     "meta.default_state",
     "people[].residency[].state",
@@ -41,6 +41,15 @@ LEGACY_FIELDS = (
     "people[].roth_conversion",
     "people[].jobs[].payroll",
     "people[].jobs[].sstb",
+    "people[].tax_history",
+    "people[].year_to_date.withheld",
+    "people[].year_to_date.additional_medicare_withheld",
+    "people[].year_to_date.estimated_payments",
+    "people[].year_to_date.estimated_agi",
+    "people[].year_to_date.elective_deferrals",
+    "people[].year_to_date.roth_conversions",
+    "people[].year_to_date.hsa_reimbursed",
+    "people[].year_to_date.qualified_charitable_distributions",
     "estimated_payments",
 )
 

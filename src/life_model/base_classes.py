@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ._aliases import warn_moved_name
@@ -497,6 +498,13 @@ class Loan(Debt, ABC):
         """The principal repaid so far this year: scheduled and extra payments, and a payoff at a sale or of the old
         loan at a refinance."""
         return self._principal_paid_this_year + self._paid_off_this_year
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {**Debt.YEAR_FIGURES, "principal_paid": "_principal_paid_this_year"}
+
+    def resume_year(self, figures) -> None:
+        super().resume_year(figures)
+        if self._principal_paid_this_year:
+            self._repaid_this_year = {self.borrowed: self._principal_paid_this_year}
 
     @property
     def principal_repaid_by_origination(self) -> "dict[tuple[int, int] | None, float]":

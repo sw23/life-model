@@ -30,6 +30,7 @@ entries converted into it, as that system's view lets it see them.
 
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
@@ -391,6 +392,31 @@ class IncomeLedger:
             self.penalties_by_source[source] = self.penalties_by_source.get(source, 0.0) + amount
             self.version += 1
 
+    def so_far(self) -> "list[IncomeEntry]":
+        """The year's entries with those of one kind, month and payer added up, for a household saved during the year. A
+        public pension benefit has only what was received: each return figures how much of it is taxable."""
+        merged: dict[tuple, IncomeEntry] = {}
+        for entry in self.entries:
+            amount = 0.0 if entry.income_type is IncomeType.SS_BENEFIT else entry.amount
+            attributes = dict(entry.attributes or {})
+            terms = tuple(sorted((k, v) for k, v in attributes.items() if isinstance(v, str | bool)))
+            key = (entry.income_type, entry.month, entry.source, id(entry.origin), entry.currency, entry.source_country)
+            known = merged.get((*key, terms, "excluded" in attributes))
+            if known is None:
+                merged[(*key, terms, "excluded" in attributes)] = replace(entry, amount=amount, attributes=attributes)
+                continue
+            known.amount += amount
+            known.fica_wages += entry.fica_wages
+            known.gross += entry.gross
+            known.attributes = _added(known.attributes, attributes)
+        return [e for e in merged.values() if any(abs(x) >= _NOTHING for x in (e.amount, e.fica_wages, e.gross))]
+
+    def through(self, month: int) -> "IncomeLedger":
+        """A ledger of the entries booked by ``month``, to read."""
+        earlier = copy(self)
+        earlier.entries = [entry for entry in self.entries if entry.month is None or entry.month <= month]
+        return earlier
+
     def clear(self) -> None:
         """Empty the ledger for the next year: entries, penalties and memos."""
         self.entries.clear()
@@ -449,6 +475,21 @@ class IncomeLedger:
         for entry in self.legacy_entries():
             totals[entry.income_type] += entry.amount
         return totals
+
+
+#: Less than any amount.
+_NOTHING = 1e-9
+
+
+def _added(first: "Mapping[str, Any]", second: "Mapping[str, Any]") -> dict[str, Any]:
+    """Two entries' attributes with their amounts added up, those by country within."""
+    total = dict(first)
+    for name, value in second.items():
+        if isinstance(value, Mapping):
+            total[name] = _added(total.get(name, {}), value)
+        elif not isinstance(value, str | bool):
+            total[name] = total.get(name, 0.0) + value
+    return total
 
 
 @dataclass(frozen=True)
