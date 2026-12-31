@@ -345,6 +345,8 @@ class InheritedIRAYear:
     distributions: list[IRADistribution] = field(default_factory=list)
     #: What the distributions have recovered of the basis.
     recovered: float = 0.0
+    #: The part of it that came off each account, by its ``id``. What an earlier holder's form took off it is not in it.
+    from_each: "dict[int, float]" = field(default_factory=dict)
     #: What the accounts were worth at the death of the heir, None for the living.
     value_at_death: float | None = None
 
@@ -387,19 +389,21 @@ class InheritedIRAYear:
         self._recover(-self.recovered)
 
     def _recover(self, amount: float) -> None:
-        """Take ``amount`` off the basis of the accounts, in proportion to each one's; a negative amount goes back where it was
-        recovered this year."""
+        """Take ``amount`` off the basis of the accounts, in proportion to each one's; a negative amount goes back where this
+        form took it."""
         if amount == 0:
             return
         year = self.accounts[0].model.year
         if amount > 0:
             held = [account.basis for account in self.accounts]
         else:
-            held = [account.form_8606.recovered.get(year, 0.0) for account in self.accounts]
+            held = [self.from_each.get(id(account), 0.0) for account in self.accounts]
         total = sum(held)
         if total > 0:
             for account, part in zip(self.accounts, held, strict=True):
+                before = account.basis
                 account.form_8606.recover(amount * part / total, year)
+                self.from_each[id(account)] = self.from_each.get(id(account), 0.0) + before - account.basis
             self.recovered += amount
 
 
@@ -436,11 +440,20 @@ class IRAYear:
     #: The pre-tax accounts the person inherited, by whom from and their currency.
     inherited: "dict[tuple[str, str], InheritedIRAYear]" = field(default_factory=dict)
 
+    def figure_inherited(self, person: "Person") -> None:
+        """Figure the forms of what ``person`` inherited (:meth:`InheritedIRAYear.figure`), each with every account they have from
+        the same owner now: one that came to them in the year, from a late spouse who had inherited it too, pays its share of
+        the basis also when nothing was drawn since."""
+        held = person.model.registries.inherited_pretax_accounts.get_items(person)
+        for (left_by, currency), form in self.inherited.items():
+            form.hold([a for a in held if (a.decedent_name, a.currency) == (left_by, currency)])
+            form.figure()
+
     def note_death(self, person: "Person") -> None:
         """Keep the traditional IRAs of ``person``, who is dying, and what they inherited, which passes on as it is, as they
         are now."""
+        self.figure_inherited(person)
         for inherited in self.inherited.values():
-            inherited.figure()
             inherited.value_at_death = inherited.value
             for account in inherited.accounts:
                 account.left_by.append(person)

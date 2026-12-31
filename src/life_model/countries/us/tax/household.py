@@ -898,8 +898,7 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     for member in in_order_of_their_forms(unit.members):
         if member.is_deceased and _has_ira_year(member):
             Form8606(member).make_way()
-        for inherited in us_profile(member).ira_year.inherited.values():
-            inherited.figure()
+        us_profile(member).ira_year.figure_inherited(member)
     # The net income of a Roth contribution returned here is in both MAGIs too, so the limits are read again after it.
     while _apply_ira_income_limits(unit):
         pass
