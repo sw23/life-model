@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from .currency import _default_currency_code, format_money, known_currencies, unit_name
-from .ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, LEDGER_COLUMNS
+from .ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, LEDGER_COLUMNS, LEDGER_CURRENCY_COLUMNS, FlowKind
 from .tax_returns import TaxReturns, legacy_return_system
 from .tax_system import TaxResult, neutral_explain_section, tax_result_from_dict, tax_result_to_dict
 
@@ -63,6 +63,12 @@ _POSITION_TEXT_COLUMNS = (
     "joint_owner_name",
     "joint_owner_spec_id",
 )
+#: Text columns of :attr:`RunResult.ledger` and :attr:`RunResult.events` (likewise: one with no value in it would be
+#: read as numbers).
+_ENTRY_TEXT_COLUMNS = {
+    "ledger": tuple(c for c in LEDGER_CURRENCY_COLUMNS if c not in ("seq", "year", "month", "amount", "agent_id")),
+    "events": ("kind", "person", "account", "account_name", "cause", "message", "details"),
+}
 #: Position types of balance-sheet lines that are not spec items of their own.
 _LINE_TYPES = {
     "Cash": "cash",
@@ -731,7 +737,7 @@ class RunResult:
             if name == "monthly_positions":
                 dtype = dict.fromkeys(_POSITION_TEXT_COLUMNS, str)
                 return pd.read_csv(path, dtype=dtype, keep_default_na=False, na_values=[""])
-            return pd.read_csv(path)
+            return pd.read_csv(path, dtype=dict.fromkeys(_ENTRY_TEXT_COLUMNS.get(name, ()), str))
 
         tax_returns = {}
         records = meta.get("tax_returns", [])
@@ -850,10 +856,14 @@ class RunResult:
         # What a death with no one to inherit takes off the books is neither income nor a bill: it has its own section.
         dissolved = rows[(rows["kind"] == "forfeit") & (rows["sink"] == DISSOLVED_ESTATE)]
         discharged = rows[(rows["kind"] == "forfeit") & (rows["source"] == DISCHARGED_DEBTS)]
-        rows = rows.drop([*dissolved.index, *discharged.index])
+        # Nor is a conversion between the household's own accounts: the transfer it is part of shows what moved, once,
+        # where it arrives (its first leg ends in the ``FX:<currency>`` clearing account). Its spread is a bill.
+        conversions = rows[rows["kind"] == FlowKind.FX_CONVERSION]
+        rows = rows.drop([*dissolved.index, *discharged.index, *conversions.index])
         inflows = rows[rows["from_account"].isna() & rows["to_account"].notna()]
         outflows = rows[rows["from_account"].notna() & rows["to_account"].isna()]
         transfers = rows[rows["from_account"].notna() & rows["to_account"].notna()]
+        arriving = ~transfers["to_account"].str.startswith("FX:")
         people = {}
         if not self.events.empty:
             people = dict(zip(self.events["person_id"], self.events["person"], strict=False))
@@ -891,7 +901,7 @@ class RunResult:
         bills = outflows[~outflows["kind"].isin(["tax", "penalty"])]
         for kind, sink, amount in grouped(bills, ["kind", "sink"]):
             lines.append(f"- {kind.replace('_', ' ')}: {sink}: {money(amount)}")
-        principal = transfers[transfers["kind"].isin(["debt_service", "housing"])]
+        principal = transfers[transfers["kind"].isin(["debt_service", "housing"]) & arriving]
         for kind, cause, amount in grouped(principal, ["kind", "cause"]):
             lines.append(f"- {kind.replace('_', ' ')}: {cause}: {money(amount)}")
         if bills.empty and principal.empty:
@@ -968,7 +978,7 @@ class RunResult:
         paid = pd.concat([bills, principal, taxes.drop(accrued_rows.index), paid_by_estate])
         payer = paid["from_account"].str.split(":").str[0]
         interest = paid[payer == "Debt"]["amount"].sum()
-        direct = paid[~payer.isin(["BankAccount", "Cash", "Annuity", "Debt"])]
+        direct = paid[~payer.isin(["BankAccount", "Cash", "Annuity", "Debt", "FX"])]
         for source, amount in grouped(direct.assign(_from=name_of(direct, "from_name")), ["_from"]):
             drawn += amount
             lines.append(f"- directly from {source}: {money(amount)}")
@@ -1022,7 +1032,7 @@ class RunResult:
             & transfers["from_account"].fillna("").str.match(r"^Inherited(Pretax|Roth)Account:")
             & transfers["cause"].fillna("").str.endswith(" distribution")
         )
-        contributions = transfers[transfers["kind"].isin(["contribution", "rmd"]) | scheduled]
+        contributions = transfers[(transfers["kind"].isin(["contribution", "rmd"]) & arriving) | scheduled]
         if not contributions.empty:
             lines += ["", "## Savings moves"]
             contributions = contributions.assign(_to=name_of(contributions, "to_name"))

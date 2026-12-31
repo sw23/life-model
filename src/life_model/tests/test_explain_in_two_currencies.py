@@ -79,6 +79,51 @@ class TestExplainConverts(unittest.TestCase):
         cash = _shown(text, "- from cash on hand")
         self.assertAlmostEqual(cash, total - value(accrued) + value(settled), delta=3)
 
+    def test_a_conversion_between_the_households_own_accounts_is_no_bill(self):
+        data = two_currencies(end_year=2027)
+        person = data["people"][0]
+        person["accounts"][0]["balance"] = 100  # the dollar account pays part of the bills, and of the loan
+        person["accounts"][1]["currency"] = "USD"
+        person["accounts"][2]["balance"] = 90000
+        person["jobs"][0]["salary_annual"] = 30000
+        loan = {"original_amount": 20000, "balance": 20000, "rate_pct": 6, "term_years": 5}
+        person["debts"] = [{"kind": "car", "id": "car", "name": "Example loan", **loan}]
+        data["events"] = [
+            {"at": 2026, "action": "contribute", "person": "pat", "account": "brok", "amount": 5000},
+            {"at": 2027, "action": "one_time_expense", "person": "pat", "amount": 140000},
+        ]
+        result = quiet_run(data)
+        frame = result.model_frame.set_index("Year")
+        for year in (2026, 2027):
+            with self.subTest(year=year):
+                rows = result.ledger[result.ledger["year"] == year]
+                self.assertGreater((rows["kind"] == "fx_conversion").sum(), 2)
+                text = result.explain(year)
+                self.assertNotIn("conversion", text)
+                bills = text.split("## Bills")[1].split("##")[0]
+                shown = dict(re.findall(r"- (.*): CA\$([\d,]+)", bills))
+                amounts = {name: float(amount.replace(",", "")) for name, amount in shown.items()}
+                spending = sum(amount for name, amount in amounts.items() if name.startswith("spending"))
+                self.assertAlmostEqual(spending, frame.loc[year, "Spending"], delta=2)
+                interest = amounts["debt service: interest: Example loan"]
+                self.assertAlmostEqual(interest, frame.loc[year, "Interest Paid"], delta=1)
+                # The loan's balance falls by the principal paid.
+                before = 20000 if year == 2026 else frame.loc[year - 1, "Debt"]
+                principal = amounts["debt service: principal: Example loan"]
+                self.assertAlmostEqual(principal, before - frame.loc[year, "Debt"], delta=1)
+                # What paid them (the forced sales and the cash) adds up to the bills.
+                taxes = rows[rows["kind"] == "tax"]
+                accrued = taxes[taxes["to_account"].isna() & taxes["from_account"].str.startswith("Tax", na=False)]
+                settled = taxes[taxes["to_account"].str.startswith("TaxDue", na=False)]
+                paid = text.split("## How they were paid")[1].split("##")[0]
+                sold = sum(float(x.replace(",", "")) for x in re.findall(r"sold CA\$([\d,]+)", paid))
+                self.assertAlmostEqual(
+                    sold + _shown(paid, "- from cash on hand"),
+                    sum(amounts.values()) - accrued["amount"].sum() + settled["amount"].sum(),
+                    delta=8,
+                )
+        self.assertEqual(result.explain(2026).count("- contribution:"), 1)
+
     def test_real_terms_and_a_saved_result_convert_too(self):
         with tempfile.TemporaryDirectory() as tmp:
             loaded = RunResult.load(self.citizen.to_csv(tmp))
