@@ -592,21 +592,32 @@ def _percent(share: Any) -> Any:
 
 
 #: The codes of ``meta.accepted_warnings`` that a warning had under another name (None: no warning has it any more).
-_WARNING_CODES = {"warning": "event_after_end", "country_feature_not_modeled": None}
+_WARNING_CODES = {
+    "warning": "event_after_end",
+    "country_feature_not_modeled": None,
+    "municipal_tax_not_in_closing_cash": None,
+}
 
 
 def _plan_warning_codes(data: Mapping) -> "Iterator[_Move]":
-    """The codes of ``meta.accepted_warnings`` that have another name now, or none."""
+    """The entries of ``meta.accepted_warnings``, ``code`` or ``code@path``, whose code has another name now, or none."""
+
+    def renamed(entry: str) -> str | None:
+        code, at, place = entry.partition("@")
+        new = _WARNING_CODES.get(code, code)
+        return new and new + at + place
+
     meta = data.get("meta")
     given = meta.get("accepted_warnings") if isinstance(meta, Mapping) else None
-    old = [code for code in given if code in _WARNING_CODES] if isinstance(given, list) else []
+    given = given if isinstance(given, list) and all(isinstance(entry, str) for entry in given) else []
+    old = [entry for entry in given if renamed(entry) != entry]
     if not old:
         return
-    named = dict.fromkeys(_WARNING_CODES.get(code, code) for code in given)
+    named = dict.fromkeys(renamed(entry) for entry in given)
     kept = [code for code in named if code is not None]
     path = _text(("meta", "accepted_warnings"))
     for k, code in enumerate(old, 1):
-        new = _WARNING_CODES[code]
+        new = renamed(code)
         steps = (_Replace(("meta",), "accepted_warnings", "accepted_warnings", kept),) if k == len(old) else ()
         yield _Move(f"{path} ({code})", f"{path} ({new})" if new else "dropped: no warning has this code", steps)
 

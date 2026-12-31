@@ -532,6 +532,7 @@ household, from a file or as it was saved in the browser.
 | `housing[].canada` | Gone: it set nothing |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
 | `share` of a `pension_split` election | `share_pct` |
+| `municipal_tax_not_in_closing_cash` in `meta.accepted_warnings` | Gone: no warning has this code |
 | `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years` |
 | `insurance[].coverage_amount` of an `ltc` policy | `benefit_annual` |
 | `insurance[].coverage_amount` of any other policy, `deductible` but on `health` and `ltc`, `max_claims_per_year` but on `ltc` | Gone: they set nothing |
