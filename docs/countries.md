@@ -1309,6 +1309,7 @@ no U.S. config, makes no U.S. record for anyone, writes no U.S. column and shows
 | `profile.py`, `person_rules.py`, `ages.py`, `tax_unit.py` | A person's U.S. record (`USProfile`, `us_profile`, `us_record`), the return helpers and named draws as functions of a person, when a person attains an age, and `TaxUnit`. |
 | `config.py`, `data/financial_defaults.yaml`, `tree.py` | The U.S. config models (`USConfigModel`) and data, and the config tree's legacy accessors. |
 | `spec.py`, `spec_builders.py`, `spec_extract.py`, `checks.py` | The spec fragment, its builders, its extractors and its validator checks. |
+| `spec_models.py`, `year_so_far.py`, `validate_year.py` | The `us` blocks: a year under way (`people[].year_to_date.us`), saved and taken over with what follows from the person's jobs and accounts, a widow(er)'s earnings test, and their checks. |
 | `frame.py`, `invariants.py`, `reconcile/` | The U.S. model-frame columns, invariants and reconciler. |
 | `policies.py`, `services/` | The Roth conversion policy and the single-person payment and tax services. |
 | `aliases.py` | The alias table: the U.S. spellings on neutral classes. |

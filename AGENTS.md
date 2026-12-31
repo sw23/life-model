@@ -181,7 +181,11 @@ match looks harmless, ask the owner.
   (`spec/year_to_date.py`: `BLOCKS` says which spec models take one). `LifeModel.resume_year` then makes the first year a whole
   one (`year_in_progress`, `months_in_year()` 12, `is_year_start` False), and each agent hands over and takes back its yearly
   counters under the same names (`LifeModelAgent.YEAR_FIGURES`, `year_so_far()`, `resume_year()`). An agent that counts
-  something over a year adds it there; a new one-time state gets a field on the object it describes. What a save cannot say is
+  something over a year adds it there; a new one-time state gets a field on the object it describes. The fields are facts of a
+  pay stub or a statement, and what follows from others is not written: `resume_year()` figures what is not given and
+  `year_so_far()` leaves out what that would find (a loan's interest from its schedule, the wages from the pay stub, the U.S.
+  part in `countries/us/year_so_far.py`). `spec/validate_year.py` and `countries/us/validate_year.py` refuse blocks that
+  contradict each other, and the example of docs/modeling-a-household.md is run by a test. What a save cannot say is
   listed in `spec/docs.py` and warned of (`_Extractor.warn_of_what_is_lost`).
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
