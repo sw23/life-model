@@ -672,10 +672,14 @@ def _round_ira_limit(amount: float, *, floor_200: bool = True) -> float:
 
 
 def active_participant(member: "Person") -> bool:
-    """Whether ``member`` was an active participant in a workplace plan this year (a job with a 401(k),
-    or a self-employed plan)."""
+    """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5)): a
+    job with a 401(k), or a self-employed plan. A job that has ended counts for the year when anything was put in its
+    plan in it (Pub. 590-A, "For Which Year(s) Are You Covered?")."""
     for job in member.jobs:
         if job.retired:
+            paid = job.year_to_date
+            if sum(paid.contributions()) + paid.after_tax > 0:
+                return True
             continue
         if job.retirement_account is not None or getattr(job.pay, "sep_account", None) is not None:
             return True
@@ -706,13 +710,23 @@ def _agi_before_ira_deduction(unit: "USFilingUnit") -> tuple[float, float]:
     return base, unit.taxable_social_security(additional_income=deducted)
 
 
+def _spouse_covered(unit: "USFilingUnit", member: "Person") -> bool:
+    """Whether ``member``'s spouse was an active participant this year: the other person on the return or, on a separate
+    return, the spouse who files their own (one who died this year included). The model's spouses share a household, so
+    the exception for a couple who lived apart all year (§219(g)(4)) never applies."""
+    if unit.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
+        spouse = member.spouse or getattr(member, "deceased_spouse_this_year", None)
+        return spouse is not None and active_participant(spouse)
+    return any(active_participant(m) for m in unit.members if m is not member)
+
+
 def _ira_deduction_allowed(
     unit: "USFilingUnit", member: "Person", contributed: float, limit: float, magi: float
 ) -> float:
     """The part of ``member``'s traditional IRA contributions deductible at ``magi`` (§219(g)), ``limit`` being the most
     they may contribute."""
     params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
-    spouse_covered = any(active_participant(m) for m in unit.members if m is not member)
+    spouse_covered = _spouse_covered(unit, member)
     if active_participant(member):
         range_ = (
             params.separate
