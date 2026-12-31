@@ -7,8 +7,9 @@
 
 Treas. Reg. §20.2053-6(f): in the absence of other evidence, a decedent's part of the joint tax is "Decedent's separate tax ÷
 Both separate taxes × Joint tax", with what each would have owed on a separate return for the period. The estate deducts it
-less "the amounts already contributed by the decedent", and has a refund as far as the decedent's contributions exceed it. A
-person's contributions are what was withheld from their pay and payments and their own estimated payments.
+less "the amounts already contributed by the decedent", and has a refund as far as the decedent's contributions exceed it, up
+to "the overpayment" of the return, which is the asset. A person's contributions are what was withheld from their pay and
+payments and their own estimated payments.
 
 Social Security and Medicare tax on wages, which the model settles with the return, is the worker's own and on no joint
 return; the Additional Medicare Tax is on it (Form 8959).
@@ -64,8 +65,8 @@ def _tax_of(person: "Person", year: int) -> SeparateTax | None:
 
 def part_of_joint_balance(person: "Person", spouse: "Person", result: "TaxResult", balance: float) -> float | None:
     """What ``person`` owes of ``balance``, what is left to pay on the joint return ``result`` with ``spouse``, by the rule
-    above; negative when they have paid more than their part. None when what each would owe on a separate return is not
-    known."""
+    above; negative when they have paid more than their part, by no more than what the return is overpaid by. None when what
+    each would owe on a separate return is not known."""
     mine, theirs = (_tax_of(one, result.year) for one in (person, spouse))
     if mine is None or theirs is None:
         return None
@@ -76,4 +77,5 @@ def part_of_joint_balance(person: "Person", spouse: "Person", result: "TaxResult
     joint_tax = balance + to_come + sum(paid) - mine.payroll_tax - theirs.payroll_tax
     separate = mine.income_tax + theirs.income_tax
     share = mine.income_tax / separate if separate > 0 else 0.5
-    return mine.payroll_tax + share * joint_tax - paid[0]
+    # What this person paid of the spouse's part is no refund: only what the two overpaid comes back.
+    return max(mine.payroll_tax + share * joint_tax - paid[0], min(0.0, balance + to_come))

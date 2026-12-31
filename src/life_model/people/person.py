@@ -2409,7 +2409,7 @@ class Person(LifeModelAgent):
         system makes at the year end (the U.S.: half of the self-employment tax, student loan interest). Of a joint return
         with a surviving spouse, figured on both spouses' income so far, the estate has this person's part of what is left
         to pay, as the system divides it between the two (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`),
-        else all but the spouse's part by each one's income (``TaxResult.by_member``). The survivor settles the whole
+        else all but the spouse's part by each one's income (:meth:`_part_beside`). The survivor settles the whole
         balance in December. Nothing is recorded."""
         from ..tax.income import preserved_income
         from .payment_unit import PaymentUnit
@@ -2437,11 +2437,20 @@ class Person(LifeModelAgent):
                         system = get_country(result.system).tax_system
                         mine = system.part_of_joint_balance(self, spouse, result, balance)
                     if mine is None:
-                        split = {who: max(0.0, one) for who, one in result.by_member.items()}
-                        everyone = sum(split.values())
-                        mine = (1 - split.get(spouse.unique_id, 0.0) / everyone if everyone > 0 else 0.0) * balance
+                        mine = self._part_beside(spouse, result) * balance
                 owed += self.in_reporting(balance if mine is None else mine, currency)
         return owed
+
+    @staticmethod
+    def _part_beside(spouse: "Person", result) -> float:
+        """The part (0 to 1) of ``result``, a return of the year of a death, that is not the surviving ``spouse``'s or that of
+        somebody whose last return the spouse settles: by each one's tax, or by head on a return with no tax."""
+        theirs = {spouse.unique_id, *(one.unique_id for one in spouse.final_returns)}
+        split = {who: max(0.0, tax) for who, tax in result.by_member.items()}
+        everyone = sum(split.values())
+        if everyone <= 0:
+            split, everyone = dict.fromkeys(split, 1.0), float(len(split))
+        return 1 - sum(tax for who, tax in split.items() if who in theirs) / everyone if everyone > 0 else 0.0
 
     def _filed_tax_balance(self, *, refund: bool) -> float:
         """This person's part of the balances due (or, with ``refund``, of the refunds) on last year's returns that are
@@ -2449,8 +2458,8 @@ class Person(LifeModelAgent):
 
         A joint return's balance is recorded with one of the couple, but the estate has the decedent's part of it,
         whichever of them that is, as the system divides it between the two
-        (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`), else by :meth:`_part_of_return`. When one of them
-        has paid more than their part and the other less, the estate may have a refund of a return with a balance due."""
+        (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`), else by :meth:`_part_of_return`. The estate
+        of one who has paid more than their part has a refund, as far as the system says it does."""
         from ..tax_coordinator import registered_tax_systems
         from .payment_unit import tax_balance
 

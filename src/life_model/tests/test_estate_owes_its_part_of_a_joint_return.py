@@ -8,7 +8,7 @@
 Treas. Reg. §20.2053-6(f): "in the absence of evidence to the contrary, the deductible amount equals: Decedent's separate tax ÷
 Both separate taxes × Joint tax", not more than "the decedent's liability for the period ... reduced by the amounts already
 contributed by the decedent toward payment of the joint liability"; of a refund, the estate has "the amount by which the
-decedent's contributions toward payment of the joint tax exceeds his liability".
+decedent's contributions toward payment of the joint tax exceeds his liability", up to what the return is overpaid by.
 """
 
 import unittest
@@ -84,10 +84,11 @@ class TestTheYearOfTheDeath(Household):
     def test_equal_pay_by_who_paid(self):
         """350,000 each by the death. On separate returns each would owe the same, 96,275 (Additional Medicare Tax included),
         so half of the joint 192,550 is Pat's, less what was withheld from Pat's pay: 1,350 of Additional Medicare Tax
-        (0.9% above 200,000), and 140,000 at 40% or 70,000 at 20%."""
+        (0.9% above 200,000), and 140,000 at 40% or 70,000 at 20%. With 140,000 from Pat's pay alone the two still owe
+        192,550 - 142,700 = 49,850: that Pat paid 45,075 more than half makes no refund."""
         cases = {
             "only Sam withheld": ((600000, 0), (600000, 40), 94925),
-            "only Pat withheld": ((600000, 40), (600000, 0), 94925 - 140000),
+            "only Pat withheld": ((600000, 40), (600000, 0), 0),
             "both withheld alike": ((600000, 20), (600000, 20), 94925 - 70000),
         }
         for name, (pats, sams, owed) in cases.items():
@@ -123,7 +124,9 @@ class TestTheYearOfTheDeath(Household):
 class TestLastYearsReturn(Household):
     def test_a_balance_not_settled_yet_goes_by_the_same_rule(self):
         """Pat dies in February with the joint return of the year before still to be paid in April. Both had equal pay, so
-        half of its tax is Pat's, less what was withheld from Pat's pay."""
+        half of its tax is Pat's, less what was withheld from Pat's pay. When 243,600 was, 70,825 more than half of the
+        345,550 (278,000 of federal tax, 59,000 of state tax, 8,550 of Additional Medicare Tax), the two still owe 98,350, so
+        nothing comes back."""
         for pats, sams, quarterly in ((0, 40, None), (40, 0, None), (20, 20, None), (0, 20, (0, 0, 9000, 5000))):
             with self.subTest(withheld_pct=(pats, sams), sams_installments=quarterly):
                 self.household(died="2027-02", years=2)
@@ -148,7 +151,7 @@ class TestLastYearsReturn(Household):
                 both = sum(one.withheld_total + one.estimated_total for one in payments.values())
                 balance = filed.total_tax + filed.estimated_tax_penalty - both
                 half = (balance + both) / 2 - payments[self.pat].withheld_total
-                self.assertAlmostEqual(due - refund, half, delta=0.05)
+                self.assertAlmostEqual(due - refund, max(half, min(0, balance)), delta=0.05)
                 self.assertEqual(min(due, refund), 0)
 
 
