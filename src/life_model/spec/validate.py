@@ -2391,6 +2391,7 @@ class _SpecChecker:
         from ..account.rules import find_kind, has_room
 
         accounts = self._person_accounts(p)
+        first: dict[tuple[str, str | None], int] = {}
         for k, plan in enumerate(p.contribution_plans or ()):
             ppath = f"{path}.contribution_plans[{k}]"
             account = accounts.get(plan.account)
@@ -2410,6 +2411,15 @@ class _SpecChecker:
                         f"{p.name} has no business of their own to contribute from (a job with kind: self_employed).",
                     )
                 continue  # the plans a business can have are its country's: a pack's check
+            into = (plan.account, (plan.bucket or "pretax") if kind == "401k" else None)
+            if first.setdefault(into, k) != k:
+                self.error(
+                    ppath,
+                    f"{p.name} already has a plan for {plan.account!r} (contribution_plans[{first[into]}]): an account has one, "
+                    "and this one would replace it.",
+                    "join the two, with a change_contribution event for an amount that changes later.",
+                    "duplicate_contribution_plan",
+                )
             if kind in ("pension", "annuity", "inherited_pretax", "inherited_roth", "trust", "daf", "cash_reserve"):
                 self.error(f"{ppath}.account", f"recurring contributions to a {kind} account are not supported.")
             if kind == "401k":

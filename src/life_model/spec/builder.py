@@ -8,7 +8,8 @@
 The builder owns construction order. Mesa agents step in construction order within a
 stage priority, and several results depend on it (``bank_accounts[0]`` receives income, the first
 family member heads the tax unit, same-priority agents run in insertion order). So the builder does not
-use the order the user wrote things in, except for a person's homes, whose first is the main one: :func:`canonical`
+use the order the user wrote things in, with two exceptions: a person's homes, whose first is the main one, and their
+``contribution_plans``, paid each month in the order listed while its cash and a yearly limit they share last. :func:`canonical`
 sorts every other list into a fixed order and the builder then constructs, for all people at each step:
 
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
@@ -36,7 +37,8 @@ other public pension claims, the standing Roth conversion after the savings poli
 marriage.
 
 Within one step, items are ordered by ``(id, canonical JSON)``, so two items without ids still have
-a deterministic order. Shuffling any list in a spec but a person's homes therefore yields an identical model.
+a deterministic order. Shuffling any list in a spec but a person's homes and contribution plans therefore yields an
+identical model.
 
 Opening balances go through documented constructor arguments rather than adjustments after
 construction: brokerage tax lots through ``BrokerageAccount(lots=)``, and a loan in progress through
@@ -280,7 +282,8 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
     ``dump(canonical(spec))`` is what :func:`~life_model.spec.extract.spec_from_model` reproduces
     for a freshly built model, and two specs that differ only in list order canonicalize equally.
     Collections of entities are sorted; ordered values keep their order (vesting schedules, trust
-    beneficiaries, marriage spouses, a person's homes: :func:`sorted_housing`), except brokerage lots, which are sold
+    beneficiaries, marriage spouses, a person's contribution plans, whose order is the owner's priority, and their homes:
+    :func:`sorted_housing`), except brokerage lots, which are sold
     FIFO and so are put in the order they were acquired in (year and month; lots of one month keep their order).
     """
     from ..account.brokerage import acquisition_date

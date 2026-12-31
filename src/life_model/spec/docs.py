@@ -45,9 +45,10 @@ varies under stochastic and path economies. Unknown keys are errors.
 **Not yet supported.** Fields and kinds marked *not yet supported* are declared so statements can
 be written down now; the validator rejects a spec that sets one, saying what the engine does not model.
 
-**Construction order.** The builder does not use the order lists are written in, except for a person's
-homes, whose first is the main one. It sorts every other list (kind, `primary` bank first, then id and
-content) and builds model, family, people, bank
+**Construction order.** The builder does not use the order lists are written in, with two exceptions: a
+person's homes, whose first is the main one, and their `contribution_plans`, which are paid each month in the
+order listed while its cash and a yearly limit they share last. It sorts every other list (kind, `primary` bank
+first, then id and content) and builds model, family, people, bank
 accounts, jobs, 401ks, stock plans, other accounts, debts, housing, insurance, children, 529s,
 healthcare, Social Security, giving, marriages, then events. The head of a married tax unit is the
 first spouse listed in `relationships.marriages`; that is a modeling choice, since the household
