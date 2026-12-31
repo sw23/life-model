@@ -66,13 +66,18 @@ class Family(LifeModelAgent):
 
     def shares_waterfall(self, member) -> bool:
         """Whether married ``member`` pays through one waterfall with their spouse (:attr:`shared_waterfall`; by
-        default unless a tax system covering them says they pay separately). Independent of any one tax system."""
+        default unless a tax system of a country the model involves says that an election covering either of the two keeps
+        their money apart). The answer is the same for both spouses. Independent of any one tax system."""
         if self.shared_waterfall is not None:
             return self.shared_waterfall
-        from ..tax_coordinator import registered_tax_systems
+        from ..tax_coordinator import involved_tax_systems
 
         year = member.model.year
-        return not any(system.pays_separately(member, year) for system in registered_tax_systems())
+        # An election is a tie of one of them alone when the other has none to the system's country.
+        couple = [member] if member.spouse is None else [member, member.spouse]
+        return not any(
+            system.pays_separately(one, year) for system in involved_tax_systems(member.model) for one in couple
+        )
 
     @property
     def withdrawal_floors(self) -> dict[str, float]:

@@ -312,8 +312,8 @@ resident who is also a Canadian citizen, with nothing in Canada, has the output 
   `Dependent.qualifies(year, "US")`, `Mortgage.grandfathered_cap_for("US")`, `Mortgage.acquisition_split("US")`.
 - **The residence country** is the country the person lives in that month, and **the situs** the country an item
   is in: a job's country (the work system), an account kind's country, a pension's, a payer's, a loan's or a home's.
-- Two checks of a payment unit, `on_payment_unit` and `pays_separately`, go to every registered system; each answers
-  only for the people it taxes.
+- One check of a payment unit, `on_payment_unit`, goes to every registered system, which answers only for the people it
+  taxes.
 
 **In what currency.** An amount a hook takes or returns is in the answering system's currency
 (`TaxSystem.currency`), except a part of an agent's own amount, which stays in the agent's currency:
@@ -364,7 +364,8 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `record_basis` | Each involved system with `keeps_basis` (`basis_keepers`) connected that year to the account's owner or joint owner (`keepers_taxing`). | Nothing recorded. |
 | `prospective_gain` | Each system taxing the payment unit that has `keeps_basis`, while the waterfall sizes the December sale that pays the year's tax: for each brokerage account the sale would draw. `amount` is in the account's currency, the answer in the system's; the caller gives each of a joint account's owners half. | None: the engine's gain on its first lots. |
 | `part_of_joint_balance` | The system of a joint return that a decedent is on with a surviving spouse, when the estate is valued: this year's return on the income by the death, and last year's while its balance or refund is not settled. | None: in proportion to `TaxResult.by_member`. |
-| `on_payment_unit`, `pays_separately` | Every registered system: when a payment unit is built, and when a family decides whether a married member shares its waterfall (`Family.shares_waterfall`). Each answers only for people it taxes. | Nothing; False. |
+| `on_payment_unit` | Every registered system, when a payment unit is built. Each answers only for people it taxes. | Nothing. |
+| `pays_separately` | Every involved system, for both spouses, when a family decides whether a couple shares its waterfall (`Family.shares_waterfall`): one answer of True for either keeps their money apart. | False. |
 | `payroll_checks` | Each involved country's system (the `payroll_maximums` invariant). | None. |
 | `explain_section` | Each return's system, in `explain()`. | The neutral paragraph (`neutral_explain_section`). |
 | `load_return` | The system whose pack sets `legacy_return_keys`, when a saved result is loaded. | Raises `NotImplementedError`. |

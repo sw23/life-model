@@ -312,6 +312,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         "deduction_choice",
         "return_identities",
         "currency_consistency",
+        "one_payment_unit",
     )
 
     def _register_zz(self, entries):
@@ -358,7 +359,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         tail = ["payroll_maximums", "rmd_minimum", "ira_basis", "taxes_non_negative", "deduction_choice"]
         self.assertEqual(
             order[order.index("payroll_maximums") :],
-            [*tail, "return_identities", "zz_after_us", "currency_consistency", "zz_last"],
+            [*tail, "return_identities", "zz_after_us", "currency_consistency", "one_payment_unit", "zz_last"],
         )
         self.assertNotIn("zz_a", invariants.invariants_for(SimpleNamespace(countries={"US": None})))
 

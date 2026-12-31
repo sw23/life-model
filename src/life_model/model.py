@@ -795,6 +795,9 @@ class LifeModel(mesa.Model):
         #: Benefits the tax systems pay through their returns, by the ``(year, month)`` they are paid in: ``(system,
         #: ScheduledPayment, recipient)`` (:meth:`schedule_benefit`; paid with the recipient's month's bills).
         self.scheduled_benefits: dict[tuple[int, int], list] = {}
+        #: Who paid each month's bills together: by ``(year, month)``, the ids of the living members of each payment unit
+        #: that paid (the ``one_payment_unit`` invariant reads it).
+        self.paid_together: dict[tuple[int, int], list[tuple[int, ...]]] = {}
         self.event_log = EventLog(self)
         #: Every settled return, keyed ``(system, year, unit_id)``, and ``(year, unit_id)`` for the system with the
         #: two-part keys; ``tax_returns[year]`` works when the year has one such return (see
