@@ -55,7 +55,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Late life (retirees, or a run that reaches old age) | `mortality: stochastic` with `healthcare: {medical_costs: true, medicare: true, long_term_care: true}`: out-of-pocket medical costs by age, Medicare premiums, a long-term-care hazard (home care, assisted living or a nursing home), and the funeral and final-year medical costs at death (charged only with a `healthcare` block). An `ltc` policy (`coverage_amount` is the yearly benefit; `elimination_months`, `benefit_growth_pct` for an inflation rider, `lifetime_benefit_max`) pays only with `long_term_care: true`. Add `medicaid: true` when Medicaid should pay care once savings are spent down; otherwise an unpaid care cost becomes debt |
 | Term life policy | `kind: life`, `policy: term`, `issue_year` and `issue_month` (premiums on the anniversary; coverage ends at the last anniversary) |
 | Tax elections (separate returns, Form 2555, a joint return with a non-resident spouse) | `tax_elections[]`: `election`, `person`, and `from` / `until` when it is not for the whole run |
-| Marriage | `relationships.marriages[]`: `spouses` (the first is the tax-unit head). They file jointly unless one has a `married_filing_separately` entry in `tax_elections` |
+| Marriage | `relationships.marriages[]`: `spouses` (the first is the tax-unit head); a wedding to come is a `marry` event. Nobody marries while their spouse is alive (`married_twice`). They file jointly unless one has a `married_filing_separately` entry in `tax_elections` |
 | Plans | `events[]`: `at: {year}` / `{age}` / `{relative: {after, years}}`, `person`, `action` (`retire`, `change_job`, `move`, `buy_home`, `sell_home`, `start_rental`, `end_rental`, `one_time_expense`, `recurring_expense`, `change_spending`, `contribute`, `convert_to_roth`, `claim_social_security`, `refinance`, `renew_mortgage`, `heloc_draw`, `disability`, ...) |
 
 Schedule `renew_mortgage` with the borrower's `person`, the `home` id, and an effective month such as
@@ -458,7 +458,9 @@ life-model validate my-models/household.yaml
 The validator prints every finding as `[error|warning] path: message Fix: ...` and exits 2 while
 errors remain. Errors are things the builder refuses (a schema mismatch, an unknown state, an event
 before the start year, a field the engine cannot simulate yet); warnings are likely mistakes (0%
-spending growth, a percent typed as a fraction, an event after the end year). Fix errors; fix each
+spending growth, a percent typed as a fraction, an event after the end year, a field that another field
+makes useless, such as a `death_age` without `mortality: fixed_age` or an `economy.paths` without
+`mode: path`). Fix errors; fix each
 warning or keep it on purpose and say so.
 
 ## 3. Run

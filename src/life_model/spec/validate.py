@@ -13,17 +13,18 @@ so households written in Python get them as well.
 Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 
 Errors (the builder refuses to build): schema errors, a key given twice in the text of a file, unknown state pack,
-person without a bank account, negative balance, a home purchase whose price the mortgage
-and the down payment do not cover, event before the start year or before the event that adds what it names, a run, a job
-or a contribution plan that ends before it starts, ``retirement_age < age`` for a person who still has a job, Social
-Security claim age below 62, a ``not_yet_supported`` field set, duplicate ids and dangling references.
+person without a bank account, negative balance, a home purchase whose price the mortgage and the down payment do not
+cover, event before the start year or before the event that adds what it names, a run, a job or a contribution plan that
+ends before it starts, two contribution plans for one account, a wedding to oneself or of somebody with a living spouse,
+``retirement_age < age`` for a person who still has a job, Social Security claim age below 62, a ``not_yet_supported``
+field set, an accepted warning code that no warning has, duplicate ids and dangling references.
 
 Warnings: fraction-looking percent, two unmarried adults in one family, every investment account
 on fixed growth (Monte Carlo becomes a no-op for them), mortgage term/origination/balance
 inconsistent, rent left at the 5% core default, spending or salary with 0% growth, a bank account
 standing in for bonds/CDs/Treasuries, several bank accounts without a primary, an event after the
-end year, a dependent-care FSA with no child under 13, a child whose income is over the Form 8814
-limit (the child's own return is not modeled).
+end year, a field that another one makes useless, a dependent-care FSA with no child under 13, a child whose income is
+over the Form 8814 limit (the child's own return is not modeled). :data:`WARNING_CODES` has the code of each.
 """
 
 import difflib
@@ -66,6 +67,7 @@ from .residence import (
     residences,
 )
 from .text import DuplicateKeyError, read_text
+from .unused import unused_fields
 
 if TYPE_CHECKING:
     from ..debt.terms import LoanTerms
@@ -88,6 +90,16 @@ ASSUMPTION_CODES = frozenset(
         "ss_estimate_assumes_work",
     }
 )
+
+#: The constant of each economic rate, and the field that has its mean in stochastic mode.
+_MEANS = {
+    "inflation_pct": "inflation_mean_pct",
+    "wage_growth_pct": "wage_growth_mean_pct",
+    "equity_return_pct": "equity_mean_pct",
+    "bond_return_pct": "bond_mean_pct",
+    "cash_yield_pct": "cash_yield_mean_pct",
+    "home_appreciation_pct": "home_appreciation_mean_pct",
+}
 
 #: The codes of the validator's own warnings; a country's are its fragment's (``SpecFragment.warning_codes``). They are what
 #: ``meta.accepted_warnings`` can name (:func:`warning_codes`), so one that no warning has any more is renamed or dropped by
@@ -129,6 +141,7 @@ WARNING_CODES = frozenset(
         "release_after_run",
         "spending_converted_on_move",
         "unmarried_adults",
+        "unused_economy",
         "unused_field",
         "unused_withdrawal_floor",
         "zero_growth",
@@ -509,6 +522,8 @@ class _SpecChecker:
         self.check_cost_levels()
         self.check_cash_sweep()
         self.check_withdrawal_floors()
+        self.check_unused_fields()
+        self.check_unused_economy()
         self.check_fragments()
         return self.findings
 
@@ -718,6 +733,131 @@ class _SpecChecker:
                     "remove the unused floor or add a matching account.",
                     "unused_withdrawal_floor",
                 )
+
+    def check_unused_fields(self) -> None:
+        """Warn of each field that is given and changes nothing (``unused_field``; :mod:`life_model.spec.unused`)."""
+        for path, item in _walk(self.spec, ""):
+            for field, message, fix in unused_fields(item):
+                self.warn(path if field is None else f"{path}.{field}", message, fix, "unused_field")
+        for i, p in enumerate(self.spec.people):
+            care = p.healthcare
+            if care is None or not (care.medical_costs or care.medical_costs_annual is not None):
+                self.check_cost_sharing(p, f"people[{i}]")
+            for path, account, _ in self.accounts_of(p):
+                if isinstance(account, s.Job401k) and account.job is not None:
+                    self.check_401k_terms(account, p, path)
+                if isinstance(account, s.Pension) and account.payout_start is None and account.normal_retirement_age:
+                    starts = account.start_age
+                    if starts is None or not p.age < starts < account.normal_retirement_age:
+                        continue  # (one already paying can state it: benefit_annual is what it pays)
+                    if not account.early_retirement_reduction_pct:
+                        self.warn(
+                            f"{path}.normal_retirement_age",
+                            "normal_retirement_age is not used: without early_retirement_reduction_pct a benefit that starts "
+                            f"before it, at {starts:g}, is paid in full.",
+                            "give early_retirement_reduction_pct, or leave normal_retirement_age out when benefit_annual is "
+                            f"what the pension pays from {starts:g}.",
+                            "unused_field",
+                        )
+
+    def check_cost_sharing(self, p: s.Person, path: str) -> None:
+        """Warn of the cost sharing of the health policies of ``p``, whose medical costs are not simulated."""
+        for k, policy in enumerate(p.insurance):
+            if not isinstance(policy, s.HealthInsurance):
+                continue
+            for field in ("oop_max_annual", "coinsurance_pct"):
+                if getattr(policy, field) is not None:
+                    self.warn(
+                        f"{path}.insurance[{k}].{field}",
+                        f"{field} is not used: it limits {p.name}'s medical costs, and healthcare does not simulate them.",
+                        "set healthcare: {medical_costs: true}, or leave it out.",
+                        "unused_field",
+                    )
+
+    def check_401k_terms(self, account: s.Job401k, p: s.Person, path: str) -> None:
+        """Warn of the terms of ``p``'s 401(k) that nothing contributed, or no balance, makes useless."""
+
+        def contributed(*buckets: str) -> bool:
+            """Whether something goes into ``buckets``: by the account, a plan or an event to come."""
+            if any(getattr(account, f"{bucket}_contrib_pct") for bucket in buckets):
+                return True
+            changes = [event for event in self.spec.events if isinstance(event, s.ChangeContributionEvent)]
+            return account.id is not None and any(
+                one.account == account.id and (one.bucket or "pretax") in buckets
+                for one in (*(p.contribution_plans or ()), *changes)
+            )
+
+        found = []
+        if account.match_tiers and not contributed("pretax", "roth"):
+            fix = "give pretax_contrib_pct or roth_contrib_pct, or a contribution plan."
+            found.append(("match_tiers", "nothing is contributed, so the employer matches nothing", fix))
+        if account.match_vesting_years and not account.match_tiers:
+            found.append(("match_vesting_years", "the plan has no match_tiers", "give match_tiers, or leave it out."))
+        if account.in_plan_roth_conversion and not contributed("after_tax"):
+            fix = "give after_tax_contrib_pct, or leave it out."
+            found.append(("in_plan_roth_conversion", "nothing is contributed after tax", fix))
+        for name in ("roth", "after_tax"):
+            if getattr(account, f"{name}_basis") and not getattr(account, f"{name}_balance"):
+                fix = f"give {name}_balance, or leave it out."
+                found.append((f"{name}_basis", f"there is no {name}_balance that it is a part of", fix))
+        for k, plan in enumerate(p.contribution_plans or ()):
+            if account.id is not None and plan.account == account.id and plan.months not in (12, [*range(1, 13)]):
+                self.warn(
+                    f"people[{self.spec.people.index(p)}].contribution_plans[{k}].months",
+                    "months is not used: a 401(k)'s contribution is a percent of every paycheck.",
+                    "leave it out, or bound the plan with start and end.",
+                    "unused_field",
+                )
+        for field, why, fix in found:
+            self.warn(f"{path}.{field}", f"{field} is not used: {why}.", fix, "unused_field")
+
+    def check_unused_economy(self) -> None:
+        """Warn of a path or of the parameters of random draws in a run whose economy has another mode, and of constants
+        beside ``mode: stochastic`` (``unused_economy``)."""
+        economy = self.spec.economy
+        if economy is None:
+            return
+        base, scenario = self.config.base.economy, self._scenario_economy()
+        blocks: list[tuple[str, s.Economy | s.CurrencyEconomy, str]]
+        blocks = [("economy", economy, economy.mode or scenario.get("mode") or base.mode)]
+        overlays = scenario.get("currencies") or {}
+        for code, block in (economy.currencies or {}).items():
+            current = base.currencies.get(code) or CurrencyEconomyConfig()
+            mode = block.mode or (overlays.get(code) or {}).get("mode") or current.mode
+            blocks.append((f"economy.currencies.{code}", block, mode))
+        for path, block, mode in blocks:
+            if block.paths and mode != "path":
+                self._unused_economy(f"{path}.paths", mode, "path")
+            if mode != "stochastic":
+                if block.stochastic is not None and block.stochastic.model_dump(exclude_none=True):
+                    self._unused_economy(f"{path}.stochastic", mode, "stochastic")
+            elif block.mode is not None:
+                for name, mean in _MEANS.items():
+                    if getattr(block, name) is not None:
+                        self.warn(
+                            f"{path}.{name}",
+                            f"{name} is not used: with mode: stochastic the rate is drawn around {mean}.",
+                            f"give stochastic: {{{mean}: {getattr(block, name):g}}}.",
+                            "unused_economy",
+                        )
+        for key, pair in ((economy.fx.pairs or {}) if economy.fx is not None else {}).items():
+            current = base.fx.pairs.get(key)
+            mode = pair.mode or (current.mode if current is not None else "fixed")
+            path = f"economy.fx.pairs[{key!r}]"
+            if pair.paths and mode != "path":
+                self._unused_economy(f"{path}.paths", mode, "path")
+            for name in ("volatility_pct", "equity_correlation"):
+                if getattr(pair, name) and mode != "stochastic":
+                    self._unused_economy(f"{path}.{name}", mode, "stochastic")
+
+    def _unused_economy(self, path: str, mode: str, needed: str) -> None:
+        self.warn(
+            path,
+            f"{path.rsplit('.', 1)[-1]} is not used: the mode is {mode}.",
+            f"set mode: {needed} beside it, or leave it out"
+            + (" (a run with a scenario that draws the economy uses it)." if needed == "stochastic" else "."),
+            "unused_economy",
+        )
 
     def check_children(self) -> None:
         """Warn about every child-cost band a child gets by default (the parent's residence country's cost levels at
@@ -2845,6 +2985,14 @@ class _SpecChecker:
         for i, widowed in enumerate(self.spec.relationships.widowed or ()):
             path = f"relationships.widowed[{i}]"
             self.check_person_ref(widowed.person, f"{path}.person")
+            died = (widowed.year, widowed.month or 1)
+            if died > (self.start, self.start_month):
+                self.error(
+                    f"{path}.year",
+                    f"the spouse died in {died[0]}-{died[1]:02d}, after the start of the run: widowed is for a death before it.",
+                    "correct the year; for a death to come list the spouse in people, with a die event.",
+                    "widowed_after_start",
+                )
             if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
                 self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
 
