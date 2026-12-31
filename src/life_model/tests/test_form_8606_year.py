@@ -20,6 +20,7 @@ the same factor each month, so 21% a year is 10% in six months."""
 import unittest
 
 from ..account.bank import BankAccount
+from ..charity.donation import Donation, DonationType
 from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
@@ -253,6 +254,33 @@ class TestAContributionDeductibleInPart(_Case):
         self.assertAlmostEqual(filed.adjustments["ira_deduction"], 7_500)
         self.assertAlmostEqual(filed.agi, 40_000 + 10_000 - 7_500)
         self.assertAlmostEqual(self.basis(), 0)
+
+
+class TestACharitableDistribution(_Case):
+    """Alex, 72, gives 10,000 of an IRA of 100,000 with 20,000 of basis to charity and takes out 5,000."""
+
+    def year(self, contributed):
+        self.start(120_000, age=72)
+        ira = self.ira(balance=100_000, nondeductible_basis=20_000)
+        Donation(self.alex, "Charity", 10_000, donation_type=DonationType.QCD, end_year=2026)
+        ira.contribute(contributed)
+        self.months(3)
+        withdraw_from_traditional_iras(self.alex, 5_000)
+        self.finish()
+        return 120_000 + 5_000 - self.filed().agi
+
+    def test_with_a_contribution_that_is_not_deductible(self):
+        # Pub. 590-B, Worksheet 1-1. Line 3: 20,000 + 8,000. Line 4: 93,000. Line 5 has the gift: 15,000. Line 7: 28,000 /
+        # 108,000. Line 8: 3,888.89 untaxed, and as much less basis on line 14 of the form.
+        untaxed = self.year(8_000)
+        self.assertAlmostEqual(untaxed, 15_000 * 28_000 / 108_000)
+        self.assertAlmostEqual(self.basis(), 28_000 - untaxed)
+
+    def test_without_one(self):
+        # Form 8606 alone, whose line 7 leaves the gift out: 5,000 x 20,000 / (85,000 + 5,000).
+        untaxed = self.year(0)
+        self.assertAlmostEqual(untaxed, 5_000 * 20_000 / 90_000)
+        self.assertAlmostEqual(self.basis(), 20_000 - untaxed)
 
 
 class TestFillingABracket(_Case):

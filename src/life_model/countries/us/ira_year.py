@@ -419,6 +419,17 @@ class Form8606:
         whole = self.value + out + to_come
         return (out + more) * min(1.0, basis / whole) if whole > 0 else 0.0
 
+    def _untaxed_by_the_worksheet(self, basis: float, more: float = 0.0, to_come: float = 0.0) -> float:
+        """:meth:`_untaxed` by Pub. 590-B, Worksheet 1-1, whose distributions (line 5), unlike those of Form 8606 (line 7),
+        include the qualified charitable ones. Those come out of what would be taxed (IRC §408(d)(8)(D)), so the untaxed
+        part (line 8) is all in the others."""
+        from .profile import us_profile
+
+        given = us_profile(self.person).charitable_distributions_ytd
+        out = self.distributed
+        whole = self.value + out + to_come + given
+        return min(out + more, (out + more + given) * min(1.0, basis / whole)) if whole > 0 else 0.0
+
     def untaxed(
         self,
         *,
@@ -435,7 +446,7 @@ class Form8606:
         before = self.basis - noted
         untaxed = self._untaxed(before + nondeductible, more, to_come)
         if contributed is not None and nondeductible > 0:
-            worksheet = self._untaxed(before + contributed, more, to_come)
+            worksheet = self._untaxed_by_the_worksheet(before + contributed, more, to_come)
             untaxed = worksheet if before + nondeductible >= worksheet else untaxed
         return untaxed
 
@@ -451,7 +462,7 @@ class Form8606:
     def untaxed_before_the_deduction(self, contributed: float, more: float = 0.0, to_come: float = 0.0) -> float:
         """The untaxed part of the year's distributions as the income that limits the deduction counts them: with all of the
         year's contributions, ``contributed``, as basis (Pub. 590-B, Worksheet 1-1). See :meth:`untaxed`."""
-        return self._untaxed(self.basis - self.record.nondeductible + contributed, more, to_come)
+        return self._untaxed_by_the_worksheet(self.basis - self.record.nondeductible + contributed, more, to_come)
 
     def figure_before_the_deduction(self, contributed: float) -> None:
         """Tax the year's distributions as :meth:`untaxed_before_the_deduction` has them."""
