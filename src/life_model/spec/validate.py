@@ -67,7 +67,7 @@ from .residence import (
     residence_country,
     residences,
 )
-from .text import DuplicateKeyError, read_text
+from .text import DuplicateKeyError, NestedTooDeepError, check_nesting, read_text
 from .unused import unused_fields
 
 if TYPE_CHECKING:
@@ -399,6 +399,10 @@ def duplicate_key(error: DuplicateKeyError) -> Finding:
     return Finding(ERROR, error.path, f"{error}.", fix, "duplicate_key")
 
 
+def _nested_too_deep(error: NestedTooDeepError) -> Finding:
+    return Finding(ERROR, "(root)", str(error), None, "unreadable")
+
+
 def validate_spec(
     spec: s.HouseholdSpec | dict | str,
     *,
@@ -421,15 +425,20 @@ def validate_spec(
             read_text(spec, "json")
         except DuplicateKeyError as error:
             return [duplicate_key(error)]
+        except NestedTooDeepError as error:
+            return [_nested_too_deep(error)]
         except ValueError:
             pass  # not JSON: a schema error below
     if not isinstance(spec, s.HouseholdSpec):
         try:
+            check_nesting(spec)
             spec = (
                 s.HouseholdSpec.model_validate_json(spec)
                 if isinstance(spec, str)
                 else s.HouseholdSpec.model_validate(spec)
             )
+        except NestedTooDeepError as error:
+            return [_nested_too_deep(error)]
         except ValidationError as error:
             return _schema_findings(error)
     config, refused = _run_config(spec, config or default_financial_config())

@@ -165,25 +165,37 @@ def _read_data(source: "str | Path", what: str) -> Any:
         raise InputError(f"{name}: {unreadable(error)}") from None
 
 
+def _check_nesting(data: Any, what: str) -> None:
+    """Refuse ``data`` given as it is (not read from text) that is nested too deep; ``what`` names it."""
+    from .spec.text import NestedTooDeepError, check_nesting
+
+    try:
+        check_nesting(data)
+    except NestedTooDeepError as error:
+        raise InputError(f"{what}: {error}") from None
+
+
 def load_spec(spec: SpecLike) -> "HouseholdSpec":
     """Return a :class:`~life_model.spec.HouseholdSpec` from a spec, a dict, YAML/JSON text, or a
     ``.yaml``/``.yml``/``.json`` path.
 
     Raises:
-        SpecValidationError: The text is not YAML or JSON, or the data does not match the schema (``findings`` lists
-            every error).
+        SpecValidationError: The text is not YAML or JSON, or the data is nested too deep or does not match the schema
+            (``findings`` lists every error).
         FileNotFoundError: A path that does not exist.
     """
     import yaml
     from pydantic import ValidationError
 
     from .spec import ERROR, Finding, HouseholdSpec, SpecValidationError, load, loads
+    from .spec.text import check_nesting
     from .spec.validate import _schema_findings
 
     if isinstance(spec, HouseholdSpec):
         return spec
     try:
         if isinstance(spec, Mapping):
+            check_nesting(spec)
             return HouseholdSpec.model_validate(dict(spec))
         if isinstance(spec, str) and _looks_like_text(spec):
             return loads(spec)
@@ -797,10 +809,12 @@ def apply_change(
     for patch in _patches(change):
         if not isinstance(patch, Mapping):
             raise InputError("A change must be a mapping (a JSON merge patch)")
+        _check_nesting(patch, "the change")
         data = merge_patch(data, patch)
     for item in sets:
         path, value = parse_assignment(item) if isinstance(item, str) else item
         data = set_path(data, path, value)
+        _check_nesting(data, path)
     try:
         return HouseholdSpec.model_validate(data)
     except ValidationError as error:
@@ -1098,6 +1112,7 @@ def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
         source = source.get("actuals", source)
     if not isinstance(source, Mapping):
         raise InputError("actual records must be a mapping")
+    _check_nesting(source, "the actual records")
     data = dict(source)
     try:
         if data and all(str(key).isdigit() for key in data):
