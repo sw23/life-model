@@ -43,8 +43,8 @@ Format 1 (``people[]``)                                   Format 2
 ``insurance[]`` fields of another kind of policy          dropped (they set nothing)
 ``insurance[].coverage_amount``                           ``benefit_annual`` of an ``ltc`` policy, else dropped (it set
                                                           nothing)
-``insurance[].deductible``, ``max_claims_per_year``       dropped where they set nothing: the first but on ``health``
-                                                          and ``ltc``, the second but on ``ltc``
+``insurance[].deductible``, ``max_claims_per_year``       dropped where they set nothing: the first except on ``health``
+                                                          and ``ltc``, the second except on ``ltc``
 ``insurance[].benefits_taxable``                          ``premiums_pretax``
 ``giving[].tax_deductible``                               ``qualified_charity``
 ``unpaid_bills_debt``                                     ``debts[]``, ``kind: unpaid_bills_debt``

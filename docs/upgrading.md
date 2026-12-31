@@ -14,6 +14,21 @@ are gone.
 [Migrating household specs](migrating-specs.md) lists every move, and [Migrating Python code](migrating-python.md) the
 Python and country-pack changes.
 
+A few names say more exactly what they hold, and a few fields that set nothing are gone. `life-model migrate` changes these
+too, and the web app does when it opens a household:
+
+| Before | Now |
+|---|---|
+| `insurance[].coverage_amount` of a long-term care policy (`ltc`) | `benefit_annual`: the most the policy pays for a year of care |
+| `insurance[].coverage_amount` of any other policy | Gone. No run read it |
+| `insurance[].deductible`, except on `health` and `ltc`, and `max_claims_per_year`, except on `ltc` | Gone. No run read them |
+| `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years`: it is a number of years |
+
+A 529 plan without a `plan_state` no longer counts as New York's: the state is not known. No result depends on it.
+
+An unknown field in a spec is still refused, and the error now says what to do: check the spelling, or upgrade life-model,
+since a later version may have added the field.
+
 ### Engine classes hold only their own terms
 
 The terms of a health, disability or long-term care policy are on the policy's coverage (`HealthCoverage`,

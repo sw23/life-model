@@ -535,7 +535,7 @@ household, from a file or as it was saved in the browser.
 | `municipal_tax_not_in_closing_cash` in `meta.accepted_warnings` | Gone: no warning has this code |
 | `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years` |
 | `insurance[].coverage_amount` of an `ltc` policy | `benefit_annual` |
-| `insurance[].coverage_amount` of any other policy, `deductible` but on `health` and `ltc`, `max_claims_per_year` but on `ltc` | Gone: they set nothing |
+| `insurance[].coverage_amount` of any other policy, `deductible` except on `health` and `ltc`, `max_claims_per_year` except on `ltc` | Gone: they set nothing |
 
 ```yaml
 # Earlier
