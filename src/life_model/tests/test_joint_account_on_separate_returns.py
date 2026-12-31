@@ -64,8 +64,13 @@ class _Couples:
 
     country: str
 
-    def ran(self, **titled):
-        model = build(yaml.safe_dump(couple(self.country, **titled) | self.extra()), seed=1, checks="strict")
+    def ran(self, one_bank: bool = False, **titled):
+        spec = couple(self.country, **titled) | self.extra()
+        if one_bank:
+            pat, robin = spec["people"]
+            pat["accounts"][0]["joint"] = True
+            del robin["accounts"][0]
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
         self.keep_apart(model)
         self.result = model.run()
         return model
@@ -101,6 +106,12 @@ class _Couples:
         for pat, robin in ((150000, 200000), (200000, 150000)):
             with self.subTest(pats=pat, robins=robin):
                 self.check(self.ran(pat=pat, robin=robin))
+
+    def test_the_cash_of_both_is_in_one_joint_bank_account(self):
+        """Each pays from it, so what one has raised there for their tax is not the other's to count on."""
+        for titled in ({"pat": 150000, "robin": 200000}, {"pat": 200000, "robin": 150000}):
+            with self.subTest(titled=titled):
+                self.check(self.ran(one_bank=True, **titled))
 
 
 class TestAUSCoupleFilingSeparately(_Couples, unittest.TestCase):

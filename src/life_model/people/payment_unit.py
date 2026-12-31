@@ -1460,18 +1460,31 @@ class PaymentUnit:
         if not first:
             return units
         if len(first) > 1:
+            for unit in first:
+                unit._prepare_year_end()
             for _ in range(20):
-                if not sum(unit._raise_ahead() for unit in first):
+                if not sum(unit._raise_ahead(first) for unit in first):
                     break
         return first + [unit for unit in units if unit not in first]
 
-    def _raise_ahead(self) -> bool:
-        """Raise the cash the year's tax needs so far, ahead of :meth:`settle_year`; whether any was needed."""
-        self._prepare_year_end()
+    def _raise_ahead(self, units: "list[PaymentUnit]") -> bool:
+        """Raise the cash the year's tax needs so far, ahead of :meth:`settle_year`, besides what the others of ``units``
+        need of a bank account they share with this one; whether any was needed."""
         before = self.bank_account_balance
         with self.members[0].model.ledger.caused_by(f"fund {self.members[0].model.year} taxes"):
-            self._raise_for_bills(0.0)
+            self._raise_for_bills(sum(self._claimed_by(unit) for unit in units if unit is not self))
         return self.bank_account_balance - before >= 0.005
+
+    def _claimed_by(self, other: "PaymentUnit") -> float:
+        """What ``other`` needs for its year's tax from the bank accounts it shares with this unit: the tax beyond the cash
+        in its own (0 when they share none)."""
+        mine = {id(account) for account in self._unit_bank_accounts()}
+        accounts = [account for account in other._unit_bank_accounts() if not getattr(account, "reserve", False)]
+        own = [account for account in accounts if id(account) not in mine]
+        if len(own) == len(accounts):
+            return 0.0
+        cash = sum(self._to_unit(account.balance, _currency_of(account, self.currency)) for account in own)
+        return max(0.0, self._to_unit(other.coordinator.tax_with(), other.currency) - cash)
 
     def settle_year(self):
         """Settle the tax year for this unit (in December, after the month's bills): the year's
