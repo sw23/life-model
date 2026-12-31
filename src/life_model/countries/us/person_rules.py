@@ -98,8 +98,9 @@ def unreimbursed_medical_expenses(
     Sums the ``stat_medical_costs`` stamped in ``pre_step`` by the person's opt-in healthcare
     agents: age-curve costs (MedicalCosts), Medicare premiums (deductible per IRS Pub. 502),
     and net-of-insurance long-term-care costs, plus long-term care insurance premiums up to the
-    §213(d)(10) age limit. Each agent's costs are converted from the currencies they were booked in
-    (``costs_by_currency``) at the year's average rate.
+    §213(d)(10) age limit. With more than one currency in the model the stat is in the reporting currency, so each
+    agent's costs are converted from the currencies they were booked in (``costs_by_currency``) at the year's average
+    rate.
 
     For somebody who died this year: what they paid before the death, and the medical costs their estate pays
     (:func:`medical_costs_paid_by_estate`).

@@ -33,7 +33,7 @@ print(life_model.explain(result, 2035))
 ```
 
 Every command takes `--json` (one JSON object on stdout) and exits 0 (ok), 2 (invalid input: the
-spec, an unknown example/scenario, a year outside the run) or 1 (runtime error). Docs:
+spec, an unknown example/scenario, a year outside the run), 130 (Ctrl-C) or 1 (runtime error). Docs:
 
 - [docs/modeling-a-household.md](docs/modeling-a-household.md): statements -> spec -> validate ->
   run -> explain -> compare, the agent checklist and the privacy rules.
@@ -262,7 +262,9 @@ match looks harmless, ask the owner.
   explain`), `life_model/cli.py` (the `life-model` console script and `python -m life_model`),
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
   simulation logic outside the engine, spec and results modules. Bad input raises `SpecValidationError` or one of
-  `api.invalid_input()` (exit 2, `validation`). The MCP tools run one at a time, because `api.collected_warnings` swaps
+  `api.invalid_input()` (exit 2, `validation`). The spec's JSON Schema is also given in sections (`spec/sections.py`:
+  `life-model schema SECTION | --index`, MCP `get_schema(section)`). A failed MCP call is marked `isError` and keeps the
+  body `ok: false`; `validate_household` answers with its findings. The MCP tools run one at a time, because `api.collected_warnings` swaps
   the process's warning state: never call it from two threads at once. A summary's `Taxes`
   counts every country's (from the neutral columns); the model frame's `Taxes` is the U.S. part, and is missing from
   another country's frame.
@@ -440,9 +442,12 @@ notes go in the git-ignored `CLAUDE.local.md`.
   in the parent, an object that cannot be pickled) every trial runs again in the parent with a `RuntimeWarning`.
 - In a multi-currency model a person's `stat_*` values are kept in the reporting currency (`Person.in_reporting`
   at each tally; `STATS_IN_REPORTING_CURRENCY`; a figure of the year's U.S. return at the year's average rate, like the
-  neutral columns), while another agent's stats are in its own currency, or without one its job's or person's
-  (`LifeModel.stat_currency`), and `MoneyStat` converts them when it sums. A new person-level tally must convert the
-  same way; a one-currency model never converts, so its floats do not move.
+  neutral columns), and so are those of a child, a dependent and the health agents, whose costs are charged in the
+  spending's currency, which a move changes; what a U.S. return deducts it reads from the agent's record by currency
+  (`costs_by_currency`, `property_by_currency`), never from the stat. Another agent's stats are in its own currency, or
+  without one its job's or person's (`LifeModel.stat_currency`, also the agent frame's `Currency`), and `MoneyStat`
+  converts them when it sums. A new tally must do one or the other; a one-currency model never converts, so its floats
+  do not move.
 - A dated `residency` entry that changes the country is a move: it converts the budget and ends jobs in its month,
   so the model needs the exchange rate and series a `move` event would (the validator checks both). Same-country
   entries and entries at the first month only change the timeline. Married spouses in different countries are an
