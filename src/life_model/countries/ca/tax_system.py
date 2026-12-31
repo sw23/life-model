@@ -90,6 +90,7 @@ from .estate import (
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import missing
 from .first_home import keep_homes
+from .gifts import claimed_gifts
 from .on428 import ontario_return
 from .payroll import (
     CPP,
@@ -298,7 +299,8 @@ class CATaxSystem(TaxSystemDefaults):
 
     def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
         """The federal part of ``member``'s T1 for ``year`` (:func:`~life_model.countries.ca.t1.federal_return`, on the
-        terms the household pass settled), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`. The
+        terms the household pass settled, claiming the gifts that lower the tax,
+        :func:`~life_model.countries.ca.gifts.claimed_gifts`), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`. The
         OAS pension repaid is its ``other_taxes``.
 
         Raises:
@@ -307,7 +309,10 @@ class CATaxSystem(TaxSystemDefaults):
         """
         law = year_law(member, year)
         facts = t1_facts(member, year, income, law, ca_profile(member).carried_into(year))
-        figured = federal_return(facts, inputs.household.get("terms", SINGLE), law.federal, law.pensions)
+        terms = inputs.household.get("terms", SINGLE)
+        if facts.gifts:
+            facts = replace(facts, gifts=claimed_gifts(facts, terms, law))
+        figured = federal_return(facts, terms, law.federal, law.pensions)
         return TaxPart(
             tax=figured.tax,
             other_taxes=figured.recovery_tax,
