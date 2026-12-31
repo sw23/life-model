@@ -16,7 +16,9 @@ changed or removed, so a running model can change it between months:
   account takes at most its remaining room. ``amount_annual`` (a year's amount in the account's currency, or
   ``"max"``: the account's limit) is spread evenly over the plan's ``months``; ``pct_of_pay`` takes that percent of the month's
   gross W-2 pay. ``start`` / ``end`` bound the months a plan contributes in. Change it with :meth:`ContributionPlan.set_rate` / :meth:`ContributionPlan.set_amount`, or
-  replace it (``person.add_contribution_plan`` replaces the plan for the same account and bucket).
+  replace it (``person.add_contribution_plan`` replaces the plan for the same account and bucket). A person's plans are
+  paid in the order they were added while the cash and a shared limit last, and those of the first of two spouses before
+  the other's.
 * :class:`SavingsPolicy` (``person.savings_policy = SavingsPolicy(cash_floor=, sweep_to=)``; None holds
   cash): once a year, after the year's taxes are paid, cash in the owner's banks above ``cash_floor``
   moves to ``sweep_to`` (a brokerage account, a fixed-income holding, a savings account or a
@@ -374,7 +376,9 @@ class PolicyRunner(LifeModelAgent):
             self.people.append(person)
 
     def _living(self) -> "list[Person]":
-        return [p for p in self.people if not p.is_deceased]
+        """The living people with a policy, in the order they were made: the head of a couple before their spouse,
+        whichever of them had a policy first. So the head's plans have the cash, and a limit, that the two share."""
+        return sorted((p for p in self.people if not p.is_deceased), key=lambda p: p.unique_id)
 
     def on_year_start(self):
         for person in self._living():
