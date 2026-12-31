@@ -95,7 +95,7 @@ def social_security(context: Any) -> Any:
 
     person, pid = context.person, context.pid
     ss = person.social_security
-    if ss is None:
+    if ss is None or ss.is_survivor_only:
         return None
     claim = ss.withdrawal_start_age
     for record in context.extractor.build_time:

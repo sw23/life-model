@@ -49,7 +49,9 @@ def _checks(result):
     ledger = result.ledger
     paid = ledger[ledger["kind"].astype(str) == "benefit"]
     rows = zip(paid["year"], paid["month"], paid["amount"], paid["to_name"])
-    return {(name[0].lower(), year, month): round(amount, 2) for year, month, amount, name in rows}
+    return {
+        (name[0].lower(), year, month): round(amount, 2) for year, month, amount, name in rows if isinstance(name, str)
+    }
 
 
 def _paid(people, end_year, *events, marriages=()):

@@ -332,6 +332,12 @@ class PublicPensionDefaults:
         later, or starts on its own, overrides this."""
         claim.survivor_floor = max(claim.survivor_floor, self.survivor(deceased))  # type: ignore[attr-defined]
 
+    def survivor_claim(self, survivor: Any, deceased: Any) -> Any:
+        """The claim made at a death for ``survivor``, a spouse who has none on the program, so that
+        :meth:`grant_survivor` can give it the benefit on the record of ``deceased`` (the claim of the one who died).
+        By default none is made (None), and the survivor gets nothing."""
+        return None
+
     def benefit_for_periods(self, claim: Any, periods: float) -> float | None:
         """The program's monthly benefit for ``claim`` had the person ``periods`` years of record, for a totalized
         benefit; None: the program's formula is proportional to its own periods (the benefit on the combined periods,

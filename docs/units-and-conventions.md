@@ -123,7 +123,8 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
 
 - **Optional spec fields** (`end_year`, `seed`, `scenario`, `residency`, `healthcare`, ...): not given. The field's description says what happens (for example
   `end_year` defaults to `start_year + 50`; without `residency` a person lives in `meta.default_state`; no
-  `social_security` entry in `public_pensions` means no Social Security benefit).
+  `social_security` entry in `public_pensions` means no Social Security benefit but a widow(er)'s on the record of a
+  spouse who has one).
 - **Core rate arguments**: follow the economy (above) or a config default (a credit card's
   `rate_pct=None` is `debt.credit_card.default_interest_rate`, 18%).
 - **Loans in progress**: enter what the statement shows. `origination="YYYY-MM"` (or

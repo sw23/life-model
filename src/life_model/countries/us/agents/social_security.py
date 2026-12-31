@@ -57,6 +57,7 @@ from ..income_rules import (
     ledger_benefit_test_income,
     ledger_fica_wages,
     ledger_self_employment_income,
+    ledger_social_security_benefits,
 )
 from ..profile import us_profile
 from ..social_security import US_SOCIAL_SECURITY, taxable_social_security
@@ -398,6 +399,8 @@ class PiaBasis(NamedTuple):
 
 #: Before any month of a run: the month of insured status of somebody whose record does not show it.
 _ALWAYS: tuple[int, int] = (0, 1)
+#: After any month of a run: the claim period of somebody who does not claim on their own record.
+_NEVER: tuple[int, int] = (9999, 12)
 
 
 class Entitlement(NamedTuple):
@@ -442,6 +445,8 @@ class SurvivorBenefit:
         self.claim = claim
         self.deceased = deceased
         self.death_period: tuple[int, int] = (claim.model.year, claim.model.month)
+        #: Benefits the deceased was overpaid, still to be withheld from this one (:meth:`SocialSecurity.settle_at_death`).
+        self.withholding_due = 0.0
         # The deceased's PIA by year (it changes with COLAs only at year boundaries).
         self._pia_by_year: dict[int, float] = {}
 
@@ -549,7 +554,8 @@ class SocialSecurity(LifeModelAgent):
         Args:
             owner: The person for whom to model Social Security benefits
             claim_age: The age at which the person starts claiming benefits (the
-                ``withdrawal_start_age`` attribute)
+                ``withdrawal_start_age`` attribute); ``math.inf`` for a claim to a widow(er)'s benefit only, without one
+                on the person's own record (:meth:`claim` makes it later)
             earnings_history: The person's covered earnings by year
             pia_override_monthly: The monthly benefit at full retirement age from the SSA statement, in today's
                 (the model start's) dollars, instead of computing the PIA from ``income_history``
@@ -706,11 +712,28 @@ class SocialSecurity(LifeModelAgent):
     @property
     def survivor_floor(self) -> float:
         """This month's widow(er)'s benefit (0 without one): the larger, after more than one death."""
-        return max((b.monthly_amount() for b in self.survivor_benefits if b.is_payable), default=0.0)
+        benefit = self._payable_survivor_benefit
+        return 0.0 if benefit is None else benefit.monthly_amount()
+
+    @property
+    def _payable_survivor_benefit(self) -> SurvivorBenefit | None:
+        """The widow(er)'s benefit paid this month (the first of the largest)."""
+        payable = [b for b in self.survivor_benefits if b.is_payable]
+        return max(payable, key=lambda b: b.monthly_amount(), default=None)
 
     def add_survivor_benefit(self, deceased: "SocialSecurity") -> None:
         """Entitle the person to a widow(er)'s benefit on the record of the spouse who died this month."""
-        self.survivor_benefits.append(SurvivorBenefit(self, deceased))
+        benefit = SurvivorBenefit(self, deceased)
+        benefit.withholding_due, deceased.withholding_due = deceased.withholding_due, 0.0
+        self.survivor_benefits.append(benefit)
+        if benefit.withholding_due > 0:
+            money = self.model.format_money(benefit.withholding_due)
+            self.model.event_log.add(
+                Event(
+                    f"{money} of {deceased.person.name}'s Social Security benefits was overpaid: withheld from "
+                    f"{self.person.name}'s benefit on the same record"
+                )
+            )
 
     def note_marriage(self, month: tuple[int, int] | None) -> None:
         """The person marries in ``month``: this month, or one before the run (None: long before it)."""
@@ -748,6 +771,12 @@ class SocialSecurity(LifeModelAgent):
         self._pia_by_year.clear()
 
     @property
+    def is_survivor_only(self) -> bool:
+        """Whether the claim is only to a widow(er)'s benefit: that of somebody without a claim when the spouse died
+        (``USSocialSecurity.survivor_claim``)."""
+        return math.isinf(self.withdrawal_start_age)
+
+    @property
     def withdrawal_start_year(self) -> int:
         """Returns the year in which the person starts withdrawing Social Security benefits"""
         return self.entitlement_period[0]
@@ -768,7 +797,9 @@ class SocialSecurity(LifeModelAgent):
         """``(year, month)`` claimed for: the month the person's exact age reaches
         ``withdrawal_start_age`` (January of that year for a whole-year age and a January birth), and no earlier than
         :attr:`earliest_claim_period` (a claim "at 62" starts in the first legal month). The own benefit starts then, or
-        when the person is insured (:attr:`entitlement_period`)."""
+        when the person is insured (:attr:`entitlement_period`). A claim to a widow(er)'s benefit only never gets there."""
+        if self.is_survivor_only:
+            return _NEVER
         return max(self.person.get_period_at_age(self.withdrawal_start_age), self.earliest_claim_period)
 
     @property
@@ -1272,6 +1303,7 @@ class SocialSecurity(LifeModelAgent):
                 self.withholding_due = snap_money(max(0.0, self.withholding_due - withheld))
                 self.stat_benefits_withheld = snap_money(self.stat_benefits_withheld + withheld)
                 benefit -= withheld
+            benefit -= self._withhold_for_deceased(benefit)
             if benefit <= 0:
                 return
             # A U.S. program: benefits are in dollars and U.S.-source.
@@ -1279,8 +1311,54 @@ class SocialSecurity(LifeModelAgent):
             self.person.receive_cash(benefit, source="Social Security", kind=FlowKind.BENEFIT, currency="USD")
             self.person.stat_ss_income = snap_money(self.person.stat_ss_income + benefit)
 
+    def _withhold_for_deceased(self, benefit: float) -> float:
+        """What is withheld from this month's ``benefit`` for the overpaid benefits of the late spouse: up to all that
+        their record adds to the person's own benefit (20 CFR 404.502(b)(3))."""
+        survivor = self._payable_survivor_benefit
+        if survivor is None or survivor.withholding_due <= 0:
+            return 0.0
+        own = self.own_benefit() if self.is_entitled else 0.0
+        withheld = min(benefit, max(0.0, survivor.monthly_amount() - own), survivor.withholding_due)
+        survivor.withholding_due = snap_money(survivor.withholding_due - withheld)
+        self.stat_benefits_withheld = snap_money(self.stat_benefits_withheld + withheld)
+        return withheld
+
+    def settle_at_death(self) -> None:
+        """Make the earnings test of the year the person dies in, with the whole year's exempt amount (42 U.S.C.
+        403(f)(3)), unless they had reached full retirement age. What is then still to be withheld from them
+        (:attr:`withholding_due`) is recovered from the benefits the surviving spouse is paid on the same record, or
+        without a spouse from the estate's cash (42 U.S.C. 404(a)(1)(A); 20 CFR 404.502(b)). What the cash does not cover
+        is written off."""
+        year, person = self.model.year, self.person
+        if self._tested_year != year and (year, self.model.month) < self._fra_period():
+            self._tested_year = year
+            self._note_earnings()
+            self.charge_excess_earnings()
+        if self.withholding_due <= 0 or (person.spouse is not None and not person.spouse.is_deceased):
+            return
+        due, self.withholding_due = self.withholding_due, 0.0
+        unpaid = person.deduct_from_bank_accounts(
+            due,
+            kind=FlowKind.BENEFIT,
+            sink="Social Security",
+            cause="benefits overpaid before the death",
+            currency="USD",
+        )
+        repaid = snap_money(due - unpaid)
+        if repaid > 0:
+            # The year's benefits are those received less those repaid, at least nothing (IRC §86(d)(2)(A)).
+            off = min(repaid, max(0.0, ledger_social_security_benefits(person.income)))
+            person.income.repay_social_security(off, currency="USD", source_country="US")
+            person.stat_ss_income = snap_money(person.stat_ss_income - repaid)
+            money = self.model.format_money(repaid)
+            self.model.event_log.add(Event(f"{person.name}'s estate repaid {money} of Social Security benefits"))
+
     def step(self):
-        """Record the year's earnings so far (wages and self-employment) for the earnings test."""
+        """Record the year's earnings so far for the earnings test."""
+        self._note_earnings()
+
+    def _note_earnings(self) -> None:
+        """Record the year's earnings so far (wages and self-employment)."""
         if self.earnings_test:
             ledger, month = self.person.income, self.model.month
             self._earnings_by_month[month] = ledger_fica_wages(ledger) + ledger_self_employment_income(ledger)
@@ -1320,7 +1398,7 @@ class SocialSecurity(LifeModelAgent):
 
         In the first year with a month of benefits and little or no work (the grace year), the months without work are
         not charged (20 CFR 404.435). The run's own years are looked at, not those before it."""
-        if not self.earnings_test or self.person.is_deceased:
+        if not self.earnings_test:
             return
         year, fra = self.model.year, self._fra_period()
         benefits = {m: amount for m, amount in self._benefits_by_month.items() if amount > 0 and (year, m) < fra}
@@ -1361,7 +1439,8 @@ class SocialSecurity(LifeModelAgent):
             self.model.event_log.add(
                 Event(
                     f"{self.person.name}'s {year} earnings exceed the Social Security earnings test: "
-                    f"{self.model.format_money(withheld)} of benefits withheld from the next checks"
+                    f"{self.model.format_money(withheld)} of benefits "
+                    + ("overpaid" if self.person.is_deceased else "withheld from the next checks")
                 )
             )
         if spouse is not None and shared > 0:

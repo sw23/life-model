@@ -574,6 +574,13 @@ class USTaxSystem(TaxSystemDefaults):
     # Death, estate and housing
     # ----------------------------------------------------------------------------------------------
 
+    def on_death(self, person: Any, month: tuple[int, int]) -> None:
+        """The last earnings test of the person's Social Security, and the repayment of what it finds overpaid
+        (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`)."""
+        claim = person.public_pension("social_security")
+        if claim is not None:
+            claim.settle_at_death()
+
     def inherit_deferred(self, decedent: Any, beneficiary: Any, accounts: list) -> None:
         """A 401(k), an IRA and an HSA passing to someone other than the spouse: the rest of the year's required minimum
         goes to the heir, the pre-tax and after-tax money under ``estate.inherited_pretax_mode`` (the SECURE Act

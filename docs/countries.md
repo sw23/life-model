@@ -906,6 +906,7 @@ A country lists its public pension programs in `Country.public_pensions`. Each i
 | `claim_ages(config)` | The claim ages from the config alone, without a person: the validator checks a spec's claim against them (`claim_age_out_of_range`); None when they depend on the person. A pack whose rule is not filled in raises `CountryRuleMissing`, and the validator leaves the claim to the pack's own checks. |
 | `benefit(claim)`, `spousal(claim)`, `survivor(deceased)` | This month's own benefit, the spousal benefit on top, and the floor a surviving spouse's benefit gets. |
 | `grant_survivor(claim, deceased)` | Optional (`PublicPensionDefaults`): gives the surviving spouse's claim its benefit at a death. The default fixes the claim's `survivor_floor` at `survivor(deceased)`; U.S. Social Security overrides it with a benefit figured each month, which can start before the survivor's own. |
+| `survivor_claim(survivor, deceased)` | Optional (`PublicPensionDefaults`): the claim made at a death for a surviving spouse who has none on the program, for `grant_survivor` to give the benefit to. Default None: they get nothing; U.S. Social Security makes a claim to the widow(er)'s benefit only. |
 | `indexation(year, currency)`, `statement_estimate(claim)` | The yearly increase (percent), and the program's own estimate of the benefit. |
 
 **Records** are per program and per person, in the profile of the program's country
@@ -932,7 +933,8 @@ currency and sourced in its country. Claims register in `person.public_pension_c
 program claims it from the event's month: Social Security sets the claim age of the person's `social_security` entry, and any
 other registered program gives the person a `PublicPensionClaim` (the program reads its inputs, the person's
 `public_pensions` entry, from their profile's `pension_inputs`). At a death, each program both spouses have a claim on
-grants the survivor's benefit (`grant_survivor`).
+grants the survivor's benefit (`grant_survivor`); for a survivor without a claim the program may make one
+(`survivor_claim`).
 
 **Taxing a benefit** is each tax system's job. Each payment is one `SS_BENEFIT` entry whose `source` is the program
 (`"social_security"`, `"ca_oas"`), whose `origin` is the claim and whose `gross` is the benefit received: the neutral
