@@ -819,14 +819,14 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     posted after these.
 
     What was put in over the year's compensation is taken out first, with or without phase-outs in the year's
-    parameters. The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth
+    parameters. A contribution is taken out with its net income (:mod:`.returned_contributions`), which the MAGIs include. The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth
     limit's the lesser of the dollar limit and the compensation (Worksheet 2-2, line 6).
     """
     _return_contributions_over_compensation(unit)
     params = unit.config.tax.federal.ira_phaseouts
     if params is None:
         return
-    # The net income of a returned Roth contribution is in both MAGIs, so the limits are read again after a return.
+    # The net income of a Roth contribution returned here is in both MAGIs too, so the limits are read again after it.
     nondeductible: dict[int, float] = {}
     while _apply_ira_income_limits(unit, params, nondeductible):
         pass

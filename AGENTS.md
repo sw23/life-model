@@ -117,7 +117,8 @@ match looks harmless, ask the owner.
   waterfall sizes against; the return-level rules live in `countries/us/tax/`: `household.py` (deduction choice
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent
-  care benefits, IRA and Roth phase-outs, student loan interest), `credits.py` (an ordered registry:
+  care benefits, IRA and Roth phase-outs, student loan interest), `returned_contributions.py` (an IRA contribution over
+  the year's limit, taken out with its net income), `credits.py` (an ordered registry:
   EITC, dependent care, elderly, education, saver's, CTC/ODC with Schedule 8812 Part II, prior-year minimum
   tax credit; nonrefundable before refundable, each limited to the tax the earlier ones left),
   `amt.py`, `qbi.py`, `self_employment.py`, `deductions.py`, `ptc.py` (the ACA premium tax credit, Form

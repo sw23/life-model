@@ -609,10 +609,16 @@ Contribution limits are enforced per person per year and reset at year end:
   IRAs, plus the year's `limit_ira_catch_up` from age 50.
   They take no more than the year's compensation, on a joint return the couple's (IRC §219(b)(1)(B) and (c), §408A(c)(2)):
   wages, and business profit less half the self-employment tax and the owner's own plan contributions, but not a pension,
-  interest or Social Security. A contribution plan, a sweep or a dated contribution puts nothing in an IRA in a year in
-  which nobody on the return has been paid or has a job still to pay. What a year with some compensation leaves over it goes back to the
-  bank at the year end, the Roth IRA's first, and is not deducted. The validator warns of an IRA contribution that would
-  put nothing in (`ira_without_compensation`).
+  interest or Social Security. A non-resident alien's pay counts only for work done in the U.S. A contribution plan, a
+  sweep or a dated contribution puts nothing in an IRA in a year in which nobody on the return has been paid, has a job
+  still to pay, or may be paid by an event scheduled for later in the year (a new job, a severance, a marriage to somebody
+  with a job, or a Python event, which does not say what it does). What a year puts in over its compensation goes back to
+  the bank at the year end, the Roth IRA's first, and is not deducted; what was converted to a Roth IRA in the meantime
+  comes out of that one, and that part of the conversion is not income. So does a Roth contribution over the income
+  limit. The contribution comes out with its net income (IRC §408(d)(4); Treas. Reg. §1.408-11, the last contributions
+  first), which is income of the year without the 10% additional tax. In a run that starts within a year, that year's
+  contributions are not held to the compensation, since the model does not know what was paid before the start. The
+  validator warns of an IRA contribution that would put nothing in (`ira_without_compensation`).
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus
   `catch_up_amount` from `catch_up_age`. Employer contributions count against the same limit. Both are
   prorated by the months of HDHP coverage an HSA states (`hdhp_start` / `hdhp_end`): a twelfth for each
