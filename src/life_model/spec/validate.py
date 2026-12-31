@@ -2705,6 +2705,18 @@ class _SpecChecker:
             "purchase_price_not_covered",
         )
 
+    def has_mortgage(self, home: s.Home) -> bool:
+        """Whether ``home`` has a mortgage: its own, or the one that a ``buy_home`` event with ``cash_funding`` takes out for
+        what the bank cash does not pay (which can be nothing, in a run with enough cash)."""
+        return home.mortgage is not None or any(
+            isinstance(event, s.BuyHomeEvent)
+            and event.home is home
+            and event.cash_funding is not None
+            and event.cash_funding.mortgage_limit > 0
+            and event.cash_funding.minimum_down_payment < home.purchase_price
+            for event in self.spec.events
+        )
+
     # --- marriages and events ---
 
     def start_spouses(self) -> dict[str, str]:
@@ -3141,7 +3153,7 @@ class _SpecChecker:
                 target = item_ids.get(event.home)
                 if target is None or target[0] != event.person or not isinstance(target[2], s.Home):
                     self.error(f"{path}.home", "must be a home owned by the borrower", code="unknown_reference")
-                elif target[2].mortgage is None:
+                elif not self.has_mortgage(target[2]):
                     if isinstance(event, s.MortgageRenewalEvent):
                         action = "renew"
                     elif isinstance(event, s.MortgagePrepaymentEvent):
@@ -3152,6 +3164,7 @@ class _SpecChecker:
                 elif (
                     isinstance(event, s.MortgageRenewalEvent)
                     and isinstance(event.prepayment_privilege, s.MortgagePrepaymentPrivilege)
+                    and target[2].mortgage is not None
                     and target[2].mortgage.extra_principal_monthly
                 ):
                     self.error(
@@ -3166,7 +3179,7 @@ class _SpecChecker:
                         f"unknown home or loan {event.debt!r} (a home with a mortgage, or a car / student loan)",
                         code="unknown_reference",
                     )
-                elif isinstance(target, s.Home) and target.mortgage is None:
+                elif isinstance(target, s.Home) and not self.has_mortgage(target):
                     self.error(f"{path}.debt", f"home {event.debt!r} has no mortgage to refinance", code="invalid")
                 elif not isinstance(target, s.Home) and event.rate_compounding != "monthly":
                     self.error(f"{path}.rate_compounding", "Only a mortgage refinance can use a semiannual quote.")
