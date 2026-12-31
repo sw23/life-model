@@ -215,6 +215,7 @@ Others stopped the run with a Python error, some only in the year they mattered.
 - `unknown_bracket`: a `fill_bracket_pct` that is no bracket of the person's federal return in the run's scenario, or
   the top one, which has no top to fill to.
 - `no_us_return`: `estimated_payments` of somebody without a U.S. return.
+- `expatriation_not_modeled`: an `expatriate` event. The model has no exit tax, so the event has never run.
 - `grant_without_value`: a stock grant with an `unvested_value` and nothing left to vest, or without a value.
 - `invalid_scenario`: a scenario of your own with a value that the configuration refuses.
 - An account, a mortgage, a job or a rental that an event adds is held to the rules of one that is there at the start.
@@ -237,8 +238,9 @@ Others stopped the run with a Python error, some only in the year they mattered.
 
 ### Strict checks cover more
 
-`--checks strict` has one more check, `ira_basis`: every Form 8606 of the year is figured again from the ledger and the
-balances, and the after-tax money left in the IRAs has to agree. Contribution limits now cover the year's compensation
+`--checks strict` has two more checks. `ira_basis`: every Form 8606 of the year is figured again from the ledger and the
+balances, and the after-tax money left in the IRAs has to agree. `one_payment_unit`: each living person's bills are paid
+once a month. Contribution limits now cover the year's compensation
 and a couple's one HSA family limit, and the check for money sold while there was cash covers CDs, bonds and bond funds.
 [Checking the model](reconciliation.md) lists the checks.
 

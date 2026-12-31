@@ -326,8 +326,13 @@ the year before full retirement age, the theoretical PIA on that record, times t
 the benefit computation years, at most the PIA of the U.S. record alone. There is no Windfall Elimination Provision or
 Government Pension Offset (repealed by the Social Security Fairness Act for benefits after December 2023).
 
-**Expatriation** (an `expatriate` event, `countries.us.spec.expatriate`) raises `NotImplementedError`: the §877A exit
-tax is not modeled.
+**Expatriation** (an `expatriate` event) is refused by the validator (`expatriation_not_modeled`), and
+`countries.us.spec.expatriate` raises `NotImplementedError`: the §877A exit tax is not modeled.
+
+The validator also refuses U.S. pay-stub items (`jobs[].payroll`) on a job in another country (`us_payroll_abroad`; its
+`withholding` stands for somebody who lives in the U.S.), a Roth conversion of somebody without a tie to the U.S.
+(`no_us_account`), and a Repayment Assistance Plan on a loan in a country whose tax system reports no adjusted income
+(`rap_needs_adjusted_income`).
 
 The validator warns `pfic_simplified` (a U.S. person's foreign brokerage account), `fbar_fatca_reporting` (a note:
 FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abroad at 65 or later).

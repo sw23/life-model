@@ -2108,7 +2108,7 @@ The person becomes disabled: every job stops and each disability policy with a b
 
 ## ExpatriateEvent
 
-Give up U.S. citizenship or a green card. Not modeled (IRC §877A): a spec with this event is refused when the household is built.
+Give up U.S. citizenship or a green card. Not modeled (IRC §877A): the validator refuses a spec with this event.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|

@@ -152,8 +152,8 @@ def expatriate_event() -> Any:
     from ...spec import schema as s
 
     class ExpatriateEvent(s.EventBase):
-        """Give up U.S. citizenship or a green card. Not modeled (IRC §877A): a spec with this event is refused when
-        the household is built."""
+        """Give up U.S. citizenship or a green card. Not modeled (IRC §877A): the validator refuses a spec with this
+        event."""
 
         action: Literal["expatriate"]
 

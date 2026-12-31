@@ -15,10 +15,12 @@ the U.S. config only when the spec gives it something to check:
   bracket that exists; an IRA's plan, sweep or dated contribution has a year with compensation; contributions deducted
   since 70½ are of somebody of that age;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
-  to it;
+  to it; the pay-stub items of a job (``payroll``) are of one in the U.S., and its withholding of somebody the U.S. can withhold from
+  (``us_payroll_abroad``); a standing Roth conversion is of somebody who can have a U.S. account to convert (``no_us_account``);
 * ``person:pensions``: a pension's after-tax contributions with a start before December 1996; Social Security's earnings record (no year before 1978), birth-year full retirement age and
   the spousal benefit;
-* ``event``: a ``convert_to_roth`` event's day and accounts; a Social Security claim's person and age;
+* ``event``: a ``convert_to_roth`` event's day and accounts; a Social Security claim's person and age; a new job's pay-stub items; an
+  ``expatriate`` event is refused (``expatriation_not_modeled``);
 * ``run:growth``: the filed records (``actuals``: their lines and references, and withholding or estimated payments
   they show but the spec lacks), a dependent-care FSA with no child under 13 and a child's investment income over
   the Form 8814 limit;
@@ -252,6 +254,7 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
     then the payroll checks (:func:`check_payroll`)."""
     rc = p.roth_conversion
     if rc is not None:
+        check_converter(checker, p, f"{path}.roth_conversion")
         accounts = checker._person_accounts(p)
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
         check_bracket(checker, p, rc.fill_bracket_pct, f"{path}.roth_conversion", _conversion_years(checker, p))
@@ -431,6 +434,7 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
         payroll = job.payroll
         if payroll is None:
             continue
+        check_pay_stub(checker, p, job, f"{path}.jobs[{j}]", checker.first_country(p))
         # The year's limit is read only for an FSA election, so other payroll blocks never load the U.S. config.
         fsa_limit = checker.config.tax_year(checker.start).limit_health_fsa if payroll.fsa_annual else None
         if (payroll.hsa_employee_annual or payroll.hsa_employer_annual) and not has_hsa:
@@ -448,6 +452,60 @@ def check_payroll(checker: Any, p: Any, path: str) -> None:
                 None,
                 "fsa_over_limit",
             )
+
+
+def check_pay_stub(checker: Any, p: Any, job: Any, path: str, home: str) -> None:
+    """The items of ``job``'s ``payroll`` are those of a U.S. pay stub (``us_payroll_abroad``): the pre-tax ones (IRC §125, §129,
+    §132(f)) come off the pay of a job in the U.S. alone, and the U.S. withholds from such a job or from whoever lives there. ``home`` is
+    where ``p`` lives when the job starts, which is its country if it names none."""
+    payroll = job.payroll
+    country = job.country or home
+    if payroll is None or country == US:
+        return
+    given = [name for name, value in payroll.model_dump().items() if value]
+    if US in checker.lived_in(p):
+        given = [name for name in given if name != "withholding"]
+    if not given:
+        return
+    checker.error(
+        f"{path}.payroll" + (f".{given[0]}" if len(given) == 1 else ""),
+        f"{', '.join(given)}: a U.S. pay-stub item, and {p.name}'s job at {job.company} is in {country}, whose payroll has no such "
+        "deduction or withholding.",
+        "remove it: what an employer in another country withholds follows from the pay, and a premium out of the net pay goes in "
+        "the person's spending (or insurance).",
+        "us_payroll_abroad",
+    )
+
+
+def _have_us_items(checker: Any) -> "set[str]":
+    """The ids of the people with a job, an account or another item in the U.S., of the start or of an event."""
+    from ...account.rules import account_kinds
+
+    owners = {f"people[{i}]": p.id for i, p in enumerate(checker.spec.people)}
+    owners |= {f"events[{i}]": event.person for i, event in enumerate(checker.spec.events)}
+    codes = {kind.code for kind in account_kinds(US)}  # (an IRA is a U.S. account without ``country: US`` too)
+    return {
+        owners[path.split(".")[0]]
+        for path, item, _ in checker._situs_items()
+        if item.country == US or (item.country is None and getattr(item, "kind", None) in codes)
+    }
+
+
+def check_converter(checker: Any, p: Any, path: str) -> None:
+    """Whoever converts to a Roth account can have a U.S. account to convert (``no_us_account``): they or a spouse live in the U.S. at some
+    time in the run, are its citizens or have an item there."""
+    couple = {p.id, *_spouse_ids(checker, p)}
+    if any(us_connected(checker, checker.people[one]) for one in couple if one in checker.people):
+        return
+    if not couple.isdisjoint(_have_us_items(checker)):
+        return
+    checker.error(
+        path,
+        f"{p.name} has nothing to convert: a Roth conversion moves money from a U.S. traditional IRA or 401(k), and neither they nor a "
+        "spouse live in the U.S., are its citizens or have an account there.",
+        "remove it.",
+        "no_us_account",
+    )
 
 
 # --- person:pensions -----------------------------------------------------------------------------
@@ -560,10 +618,20 @@ def _spouse_ids(checker: Any, p: Any) -> set[str]:
 
 def check_event(checker: Any, index: int, event: Any, path: str, year: int | None) -> None:
     """A ``convert_to_roth`` event: a bracket fill with a day is in December, its bracket exists, and its accounts are the
-    person's. A Social Security claim: the person has an entry for it in ``public_pensions``, and the claim age is not below the earliest."""
+    person's. A new job: its pay-stub items (:func:`check_pay_stub`). An ``expatriate`` event: refused. A Social Security claim: the person has an entry for it in ``public_pensions``, and the claim age is not below the earliest."""
     from ...spec import schema as s
+    from .spec import EXPATRIATION_NOT_MODELED
 
+    if event.action == "expatriate":
+        fix = "remove the event."
+        checker.error(path, f"{EXPATRIATION_NOT_MODELED}.", fix, "expatriation_not_modeled")
+    if isinstance(event, s.ChangeJobEvent) and isinstance(event.new_job, s.Job) and event.person in checker.people:
+        person, starts = checker.people[event.person], checker._event_index(event, _events_by_id(checker))
+        home = checker.first_country(person) if starts is None else checker.country_in(person, starts)
+        check_pay_stub(checker, person, event.new_job, f"{path}.new_job", home)
     if isinstance(event, s.ConvertToRothEvent):
+        if event.person in checker.people:
+            check_converter(checker, checker.people[event.person], path)
         if event.at.day is not None and event.fill_bracket_pct is not None and event.at.month != 12:
             checker.error(f"{path}.at.day", "A bracket-fill conversion with a day must be scheduled in December.")
         if event.person in checker.people:
@@ -608,21 +676,11 @@ def check_records(checker: Any) -> None:
 def check_estimated_payers(checker: Any) -> None:
     """Somebody who pays estimates (Form 1040-ES) has a U.S. return to pay them toward: they or a spouse live in the U.S. at
     some time in the run, are its citizens or have a job, an account or another item there (``no_us_return``)."""
-    from ...account.rules import account_kinds
-
     payers = checker.spec.estimated_payments or ()
     if not payers:
         return
     people = checker.spec.people
-    owners = {f"people[{i}]": p.id for i, p in enumerate(people)}
-    owners |= {f"events[{i}]": event.person for i, event in enumerate(checker.spec.events)}
-    tied = {p.id for p in people if us_connected(checker, p)}
-    codes = {kind.code for kind in account_kinds(US)}  # (an IRA is a U.S. account without ``country: US`` too)
-    tied |= {
-        owners[path.split(".")[0]]
-        for path, item, _ in checker._situs_items()
-        if item.country == US or (item.country is None and getattr(item, "kind", None) in codes)
-    }
+    tied = {p.id for p in people if us_connected(checker, p)} | _have_us_items(checker)
     for i, entry in enumerate(payers):
         p = checker.people.get(entry.person)
         if p is None or not tied.isdisjoint({p.id, *_spouse_ids(checker, p)}):

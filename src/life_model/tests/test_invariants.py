@@ -324,7 +324,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         model = _simple_model()
         self.assertEqual(list(invariants.invariants_for(model)), list(self.US_ORDER))
         self.assertEqual(list(invariants.INVARIANTS), [n for n in self.US_ORDER if n in invariants.INVARIANTS])
-        self.assertEqual(len(invariants.INVARIANTS), 8)
+        self.assertEqual(len(invariants.INVARIANTS), 9)
         # A pack's invariant is an attribute of the module by its name.
         self.assertIs(invariants.rmd_minimum, us_invariants.rmd_minimum)
         with self.assertRaises(AttributeError):

@@ -502,6 +502,19 @@ def _unmatched_places(spec: s.HouseholdSpec, warnings: list[Finding]) -> list[Fi
     return unmatched
 
 
+def _reports_adjusted_income(country: str) -> bool:
+    """Whether ``country``'s tax system measures an adjusted income (``TaxSystem.adjusted_income``), which an income-driven repayment
+    plan needs. A country that is not simulated is reported by itself."""
+    from ..tax_system import TaxSystemDefaults
+
+    try:
+        system = get_country(country).tax_system
+    except UnknownCountryError:
+        return True
+    measure = getattr(type(system), "adjusted_income", None)
+    return measure is not None and measure is not TaxSystemDefaults.adjusted_income
+
+
 def _taxes_citizens_abroad(country: str) -> bool:
     """Whether ``country``'s tax system taxes its citizens while they live abroad (``taxes_citizens_abroad``)."""
     try:
@@ -2344,6 +2357,19 @@ class _SpecChecker:
                         "set loan_type to the federal program on the statement (federal_subsidized, "
                         "federal_unsubsidized or plus), or use repayment_plan: standard.",
                         "rap_needs_federal_loan",
+                    )
+                country = getattr(debt, "country", None) or self.first_country(p)
+                if (
+                    isinstance(debt, s.StudentLoan)
+                    and debt.repayment_plan == "repayment_assistance_plan"
+                    and not _reports_adjusted_income(country)
+                ):
+                    self.error(
+                        f"{path}.debts[{j}].repayment_plan",
+                        f"the Repayment Assistance Plan takes a share of the borrower's adjusted income, and the loan is in {country}, whose "
+                        "tax system reports none.",
+                        "use repayment_plan: standard, or give the country of the lender if it is another.",
+                        "rap_needs_adjusted_income",
                     )
                 if isinstance(debt, s.HomeEquityLine | s.BridgeLine) and debt.home not in home_ids:
                     self.error(
