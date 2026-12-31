@@ -263,7 +263,8 @@ def retirement_distributions(member: "Person") -> float:
     """The year's distributions, taxed or not, from retirement plans and IRAs (Form 8880 line 4; IRC §25B(d)(2)): 401(k)
     and IRA withdrawals, Roth ones included, and pensions and qualified annuities. An HSA is not such a plan; conversions
     (§25B(d)(2)(C)(ii)), a returned contribution's net income (§25B(d)(2)(C)(i)) and accounts inherited from somebody other
-    than a spouse are left out, as the form says, and so is a plan of another country. A military pension would be left out too, but a pension does not say that it is one."""
+    than a spouse are left out, as the form says, and so is a plan of another country. A military pension would be left
+    out too, but a pension does not say that it is one."""
     taxed = sum(
         # A pension's payment can hold the employee's own after-tax money.
         e.received if e.income_type is IncomeType.PENSION else e.amount
@@ -819,8 +820,9 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     posted after these.
 
     What was put in over the year's compensation is taken out first, with or without phase-outs in the year's
-    parameters. A contribution is taken out with its net income (:mod:`.returned_contributions`), which the MAGIs include. The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth
-    limit's the lesser of the dollar limit and the compensation (Worksheet 2-2, line 6).
+    parameters. A contribution is taken out with its net income (:mod:`.returned_contributions`), which the MAGIs include.
+    The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth limit's the lesser
+    of the dollar limit and the compensation (Worksheet 2-2, line 6).
     """
     _return_contributions_over_compensation(unit)
     params = unit.config.tax.federal.ira_phaseouts
