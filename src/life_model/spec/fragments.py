@@ -54,7 +54,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
-  their findings come where the household's other findings about the same person, event or year are.
+  their findings come where the household's other findings about the same person, event or year are;
+* ``warning_codes``: the codes of the warnings that those checks give, for ``meta.accepted_warnings``.
 
 :mod:`life_model.spec.schema` builds the ``Account``, ``Event``, ``Election`` and
 ``PublicPension`` unions and the region fields from :func:`fragments`: the core fragment first, then the countries' in
@@ -261,6 +262,9 @@ class SpecFragment:
     #: says what each is called with); each records its findings (``checker.error``, ``checker.warn`` or ``add``) and
     #: should be cheap for a spec or model that does not involve the country.
     check_points: Mapping[str, Callable[..., Any]] = field(default_factory=dict, hash=False)
+    #: The codes of the warnings that ``checks`` and ``check_points`` give, which ``meta.accepted_warnings`` can name
+    #: beside the validator's own (``life_model.spec.validate.WARNING_CODES``).
+    warning_codes: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.country is None and (self.region_help, self.block_field) != (None, None):
@@ -277,6 +281,7 @@ class SpecFragment:
             "documents",
             "legacy_fields",
             "checks",
+            "warning_codes",
         ):
             object.__setattr__(self, name, tuple(getattr(self, name)))
         for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):

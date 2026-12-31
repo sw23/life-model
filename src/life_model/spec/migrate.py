@@ -49,6 +49,7 @@ Format 1 (``people[]``)                                   Format 2
 ``housing[].mortgage.renewal_state``                      ``original_schedule``
 ``renewal_state.acquisition_cap``                         the mortgage's ``acquisition_debt``
 ``renewal_state.grandfathered_cap``                       the mortgage's ``grandfathered_debt``
+``meta.accepted_warnings: [warning]``                     ``[event_after_end]``, the warning that had that code
 ========================================================  =====================================================
 
 The marriages' ``filing_status: separate`` is a ``tax_elections[]`` item, ``married_filing_separately``; ``joint`` is what
@@ -576,6 +577,26 @@ def _percent(share: Any) -> Any:
     if isinstance(share, bool) or not percent.is_finite():
         return share
     return int(percent) if percent == int(percent) else float(percent)
+
+
+#: The codes of ``meta.accepted_warnings`` that a warning had under another name (None: no warning has it any more).
+_WARNING_CODES = {"warning": "event_after_end", "country_feature_not_modeled": None}
+
+
+def _plan_warning_codes(data: Mapping) -> "Iterator[_Move]":
+    """The codes of ``meta.accepted_warnings`` that have another name now, or none."""
+    meta = data.get("meta")
+    given = meta.get("accepted_warnings") if isinstance(meta, Mapping) else None
+    old = [code for code in given if code in _WARNING_CODES] if isinstance(given, list) else []
+    if not old:
+        return
+    named = dict.fromkeys(_WARNING_CODES.get(code, code) for code in given)
+    kept = [code for code in named if code is not None]
+    path = _text(("meta", "accepted_warnings"))
+    for k, code in enumerate(old, 1):
+        new = _WARNING_CODES[code]
+        steps = (_Replace(("meta",), "accepted_warnings", "accepted_warnings", kept),) if k == len(old) else ()
+        yield _Move(f"{path} ({code})", f"{path} ({new})" if new else "dropped: no warning has this code", steps)
 
 
 def _plan_cash_percents(data: Mapping) -> "Iterator[_Move]":
@@ -1208,6 +1229,7 @@ def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
 
 #: The second pass, a stage at a time: each plans its moves from the data as the stages before it left them.
 _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
+    _plan_warning_codes,
     _plan_cash_percents,
     _plan_homes_sold_before,
     _plan_purchase_months,

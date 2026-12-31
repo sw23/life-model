@@ -165,7 +165,7 @@ def fragment() -> Any:
     from .spec_builders import PERSON_BUILDERS
     from .spec_extract import account_fields, public_pensions
     from .spec_models import models
-    from .validate import EVENT_ACCOUNTS, check_spec
+    from .validate import EVENT_ACCOUNTS, WARNING_CODES, check_spec
     from .validate_accounts import check_accounts, spent_events
     from .validate_first_home import check_first_home
 
@@ -200,4 +200,5 @@ def fragment() -> Any:
         public_pensions=(m.CanadaCPP, m.CanadaOAS),
         checks=(check_spec,),
         check_points={"run:countries": check_run},
+        warning_codes=WARNING_CODES,
     )

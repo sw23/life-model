@@ -119,7 +119,7 @@ def fragment() -> Any:
     """The U.S. :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
-    from .checks import CHECK_POINTS
+    from .checks import CHECK_POINTS, WARNING_CODES
     from .reconcile.actuals import models as documents
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
     from .spec_extract import EXTRACTORS
@@ -149,6 +149,7 @@ def fragment() -> Any:
         documents=tuple(documents()),
         checks=(_check_spec,),
         check_points=CHECK_POINTS,
+        warning_codes=WARNING_CODES,
     )
 
 

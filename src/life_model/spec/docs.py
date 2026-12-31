@@ -399,8 +399,23 @@ def _countries_section() -> list[str]:
     return lines
 
 
+def _warning_codes_section() -> list[str]:
+    """The codes that ``meta.accepted_warnings`` can name."""
+    from .validate import WARNING_CODES
+
+    def listed(codes: Any) -> str:
+        return ", ".join(f"`{code}`" for code in sorted(codes))
+
+    lines = ["**Codes of the warnings** (`accepted_warnings`; any other is an error):", ""]
+    lines.append(f"- {listed(WARNING_CODES)}.")
+    for fragment in fragments.fragments():
+        if fragment.country is not None and fragment.warning_codes:
+            lines.append(f"- {get_country(fragment.country).name}: {listed(fragment.warning_codes)}.")
+    return [*lines, ""]
+
+
 #: Generated sections appended after a model's table.
-_EXTRA_SECTIONS = {"Child": _child_bands_section}
+_EXTRA_SECTIONS = {"Child": _child_bands_section, "Meta": _warning_codes_section}
 
 
 def render_markdown() -> str:

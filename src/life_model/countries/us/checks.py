@@ -31,10 +31,33 @@ from typing import Any
 
 from .config import DEFAULT_STATE_KEY
 
-__all__ = ["CHECK_POINTS"]
+__all__ = ["CHECK_POINTS", "WARNING_CODES"]
 
 US = "US"
 SOCIAL_SECURITY = "social_security"
+#: The codes of the U.S. warnings, of this module and of :mod:`~life_model.countries.us.validate`, that the neutral validator
+#: does not have too (``SpecFragment.warning_codes``).
+WARNING_CODES = (
+    "actuals_line_table",
+    "actuals_outside_run",
+    "child_files_own_return",
+    "deprecated_match",
+    "election_after_revocation",
+    "election_without_marriage",
+    "estimated_payments_suggested",
+    "fbar_fatca_reporting",
+    "fsa_over_limit",
+    "fsa_without_care",
+    "ira_without_compensation",
+    "medicare_part_b_gap",
+    "no_health_coverage",
+    "no_spousal_benefit",
+    "pfic_simplified",
+    "ss_earnings_over_wage_base",
+    "ss_estimate_assumes_work",
+    "ss_fra_by_birth_year",
+    "withholding_suggested",
+)
 
 
 def _min_claim_age(checker: Any) -> int:

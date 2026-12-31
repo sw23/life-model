@@ -266,7 +266,7 @@ class Meta(SpecModel):
         None,
         description="Validator warning codes the household keeps on purpose (e.g. [default_child_costs, "
         "cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with "
-        "the assumptions you report. Errors cannot be accepted.",
+        "the assumptions you report. Errors cannot be accepted, and a code that no warning has is an error.",
     )
 
     @field_validator("accepted_warnings")

@@ -26,6 +26,7 @@ end year, a dependent-care FSA with no child under 13, a child whose income is o
 limit (the child's own return is not modeled).
 """
 
+import difflib
 import functools
 import re
 from collections.abc import Mapping
@@ -85,6 +86,52 @@ ASSUMPTION_CODES = frozenset(
         "no_end_of_life_costs",
         "cash_not_invested",
         "ss_estimate_assumes_work",
+    }
+)
+
+#: The codes of the validator's own warnings; a country's are its fragment's (``SpecFragment.warning_codes``). They are what
+#: ``meta.accepted_warnings`` can name (:func:`warning_codes`), so one that no warning has any more is renamed or dropped by
+#: ``life-model migrate``.
+WARNING_CODES = frozenset(
+    {
+        "allocation_ignored",
+        "birth_assumed",
+        "bonds_as_bank",
+        "bridge_without_repayment",
+        "cash_not_invested",
+        "child_birth_month_assumed",
+        "citizenship_unspecified",
+        "contribution_plan_never_runs",
+        "default_child_costs",
+        "default_rent_growth",
+        "event_after_end",
+        "event_home_purchase_year",
+        "financed_fee",
+        "fixed_growth",
+        "foreign_account_default_treatment",
+        "fraction_percent",
+        "health_coverage_gap",
+        "inherited_basis_over_balance",
+        "ltc_policy_without_care",
+        "marriage_after_death",
+        "marriage_while_married",
+        "missing_cash_yield",
+        "missing_fixed_income_series",
+        "mortgage_inconsistent",
+        "no_disability_policy",
+        "no_end_of_life_costs",
+        "no_mortality_table",
+        "no_primary_bank",
+        "no_property_rules",
+        "no_public_health_model",
+        "opening_room_not_used",
+        "prior_residence_too_long",
+        "release_after_run",
+        "spending_converted_on_move",
+        "unmarried_adults",
+        "unused_field",
+        "unused_withdrawal_floor",
+        "zero_growth",
     }
 )
 
@@ -156,6 +203,11 @@ def _claims_social_security(event) -> bool:
 def errors(findings: list[Finding]) -> list[Finding]:
     """The error-level findings."""
     return [f for f in findings if f.level == ERROR]
+
+
+def warning_codes() -> frozenset[str]:
+    """Every code a warning can have: the validator's own and each registered country's."""
+    return WARNING_CODES.union(*(fragment.warning_codes for fragment in fragments.fragments()))
 
 
 def warnings_of(findings: list[Finding]) -> list[Finding]:
@@ -315,12 +367,29 @@ def validate_spec(
     findings += not_yet_supported_findings(spec)
     findings += fraction_percent_findings(spec)
     findings += _SpecChecker(spec, config, live_events).run()
+    findings += _unknown_codes(spec, {f.code for f in findings})
     if not include_assumptions:
         findings = [f for f in findings if f.code not in ASSUMPTION_CODES]
     if not include_accepted:
         accepted = set(spec.meta.accepted_warnings or ())
         findings = [f for f in findings if not (f.level == WARNING and f.code in accepted)]
     return findings
+
+
+def _unknown_codes(spec: s.HouseholdSpec, found: set[str]) -> list[Finding]:
+    """An error for each of ``meta.accepted_warnings`` that is the code of no warning (``found``: those of this spec's
+    findings), which would accept nothing."""
+    known = warning_codes()
+    unknown = []
+    for code in spec.meta.accepted_warnings or ():
+        if code in known or code in found:
+            continue
+        like = difflib.get_close_matches(code, sorted(known), n=1)
+        fix = f"did you mean {like[0]}?" if like else "remove it, or use a code 'life-model validate --json' shows."
+        unknown.append(
+            Finding(ERROR, "meta.accepted_warnings", f"no warning has the code {code!r}.", fix, "unknown_warning_code")
+        )
+    return unknown
 
 
 def _taxes_citizens_abroad(country: str) -> bool:
@@ -3090,7 +3159,10 @@ class _SpecChecker:
                 )
             elif year is not None and year > self.end:
                 self.warn(
-                    f"{path}.at", f"'{event.action}' resolves to {year}, after end_year {self.end}; it never fires."
+                    f"{path}.at",
+                    f"'{event.action}' resolves to {year}, after end_year {self.end}; it never fires.",
+                    "extend meta.end_year, correct the date, or remove the event.",
+                    "event_after_end",
                 )
             if isinstance(event, s.MarryEvent):
                 self.check_person_ref(event.spouse, f"{path}.spouse")
@@ -3579,6 +3651,8 @@ def validate_model(model) -> list[Finding]:
                         WARNING,
                         f"life_events[{life_event.name}]",
                         f"dated {life_event.year}, after end_year {model.end_year}.",
+                        None,
+                        "event_after_end",
                     )
 
     investments = [a for a in agents if isinstance(a, Investment)]

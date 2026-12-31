@@ -253,7 +253,8 @@ The defaults that most often change a long-run answer, and that the validator wa
 child's configured cost bands added on top of spending, no health coverage between an early
 retirement and Medicare (and no Medicare premiums), surplus cash left in a low-yield bank without a
 `savings_policy`, and an SSA estimate without its earnings record. Fix each one, or keep it on purpose
-by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`) and report it
+by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`; a misspelled code is an
+error, and [docs/household-spec.md](household-spec.md) lists them all) and report it
 as an assumption.
 
 ### Residence, citizenship and moves

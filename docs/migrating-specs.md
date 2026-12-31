@@ -94,6 +94,7 @@ list, `<<: [*a, *b]`.
 | `people[].jobs[].sep_ira_contrib_pct`, `sep_account` | `people[].contribution_plans[]`: `account` and `profit_pct` |
 | `housing[].mortgage.renewal_state` | `housing[].mortgage.original_schedule` |
 | `renewal_state.acquisition_cap`, `renewal_state.grandfathered_cap` | `acquisition_debt` and `grandfathered_debt` of the mortgage |
+| `meta.accepted_warnings: [warning]` | `[event_after_end]`: the warning of an event after the run has this code now |
 | `end_rental`, `sell_home`, `buy_home`, `new_rental` on a `move` event | An `end_rental`, `sell_home`, `buy_home` or `start_rental` event of their own |
 | `actuals.<year>.form_1040`, `schedules`, `state_return`, `returns`, `w2`, `form_1099` | `actuals.<year>.documents[]`, each with its `form` |
 
