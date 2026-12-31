@@ -330,7 +330,7 @@ Maryland and Massachusetts too, whose forms do not say. Where the older spouse d
 first, also when that spouse died in the year.
 
 **Employers' plans.** With `employer_plans_only: true` a `retirement_exclusion` covers employers' pensions and 401(k)s,
-not IRAs, annuities bought from an insurer or inherited accounts, and with `less_social_security: true` each person's
+not solo 401(k)s, IRAs, annuities bought from an insurer or inherited accounts, and with `less_social_security: true` each person's
 `amount` is less by all the Social Security they received, taxed or not (both Maryland's, Worksheet 13A).
 
 **Main homes.** A state taxes the part of the gain on a main home that the federal return does, above $250,000 or

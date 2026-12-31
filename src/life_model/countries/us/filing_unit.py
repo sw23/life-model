@@ -95,7 +95,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from ...people.person import Person
-    from .tax.payments import Form2210
+    from .tax.payments import EstimatedPayments, Form2210
 
 __all__ = ["USFilingUnit", "status_alone", "tax_for_estimates", "unmarried_status", "us_filing_units"]
 
@@ -702,7 +702,7 @@ class USFilingUnit:
         early, special = early_distributions(member), special_distributions(member.income)
         from_employer = employer_plan_income(member.income)
         if draw > 0:
-            from_employer += person_rules.prospective_401k_draw(member, draw)
+            from_employer += person_rules.prospective_employer_plan_draw(member, draw)
             hsa = person_rules.prospective_hsa_draw(member, draw)
             special["hsa"] = special.get("hsa", 0.0) + hsa
             special["inherited"] = special.get("inherited", 0.0) + inherited
@@ -1478,6 +1478,14 @@ class USFilingUnit:
         first = self._first_installment()
         return max(0.0, (index + 1 - first) / (4 - first) * (required - withheld) - paid)
 
+    def estimated_payers(self) -> "list[tuple[Person, EstimatedPayments]]":
+        """The living members who have an estimated tax policy, with it, in the order in which their installments are figured:
+        those with fixed quarters first, since a policy that goes by the return's tax pays what the others leave of it; then
+        by name, whoever heads the return."""
+        found = [(m, getattr(us_record(m), "estimated_payments", None)) for m in self.living_members]
+        payers = [(m, policy) for m, policy in found if policy is not None]
+        return sorted(payers, key=lambda payer: (payer[1].quarterly is None, payer[0].name, payer[0].age))
+
     def _first_installment(self) -> int:
         """The first of the year's installments (0-3) due in the months simulated: 0 but in a part-year first year."""
         from .tax.payments import first_installment
@@ -1640,8 +1648,12 @@ class USFilingUnit:
         capped per return and phased out by MAGI; countries/us/tax/household.py).
 
         A couple filing separately then chooses its deductions for the year, before the withdrawal that pays the first
-        return's tax: the return figured second has to follow the first."""
+        return's tax: the return figured second has to follow the first. The choice is of the lower tax on both, so the
+        spouse's adjustments are made before it; their own turn makes them again."""
         post_year_end_adjustments(self)
+        spouse = self._separate_spouse()
+        if spouse is not None and self._recorded_choice() is None:
+            post_year_end_adjustments(USFilingUnit([spouse], FilingStatus.MARRIED_FILING_SEPARATELY))
         self._choose_deductions()
 
     def _choose_deductions(self) -> None:
@@ -1789,10 +1801,7 @@ class USFilingUnit:
         year = self.members[0].model.year
         installments: list[tuple[Person, float]] = []
         estimated_q4 = 0.0
-        for member in self.living_members:
-            policy = getattr(us_record(member), "estimated_payments", None)
-            if policy is None:
-                continue
+        for member, policy in self.estimated_payers():
             if policy.quarterly is not None:
                 q4 = float(policy.quarterly[3])
             else:

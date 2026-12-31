@@ -158,7 +158,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.minimum.start_year(self.balance)
         # Qualified charitable distributions are made now, with the year's donations, and count toward
         # the RMD (IRC §408(d)(8)); the rest of the RMD is paid in monthly twelfths.
-        self.minimum.reduce(self._make_qualified_charitable_distributions())
+        self._make_qualified_charitable_distributions()
 
     def pre_step(self):
         """Take this month's share of the year's required minimum distribution."""
@@ -180,8 +180,17 @@ class TraditionalIRA(TaxAdvantagedAccount):
     #: Exact age from which a distribution may be a qualified charitable distribution (IRC §408(d)(8)(B)(ii)).
     QCD_MIN_AGE = QCD_AGE
 
-    def _make_qualified_charitable_distributions(self) -> float:
-        """Pay this year's QCD donations of the owner from this IRA (up to the year's per-person limit
+    def _make_qualified_charitable_distributions(self) -> None:
+        """Pay this year's QCD donations of the owner from their IRAs, in the order of the owner's list, once the last of
+        them has started the year. What comes from each counts toward its required minimum."""
+        # One that was removed takes no turn.
+        iras = [ira for ira in self.person.traditional_iras if ira in self.model.agents]
+        if all(self.model.year in ira.basis_at_year_start for ira in iras):
+            for ira in iras:
+                ira.minimum.reduce(ira._give_to_charities())
+
+    def _give_to_charities(self) -> float:
+        """Pay the owner's QCD donations of the year from this IRA (up to the year's per-person limit
         across their IRAs), in the year's first month. The owner must be 70½ at the distribution (exact
         age that month); a donor not yet 70½ gives in cash, and what goes to somebody who is no charity
         is cash too (§408(d)(8)(B)(i)). Returns the amount distributed to charity."""

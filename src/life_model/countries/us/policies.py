@@ -199,7 +199,8 @@ def convert_to_roth(
     owner's IRAs are taken first, what they still lack distributed now as the distribution itself (a required
     distribution cannot be converted: Treas. Reg. §1.408A-4 Q&A-6, §1.408-8(b)(3)); the conversion is of the rest. It is pro rata to Form 8606
     basis: the basis share is tax-free and the rest is ordinary income this year (no 10% additional tax);
-    it lands in ``target`` (default the owner's first Roth IRA, opened if needed) as conversion basis. From a
+    it lands in ``target`` (default the owner's first Roth IRA, opened if needed, also in place of one that was left to an
+    heir, which takes no money) as conversion basis. From a
     :class:`~life_model.countries.us.agents.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money,
     after the plan's own remaining required distribution of the year (IRC §402(c)(4)(B)).
     Give ``amount`` (dollars) or ``fill_bracket_pct`` (convert enough to fill the return's ordinary income to
@@ -240,8 +241,8 @@ def convert_to_roth(
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
-    if plan is None and target is None:
-        target = model.registries.roth_iras.first(person)
+    if plan is None and (target is None or target.left_to_heir):
+        target = _first_roth_ira(person)
     if fill_bracket_pct is not None:
         gross = _gross_to_fill(person, fill_bracket_pct, available, plan, target)
     else:
@@ -270,6 +271,20 @@ def _convert_at_year_end(person: "Person", **conversion: Any) -> None:
         person.model.event_log.add(Event(f"Roth conversion skipped: {person.name} has died"))
         return
     convert_to_roth(person, **conversion)
+
+
+def _first_roth_ira(person: "Person"):
+    """The first Roth IRA ``person`` opened or has from a late spouse, None without one. One that somebody else left them is
+    empty: its money is in an inherited account, which takes no conversions."""
+    roths = person.model.registries.roth_iras
+    return next(
+        (
+            roth
+            for roth in [roths.first(person), *roths.get_items(person)]
+            if roth is not None and not roth.left_to_heir
+        ),
+        None,
+    )
 
 
 def _open_roth_ira(person: "Person", source):

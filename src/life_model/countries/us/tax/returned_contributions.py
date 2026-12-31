@@ -176,7 +176,13 @@ def _passed_on(ira: Any) -> "tuple[_IRAYear, int] | None":
         return None
     year = _IRAYear(holder)
     label = account_label(ira)
-    return year, next(entry.seq for entry in year.entries if entry.from_account == label)
+    came = next((entry.seq for entry in year.entries if entry.from_account == label), None)
+    if came is None:
+        raise RuntimeError(
+            f"the money of {label} is said to be in {year.label} (its owner died and left it to {holder.person.name}), but no "
+            f"entry of the {ira.model.year} ledger brought it there"
+        )
+    return year, came
 
 
 def _earned_since(ira: Any, since: int, coming: float = 0.0) -> float:
@@ -270,10 +276,10 @@ def return_excess_roth(member: "Person", excess: float, cause: str) -> bool:
     taxed = False
     for ira in contributed_iras(member, "roth"):
         amount = min(from_dollars(ira.model, excess, ira.currency), ira.contributions_of(member))
-        if amount <= 0 or money_of(ira).balance <= 0:
+        if amount <= _NOTHING or money_of(ira).balance <= 0:
             continue
         amount, income = _returnable(member, ira, amount)
-        if amount <= 0:
+        if amount <= _NOTHING:
             continue
         _pay_out(member, ira, amount, income, cause)
         taxed = taxed or income > 0
@@ -291,7 +297,7 @@ def returned_roth_income(member: "Person", excess: float, converted: float = 0.0
     for ira in contributed_iras(member, "roth"):
         amount = min(from_dollars(ira.model, excess, ira.currency), ira.contributions_of(member))
         coming = from_dollars(ira.model, converted, ira.currency) if ira is target else 0.0
-        if amount <= 0 or money_of(ira).balance + coming <= 0:
+        if amount <= _NOTHING or money_of(ira).balance + coming <= 0:
             continue
         amount, income = _returnable(member, ira, amount, coming)
         total += in_dollars(ira.model, max(0.0, income), ira.currency)
@@ -314,11 +320,11 @@ def return_excess_traditional(member: "Person", excess: float) -> None:
     iras = contributed_iras(member, "traditional")
     for ira in iras:
         amount = min(from_dollars(ira.model, excess, ira.currency), ira.contributions_of(member))
-        if amount <= 0 or money_of(ira).balance <= 0:
+        if amount <= _NOTHING or money_of(ira).balance <= 0:
             continue
         since = _IRAYear(ira).held_since(member, amount)
         amount, income = _returnable(member, ira, amount)
-        if amount <= 0:
+        if amount <= _NOTHING:
             continue
         if record.at_death is not None:
             grown = 1 + _IRAYear(ira).earned(since, record.at_death.seq)
