@@ -1,0 +1,165 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The price of an employer's stock over time: what a purchase plan's lookback, a grant's first vest and an option see of
+it, from the first month of the run and for a job that starts later."""
+
+import unittest
+from unittest import mock
+
+from ..account.bank import BankAccount
+from ..economy import EconomyModel
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
+from ..spec import build_model, spec_from_model
+from ..work.job import Job, Salary
+from ..work.stock import ESPP, StockGrant, StockOption, StockPlan, VestingSchedule
+from .spec_helpers import fixture_config
+
+
+def _job(start: str = "2026-01", end_year: int = 2030, job_start: "int | str | None" = None) -> Job:
+    model = LifeModel(start=start, end_year=end_year, seed=1, checks="strict", config=fixture_config())
+    person = Person(Family(model), "Alex", 40, 65, Spending(model, base_annual=0))
+    BankAccount(person, company="Bank", balance=100000, interest_pct=0)
+    return Job(person, company="Acme", salary=Salary(model, base_annual=120000, raise_pct=0), start_year=job_start)
+
+
+def _discounts(plan: ESPP, months: int) -> dict[tuple[int, int], float]:
+    """The discount of each purchase in the next ``months`` months, by its month."""
+    model, found = plan.model, {}
+    for _ in range(months):
+        when, before = (model.year, model.month), plan.discount_total
+        model.step()
+        if plan.discount_total != before:
+            found[when] = plan.discount_total - before
+    return found
+
+
+def _discount(set_aside: float, growth: float) -> float:
+    """What a 15% discount on the price at the offering's start gives when the stock grew by ``growth`` since."""
+    return set_aside * (growth / 0.85 - 1)
+
+
+class TestPurchasePlanLookback(unittest.TestCase):
+    """10% of 10,000 a month is set aside, and the stock grows 12% a year."""
+
+    def _plan(self, job: Job, growth_pct: float | None = 12) -> ESPP:
+        return ESPP(job, contribution_pct=10, lookback=True, growth_pct=growth_pct)
+
+    def _assert_discounts(self, found: dict, expected: dict) -> None:
+        self.assertEqual(list(found), list(expected))
+        for when, amount in expected.items():
+            self.assertAlmostEqual(found[when], amount, places=6, msg=str(when))
+
+    def test_the_first_purchase_looks_back_to_the_first_month(self):
+        half = _discount(6000, 1.12 ** (6 / 12))
+        found = _discounts(self._plan(_job()), 24)
+        first = _discount(6000, 1.12 ** (5 / 12))  # January to June: 1,400.14
+        self.assertAlmostEqual(first, 1400.14, places=2)
+        self._assert_discounts(found, {(2026, 6): first, (2026, 12): half, (2027, 6): half, (2027, 12): half})
+
+    def test_a_run_from_july(self):
+        found = _discounts(self._plan(_job("2026-07")), 12)
+        self._assert_discounts(
+            found, {(2026, 12): _discount(6000, 1.12 ** (5 / 12)), (2027, 6): _discount(6000, 1.12 ** (6 / 12))}
+        )
+
+    def test_a_job_that_starts_later_offers_the_stock_from_its_first_month(self):
+        found = _discounts(self._plan(_job(job_start="2028-04")), 36)
+        self._assert_discounts(
+            found, {(2028, 6): _discount(3000, 1.12 ** (2 / 12)), (2028, 12): _discount(6000, 1.12 ** (6 / 12))}
+        )
+
+    def test_each_year_grows_at_its_own_rate(self):
+        # 20% in 2026, -10% in 2027: from December to June the price moves by a month of the one and five of the other.
+        rates = {2026: 20.0, 2027: -10.0}
+        rate = lambda economy, year=None, **_: rates[economy.model.year if year is None else year]
+        with mock.patch.object(EconomyModel, "equity_return", rate):
+            found = _discounts(self._plan(_job(), growth_pct=None), 24)
+        self.assertLess(1.2 ** (1 / 12) * 0.9 ** (5 / 12), 1)  # so June buys at June's price
+        self._assert_discounts(
+            found,
+            {
+                (2026, 6): _discount(6000, 1.2 ** (5 / 12)),
+                (2026, 12): _discount(6000, 1.2 ** (6 / 12)),
+                (2027, 6): _discount(6000, 1),
+                (2027, 12): _discount(6000, 1),
+            },
+        )
+
+
+class TestStockPlanPrice(unittest.TestCase):
+    """The stock grows 10% a year."""
+
+    def _vests(self, plan: StockPlan) -> dict[int, float]:
+        model, found = plan.model, {}
+        while model.running:
+            year = model.year
+            model.step()
+            if plan.stat_stock_vested:
+                found[year] = plan.stat_stock_vested
+        return found
+
+    def _assert_vests(self, plan: StockPlan, expected: dict[int, float]) -> None:
+        found = self._vests(plan)
+        self.assertEqual(list(found), list(expected))
+        for year, amount in expected.items():
+            self.assertAlmostEqual(found[year], amount, places=6, msg=str(year))
+
+    def test_a_sign_on_grant_has_grown_a_year_at_its_first_vest(self):
+        plan = StockPlan(_job(), signon_value=40000, growth_pct=10)
+        self._assert_vests(plan, {2026 + n: 10000 * 1.1**n for n in (1, 2, 3, 4)})
+
+    def test_an_existing_grant_vests_at_the_statements_value(self):
+        grant = StockGrant(
+            value_at_grant=80000, grant_year=2024, schedule=VestingSchedule([0.25] * 4), unvested_value=90000
+        )
+        self._assert_vests(
+            StockPlan(_job(), growth_pct=10, existing_grants=[grant]), {2026: 30000, 2027: 33000, 2028: 36300}
+        )
+
+    def test_an_option_is_worth_its_value_in_the_first_year(self):
+        for year, growth in ((2026, 1.0), (2027, 1.1)):
+            with self.subTest(year=year):
+                option = StockOption("nso", year, exercise_cost=10000, value=50000, sell_at_exercise=True)
+                plan = StockPlan(_job(end_year=2027), growth_pct=10, options=[option])
+                plan.model.run()
+                vests = [e for e in plan.model.ledger.entries if e.kind == "vest"]
+                self.assertEqual([e.year for e in vests], [year])
+                self.assertAlmostEqual(vests[0].amount, 50000 * growth - 10000)
+
+    def test_a_job_that_starts_later_grants_when_it_starts(self):
+        plan = StockPlan(_job(end_year=2032, job_start=2028), signon_value=40000, refresher_value=20000, growth_pct=10)
+        self.assertEqual(plan.unvested_value, 0)
+        self._assert_vests(
+            plan,
+            {
+                2029: 10000 * 1.1,
+                2030: 10000 * 1.1**2 + 5000 * 1.1,
+                2031: 10000 * 1.1**3 + 5000 * (1.1**2 + 1.1),
+                2032: 10000 * 1.1**4 + 5000 * (1.1**3 + 1.1**2 + 1.1),
+            },
+        )
+
+    def test_a_plan_saved_before_the_job_starts_vests_the_same(self):
+        whole = StockPlan(_job(job_start=2028), signon_value=40000, refresher_value=20000, growth_pct=10)
+        expected = self._vests(whole)
+        for months in (0, 5, 12, 17, 24, 30, 36, 40):
+            with self.subTest(months=months):
+                plan = StockPlan(_job(job_start=2028), signon_value=40000, refresher_value=20000, growth_pct=10)
+                for _ in range(months):
+                    plan.model.step()
+                year = plan.model.year if plan.model.month == 1 else plan.model.year + 1
+                saved = build_model(spec_from_model(plan.model), config=fixture_config())
+                (job,) = (agent for agent in saved.agents if isinstance(agent, Job))
+                found = self._vests(job.stock_plan)
+                self.assertEqual(list(found), [y for y in expected if y >= year])
+                for y, amount in found.items():
+                    self.assertAlmostEqual(amount, expected[y], delta=0.05, msg=str(y))
+
+
+if __name__ == "__main__":
+    unittest.main()

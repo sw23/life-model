@@ -796,8 +796,8 @@ class _Extractor:
                 )
             )
         # The refreshers still to come, counted from the start of the saved household. This year's is given in January.
-        elapsed = self.model.year - plan.start_year
-        given = self.stepped and self.model.month > 1
+        elapsed = max(0, self.model.year - plan.start_year)  # none yet for a job still to start
+        given = self.stepped and self.model.month > 1 and self.model.year >= plan.start_year
         first = max(plan.refresher_start_year, elapsed + given)
         growth = (1 + plan.refresher_growth_percent / 100) ** (first - plan.refresher_start_year)
         return s.StockPlan(
