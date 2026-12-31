@@ -15,9 +15,15 @@ from ..model import LifeModel
 from ..spec import HouseholdSpec, build_model, canonical, dumps, loads, spec_from_model
 from ..spec import year_to_date as blocks
 from ..spec.validate import validate_spec
-from .saved_household_helpers import SavedHouseholdCase, bank, household, job, person
+from .saved_household_helpers import SavedHouseholdCase, bank, event, household, job, person
 
 W4 = {"withholding": "w4_default"}
+
+
+def _owed(amount: float, rate_pct: float, months: int, paid: int) -> float:
+    """The balance of a level-payment loan after ``paid`` payments."""
+    rate = rate_pct / 1200
+    return amount * ((1 + rate) ** months - (1 + rate) ** paid) / ((1 + rate) ** months - 1)
 
 
 def codes(spec: dict) -> set[str]:
@@ -86,9 +92,23 @@ class TestTheYearsTaxes(SavedHouseholdCase):
         gift = {"kind": "donation", "charity": "Community Food Bank", "amount_annual": 12_000}
         john = person("John", "1980-06", jobs=[job(240_000)], housing=[home], debts=[line], giving=[gift])
         saved = self.assert_goes_on(household(john, end=2028, state="CA"), 1, 6, 11)
-        block = saved[6].people[0].housing[0].mortgage.year_to_date
-        self.assertEqual(len(block.balances), 6)
-        self.assertGreater(block.interest_paid, 25_000)
+        # What the mortgage was paid follows from its schedule, and the property tax from the year's.
+        (owned,) = saved[6].people[0].housing
+        self.assertEqual((set(owned.mortgage.year_to_date.figures()), owned.year_to_date), ({"insurance_paid"}, None))
+        loan = build_model(saved[6]).household.items["home"].mortgage
+        # 900,000 at 6.5% from March 2025: of the payments of 5,688.61, January's to June's (the 10th to the 15th).
+        self.assertEqual(sorted(start.month for start in loan.lien.month_starts), [1, 2, 3, 4, 5, 6])
+        self.assertAlmostEqual(loan.lien.month_starts[0].balance, _owed(900_000, 6.5, 360, 9), places=2)
+
+    def test_a_loan_that_was_not_paid_as_scheduled(self):
+        """A refinance in the year, and a payment ahead: the balances are the run's, not the schedule's."""
+        loan = {"original_amount": 900_000, "rate_pct": 7, "term_years": 30, "origination": "2024-03"}
+        home = {"kind": "home", "id": "home", "purchase_price": 1_000_000, "mortgage": loan, "expenses": {}}
+        john = person("John", "1980-06", [bank(300_000)], jobs=[job(240_000)], housing=[home])
+        refinance = event("refinance", "john", 2026, 5, debt="home", rate_pct=5, term_years=20, costs=8_000)
+        saved = self.assert_goes_on(household(john, end=2028, state="CA", events=[refinance]), 3, 6, 11)
+        self.assertIsNone(saved[3].people[0].housing[0].mortgage.year_to_date.balances)
+        self.assertEqual(len(saved[11].people[0].housing[0].mortgage.year_to_date.balances), 11)
 
     def test_a_couple_with_a_child_in_care(self):
         child = {"name": "Kit", "birth_year": 2021, "birth_month": 6, "care_expenses_annual": 9_000}
@@ -130,7 +150,7 @@ class TestTheYearsLimits(SavedHouseholdCase):
         saved = self.assert_goes_on(household(john, end=2028), 5, 6, 7, 11)
         given = {one.account: one.year_to_date for one in saved[6].people[0].contribution_plans}
         self.assertEqual((given["ira"], given["roth"]), (None, None))  # as the accounts have it
-        self.assertAlmostEqual(given["hsa"].contributed, 1_500)  # out of the pay, beside what an employer may give
+        self.assertIsNone(given["hsa"])  # out of the pay: the pay stub has it
 
     def test_an_ira_with_after_tax_money(self):
         """Form 8606 takes the whole year's distributions, conversions and nondeductible contributions together."""

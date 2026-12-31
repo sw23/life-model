@@ -51,6 +51,11 @@ class KeptBalance(NamedTuple):
     by_country: Mapping[str, float] = {}
 
 
+def same_amounts(one: Mapping[int, float], other: Mapping[int, float]) -> bool:
+    """Whether two records by month have the same amounts."""
+    return one.keys() == other.keys() and all(abs(amount - other[month]) <= 1e-6 for month, amount in one.items())
+
+
 class HomeLien:
     """A home that secures a debt (see the module docstring)."""
 
@@ -90,17 +95,27 @@ class HomeLien:
 
     def so_far(self) -> "dict[str, dict[int, float]]":
         """The balances of the year's months so far (:attr:`month_starts`), and the part of each that bought, built or
-        improved the home where that is not all of it: ``{"balances": {month: amount}, "home_debt": {...}}``."""
+        improved the home where today's does not tell it (:meth:`home_debt_of`): ``{"balances": {month: amount},
+        "home_debt": {...}}``."""
         balances = {start.month: start.balance for start in self.month_starts}
-        home_debt = {start.month: start.home_debt for start in self.month_starts if start.home_debt != start.balance}
+        home_debt = {start.month: start.home_debt for start in self.month_starts}
+        if same_amounts(home_debt, {month: self.home_debt_of(balance) for month, balance in balances.items()}):
+            home_debt = {}  # as today's is
         return {name: months for name, months in (("balances", balances), ("home_debt", home_debt)) if months}
 
-    def resume(self, balances: Mapping[int, float], home_debt: Mapping[int, float]) -> None:
+    def resume(self, balances: Mapping[int, float], home_debt: "Mapping[int, float] | None" = None) -> None:
         """Take over the year from :meth:`so_far`'s figures."""
+        known = home_debt or {}
         self.month_starts = [
-            MonthStart(month, balance, home_debt.get(month, balance), self._kept)
+            MonthStart(month, balance, known.get(month, self.home_debt_of(balance)), self._kept)
             for month, balance in sorted(balances.items())
         ]
+
+    def home_debt_of(self, balance: float) -> float:
+        """The part of an earlier ``balance`` that bought, built or improved the home, as far as today's tells it."""
+        return (
+            min(balance, self.home_debt) if self.debt.principal <= 0 else balance * self.home_debt / self.debt.principal
+        )
 
     @property
     def home_debt(self) -> float:
@@ -195,6 +210,9 @@ class PurchaseLien(HomeLien):
     def home_debt(self) -> float:
         principal = self.debt.principal
         return principal if self.acquisition_cap is None else min(principal, self.acquisition_cap)
+
+    def home_debt_of(self, balance: float) -> float:
+        return balance if self.acquisition_cap is None else min(balance, self.acquisition_cap)
 
     def opened(self, borrowed: tuple[int, int] | None) -> None:
         """The loan's terms are known: ``borrowed`` is the month the debt was incurred, when known."""

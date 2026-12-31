@@ -14,7 +14,7 @@ from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from .._aliases import warn_moved_name
-from ..base_classes import Loan
+from ..base_classes import _SAME_AMOUNT, Loan
 from ..countries import get_country
 from ..currency import format_amount
 from ..death import PaidThrough
@@ -687,10 +687,24 @@ class Home(LifeModelAgent):
 
     YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"property_tax_paid": "property_tax_paid_this_year"}
 
+    def year_so_far(self) -> dict:
+        """The property tax paid this year, when it is not a twelfth of the year's for each month (:meth:`resume_year`)."""
+        paid = self.property_tax_paid_this_year
+        return {} if abs(paid - self._property_tax_so_far()) <= _SAME_AMOUNT else {"property_tax_paid": paid}
+
     def resume_year(self, figures) -> None:
-        bought = self.purchase_period
-        self.months_before = bought[1] - 1 if bought is not None and bought[0] == self.model.year else 0
-        super().resume_year(figures)
+        self.months_before = self._first_month_owned() - 1
+        super().resume_year({"property_tax_paid": self._property_tax_so_far(), **figures})
+
+    def _first_month_owned(self) -> int:
+        """The first month of this year, as far as the run knows it, in which the home was the owner's."""
+        bought, first = self.purchase_period, self.model.first_month_of_year
+        return max(first, bought[1]) if bought is not None and bought[0] == self.model.year else first
+
+    def _property_tax_so_far(self) -> float:
+        """The property tax of the months before this one, a twelfth of the year's each."""
+        months = max(0, self.model.month - self._first_month_owned())
+        return self.expenses.year_lines().get("property_tax", 0.0) / 12 * months
 
     def on_year_start(self):
         self.property_tax_paid_this_year = 0.0

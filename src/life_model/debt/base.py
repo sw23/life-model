@@ -208,7 +208,7 @@ class Debt(LifeModelAgent):
 
     def resume_year(self, figures) -> None:
         figures = dict(figures)
-        balances, home_debt = figures.pop("balances", {}), figures.pop("home_debt", {})
+        balances, home_debt = figures.pop("balances", {}), figures.pop("home_debt", None)
         if self.lien is not None:
             self.lien.resume(balances, home_debt)
         super().resume_year({"interest_paid": 0.0, "insurance_paid": 0.0, **figures})

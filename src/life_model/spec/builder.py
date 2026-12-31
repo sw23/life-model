@@ -1436,15 +1436,8 @@ class _Builder:
             person = self.person(p.id)
             lived = [one for one in residences_since(p, self.spec.meta, since) if one.month < self.model.month_index]
             person.lived_before({one.month: self.jurisdiction(one.country, one.regions) for one in lived})
-            for sold in figures(p).get("homes_sold", ()):
-                home = self.build_home(person, sold.home)
-                self._register(p, "sold", sold.month, sold.home, home)
-                built = [(sold.home, home), (sold.home.mortgage, home.mortgage)]
-                built += [(line, self.build_debt(person, line)) for line in sold.lines or ()]
-                for item, agent in built:
-                    if agent is not None:
-                        agent.resume_year(figures(item))
-                home.sold_before_the_run(sold.month, [line for _, line in built[2:]])
+            for number, sold in enumerate(figures(p).get("homes_sold", ())):
+                self._register(p, "sold", number, sold, self.build_sold_home(person, sold))
             self.resume_income(person, figures(p))
         for p in self.spec.people:
             for item, agent in self.agents_of(p, "jobs"):
@@ -1462,6 +1455,53 @@ class _Builder:
             for spec_plan, plan in zip(written, person.contribution_plans, strict=True):
                 plan.resume_year(self.model.year, contributed_by_plan(p, spec_plan))
         self.build_stage_for_all("year_to_date")
+
+    def build_sold_home(self, person, sold: Any):
+        """A home sold in an earlier month of a year under way, for what the year's return reads of it: what was paid on it,
+        its mortgage and its lines of credit until the sale."""
+        from ..debt.heloc import HomeEquityLine
+
+        def owed(loan: Any) -> float:
+            return max(1.0, *(loan.balances or {}).values())
+
+        mortgage = None
+        if (loan := sold.mortgage) is not None:
+            terms = {"original_amount": owed(loan), "balance": owed(loan), "rate_pct": 0, "schedule": "statement"}
+            terms |= {"term_months": loan.term_months or 360, "remaining_months": loan.term_months or 360}
+            insurance = {name: getattr(loan, name) for name in ("upfront_insurance", "upfront_insurance_kind")}
+            mortgage = s.Mortgage(
+                **terms, origination=loan.taken_out, grandfathered_debt=loan.grandfathered_debt, **insurance
+            )
+        home = self.build_home(
+            person,
+            s.Home(
+                kind="home",
+                name=sold.name or "Home sold",
+                purchase_price=1,
+                purchase_year=sold.bought,
+                joint=sold.joint,
+                mortgage=mortgage,
+                expenses=s.HomeExpenses(),
+                country=sold.country,
+                currency=sold.currency,
+            ),
+        )
+        if sold.main:
+            home.rank = min(one.rank for one in person.homes) - 1
+        home.resume_year({"property_tax_paid": sold.property_tax_paid or 0.0})
+        lines = []
+        for line in sold.lines or ():
+            all_of_it = {"credit_limit": owed(line), "balance": owed(line), "improvement_balance": owed(line)}
+            lines.append(HomeEquityLine(owner=person, home=home, rate_pct=0, **all_of_it))
+        for loan, agent in [(sold.mortgage, home.mortgage), *zip(sold.lines or (), lines, strict=True)]:
+            if agent is not None:
+                paid = {"interest_paid": 0.0, "insurance_paid": 0.0, "balances": {}, **loan.figures()}
+                ended = [_ended_insurance(one) for one in paid.get("ended_insurance", ())]
+                names = ("interest_paid", "insurance_paid", "balances", "home_debt")
+                figures = {name: paid[name] for name in names if name in paid}
+                agent.resume_year({**figures, **({"ended_insurance": ended} if ended else {})})
+        home.sold_before_the_run(sold.month, lines)
+        return home
 
     def agents_of(self, p: s.Person, collection: str) -> "Iterator[tuple[Any, Any]]":
         """The items of a person's ``collection`` that have an agent, each with its."""

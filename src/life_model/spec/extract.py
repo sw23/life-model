@@ -89,10 +89,10 @@ def _pcts(schedule) -> list[float] | None:
     return None if schedule is None else [round(f * 100, 10) for f in schedule.fractions]
 
 
-def _sold(person: s.Person) -> list[s.Home]:
+def _sold(person: s.Person) -> list[Any]:
     """The homes that ``person`` sold in the year so far."""
     block = person.year_to_date
-    return [one.home for one in (None if block is None else block.homes_sold) or ()]
+    return (None if block is None else block.homes_sold) or []
 
 
 @dataclass
@@ -946,7 +946,7 @@ class _Extractor:
         from ..policies import MAX
 
         contributed = plan.contributed_ytd(self.start) if self.year_under_way else 0.0
-        yearly = self.year_under_way and not plan.elects and plan.amount_annual not in (None, MAX)
+        yearly = self.year_under_way and plan.source == "bank" and plan.amount_annual not in (None, MAX)
         return {"year_to_date": {"contributed": contributed}} if contributed or yearly else {}
 
     @staticmethod
@@ -1513,8 +1513,8 @@ class _Extractor:
             out.append(s.UnpaidBills(kind="unpaid_bills_debt", balance=person.debt))
         return out
 
-    def home_line(self, line, home_id: str, *, repaid: "date | None" = None) -> s.HomeEquityLine | s.BridgeLine:
-        """A line of credit secured by the home ``home_id``: as it stood before the home's sale ``repaid`` it, when it did."""
+    def home_line(self, line, home_id: str) -> s.HomeEquityLine | s.BridgeLine:
+        """A line of credit secured by the home ``home_id``."""
         from ..debt.bridge import DatedBridgeLine
 
         if isinstance(line, DatedBridgeLine):
@@ -1529,7 +1529,7 @@ class _Extractor:
                 drawn_principal=float(line.drawn_principal),
                 capitalized_interest=float(line.capitalized_interest),
                 accrued_interest=float(line.accrued_interest),
-                accrued_through=line.accrued_through or (repaid if line.drawn_principal else None),
+                accrued_through=line.accrued_through,
                 # A line past its maturity is closed (no credit, nothing owed).
                 maturity=line.maturity
                 if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
@@ -1604,21 +1604,47 @@ class _Extractor:
         return None if found is None else self.item_id(found)
 
     def homes_sold(self, person) -> "list[dict[str, Any]]":
-        """The homes the person sold this year, as each stood then, with the lines of credit the sale repaid."""
+        """The homes the person sold this year, with what was paid on them until then."""
         kept, out = person.paid_on_sold_homes, []
+        ranks = [home.rank for home in (*person.homes, *kept.homes)]
         for number, home in enumerate(kept.homes, start=1):
             home_id = self.item_id(home, self.sold_home_id(person, home) or f"{self.pid(person)}_sold_{number}")
-            assert home_id is not None
             lines = [line for line in kept.home_equity_lines if line.home.unique_id == home.unique_id]
-            when = date(self.start, home.left_in, 1)
+            bought = home.purchase_period
             out.append(
                 {
                     "month": home.left_in,
-                    "home": self.home(person, home, number),
-                    "lines": [self.home_line(line, home_id, repaid=when) for line in lines] or None,
+                    "id": home_id,
+                    "name": home.name,
+                    "main": True if len(ranks) > 1 and home.rank == min(ranks) else None,
+                    "joint": home.joint,
+                    "bought": _ym(bought) if bought is not None and bought[0] == self.start else None,
+                    "property_tax_paid": home.property_tax_paid_this_year or None,
+                    "mortgage": None if home.mortgage is None else self.sold_home_loan(home.mortgage),
+                    "lines": [self.sold_home_loan(line) for line in lines if line.lien.tracks_use] or None,
+                    **self.place(home),
                 }
             )
         return out
+
+    def sold_home_loan(self, loan) -> dict[str, Any]:
+        """What was paid this year on a mortgage or a line of credit until the sale of its home repaid it."""
+        borrowed, insured = getattr(loan, "borrowed", None), {}
+        figures = {"interest_paid": loan.interest_paid_this_year, "insurance_paid": loan.insurance_paid_this_year}
+        balances = {start.month: start.balance for start in loan.lien.month_starts}
+        home_debt = {start.month: start.home_debt for start in loan.lien.month_starts}
+        if getattr(loan, "upfront_insurance", None) is not None:
+            ended = loan.year_so_far().get("ended_insurance", ())
+            insured = {**self._upfront_insurance(loan), "term_months": loan.term_months}
+            insured["ended_insurance"] = [self._ended_insurance(premium) for premium in ended] or None
+        return {
+            **{name: amount or None for name, amount in figures.items()},
+            "balances": balances or None,
+            "home_debt": home_debt if home_debt != balances else None,
+            "taken_out": None if borrowed is None else _ym(borrowed),
+            "grandfathered_debt": getattr(loan.lien, "carried_grandfathered_debt", None),
+            **insured,
+        }
 
     def home(self, person, home, index: int) -> s.Home:
         """``home``, the ``index``-th of the person's."""

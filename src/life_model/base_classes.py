@@ -3,12 +3,12 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ._aliases import warn_moved_name
 from .debt.base import Debt
 from .debt.interest import MonthlyInterest
+from .debt.lien import same_amounts
 from .debt.repayment import Amortizing
 from .economy import annual_to_monthly
 from .ledger import FlowKind
@@ -16,6 +16,9 @@ from .markets import ASSET_CLASS_RATES, market_annual_rate, market_monthly_rate,
 from .model import LifeModelAgent, snap_money
 from .parts import PartAttribute
 from .situs import assign_situs
+
+#: Two amounts closer than this are the same.
+_SAME_AMOUNT = 1e-6
 
 if TYPE_CHECKING:
     from .jurisdiction import Jurisdiction
@@ -504,11 +507,46 @@ class Loan(Debt, ABC):
         loan at a refinance."""
         return self._principal_paid_this_year + self._paid_off_this_year
 
-    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {**Debt.YEAR_FIGURES, "principal_paid": "_principal_paid_this_year"}
+    def scheduled_payment(self) -> float | None:
+        """What is paid each month, extra principal included; None for a loan whose payment does not go by a schedule."""
+        return self.monthly_payment + self.extra_principal_monthly
+
+    def scheduled_so_far(self) -> "tuple[float, dict[int, float]]":
+        """The interest of the months of a year under way before this one, and the balance at the start of each, when the loan
+        was paid as its schedule goes: figured back from today's balance."""
+        model, payment, rate = self.model, self.scheduled_payment(), self.monthly_interest_rate
+        first = model.first_month_of_year
+        if self.origination is not None and self.origination[0] == model.year:
+            first = max(first, self.origination[1] + 1)  # nothing is due in the month it was made
+        owed, interest = self.principal, 0.0
+        balances: dict[int, float] = {}
+        for month in reversed(range(first, model.month) if payment is not None and owed > 0 else ()):
+            before = (owed + payment) / (1 + rate)  # type: ignore[operator]
+            interest += before * rate
+            balances[month] = owed = before
+        return interest, balances
+
+    def year_so_far(self) -> dict:
+        """The year's payments, unless they went as the loan's schedule does (:meth:`scheduled_so_far`)."""
+        figures = super().year_so_far()
+        interest, balances = self.scheduled_so_far()
+        paid = figures.pop("interest_paid", 0.0)
+        by_month = figures.pop("balances", {})
+        as_scheduled = abs(paid - interest) <= _SAME_AMOUNT and (self.lien is None or same_amounts(by_month, balances))
+        if as_scheduled:
+            return figures
+        return {"interest_paid": paid, **({} if self.lien is None else {"balances": by_month}), **figures}
 
     def resume_year(self, figures) -> None:
-        super().resume_year(figures)
-        if self._principal_paid_this_year:
+        """Take over the year's payments: those given, or as the loan's schedule goes (:meth:`scheduled_so_far`)."""
+        interest, balances = self.scheduled_so_far()
+        given = {"interest_paid": interest, **figures}
+        if self.lien is not None:
+            given = {"balances": balances, **given}
+            balances = given["balances"]
+        super().resume_year(given)
+        if balances:
+            self._principal_paid_this_year = max(0.0, balances[min(balances)] - self.principal)
             self._repaid_this_year = {self.borrowed: self._principal_paid_this_year}
 
     @property

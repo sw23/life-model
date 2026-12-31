@@ -23,9 +23,6 @@ from pydantic.fields import FieldInfo
 
 from ..tax.income import IncomeType
 from .schema import (
-    BridgeLine,
-    Home,
-    HomeEquityLine,
     Identifier,
     NonNegativeMoney,
     SpecModel,
@@ -123,44 +120,6 @@ class IncomeSoFar(YearToDate):
         "withdrawal: payment (periodic or lump_sum) and excluded (the part each country leaves untaxed, by its code). Of "
         "wages for work in another country: employer_country, posted and covered_by_agreement.",
         core="IncomeEntry.attributes",
-    )
-
-
-class HomeSoldSoFar(YearToDate):
-    """A home sold in a month of the year before the start: its mortgage interest and property tax are on the year's return."""
-
-    month: Month = spec_field(description="The month of the sale.", unit="month", core="Home.left_in")
-    home: Home = spec_field(
-        description="The home as it stood at the sale, its mortgage still owed, each with its year_to_date."
-    )
-    lines: list[HomeEquityLine | BridgeLine] | None = spec_field(
-        None, description="The lines of credit on it that the sale repaid, as they stood."
-    )
-
-
-class PersonYearToDate(YearToDate):
-    """The year so far of a person whose household starts part-way through it: their income, the taxes paid on it, and what
-    counts toward the year's limits. Give an empty block ({}) for somebody who had none, so that the first year is a whole
-    one all the same."""
-
-    income: list[IncomeSoFar] | None = spec_field(
-        None, description="The income of the months before the start.", core="Person.income"
-    )
-    homes_sold: list[HomeSoldSoFar] | None = spec_field(
-        None, description="Homes sold in the months before the start.", core="Person.paid_on_sold_homes"
-    )
-    penalties: dict[str, NonNegativeMoney] | None = spec_field(
-        None,
-        description="Additional taxes incurred, by what for (early_withdrawal, hsa_non_medical).",
-        unit="money",
-        core="IncomeLedger.penalties_by_source",
-    )
-    other_amounts: dict[str, Money] | None = spec_field(
-        None,
-        description="Amounts that are not income but that the return reads, by name (dependent_care_benefits, iso_spread, "
-        "untaxed_retirement_distributions, ...).",
-        unit="money",
-        core="IncomeLedger.memos",
     )
 
 
@@ -390,13 +349,17 @@ class LoanYearToDate(YearToDate):
     """What has been paid on a debt this year before the start (the lender's Form 1098, so far)."""
 
     interest_paid: NonNegativeMoney | None = spec_field(
-        None, description="Interest.", unit="money", core="Debt.interest_paid_this_year"
-    )
-    principal_paid: NonNegativeMoney | None = spec_field(
-        None, description="Principal, extra payments included.", unit="money", core="Loan.principal_paid_this_year"
+        None,
+        description="Interest. Unset: a loan has been paid as its schedule goes, and its interest is figured back from today's "
+        "balance; nothing for a card, a line of credit, or a student loan whose payment goes by the income.",
+        unit="money",
+        core="Debt.interest_paid_this_year",
     )
     insurance_paid: NonNegativeMoney | None = spec_field(
-        None, description="Mortgage insurance.", unit="money", core="Debt.insurance_paid_this_year"
+        None,
+        description="Mortgage insurance paid by the month (Form 1098 box 5, so far).",
+        unit="money",
+        core="Debt.insurance_paid_this_year",
     )
 
 
@@ -406,13 +369,15 @@ class HomeLoanYearToDate(LoanYearToDate):
 
     balances: dict[Month, NonNegativeMoney] | None = spec_field(
         None,
-        description="The balance at the start of each month so far (the deduction limit goes by the year's average).",
+        description="The balance at the start of each month so far, before its payment (the deduction limit goes by the year's "
+        "average). Unset: for a loan as its schedule goes, else none.",
         unit="money",
         core="HomeLien.month_starts",
     )
     home_debt: dict[Month, NonNegativeMoney] | None = spec_field(
         None,
-        description="The part of each month's balance that bought, built or improved the home, where not all of it did.",
+        description="The part of each month's balance that bought, built or improved the home. Unset: as today's, "
+        "and all of it for a loan that a sale repaid.",
         unit="money",
         core="HomeLien.home_debt",
     )
@@ -447,11 +412,116 @@ class MortgageYearToDate(HomeLoanYearToDate):
     )
 
 
+class SoldHomeLoan(HomeLoanYearToDate):
+    """A mortgage or a line of credit that the sale of its home repaid this year: what was paid on it until then, as the
+    lender's Form 1098 has it."""
+
+    taken_out: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) the debt was borrowed: an older one has the higher debt limit of its time.",
+        core="Mortgage.borrowed",
+    )
+    grandfathered_debt: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of the balance under that limit when the loan replaced an older one (as "
+        "mortgage.grandfathered_debt).",
+        unit="money",
+        core="PurchaseLien.grandfathered_debt",
+    )
+    upfront_insurance: NonNegativeMoney | None = spec_field(
+        None,
+        description="Mortgage insurance paid for at once when the loan was made (as mortgage.upfront_insurance).",
+        unit="money",
+        core="Mortgage.upfront_insurance",
+    )
+    upfront_insurance_kind: UpfrontInsuranceKind | None = spec_field(
+        None, description="As mortgage.upfront_insurance_kind.", core="UpfrontInsurance.months"
+    )
+    term_months: Annotated[int, Field(ge=1)] | None = spec_field(
+        None, description="The loan's term, for upfront_insurance.", unit="months", core="Mortgage.term_months"
+    )
+    ended_insurance: list[EndedInsurance] | None = spec_field(
+        None,
+        description="Insurance paid for at once that a refinance ended this year before the sale, the last first.",
+        core="Mortgage.upfront_insurance",
+    )
+
+
+class HomeSoldSoFar(YearToDate):
+    """A home sold in a month of the year before the start: its mortgage interest and property tax are on the year's return.
+    The gain is an entry of the person's income (source home_sale) that names the home."""
+
+    month: Month = spec_field(description="The month of the sale.", unit="month", core="Home.left_in")
+    id: Identifier | None = spec_field(
+        None, description="An id, for income and year_to_date.us.main_homes_sold to name it.", core="IncomeEntry.origin"
+    )
+    name: str | None = spec_field(None, description="A name for it.", core="Home.name")
+    main: bool | None = spec_field(
+        None,
+        description="It was the main home until the sale, for somebody with other homes: the interest on that and on one other "
+        "home is deductible.",
+        core="Home.rank",
+    )
+    joint: bool | None = spec_field(
+        None, description="It was both spouses' (as home.joint). Unset: yes, for a married person.", core="Home.joint"
+    )
+    bought: YearMonth | None = spec_field(
+        None, description="The month (YYYY-MM) it was bought, for one bought this year.", core="Home.purchase_period"
+    )
+    property_tax_paid: NonNegativeMoney | None = spec_field(
+        None,
+        description="Property tax paid this year until the sale.",
+        unit="money",
+        core="Home.property_tax_paid_this_year",
+    )
+    mortgage: SoldHomeLoan | None = spec_field(None, description="Its mortgage.", core="Home.mortgage")
+    lines: list[SoldHomeLoan] | None = spec_field(
+        None,
+        description="The lines of credit on it that the sale repaid. home_debt says how much was used for the home, unless all.",
+        core="Person.home_equity_lines",
+    )
+    country: str | None = spec_field(
+        None, description="Its country (ISO 3166-1 alpha-2); default: the person's.", core="Home.jurisdiction"
+    )
+    currency: str | None = spec_field(
+        None, description="Its currency (ISO 4217); default: that of its country.", core="Home.currency"
+    )
+
+
+class PersonYearToDate(YearToDate):
+    """The year so far of a person whose household starts part-way through it: their income, the taxes paid on it, and what
+    counts toward the year's limits. Give an empty block ({}) for somebody who had none, so that the first year is a whole
+    one all the same."""
+
+    income: list[IncomeSoFar] | None = spec_field(
+        None, description="The income of the months before the start.", core="Person.income"
+    )
+    homes_sold: list[HomeSoldSoFar] | None = spec_field(
+        None, description="Homes sold in the months before the start.", core="Person.paid_on_sold_homes"
+    )
+    penalties: dict[str, NonNegativeMoney] | None = spec_field(
+        None,
+        description="Additional taxes incurred, by what for (early_withdrawal, hsa_non_medical).",
+        unit="money",
+        core="IncomeLedger.penalties_by_source",
+    )
+    other_amounts: dict[str, Money] | None = spec_field(
+        None,
+        description="Amounts that are not income but that the return reads, by name (dependent_care_benefits, iso_spread, "
+        "untaxed_retirement_distributions, ...).",
+        unit="money",
+        core="IncomeLedger.memos",
+    )
+
+
 class HomeYearToDate(YearToDate):
     """What has been paid on a home this year before the start."""
 
     property_tax_paid: NonNegativeMoney | None = spec_field(
-        None, description="Property tax.", unit="money", core="Home.property_tax_paid_this_year"
+        None,
+        description="Property tax. Unset: a twelfth of the year's for each month the home was the person's.",
+        unit="money",
+        core="Home.property_tax_paid_this_year",
     )
 
 

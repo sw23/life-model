@@ -5143,7 +5143,6 @@ def _assemble() -> None:
         Residence,
         ChangeJobEvent,
         BuyHomeEvent,
-        _year_to_date.HomeSoldSoFar,
         PersonYearToDate,
         Person,
         Widowed,

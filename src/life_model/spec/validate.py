@@ -2780,7 +2780,7 @@ class _SpecChecker:
             for p in self.spec.people
             for items in (
                 *(p.jobs, p.accounts, p.insurance, p.housing, p.debts),
-                [one.home for one in (None if p.year_to_date is None else p.year_to_date.homes_sold) or ()],
+                (None if p.year_to_date is None else p.year_to_date.homes_sold) or (),
             )
             for item in items
             if getattr(item, "id", None) is not None

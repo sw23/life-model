@@ -43,8 +43,9 @@ class TestHomes(SavedHouseholdCase):
         spec["events"] = [event("sell_home", "john", 2026, 9, home="house")]
         saved = self.assert_goes_on(spec, 8, 9, 11, 12)
         (sold,) = saved[9].people[0].year_to_date.homes_sold
-        self.assertEqual((sold.month, sold.home.id, len(sold.lines)), (9, "house", 1))
-        self.assertEqual(sorted(sold.home.mortgage.year_to_date.balances), list(range(1, 9)))
+        self.assertEqual((sold.month, sold.id, len(sold.lines), sold.main), (9, "house", 1, None))
+        self.assertEqual((sold.mortgage.taken_out, sorted(sold.mortgage.balances)), ("2015-03", list(range(1, 9))))
+        self.assertAlmostEqual(sold.property_tax_paid, 500_000 * 0.02 * 8 / 12, places=2)
         self.assertEqual(saved[9].people[0].housing, [])
 
     def test_a_second_home_that_became_the_main_one(self):

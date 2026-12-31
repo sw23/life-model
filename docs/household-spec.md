@@ -1088,9 +1088,8 @@ What has been paid on a debt this year before the start (the lender's Form 1098,
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. |
-| `principal_paid` | number (optional) | money | — | `Loan.principal_paid_this_year` | Principal, extra payments included. |
-| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance. |
+| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. Unset: a loan has been paid as its schedule goes, and its interest is figured back from today's balance; nothing for a card, a line of credit, or a student loan whose payment goes by the income. |
+| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance paid by the month (Form 1098 box 5, so far). |
 
 ## StudentLoan
 
@@ -1172,11 +1171,10 @@ What has been paid this year before the start on a debt that a home secures, and
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. |
-| `principal_paid` | number (optional) | money | — | `Loan.principal_paid_this_year` | Principal, extra payments included. |
-| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance. |
-| `balances` | map[integer → number] (optional) | money | — | `HomeLien.month_starts` | The balance at the start of each month so far (the deduction limit goes by the year's average). |
-| `home_debt` | map[integer → number] (optional) | money | — | `HomeLien.home_debt` | The part of each month's balance that bought, built or improved the home, where not all of it did. |
+| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. Unset: a loan has been paid as its schedule goes, and its interest is figured back from today's balance; nothing for a card, a line of credit, or a student loan whose payment goes by the income. |
+| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance paid by the month (Form 1098 box 5, so far). |
+| `balances` | map[integer → number] (optional) | money | — | `HomeLien.month_starts` | The balance at the start of each month so far, before its payment (the deduction limit goes by the year's average). Unset: for a loan as its schedule goes, else none. |
+| `home_debt` | map[integer → number] (optional) | money | — | `HomeLien.home_debt` | The part of each month's balance that bought, built or improved the home. Unset: as today's, and all of it for a loan that a sale repaid. |
 
 ## BridgeLine
 
@@ -1300,11 +1298,10 @@ What has been paid this year before the start on a mortgage, and the balances th
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. |
-| `principal_paid` | number (optional) | money | — | `Loan.principal_paid_this_year` | Principal, extra payments included. |
-| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance. |
-| `balances` | map[integer → number] (optional) | money | — | `HomeLien.month_starts` | The balance at the start of each month so far (the deduction limit goes by the year's average). |
-| `home_debt` | map[integer → number] (optional) | money | — | `HomeLien.home_debt` | The part of each month's balance that bought, built or improved the home, where not all of it did. |
+| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. Unset: a loan has been paid as its schedule goes, and its interest is figured back from today's balance; nothing for a card, a line of credit, or a student loan whose payment goes by the income. |
+| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance paid by the month (Form 1098 box 5, so far). |
+| `balances` | map[integer → number] (optional) | money | — | `HomeLien.month_starts` | The balance at the start of each month so far, before its payment (the deduction limit goes by the year's average). Unset: for a loan as its schedule goes, else none. |
+| `home_debt` | map[integer → number] (optional) | money | — | `HomeLien.home_debt` | The part of each month's balance that bought, built or improved the home. Unset: as today's, and all of it for a loan that a sale repaid. |
 | `ended_insurance` | list[[EndedInsurance](#endedinsurance)] (optional) |  | — | `Mortgage.upfront_insurance` | Insurance paid for at once that ended this year, the last first. |
 
 ## EndedInsurance
@@ -1348,7 +1345,7 @@ What has been paid on a home this year before the start.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `property_tax_paid` | number (optional) | money | — | `Home.property_tax_paid_this_year` | Property tax. |
+| `property_tax_paid` | number (optional) | money | — | `Home.property_tax_paid_this_year` | Property tax. Unset: a twelfth of the year's for each month the home was the person's. |
 
 ## Rental
 
@@ -1880,13 +1877,38 @@ Income of one kind that one payer paid in the months of the year before the star
 
 ## HomeSoldSoFar
 
-A home sold in a month of the year before the start: its mortgage interest and property tax are on the year's return.
+A home sold in a month of the year before the start: its mortgage interest and property tax are on the year's return. The gain is an entry of the person's income (source home_sale) that names the home.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `month` | integer | month | **required** | `Home.left_in` | The month of the sale. |
-| `home` | [Home](#home) |  | **required** |  | The home as it stood at the sale, its mortgage still owed, each with its year_to_date. |
-| `lines` | list[[HomeEquityLine](#homeequityline) \\| [BridgeLine](#bridgeline)] (optional) |  | — |  | The lines of credit on it that the sale repaid, as they stood. |
+| `id` | string (optional) |  | — | `IncomeEntry.origin` | An id, for income and year_to_date.us.main_homes_sold to name it. |
+| `name` | string (optional) |  | — | `Home.name` | A name for it. |
+| `main` | boolean (optional) |  | — | `Home.rank` | It was the main home until the sale, for somebody with other homes: the interest on that and on one other home is deductible. |
+| `joint` | boolean (optional) |  | — | `Home.joint` | It was both spouses' (as home.joint). Unset: yes, for a married person. |
+| `bought` | string (optional) |  | — | `Home.purchase_period` | The month (YYYY-MM) it was bought, for one bought this year. |
+| `property_tax_paid` | number (optional) | money | — | `Home.property_tax_paid_this_year` | Property tax paid this year until the sale. |
+| `mortgage` | [SoldHomeLoan](#soldhomeloan) (optional) |  | — | `Home.mortgage` | Its mortgage. |
+| `lines` | list[[SoldHomeLoan](#soldhomeloan)] (optional) |  | — | `Person.home_equity_lines` | The lines of credit on it that the sale repaid. home_debt says how much was used for the home, unless all. |
+| `country` | string (optional) |  | — | `Home.jurisdiction` | Its country (ISO 3166-1 alpha-2); default: the person's. |
+| `currency` | string (optional) |  | — | `Home.currency` | Its currency (ISO 4217); default: that of its country. |
+
+## SoldHomeLoan
+
+A mortgage or a line of credit that the sale of its home repaid this year: what was paid on it until then, as the lender's Form 1098 has it.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. Unset: a loan has been paid as its schedule goes, and its interest is figured back from today's balance; nothing for a card, a line of credit, or a student loan whose payment goes by the income. |
+| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance paid by the month (Form 1098 box 5, so far). |
+| `balances` | map[integer → number] (optional) | money | — | `HomeLien.month_starts` | The balance at the start of each month so far, before its payment (the deduction limit goes by the year's average). Unset: for a loan as its schedule goes, else none. |
+| `home_debt` | map[integer → number] (optional) | money | — | `HomeLien.home_debt` | The part of each month's balance that bought, built or improved the home. Unset: as today's, and all of it for a loan that a sale repaid. |
+| `taken_out` | string (optional) |  | — | `Mortgage.borrowed` | The month (YYYY-MM) the debt was borrowed: an older one has the higher debt limit of its time. |
+| `grandfathered_debt` | number (optional) | money | — | `PurchaseLien.grandfathered_debt` | The part of the balance under that limit when the loan replaced an older one (as mortgage.grandfathered_debt). |
+| `upfront_insurance` | number (optional) | money | — | `Mortgage.upfront_insurance` | Mortgage insurance paid for at once when the loan was made (as mortgage.upfront_insurance). |
+| `upfront_insurance_kind` | `"premium"` \\| `"guarantee_fee"` (optional) |  | — | `UpfrontInsurance.months` | As mortgage.upfront_insurance_kind. |
+| `term_months` | integer (optional) | months | — | `Mortgage.term_months` | The loan's term, for upfront_insurance. |
+| `ended_insurance` | list[[EndedInsurance](#endedinsurance)] (optional) |  | — | `Mortgage.upfront_insurance` | Insurance paid for at once that a refinance ended this year before the sale, the last first. |
 
 ## USYearToDate
 

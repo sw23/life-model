@@ -299,6 +299,11 @@ class StudentLoan(Loan):
             return 0.0
         return super()._service_due_month()
 
+    def scheduled_payment(self) -> float | None:
+        """None for a loan in deferment, or whose payment goes by the borrower's income."""
+        by_income = self.repayment_plan is not StudentLoanRepaymentPlan.STANDARD
+        return None if self.in_deferment or by_income else super().scheduled_payment()
+
     def on_year_end(self):
         if self.deferred_interest:
             # Unsubsidized interest accrued during deferment capitalizes onto the principal.
