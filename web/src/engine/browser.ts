@@ -4,7 +4,8 @@ import type { Engine } from "./types";
 export type EngineStatus =
   | { state: "loading"; message: string }
   | { state: "ready" }
-  | { state: "failed"; message: string };
+  /** `wasReady` when it stopped after it had started. */
+  | { state: "failed"; message: string; wasReady: boolean };
 
 interface Waiting {
   resolve(value: unknown): void;
@@ -17,18 +18,22 @@ export function startBrowserEngine(onStatus: (status: EngineStatus) => void): En
   const waiting = new Map<number, Waiting>();
   let nextId = 0;
   let failure: string | null = null;
+  let wasReady = false;
 
   const fail = (message: string) => {
     failure = message;
     for (const { reject } of waiting.values()) reject(new Error(message));
     waiting.clear();
-    onStatus({ state: "failed", message });
+    onStatus({ state: "failed", message, wasReady });
   };
 
   worker.onerror = (event) => fail(event.message || "The simulator could not start.");
   worker.onmessage = ({ data }: MessageEvent<Response>) => {
     if (data.type === "progress") onStatus({ state: "loading", message: data.message });
-    else if (data.type === "ready") onStatus({ state: "ready" });
+    else if (data.type === "ready") {
+      wasReady = true;
+      onStatus({ state: "ready" });
+    }
     else if (data.type === "failed") fail(data.message);
     else {
       const call = waiting.get(data.id);

@@ -7,25 +7,71 @@ const KEY = "life-model.household";
 const RESULTS_KEY = "life-model.results";
 const BEFORE_KEY = "life-model.before";
 
-/** Null when nothing is saved, or only a new household that was never edited: today's may be better. */
+/** The text of the saved household as this page last read or wrote it. Any other is from another tab. */
+let known: string | null = null;
+
+/** What is stored for a household: nothing for a new one that was never edited, since today's may be better. */
+const textOf = (household: Household) => (isUnedited(household) ? null : JSON.stringify(household));
+
+/**
+ * The saved household, for the page to go on from: what another tab saved until now is then no longer in the way. Null when
+ * nothing is saved, or only a new household that was never edited: today's may be better.
+ */
 export function loadSaved(): Household | null {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    known = localStorage.getItem(KEY);
+    const saved = JSON.parse(known ?? "null");
     return saved?.meta && Array.isArray(saved.people) && !isUnedited(saved) ? saved : null;
   } catch {
     return null;
   }
 }
 
-/** False when the browser refuses, as some do in private windows. */
-export function save(household: Household): boolean {
+/** Whether `household` is what the browser holds: "refused" when it keeps nothing, as some do in private windows, and
+ * "elsewhere" when it holds what another tab saved since this page last read or wrote it. */
+export type Saved = "saved" | "refused" | "elsewhere";
+
+/** Save a household, but not over another tab's unless told to. */
+export function save(household: Household, overwrite = false): Saved {
   try {
-    if (isUnedited(household)) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, JSON.stringify(household));
-    return true;
+    if (!overwrite && isChangedElsewhere(household)) return "elsewhere";
+    const text = textOf(household);
+    if (text === null) localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, text);
+    known = text;
+    return "saved";
+  } catch {
+    return "refused";
+  }
+}
+
+/** Whether another tab has saved a household other than this one. */
+export function isChangedElsewhere(household: Household): boolean {
+  try {
+    const stored = localStorage.getItem(KEY);
+    return stored !== known && stored !== textOf(household);
   } catch {
     return false;
   }
+}
+
+/** Call `check` when another tab may have saved a household; the function returned stops that. */
+export function watchSaved(check: () => void): () => void {
+  const onStorage = ({ key }: StorageEvent) => {
+    if (key === KEY || key === null) check();
+  };
+  // A page that the browser had put to sleep may have missed the event.
+  const onVisible = () => {
+    if (document.visibilityState === "visible") check();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("pageshow", onVisible);
+  document.addEventListener("visibilitychange", onVisible);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("pageshow", onVisible);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
 }
 
 /** Keep the results too, to show on the next visit while the simulator starts. */

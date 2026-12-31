@@ -15,10 +15,11 @@ import type { Catalog, Engine, WarmStart } from "./engine/types";
 import { same } from "./history";
 import { householdCountry } from "./household/countries";
 import { newHousehold } from "./household/edit";
-import { type Before, loadBefore, loadResults, loadSaved, save, saveBefore, saveResults } from "./household/storage";
+import { type Before, loadBefore, loadResults, loadSaved, saveBefore, saveResults } from "./household/storage";
 import { supportsAgents, useAgentTools } from "./useAgentTools";
 import type { Household } from "./household/types";
 import { useHistory } from "./useHistory";
+import { useSaved } from "./useSaved";
 import { useSimulation } from "./useSimulation";
 
 const NEW = "new";
@@ -50,13 +51,13 @@ export function App() {
   const { engine, status, retry } = useEngine();
   const ready = status.state === "ready";
   const [catalog, setCatalog] = useState<Catalog>({ examples: [], regions: {}, flatRates: {}, rates: __RATES__ });
-  const history = useHistory<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
+  const [savedBefore] = useState(loadSaved);
+  const history = useHistory<Household>(() => savedBefore ?? newHousehold(new Date().getFullYear()));
   const household = history.value;
   // The household as it was opened: while it is unchanged, opening another one loses nothing.
-  const opened = useRef<Household | null>(loadSaved() ? null : household);
+  const opened = useRef<Household | null>(savedBefore ? null : household);
   // Whether the household is known to be in the format that this version of the simulator reads.
   const [upgraded, setUpgraded] = useState(opened.current !== null);
-  const [saved, setSaved] = useState(true);
   const [year, setYear] = useState<number | null>(null);
   const [startYearMoney, setStartYearMoney] = useState(true);
   const [text, setText] = useState<string | null>(null);
@@ -64,6 +65,8 @@ export function App() {
   const [before, setBefore] = useState<Before | null>(loadBefore);
   const file = useRef<HTMLInputElement>(null);
   const draft = useRef<Draft | null>(null);
+  const { saved, keep } = useSaved(household, draft);
+  const elsewhere = saved === "elsewhere";
   const simulation = useSimulation(upgraded ? engine : null, household);
   // Results to show until the simulator has run: those of the last visit, or those the site has for a new household.
   const [early, setEarly] = useState(() => {
@@ -79,13 +82,14 @@ export function App() {
     }, () => {});
   }, []);
   useEffect(() => {
-    if (simulation.completed) saveResults(simulation.completed);
-  }, [simulation.completed]);
+    if (simulation.completed && !elsewhere) saveResults(simulation.completed);
+  }, [simulation.completed, elsewhere]);
   useEffect(() => {
     engine?.catalog().then(setCatalog, () => {}); // a failed start is shown by its status
   }, [engine]);
-  useEffect(() => setSaved(save(household)), [household]);
-  useEffect(() => saveBefore(before), [before]);
+  useEffect(() => {
+    if (!elsewhere) saveBefore(before);
+  }, [before, elsewhere]);
   useEffect(() => {
     if (!engine || !before || before.outcome) return;
     let wanted = true;
@@ -173,6 +177,15 @@ export function App() {
   const mayReplace = () =>
     (opened.current === household && (before === null || before.household === household)) ||
     confirm(`Replace "${household.meta.name}"? Save it to a file first to keep it.`);
+  /** Go on from what another tab saved. */
+  const loadOther = () => {
+    draft.current?.finish();
+    history.set(loadSaved() ?? newHousehold(new Date().getFullYear()));
+    setBefore(loadBefore());
+    setYear(null);
+    setUpgraded(false); // the other tab may run another version of the page
+    setNotice({ message: "This is the household from the other tab.", undo: household });
+  };
   const say = (message: string, undo?: Household) => setNotice({ message, undo });
   const attemptTo = async (action: (engine: Engine) => Promise<void>) => {
     if (!engine) return;
@@ -300,8 +313,9 @@ export function App() {
           )}
           {status.state === "failed" && (
             <section className="card problem" role="alert">
-              <h2>⚠ The simulator could not start</h2>
+              <h2>⚠ {status.wasReady ? "The simulator stopped working" : "The simulator could not start"}</h2>
               <p>{status.message}</p>
+              {status.wasReady && <p>Your household is still here. Undo the last change if this happens again.</p>}
               <button type="button" onClick={retry}>
                 Try again
               </button>
@@ -319,11 +333,11 @@ export function App() {
               <fieldset className="filters">
                 <legend>Show money in</legend>
                 <label>
-                  <input type="radio" checked={startYearMoney} onChange={() => setStartYearMoney(true)} />
+                  <input type="radio" name="money" checked={startYearMoney} onChange={() => setStartYearMoney(true)} />
                   {summary.years[0]} dollars
                 </label>
                 <label>
-                  <input type="radio" checked={!startYearMoney} onChange={() => setStartYearMoney(false)} />
+                  <input type="radio" name="money" checked={!startYearMoney} onChange={() => setStartYearMoney(false)} />
                   Each year's own dollars
                 </label>
                 {!before && (
@@ -367,26 +381,48 @@ export function App() {
         </div>
       </main>
 
-      {notice && (
-        <section className={`card notice${notice.undo ? "" : " problem"}`} role="alert">
-          <p>{notice.message}</p>
-          <div className="buttons">
-            {notice.undo && (
-              <button type="button" onClick={() => notice.undo && edit(notice.undo)}>
-                Undo
+      <div className="notices">
+        {elsewhere && (
+          <section className="card notice problem" role="alert">
+            <p>
+              Another tab has changed your household, so this page no longer saves it. Load the household from the other tab,
+              or keep the one on this page in its place?
+            </p>
+            <div className="buttons">
+              <button type="button" onClick={loadOther}>
+                Load the other one
               </button>
-            )}
-            <button type="button" onClick={() => setNotice(null)}>
-              Dismiss
-            </button>
-          </div>
-        </section>
-      )}
+              <button type="button" onClick={keep}>
+                Keep this one
+              </button>
+            </div>
+          </section>
+        )}
+        {notice && (
+          <section className={`card notice${notice.undo ? "" : " problem"}`} role="alert">
+            <p>{notice.message}</p>
+            <div className="buttons">
+              {notice.undo && (
+                <button type="button" onClick={() => notice.undo && edit(notice.undo)}>
+                  Undo
+                </button>
+              )}
+              <button type="button" onClick={() => setNotice(null)}>
+                Dismiss
+              </button>
+            </div>
+          </section>
+        )}
+      </div>
 
       <footer>
-        {saved
-          ? "Your household is saved in this browser and is never uploaded."
-          : "This browser is not saving your household: save it to a file to keep it. It is never uploaded."}{" "}
+        {
+          {
+            saved: "Your household is saved in this browser and is never uploaded.",
+            refused: "This browser is not saving your household: save it to a file to keep it. It is never uploaded.",
+            elsewhere: "This page is not saving your household, since another tab has changed it. It is never uploaded.",
+          }[saved]
+        }{" "}
         {supportsAgents() && "If you have an AI agent in your browser use this page, what it reads goes to that agent's provider. "}
         life-model is beta software, and its results are not financial advice.
       </footer>
