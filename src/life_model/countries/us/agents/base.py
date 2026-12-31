@@ -18,6 +18,7 @@ from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
 from ....base_classes import Investment
 from ....ledger import FlowKind
+from ....model import snap_money
 from ..accounts import US_IRA_LIMIT
 from ..compensation import may_have_compensation
 
@@ -100,7 +101,8 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     def take_back_contribution(self, person: "Person", amount: float) -> None:
         """Take ``amount`` off what ``person`` has contributed this year: it is returned to them."""
-        self._contributed[person.unique_id] = self.contributions_of(person) - amount
+        # Taken back in full it is nothing, whatever the sum of the months leaves in binary.
+        self._contributed[person.unique_id] = snap_money(self.contributions_of(person) - amount)
 
     def annual_contribution_limit(self) -> float:
         """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's

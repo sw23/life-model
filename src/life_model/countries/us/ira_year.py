@@ -166,9 +166,9 @@ def return_basis(iras: "list[Any]", amount: float, year: int) -> None:
     model = iras[0].model
     held = [in_dollars(model, _basis_of(ira), ira.currency) for ira in iras]
     total = sum(held)
-    if total <= 0:
-        if amount > 0:
-            return
+    if total <= 0 and amount > 0:
+        return
+    if total <= _NOTHING and amount <= 0:
         # It goes back to where it was recovered this year, or without that to the first with money left in it.
         held = [in_dollars(model, ira.form_8606.recovered.get(year, 0.0), ira.currency) for ira in iras]
         total = sum(held)

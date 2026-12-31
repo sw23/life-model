@@ -864,6 +864,14 @@ def _ira_deduction_allowed(
     return min(contributed, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
 
 
+def _not_deductible(contributed: float, allowed: float) -> float:
+    """What of ``contributed`` is nondeductible (Form 8606, line 1) when ``allowed`` can be deducted. Less than half a cent is
+    nothing: the two are sums of a year's months, so what is deducted in full can differ from its limit in binary, and
+    any nondeductible contribution makes Pub. 590-B, Worksheet 1-1, apply (:meth:`Form8606.untaxed`)."""
+    left = contributed - allowed
+    return left if left > 0.005 else 0.0
+
+
 def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs, and the year's Form 8606.
 
@@ -1001,7 +1009,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
         contributed = contributions[member.unique_id]
         if contributed > 0:
             eligible = min(contributed, ira_compensation_limit(unit, member))
-            total = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
+            total = _not_deductible(contributed, _ira_deduction_allowed(unit, member, eligible, limit, magi))
             more = total - forms[member.unique_id].record.nondeductible
             if more > 0:
                 member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
@@ -1132,7 +1140,7 @@ def _post_ira_income(
             limit = ira_contribution_limit(person, person.model.year)
             eligible = min(contributed, ira_compensation_limit(unit, person))
             allowed = _ira_deduction_allowed(unit, person, eligible, limit, magi)
-            nondeductible = contributed - allowed
+            nondeductible = _not_deductible(contributed, allowed)
             change = _ira_deducted(person) - allowed
             person.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
         form.tax_gifts(ira_deducted_after_70_half(person), nondeductible=nondeductible)
@@ -1403,7 +1411,7 @@ def refigure_income_limited_deductions(
             limit = ira_contribution_limit(member, member.model.year)
             contributed = min(contributed, ira_compensation_limit(unit, member))
             allowed = _ira_deduction_allowed(unit, member, contributed, limit, magi)
-            nondeductible[member.unique_id] = contributed - allowed
+            nondeductible[member.unique_id] = _not_deductible(contributed, allowed)
             change = _ira_deducted(member) - allowed
             if change:
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
