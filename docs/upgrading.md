@@ -956,6 +956,10 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 
 #### Homes and mortgages
 
+- **Maintenance, improvements and HOA dues of a home** rise with inflation unless the household gives a rate, as property tax
+  and home insurance already did. They stayed the same for good, and nothing said so. A home with $6,000 of maintenance,
+  $2,000 of improvements and $200 a month of HOA dues costs $13,977 in 2036, not $10,400, at 3% inflation from 2026.
+  `maintenance_growth_pct: 0`, `improvement_growth_pct: 0` and `hoa_growth_pct: 0` give the old costs.
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
   both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
   buyer's retirement account, with tax and a penalty, while the spouse had cash.
@@ -1175,6 +1179,10 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 
 #### Savings, investments and the economy
 
+- **A donor-advised fund** without a `growth_pct` follows the economy's equity return, as other investments do. It grew by 7% a
+  year whatever the economy did, in Monte Carlo runs too. In an economy whose equity return is 5%, a fund of $100,000 is
+  $91,053 after eleven years of its 0.6% fee and 5% of grants, not $112,055. With the default economy, 7% a year, nothing
+  changes. `growth_pct: 7` keeps the fixed rate.
 - **Tax lots bought in the same year** are sold oldest first, by the month they were bought. A spec's lots of one year
   were sold lowest cost first, and `BrokerageAccount(lots=)` sold its lots in the order of the list. Of two $10,000 lots
   bought in February 2025 for $9,000 and in November 2025 for $6,000, a sale of $8,000 in June 2026 now has a long-term

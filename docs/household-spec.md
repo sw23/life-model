@@ -893,7 +893,7 @@ Builds: `DonorAdvisedFund`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"DAF"` | `DonorAdvisedFund.fund_name` | Fund name. |
 | `balance` | number | money | `0.0` | `DonorAdvisedFund.balance` | Balance. |
-| `growth_pct` | number | percent (warns up to 0.25) | `7.0` | `DonorAdvisedFund.growth_rate` | Annual return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `DonorAdvisedFund.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `management_fee_pct` | number | percent | `0.6` | `DonorAdvisedFund.management_fee` | Annual fee. |
 | `distribution_pct` | number | percent (typically > 1) | `5.0` | `DonorAdvisedFund.distribution_rate` | Share granted to charity each year. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this fund; default: the owner's country of residence when it is created. Fixed after. |
@@ -1185,11 +1185,11 @@ Builds: `HomeExpenses`.
 | `insurance_annual` | number (optional) | money/year | — | `HomeExpenses.insurance_annual` | Homeowner's insurance premium (replaces insurance_pct). |
 | `insurance_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HomeExpenses.insurance_growth_pct` | Yearly growth of insurance_annual; 'economy' follows inflation. |
 | `maintenance_annual` | number | money/year | `0.0` | `HomeExpenses.maintenance_amount` | Maintenance. |
-| `maintenance_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `HomeExpenses.maintenance_increase` | Yearly increase of maintenance; 'economy' follows inflation. |
+| `maintenance_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HomeExpenses.maintenance_increase` | Yearly increase of maintenance; 'economy' follows inflation. |
 | `improvement_annual` | number | money/year | `0.0` | `HomeExpenses.improvement_amount` | Improvements (added to cost basis). |
-| `improvement_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
+| `improvement_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
 | `hoa_monthly` | number | money/month | `0.0` | `HomeExpenses.hoa_amount` | HOA dues per month (core stores the annual amount). |
-| `hoa_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
+| `hoa_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
 
 ## Rental
 

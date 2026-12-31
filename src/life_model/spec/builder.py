@@ -1053,7 +1053,7 @@ class _Builder:
                 person=person,
                 fund_name=account.name,
                 balance=account.balance,
-                growth_rate=account.growth_pct,
+                growth_rate=_growth(account.growth_pct),
                 management_fee=account.management_fee_pct,
                 distribution_rate=account.distribution_pct,
                 **_situs(account),

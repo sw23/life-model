@@ -395,6 +395,15 @@ def changed_defaults(data: Any) -> list[ChangedDefault]:
             left_out(
                 path, entry, "Social Security", dict.fromkeys(("spousal_benefit", "fra_from_birth_year"), (False, True))
             )
+    for path, account in _placed(spec, "accounts", {"add_account": ("account",)}):
+        if account.get("kind") == "daf":
+            left_out(path, account, "donor-advised fund", {"growth_pct": (7, "economy")})
+    for path, home in _placed(spec, "housing", {"buy_home": ("home",)}):
+        expenses = home.get("expenses")
+        if isinstance(expenses, Mapping):
+            amounts = {"maintenance": "maintenance_annual", "improvement": "improvement_annual", "hoa": "hoa_monthly"}
+            grown = {f"{part}_growth_pct": (0, "economy") for part, amount in amounts.items() if expenses.get(amount)}
+            left_out((*path, "expenses"), expenses, "costs of a home", grown)
     return found
 
 

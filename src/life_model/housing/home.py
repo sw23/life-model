@@ -733,8 +733,8 @@ class HomeExpenses(LifeModelAgent):
     ``property_tax_growth_pct``); a percent of an assessed value (``assessed_value``, grown by the
     home's appreciation, capped at ``assessment_growth_cap_pct`` — e.g. California's 2%); or a percent
     of the market value. Insurance is a dollar premium (``insurance_annual``) or a percent of the market
-    value. A growth rate of None follows the economy's inflation (``inflation=True`` makes that the
-    default for maintenance, improvements and HOA dues).
+    value. A growth rate of None, the default, follows the economy's inflation (``inflation=True`` makes maintenance,
+    improvements and HOA dues follow it whatever their growth arguments say).
     """
 
     # Escalators at year end, after the year's taxes (0).
@@ -746,11 +746,11 @@ class HomeExpenses(LifeModelAgent):
         property_tax_pct: float = 0.0,
         insurance_pct: float = 0.0,
         maintenance_annual: float = 0.0,
-        maintenance_growth_pct: float | None = 0.0,
+        maintenance_growth_pct: float | None = None,
         improvement_annual: float = 0.0,
-        improvement_growth_pct: float | None = 0.0,
+        improvement_growth_pct: float | None = None,
         hoa_annual: float = 0.0,
-        hoa_growth_pct: float | None = 0.0,
+        hoa_growth_pct: float | None = None,
         *,
         property_tax_annual: float | None = None,
         property_tax_growth_pct: float | None = None,

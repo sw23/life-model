@@ -116,10 +116,14 @@ results change, and the old value brings the old results back:
 |---|---|---|---|
 | `spousal_benefit` of a `social_security` entry | `false` | `true` | `spousal_benefit: false` |
 | `fra_from_birth_year` of a `social_security` entry | `false` | `true` | `fra_from_birth_year: false` |
+| `maintenance_growth_pct`, `improvement_growth_pct` and `hoa_growth_pct` of a home's `expenses` | `0` | `economy` (inflation) | `0` for each |
+| `growth_pct` of a `daf` account | `7` | `economy` (the equity return) | `growth_pct: 7` |
 
 Social Security figures change for a couple in which one's own benefit is less than half the other's, and for people born
 before 1960, whose full retirement age is below 67 (for a widow(er)'s benefit, before 1962). Both rules are the law.
-[Upgrading](upgrading.md#changed-social-security) has an example. The warning `ss_fra_by_birth_year` is gone, and the migration takes
+[Upgrading](upgrading.md#changed-social-security) has an example. The costs of a home rise with inflation, 3% a year in the
+default economy, where they stayed the same. A donor-advised fund changes only where the equity return is not 7%, as in a
+Monte Carlo run. The warning `ss_fra_by_birth_year` is gone, and the migration takes
 its code out of `meta.accepted_warnings`.
 
 ### Public pensions

@@ -231,6 +231,14 @@ def silent_defaults() -> list[tuple[str, str, str]]:
             "Homes appreciate at the economy's rate when given `None`.",
         ),
         (
+            "`HomeExpenses(*_growth_pct=None)`",
+            f"economy `inflation` = {economy.inflation:g}%",
+            (
+                "Maintenance, improvements, HOA dues, and property tax and insurance given in money follow inflation "
+                "unless given a rate."
+            ),
+        ),
+        (
             "economy",
             f"mode `{economy.mode}`",
             (
