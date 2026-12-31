@@ -16,7 +16,10 @@ import unittest
 import yaml
 
 from ..api import build
+from ..countries.ca.config import CAConfigModel
+from ..countries.ca.couple import couple_terms
 from ..countries.ca.home_buyers import share
+from ..countries.ca.t1 import T1Facts, federal_return
 from .test_ca_payroll import employee
 
 BANK = {"kind": "bank", "company": "Community Bank", "balance": 900000, "interest_pct": 0}
@@ -125,6 +128,39 @@ class TestACouple(unittest.TestCase):
         ):
             with self.subTest(amounts=amounts, useful=useful, first=first):
                 self.assertEqual(share(amounts, useful, first), expected)
+
+
+class TestTheTransferToASpouse(unittest.TestCase):
+    """Schedule 2 (5000-S2, 2025): the age and pension amounts a spouse does not need are those above taxable income
+    less their basic amount (line 8) and line 96 of the T1, which has the home buyers' amount. So the claim comes
+    first."""
+
+    LAW = CAConfigModel.load_defaults().for_year(2026).this_year
+
+    def terms(self, higher: float = 0.0, lower: float = 10000.0) -> tuple:
+        """A couple of 67 with pensions of 90,000 and 30,000, and what each could claim."""
+        facts = (
+            T1Facts(age=67, pension=90000, home_buyers_amount=higher),
+            T1Facts(age=67, pension=30000, home_buyers_amount=lower),
+        )
+        return facts, couple_terms(facts, 0, 0.0, self.LAW)
+
+    def test_the_claim_leaves_the_other_amounts_to_the_spouse(self):
+        # 30,000 less 16,452 less 10,000 is 3,548, so 9,208 + 2,000 - 3,548 = 7,660 goes to the spouse. All of the
+        # 10,000 is worth 14%.
+        facts, found = self.terms()
+        self.assertAlmostEqual(found.terms[1].home_buyers_claim, 10000, places=6)
+        self.assertAlmostEqual(found.terms[0].transferred, 7660, places=6)
+        self.assertAlmostEqual(self.terms(lower=0.0)[1].tax - found.tax, 1400, places=6)
+        self.assertEqual(federal_return(facts[1], found.terms[1], self.LAW.federal).tax, 0)
+
+    def test_whoever_qualifies_it_saves_the_same(self):
+        without = self.terms(lower=0.0)[1].tax
+        for higher, lower in ((10000, 0), (10000, 10000)):
+            with self.subTest(higher=higher, lower=lower):
+                found = self.terms(higher, lower)[1]
+                self.assertAlmostEqual(without - found.tax, 1400, places=6)
+                self.assertLessEqual(sum(one.home_buyers_claim for one in found.terms), 10000)
 
 
 class TestADeath(unittest.TestCase):

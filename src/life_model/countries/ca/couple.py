@@ -144,15 +144,15 @@ def _with_the_rest(
             terms[i] = replace(terms[i], spouse_amount_income=None, claims_eligible_dependant=True)
 
     # Either spouse may claim what the other does not need, whoever has more income. What a spouse needs does not depend
-    # on what they receive, so the two do not go around in a circle.
-    unused = [_unused_amounts(facts[i], first[i], law) for i in (0, 1)]
-    terms = [replace(terms[i], transferred=unused[1 - i][0], ontario_transferred=unused[1 - i][1]) for i in (0, 1)]
+    # on what they receive, so the two do not go around in a circle. The home buyers' amount is among the amounts they
+    # use first, so it is claimed before.
     amounts = (facts[0].home_buyers_amount, facts[1].home_buyers_amount)
     if any(amounts):
-        rate = pct(law.federal.lowest_rate_pct)
-        taxes = [federal_return(facts[i], terms[i], law.federal, law.pensions).tax for i in (0, 1)]
-        claims = share(amounts, (taxes[0] / rate, taxes[1] / rate), higher)
+        useful = [_useful(facts[i], terms[i], law) for i in (0, 1)]
+        claims = share(amounts, (useful[0], useful[1]), higher)
         terms = [replace(terms[i], home_buyers_claim=claims[i]) for i in (0, 1)]
+    unused = [_unused_amounts(facts[i], first[i], claims, law) for i, claims in enumerate(_home_claims(terms))]
+    terms = [replace(terms[i], transferred=unused[1 - i][0], ontario_transferred=unused[1 - i][1]) for i in (0, 1)]
     best = _figured(facts, terms, law)
     if ended and facts[0].dependants:
         survivor = _survivor(facts)
@@ -161,6 +161,23 @@ def _with_the_rest(
             if who == survivor or found.tax < best.tax - _SAME_TAX:
                 best = found
     return best
+
+
+def _home_claims(terms: "list[CoupleTerms]") -> "list[float]":
+    return [one.home_buyers_claim or 0.0 for one in terms]
+
+
+def _useful(facts: T1Facts, terms: CoupleTerms, law: CATaxYear) -> float:
+    """The most of the home buyers' amount that saves a spouse tax, or leaves the other their age and pension
+    amounts."""
+    federal = federal_return(facts, terms, law.federal, law.pensions)
+    needed = _movable(federal) - _unused_amounts(facts, federal, 0.0, law)[0]
+    return federal.tax / pct(law.federal.lowest_rate_pct) + needed
+
+
+def _movable(federal: T1Return) -> float:
+    """The federal amounts that can go to the spouse: age and pension income."""
+    return federal.lines.get("T1:30100", 0.0) + federal.lines.get("T1:31400", 0.0)
 
 
 def _figured(facts: "tuple[T1Facts, T1Facts]", terms: "list[CoupleTerms]", law: CATaxYear) -> CoupleReturns:
@@ -174,11 +191,12 @@ def _figured(facts: "tuple[T1Facts, T1Facts]", terms: "list[CoupleTerms]", law: 
     return CoupleReturns((terms[0], terms[1]), tax)
 
 
-def _unused_amounts(facts: T1Facts, federal: T1Return, law: CATaxYear) -> tuple[float, float]:
-    """The federal and Ontario age and pension amounts a spouse does not need (Schedule 2, line 13)."""
-    lines = federal.lines
-    amounts = lines.get("T1:30100", 0.0) + lines.get("T1:31400", 0.0)
-    own = lines["T1:30000"] + federal.contribution_credit_base + lines.get("T1:31260", 0.0)
+def _unused_amounts(facts: T1Facts, federal: T1Return, home_claim: float, law: CATaxYear) -> tuple[float, float]:
+    """The federal and Ontario age and pension amounts a spouse does not need (Schedule 2, line 13), when they claim
+    ``home_claim`` of the home buyers' amount: line 96 of the T1 has it with the contributions and the employment
+    amount. Ontario has no such amount."""
+    lines, amounts = federal.lines, _movable(federal)
+    own = lines["T1:30000"] + federal.contribution_credit_base + lines.get("T1:31260", 0.0) + home_claim
     ontario = law.ontario
     ontario_amounts = ontario_age_amount(facts, federal.net_income, law.federal.senior_age, ontario) + min(
         ontario.pension_income_amount, federal.eligible_pension
