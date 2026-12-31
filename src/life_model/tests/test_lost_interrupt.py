@@ -23,12 +23,15 @@ from life_model.model import LifeModel
 
 STUDY = ("--example", "single_renter", "--scenario", "stochastic", "--seed", "1")
 
-#: A command whose process gets SIGINT inside a finalizer or a collection callback, at the ``AT``-th call of the function
-#: ``TARGET`` names. The process ends by saying how many months it simulated.
+#: A command whose process gets SIGINT at the ``AT``-th call of the function ``TARGET`` names: inside a finalizer or a
+#: collection callback, in the call itself (``PLACE`` is "call"), or in the call and under a handler that raises its own
+#: error in the interrupt's place, as compiled code does ("wrapped"). The process ends by saying how many months it
+#: simulated.
 CHILD = """
-import atexit, gc, os, signal, sys
+import atexit, gc, os, signal, sys, types
 from life_model import api, cli, mcp, montecarlo
 from life_model.model import LifeModel
+from life_model.spec.schema import HouseholdSpec, SpecModel
 
 place, target, at = os.environ["PLACE"], os.environ["TARGET"], int(os.environ["AT"])
 signal.signal(signal.SIGINT, signal.default_int_handler)  # (a background job starts with it ignored)
@@ -41,6 +44,13 @@ def interrupt():
     if place == "finalizer":
         Finalized()
         return
+    if place == "call":
+        signal.raise_signal(signal.SIGINT)
+    if place == "wrapped":
+        try:
+            signal.raise_signal(signal.SIGINT)
+        except BaseException as error:
+            raise ValueError(f"wrapped: {type(error).__name__}") from None
     pending = [True]
     def callback(phase, info):
         if pending:
@@ -58,11 +68,20 @@ def counted(owner, name, calls):
         return function(*args, **kwargs)
     setattr(owner, name, call)
 
+def counted_inside(function, name):
+    # (Pydantic's compiled code holds the function itself, so its code is what can change.)
+    owner = types.SimpleNamespace(**{name: types.FunctionType(function.__code__, function.__globals__)})
+    counted(owner, name, [])
+    function.__globals__["counted_" + name] = owner
+    function.__code__ = eval(f"lambda *args: counted_{name}.{name}(*args)").__code__
+
 months = []
 counted(LifeModel, "step", months)
 for owner, name in ((montecarlo, "wait"), (api, "summarize"), (api, "montecarlo_summary"), (api, "validate"),
                     (mcp, "create_server")):
     counted(owner, name, [])
+counted_inside(SpecModel._omit_unset_fields, "serializer")
+counted_inside(HouseholdSpec._current_format.__func__, "validator")
 atexit.register(lambda: print("months:", len(months), file=sys.stderr))
 sys.exit(cli.main())
 """
