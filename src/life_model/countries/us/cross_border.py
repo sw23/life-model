@@ -212,8 +212,12 @@ def _holds_us_status(person: Any, year: int, month: int) -> bool:
 
 def _elected_resident(person: Any, year: int) -> bool:
     """Whether a non-resident alien married to a U.S. person is treated as a U.S. person for ``year`` by the
-    §6013(g)/(h) election (:data:`RESIDENT_SPOUSE_ELECTION`, made by either spouse)."""
+    §6013(g)/(h) election (:data:`RESIDENT_SPOUSE_ELECTION`, made by either spouse). It holds for all of the year in which one of
+    them dies (§6013(g)(4)(B))."""
     spouse = getattr(person, "spouse", None)
+    died = getattr(person, "spouse_death_year", None)
+    if spouse is None and died is not None and year <= died:
+        spouse = person.late_spouse
     if spouse is None:
         return False
     if not any(us_election(member, RESIDENT_SPOUSE_ELECTION, year) for member in (person, spouse)):

@@ -283,7 +283,8 @@ U.S. person for each year it is in effect.
 
 **The return.** A dual-status return has no standard deduction, no head of household status (Pub. 519) and no credit for
 the elderly (IRC §22(f)), and a
-couple with a non-resident alien spouse files separately unless they elect (the other spouse, treated as unmarried, files as head of household with a qualifying person: IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
+couple with a non-resident alien spouse files separately unless they elect, also in the year one of them dies (IRC §6013(a)(1); an election
+holds for all of that year, §6013(g)(4)(B)). The other spouse, treated as unmarried, files as head of household with a qualifying person (IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
 the U.S. includes the share of foreign-source income a treaty article has the residence country include
 (`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'
 income; the states' part-year returns leave out the foreign earned income exclusion (a state follows its own rules,

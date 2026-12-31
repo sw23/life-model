@@ -119,7 +119,9 @@ class TestADeathAtAnotherRate(Case):
         election = {"election": "nonresident_spouse_as_resident", "person": "robin", "from": 2026, "until": 2026}
         spec["tax_elections"] = [election]
         returns = build(yaml.safe_dump(spec), seed=1, checks="strict").run().tax_returns.values()
-        self.assertYears({one.year: one.total_income for one in returns}, 500000, 68571.43, -68571.43)
+        found = {year: [one.total_income for one in returns if one.year == year] for year in RATES}
+        self.assertEqual(found[2027][1:], [0])  # (Pat's own for 2027, when Pat is a non-resident alien again)
+        self.assertYears({year: amounts[0] for year, amounts in found.items()}, 500000, 68571.43, -68571.43)
 
     def test_the_half_a_survivor_takes(self):
         """26 CFR §1.1014-2(b)(2): the paragraph on what is acquired by form of ownership "does not include property not includible in the
