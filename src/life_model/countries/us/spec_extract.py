@@ -373,15 +373,19 @@ def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, f
 
 def marriage_fields(context: Any) -> dict[str, Any]:
     """The year of the marriage, and the month of a wedding in the run or of one given with it, when they are known: to a
-    spouse's U.S. record, or without a month to a Social Security claim."""
+    spouse's U.S. record, or without a month to a Social Security claim. No date where it would only make a remarried
+    widow(er) wait: the spec does not keep the widow(er)'s benefit that waives the year of marriage."""
     from .profile import us_record
 
+    claims = [person.social_security for person in (context.person, context.item)]
+    spousal = [claim for claim in claims if claim is not None and claim.spousal_benefit]
+    if spousal and all(claim.is_spousal_undated for claim in spousal):
+        return {}
     records = [us_record(person) for person in (context.person, context.item)]
     for record in records:
         if record is not None and record.marriages and record.marriages[-1][1] is not None:
             year, month = record.marriages[-1][1]
             return {"year": year, "month": month}
-    claims = [person.social_security for person in (context.person, context.item)]
     years = [claim.married_in[0] for claim in claims if claim is not None and claim.married_in is not None]
     return {"year": years[0]} if years else {}
 

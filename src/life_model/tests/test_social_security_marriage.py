@@ -175,11 +175,11 @@ class TestSavedAroundAWedding(unittest.TestCase):
     """``relationships.marriages[].month`` keeps the month of a wedding in a saved household, so what is left to wait and
     the reduction are the same after loading it."""
 
-    def _saved_at(self, period, wedding, end_year=2030):
+    def _saved_at(self, period, *events, people=None, marriages=(), end_year=2030):
         """``(checks of the whole run from period on, those of the household saved at period, its spec, its events)``."""
-        people = TestWeddingInTheRun()._people
-        whole = _checks(_built(people(), end_year, wedding).run())
-        model = _built(people(), end_year, wedding)
+        people = people or TestWeddingInTheRun()._people
+        whole = _checks(_built(people(), end_year, *events, marriages=marriages).run())
+        model = _built(people(), end_year, *events, marriages=marriages)
         while (model.year, model.month) < period:
             model.step()
         spec = spec_from_model(model)
@@ -205,6 +205,37 @@ class TestSavedAroundAWedding(unittest.TestCase):
     def test_a_household_saved_twice_keeps_the_month(self):
         _, _, spec, _ = self._saved_at((2029, 3), _wedding(2028, 12))
         self.assertEqual(spec_from_model(build_model(spec)).relationships.marriages[0].month, 12)
+
+    def _widow_saved_at(self, period, **blake):
+        """:meth:`_saved_at` for Blake, widowed in March 2026 and remarried in March 2027."""
+        blake = {"birth": "1957-03", "claim_age": FRA_1957, "pia": 800, "spousal_benefit": True, **blake}
+
+        def people():
+            alex = _person("a", "1957-03", FRA_1957, pia=1000)
+            alex["accounts"][0]["primary"] = False  # Blake inherits it
+            return [alex, _person("b", **blake), _person("c", "1957-03", FRA_1957, pia=3000)]
+
+        events = _death(2026, 3), _wedding(2027, 3)
+        return self._saved_at(period, *events, people=people, marriages=TestWidowWhoRemarries.AB)
+
+    def test_a_remarried_widow_does_not_wait_after_loading(self):
+        # 800 and 700 on Casey's record from April 2027 (20 CFR 404.330(a)(3)); the spec does not keep the widow(er)'s
+        # benefit that waives the year, so it keeps no date that would start one.
+        for period in ((2027, 4), (2027, 12), (2028, 2)):
+            with self.subTest(saved=period):
+                left, again, spec, _ = self._widow_saved_at(period)
+                self.assertEqual(left[("b", *period)], 1500)
+                self.assertEqual(again, left)
+                marriage = spec.relationships.marriages[0]
+                self.assertEqual((marriage.year, marriage.month), (None, None))
+
+    def test_the_date_is_kept_where_the_reduction_goes_by_it(self):
+        # Blake (FRA 67, June 2029) claimed at 62: without the date the benefit on Casey's record would be reduced for
+        # good for the months since July 2024, not since the wedding.
+        _, again, spec, _ = self._widow_saved_at((2027, 4), birth="1962-06", claim_age=62)
+        marriage = spec.relationships.marriages[0]
+        self.assertEqual((marriage.year, marriage.month), (2027, 3))
+        self.assertEqual(again["b", 2028, 3], 1190)
 
     def test_a_marriage_with_only_a_year_is_saved_with_only_a_year(self):
         model = _built(TestWeddingInTheRun()._people(), 2027, marriages=[{"spouses": ["b", "c"], "year": 2025}])

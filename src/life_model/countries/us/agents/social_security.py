@@ -764,6 +764,17 @@ class SocialSecurity(LifeModelAgent):
         return min([(married[0] + 1, married[1]), *(birth for birth in births if birth >= married)])
 
     @property
+    def is_spousal_undated(self) -> bool:
+        """Whether the spousal benefit is the same without the date of the wedding: a widow(er)'s benefit makes the year of
+        marriage unnecessary, and the claims start it (as they do without a date) no earlier than the wedding or full
+        retirement age does, so with the same reduction."""
+        worker = None if self.person.spouse is None else self.person.spouse.social_security
+        if worker is None or not self._widowed_before_marriage:
+            return False
+        claimed = max(self.claim_period, worker.entitlement_period)
+        return claimed >= min(self.spousal_marriage_period, self._fra_period())
+
+    @property
     def remarried_early(self) -> bool:
         """Whether the person is in a marriage made before 60, which bars a widow(er)'s benefit while it lasts
         (20 CFR 404.335(e))."""
