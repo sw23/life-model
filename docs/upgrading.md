@@ -235,8 +235,10 @@ and a couple's one HSA family limit, and the check for money sold while there wa
 - **Exit codes.** Input that is not valid ends with exit code 2 and `error.kind: validation`, where some of it gave 1: a
   file that is not valid YAML or JSON (the message has the line), an end year before the start or after 2200, a negative
   seed, `--workers 0`, and an `--out` that is a file or cannot be written. `--out` is checked before the run.
-- **Ctrl-C** ends a command with `error: interrupted` and exit code 130. With `--json` it prints one object whose
-  `error.kind` is `interrupted`. The worker processes of a Monte Carlo study end with it.
+- **Ctrl-C** ends a command with `error: interrupted` and exit code 130, once the command has started. One press is
+  enough, also where Python would have dropped it. With `--json` it prints one object whose `error.kind` is
+  `interrupted`. The worker processes of a Monte Carlo study end with it. Python code that calls `life_model.run` or
+  `MonteCarlo` itself keeps Python's own handling of Ctrl-C, unless it runs inside `life_model.interrupts.kept()`.
 - **`life-model schema SECTION`** prints one part of the household spec's JSON Schema, such as `accounts.roth_ira`,
   `events.retire` or `Person`, and `--index` lists the parts. `life-model schema` still prints all of it.
 - **A key given twice** in a `--change` file, an `--actuals` file or a `--set` value is refused. Only the last one
