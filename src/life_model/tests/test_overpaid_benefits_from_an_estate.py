@@ -12,9 +12,11 @@ pay, who dies in June 2027. The six checks of 2026 were charged and withheld fro
 earnings of 2027 are charged to its six checks. Blake is born in March 1957."""
 
 import unittest
+from unittest import mock
 
-from life_model.countries.us.agents.social_security import earnings_test_exempt_amounts
+from life_model.countries.us.agents.social_security import SocialSecurity, earnings_test_exempt_amounts
 from life_model.invariants import check_model
+from life_model.people.person import Person
 from life_model.tests.test_social_security_marriage import FRA_1957, _built, _checks
 from life_model.tests.test_survivor_benefits import _death, _person
 
@@ -85,6 +87,35 @@ class TestTheEstateOwesIt(unittest.TestCase):
         repaid = self.repaid()
         self.assertAlmostEqual(repaid["amount"].sum(), self.due)
         self.assertTrue(any(str(label).startswith("Debt:") for label in repaid["from_account"]))
+
+    def test_it_is_off_the_estate_s_value(self):
+        # What the estate repays, or leaves owing, is no part of what it is worth (IRC §2053(a)(3)).
+        wedding = {"action": "marry", "person": "a", "spouse": "b", "at": {"year": 2027, "month": 1}}
+        invested = [
+            {"kind": "bank", "company": "Bank", "balance": 0, "primary": True},
+            {"kind": "brokerage", "company": "Broker", "balance": 200_000, "growth_pct": 0},
+        ]
+        cases = {
+            "a larger benefit of the survivor's own": {"marriages": COUPLE, "survivor": {"pia": 2600}},
+            "a short marriage": {"marriages": (), "events": [wedding]},
+            "a debt": {"marriages": (), "accounts": invested, "spending": {"amount_annual": 115_000}},
+        }
+        worth: list[float] = []
+        value = Person._value_estate
+
+        def valued(person, *args, **kwargs):
+            estate = value(person, *args, **kwargs)
+            worth.append(estate.gross_value - estate.deductions)
+            return estate
+
+        for name, household in cases.items():
+            with self.subTest(name), mock.patch.object(Person, "_value_estate", valued):
+                worth.clear()
+                self.run_with(**household)
+                self.assertGreater(self.due, 10_000)
+                with mock.patch.object(SocialSecurity, "_repay_from_estate", lambda *_: None):
+                    self.run_with(**household)
+                self.assertAlmostEqual(worth[1] - worth[0], self.due, places=2)
 
     def test_an_estate_worth_less(self):
         # All there is to leave is June's pay.
