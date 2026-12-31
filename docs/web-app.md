@@ -40,8 +40,8 @@ The arrows beside **Edit as text**, or at the bottom of a phone's screen, are **
 too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, opening another one included, until you close or
 reload the page.
 
-Removing something also takes out what depends on it, such as a loan on a home or a joint account when a marriage ends. A
-message says what else changed, and its **Undo** brings everything back.
+Removing something also changes what depends on it. The loans on a home go with it, for example, and a joint account is only one
+person's once the marriage ends. A message says what else changed, and its **Undo** brings everything back.
 
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
