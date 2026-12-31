@@ -343,6 +343,7 @@ Builds: `Job + Salary`.
 | `bonus_pct` | number | percent | `0.0` | `Salary.yearly_bonus` | Yearly bonus as a percent of base salary. |
 | `stock_plan` | [StockPlan](#stockplan) (optional) |  | — |  | RSU plan attached to this job. |
 | `years_of_service` | integer (optional) | years | — | `Job.years_of_service` | Calendar years the person has been paid by this job before the start, for the vesting of the employer's money (match_vesting_years); a first year with a year_to_date counts. Default: none. |
+| `last_year_payroll_wages` | number (optional) | money | — | `Job.payroll_wages_in` | The payroll wages this employer paid the person last year (in the U.S. box 5 of the W-2), by which somebody of 50 or more can have to make their catch-up contributions as Roth ones. Unset: not known, and they need not. |
 | `espp` | [EmployeeStockPurchasePlan](#employeestockpurchaseplan) (optional) |  | — | `StockPlan.espp` | Employee stock purchase plan of this job. |
 | `start_year` | integer \\| string (optional) | year | — | `Job.start_year` | First year (or YYYY-MM month) the job pays; unset: from the start. |
 | `end_year` | integer \\| string (optional) | year | — | `Job.end_year` | Last year (its December, or the YYYY-MM month) the job pays; then the job ends (no more pay, match or vests; unvested match is forfeited). |

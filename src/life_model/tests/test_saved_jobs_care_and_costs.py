@@ -28,6 +28,15 @@ class TestAJob(SavedHouseholdCase):
                 forfeited = [e for e in model.ledger.entries if str(e.kind) == "forfeit"]
                 self.assertEqual(not forfeited, vested)
 
+    def test_the_wages_of_last_year_decide_on_roth_catch_up(self):
+        """The employer paid John over 150,000 the year before, so his catch-up contributions of the year are Roth (IRC
+        §414(v)(7)(A)), whichever month the household is saved in."""
+        plan = {"kind": "401k", "id": "plan", "job": "job", "pretax_balance": 90_000, "pretax_contrib_pct": 20}
+        john = person("John", "1971-06", [bank(), plan | {"growth_pct": 5}], jobs=[job(180_000)])
+        saved = self.assert_goes_on(household(john, end=2029, state="CA"), 6, 12, 18, 24)
+        self.assertAlmostEqual(saved[12].people[0].jobs[0].last_year_payroll_wages, 180_000)
+        self.assertIsNone(saved[6].people[0].jobs[0].last_year_payroll_wages)
+
     def test_a_job_that_began_in_the_year(self):
         """Its pay so far is that of its own months, and the earlier job's wages stay in the person's income."""
         change = event(

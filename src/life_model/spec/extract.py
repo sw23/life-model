@@ -1019,6 +1019,7 @@ class _Extractor:
                     end_year=_year_or_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
                     years_of_service=self.years_of_service(job),
+                    last_year_payroll_wages=self.last_years_wages(person, job),
                     espp=self.stock_purchase_plan(job.espp),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
@@ -1041,6 +1042,15 @@ class _Extractor:
             return None
         first = job.first_month_paid
         return _ym((self.start, first)) if first > self.model.first_month_of_year else None
+
+    def last_years_wages(self, person, job) -> float | None:
+        """What the employer paid the person last year for a job with a plan, with what it paid for jobs there that have ended,
+        which are not written."""
+        if job.retirement_account is None:
+            return None
+        there = [one for one in person.jobs if one.employer_pay is job.employer_pay]
+        ended = [one for one in there if one.retired and job is next(j for j in there if not j.retired)]
+        return sum(one.payroll_wages_in(self.start - 1) for one in (job, *ended)) or None
 
     @staticmethod
     def years_of_service(job) -> int | None:

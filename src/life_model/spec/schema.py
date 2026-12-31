@@ -939,7 +939,14 @@ class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
-    _OMIT_WHEN_NONE = ("espp", "remote_from", "detached", "covered_by_agreement", "years_of_service")
+    _OMIT_WHEN_NONE = (
+        "espp",
+        "remote_from",
+        "detached",
+        "covered_by_agreement",
+        "years_of_service",
+        "last_year_payroll_wages",
+    )
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(
@@ -967,6 +974,13 @@ class Job(SpecModel):
         "money (match_vesting_years); a first year with a year_to_date counts. Default: none.",
         unit="years",
         core="Job.years_of_service",
+    )
+    last_year_payroll_wages: NonNegativeMoney | None = spec_field(
+        None,
+        description="The payroll wages this employer paid the person last year (in the U.S. box 5 of the W-2), by which somebody "
+        "of 50 or more can have to make their catch-up contributions as Roth ones. Unset: not known, and they need not.",
+        unit="money",
+        core="Job.payroll_wages_in",
     )
     espp: EmployeeStockPurchasePlan | None = spec_field(
         None, description="Employee stock purchase plan of this job.", core="StockPlan.espp"

@@ -594,9 +594,13 @@ class Job(LifeModelAgent):
 
     def payroll_wages_in(self, year: int) -> float:
         """The payroll wages this employer paid in ``year`` of the run: the paychecks' (:attr:`Payroll.payroll_wages`)
-        and those paid another way (a stock vest). 0 for a year before the run, whose wages are not known, and for a
-        business, whose profit is not wages."""
+        and those paid another way (a stock vest). 0 for a year before the run whose wages are not given
+        (:meth:`note_payroll_wages`), and for a business, whose profit is not wages."""
         return self._payroll_wages.get(year, 0.0)
+
+    def note_payroll_wages(self, year: int, wages: float) -> None:
+        """Note the payroll ``wages`` of a ``year`` before the run."""
+        self._payroll_wages[year] = wages
 
     def _plan_pay(self, paycheck: "Payroll") -> float:
         """``paycheck``'s plan pay: the first plan's that has one, else the gross pay."""

@@ -855,6 +855,8 @@ class _Builder:
             **_situs(job),
         )
         built.years_of_service = job.years_of_service or 0
+        if job.last_year_payroll_wages:
+            built.note_payroll_wages(self.model.start_year - 1, job.last_year_payroll_wages)
         return built
 
     def build_stock_compensation(self, job_agent, job: s.Job) -> None:
