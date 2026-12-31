@@ -132,11 +132,11 @@ def _cases() -> dict:
         "prepay_mortgage": [
             (
                 homeowners,
-                {**_LAST_DAY, "person": "john", "action": "prepay_mortgage", "home": "house", "cash_fraction": 0.5},
+                {**_LAST_DAY, "person": "john", "action": "prepay_mortgage", "home": "house", "cash_pct": 50},
             ),
             (
                 single,
-                {**_LAST_DAY, "person": "kim", "action": "prepay_mortgage", "home": "kim_home", "cash_fraction": 1},
+                {**_LAST_DAY, "person": "kim", "action": "prepay_mortgage", "home": "kim_home", "cash_pct": 100},
             ),
         ],
         "change_spending": [

@@ -79,6 +79,10 @@ for (const [name, start] of Object.entries({
   add("add a person", edit.addPerson(start));
   const { id } = edit.addPerson(start).people.at(-1);
   if (start.people.length === 1) add("add a spouse", edit.setMarried(edit.addPerson(start), start.people[0].id, id, true));
+  if (country === "CA" && start.people.length === 1) {
+    const last_lived_in_own_home = [start.people[0].id, id].map((person) => ({ person, year: start.meta.start_year - 1 }));
+    add("a spouse who sold a home, removed", edit.removePerson({ ...edit.addPerson(start), canada: { last_lived_in_own_home } }, 1));
+  }
   if (start.people.length === 2) add("divorce", edit.setMarried(start, start.people[0].id, start.people[1].id, false));
   if (edit.canEditRates(start))
     for (const rate of Object.keys(edit.RATES)) {

@@ -358,7 +358,8 @@ notes go in the git-ignored `CLAUDE.local.md`.
   A spec field sits on what it describes: there is one `Person`, with no block per country, so a choice on a return is
   a `tax_elections` item, a pension record a `public_pensions` entry, and an employer's or an account's fact is on the
   job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
-  `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`.
+  `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`. A format that no release
+  has shipped may still change without a new `SPEC_VERSION`: the same stages of `spec/migrate.py` move its earlier spellings.
   `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). Where a spec
   person lives is one list, `people[].residency`, which every reader takes from `spec.residence.residences`. `state`
   without a `country`, `meta.default_state` and `Person(state=)` name the country whose spec fragment keeps the field

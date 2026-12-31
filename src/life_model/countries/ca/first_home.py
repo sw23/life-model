@@ -23,8 +23,8 @@ the ``buy_home`` event's ``canada.first_time_buyer`` states it, and the validato
 contradict the homes in the spec.
 
 A home that is owned is taken to be lived in, as in :mod:`~life_model.countries.ca.property`, and one the spouse owned counts
-from the marriage. A home sold before the run is known only from ``accounts[].canada.last_lived_in_own_home``, the person's or
-their spouse's. The "grace" is the 30 days before a withdrawal in which the buyer may already own the home: a month in a
+from the marriage. A home sold before the run is known only from ``canada.last_lived_in_own_home``, the person's or their
+spouse's. The "grace" is the 30 days before a withdrawal in which the buyer may already own the home: a month in a
 model of months.
 
 The home that is bought must be in Canada, and the person who withdraws must get a share of it: they buy it, or their spouse
@@ -142,7 +142,6 @@ def married_since(person: Any) -> int | None:
 def _homes_of(owner: Any, own: bool) -> Iterable[Owned]:
     """The homes ``owner`` has or had, for ``owner`` (``own``) or for their spouse."""
     from ...model import EventKind
-    from .. import item_block
 
     profile = owner.profile("CA")
     for home in owner.model.registries.homes.get_items(owner):
@@ -154,13 +153,8 @@ def _homes_of(owner: Any, own: bool) -> Iterable[Owned]:
             bought = None if home is None else home.purchase_period
             since = None if bought is None else month_number(*bought)
             yield Owned(since, month_number(event.year, event.month), own or (home is not None and home.joint))
-    last_years = [
-        block.last_lived_in_own_home
-        for account in owner.model.registries.registered_accounts.get_items(owner)
-        if (block := item_block(account, "CA")) is not None and block.last_lived_in_own_home is not None
-    ]
-    if last_years:
-        yield Owned(None, month_number(max(last_years), _MONTHS), own)
+    if profile.last_lived_in_own_home is not None:
+        yield Owned(None, month_number(profile.last_lived_in_own_home, _MONTHS), own)
 
 
 def owned_homes(person: Any) -> list[Owned]:

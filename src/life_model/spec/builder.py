@@ -1232,6 +1232,7 @@ class _Builder:
             purchase_year=home.purchase_year,
             joint=home.joint,
             community_property=home.community_property,
+            inherited_from=home.inherited_from,
             **_situs(home),
         )
 
