@@ -20,6 +20,8 @@
 import unittest
 import warnings
 from dataclasses import replace
+from functools import partial
+from typing import ClassVar
 
 from ..account.bank import BankAccount
 from ..countries.us.agents.job401k import Job401kAccount
@@ -209,6 +211,92 @@ class TestPlans(_Case):
         ann.savings_policy = SavingsPolicy(cash_floor=10_000, sweep_to=roth)
         self.model.run()
         self.assertGreaterEqual(roth.balance, 7_500)
+
+
+class TestPayThatComesLaterInTheYear(_Case):
+    """A contribution comes before the year's compensation is known. One made in a year whose scheduled events can still
+    bring some goes in, and December takes out what is over it."""
+
+    def january_plan(self, *events, amount=7_000):
+        """Ann's Roth IRA in 2027, with a plan that pays in January, a job until June 2026 and ``events`` of 2027."""
+        self.start(2027)
+        ann = self.person("Ann", 60_000, end="2026-06")
+        roth = self.ira(RothIRA, ann)
+        ann.add_contribution_plan(ContributionPlan(roth, amount_annual=amount, months=1, start="2027-01"))
+        LifeEvents(
+            self.model, [LifeEvent(2027, name, partial(event, ann), month=month) for name, event, month in events]
+        )
+        self.model.run()
+        return roth
+
+    def new_job(self, pay, person):
+        Job(person, company="New", role="Clerk", salary=Salary(self.model, base_annual=pay, raise_pct=0))
+
+    def test_a_job_that_an_event_starts(self):
+        # Six months of 80,000; six of 6,000.
+        self.assertAlmostEqual(self.january_plan(("job", partial(self.new_job, 80_000), 7)).balance, 7_000)
+        self.assertAlmostEqual(self.january_plan(("job", partial(self.new_job, 6_000), 7)).balance, 3_000)
+
+    def test_an_event_that_brings_no_pay(self):
+        self.assertAlmostEqual(self.january_plan(("holiday", lambda ann: None, 7)).balance, 0)
+        self.assertAlmostEqual(self.january_plan().balance, 0)
+
+    def test_the_last_pay_of_a_job_that_has_ended(self):
+        # Wages belong to the year they are paid in (Treas. Reg. §1.451-1(a)): a bonus of 4,000 paid in January.
+        def bonus(ann):
+            ann.income.add_wages(ordinary_amount=4_000, fica_wages=4_000)
+            ann.receive_cash(4_000, source="last bonus")
+
+        self.assertAlmostEqual(self.january_plan(("bonus", bonus, 1)).balance, 4_000)
+
+    def household(self, *events, people=(), **fields):
+        """The Roth IRA contributions kept by Alex, 40, who has no job until ``events`` start one, by the end of 2027."""
+        accounts = [{"kind": "bank", "id": "bank", "balance": 200_000}]
+        accounts.append({"kind": "roth_ira", "id": "roth", "balance": 0, "growth_pct": 0})
+        data = {"spec_version": 2, **minimal(accounts=accounts, **fields), "events": list(events)}
+        data["people"] += people
+        data["meta"]["end_year"] = 2027
+        if "jobs" not in fields:
+            del data["people"][0]["jobs"]
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built = build_household(HouseholdSpec.model_validate(data))
+            built.model.checks = "strict"
+            built.model.run()
+        return built.items["roth"].balance
+
+    SWEEP: ClassVar[dict] = {"savings_policy": {"cash_floor": 1_000, "sweep_to": "roth", "start_year": 2027}}
+
+    def event(self, action, month, **terms):
+        return {"action": action, "person": "alex", "at": {"year": 2027, "month": month}, **terms}
+
+    def test_a_sweep_and_a_dated_contribution_before_the_job(self):
+        job = self.event("change_job", 7, new_job={"company": "Co", "salary_annual": 60_000})
+        self.assertGreaterEqual(self.household(job, **self.SWEEP), 7_000)
+        money = self.event("contribute", 2, account="roth", amount=5_000)
+        self.assertAlmostEqual(self.household(job, money), 5_000)
+
+    def test_a_marriage_to_somebody_who_works(self):
+        bo = {**minimal(id="bo", name="Bo")["people"][0]}
+        bo["jobs"][0]["id"] = "bo_job"
+        marriage = self.event("marry", 6, spouse="bo")
+        self.assertGreaterEqual(self.household(marriage, people=[bo], **self.SWEEP), 7_000)
+        idle = {k: v for k, v in bo.items() if k != "jobs"}
+        self.assertEqual(self.household(marriage, people=[idle], **self.SWEEP), 0)
+
+    def test_scheduled_events_of_the_spec_that_bring_no_pay(self):
+        expense = self.event("one_time_expense", 9, amount=1_000)
+        later = self.event("change_job", 7, new_job={"company": "Co", "salary_annual": 60_000, "start_year": 2028})
+        for event in (expense, later):
+            with self.subTest(action=event["action"]):
+                self.assertEqual(self.household(event, **self.SWEEP), 0)
+
+    def test_severance(self):
+        # The job stops in January 2027: 5,000 of pay for the month and 1,000 of severance.
+        job = {"id": "job", "company": "Co", "salary_annual": 60_000}
+        stop = self.event("change_job", 1, job="job", stop=True, severance=1_000)
+        plan = [{"account": "roth", "amount_annual": 7_000, "months": 1, "start": "2027-01"}]
+        self.assertAlmostEqual(self.household(stop, jobs=[job], contribution_plans=plan), 6_000)
 
 
 class TestAPartFirstYear(_Case):
