@@ -32,7 +32,6 @@ def couple(titled: list, other: list, *accounts: dict, spending: float = 120000,
     robin["spending"] = {"amount_annual": 0, "growth_pct": 0}
     spec["people"].append(robin)
     spec["relationships"] = {"marriages": [{"spouses": ["pat", "robin"]}]}
-    spec["meta"]["accepted_warnings"] += ["missing_spending"]
     return spec
 
 
