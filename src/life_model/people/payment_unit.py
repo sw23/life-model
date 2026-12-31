@@ -588,6 +588,7 @@ class PaymentUnit:
                     sink=None if to_account is not None else (sink or cause),
                     cause=cause,
                     agent=account.person,
+                    fx_cost=0.0 if own == currency else taken * fx.cost_pct / 100,
                 )
         return amount
 
@@ -1895,29 +1896,49 @@ class BillLine:
         if self.amount < 0 and funding is None:
             # A refund line in a currency that nets to a refund: what arrives in the payer's currency, net of the
             # spread.
-            self._post_cash(ledger, payer, _received_for(model, payer, self.amount, currency))
+            self._post_converted_cash(
+                ledger, payer, _received_for(model, payer, self.amount, currency), self.amount, currency
+            )
             return
         if funding is None or self.amount <= 0:
             # A charge line in a currency that nets to a refund is grossed up for the spread; a refund line in a
             # currency that nets to a charge reduces what the banks converted for it, at the same rate.
-            self._post_cash(ledger, payer, _source_for(model, payer, self.amount, currency))
+            self._post_converted_cash(
+                ledger, payer, _source_for(model, payer, self.amount, currency), self.amount, currency
+            )
             return
         remaining = self.amount
         while remaining > 0 and funding:
             account, available, ratio = funding[0]
             paid = remaining if remaining - available < 0.005 else available
-            self._post_cash(ledger, account, paid if ratio == 1.0 else paid * ratio)
+            self._post_converted_cash(ledger, account, paid if ratio == 1.0 else paid * ratio, paid, currency)
             remaining -= paid
             if available - paid < 0.005:
                 funding.popleft()
             else:
                 funding[0] = (account, available - paid, ratio)
         if remaining > 0:
-            self._post_cash(ledger, payer, _source_for(model, payer, remaining, currency))
+            self._post_converted_cash(
+                ledger, payer, _source_for(model, payer, remaining, currency), remaining, currency
+            )
 
-    def _post_cash(self, ledger, account, amount: float) -> None:
+    def _post_converted_cash(self, ledger, account, amount: float, billed: float, currency: str) -> None:
+        """Post the ``amount`` that ``account`` gave for ``billed`` of the line, in ``currency``: what it gave beyond that at
+        the month's rate is the spread of the conversion."""
+        fx, own = ledger.model.fx, _currency_of(account, currency)
+        converts = fx.cost_pct and own != currency
+        self._post_cash(ledger, account, amount, amount - fx.convert(billed, currency, own) if converts else 0.0)
+
+    def _post_cash(self, ledger, account, amount: float, fx_cost: float = 0.0) -> None:
         ledger.post_transfer(
-            amount, account, self.to_account, self.kind, sink=self.sink, cause=self.cause, agent=self.member
+            amount,
+            account,
+            self.to_account,
+            self.kind,
+            sink=self.sink,
+            cause=self.cause,
+            agent=self.member,
+            fx_cost=fx_cost,
         )
 
 

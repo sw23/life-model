@@ -120,7 +120,8 @@ def render() -> str:
         "the year, such as a decedent, keeps its flows in that year's total); the others are balances read",
         "at the year end. In a model that holds more than one currency, each owner's money is converted into",
         "the reporting currency before it is summed (a flow at the year's average rate, a balance at the",
-        "month's rate; a person's own stats are kept in the reporting currency as they accrue, and what a",
+        "month's rate; the stats of a person, a child or dependent and health costs are kept in the reporting",
+        "currency as they accrue, each at its month's rate, and what a",
         "U.S. return figures for the year is converted at the year's average rate).",
         "",
         "**Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default",
@@ -192,6 +193,11 @@ def render() -> str:
         "| Owner | The name of the person the agent belongs to (a person's own name). |",
         "| Salary | This year's base salary (`Salary` rows), read before the year-end raise. |",
         "| Spending Base | This year's base spending (`Spending` rows), read before the year-end increase. |",
+        (
+            "| Currency | What the row's money is in (ISO 4217): the reporting currency for a person, their family, a"
+            " child or dependent and health costs, else the agent's own that year. Written only by a model that holds more"
+            " than one currency. |"
+        ),
         "",
         "`model.add_agent_stat(title, attr, pre_post=True)` adds a column read before the year-end",
         "escalators the same way.",

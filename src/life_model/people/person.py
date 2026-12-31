@@ -1224,6 +1224,7 @@ class Person(LifeModelAgent):
             if not include_reserve and getattr(account, "reserve", False):
                 break
             own = getattr(account, "currency", None) or currency
+            fx_cost = 0.0
             if own == currency:
                 taken = account.withdraw(remaining)
                 remaining -= taken
@@ -1231,6 +1232,7 @@ class Person(LifeModelAgent):
                 need = fx.convert(remaining, currency, own) / spread
                 taken = account.withdraw(need)
                 remaining -= remaining if taken >= need else fx.convert(taken * spread, own, currency)
+                fx_cost = taken * fx.cost_pct / 100
             if kind is not None and taken > 0:
                 ledger.post_transfer(
                     taken,
@@ -1240,6 +1242,7 @@ class Person(LifeModelAgent):
                     sink=None if to_account is not None else (sink or cause),
                     cause=cause,
                     agent=self,
+                    fx_cost=fx_cost,
                 )
         return remaining
 

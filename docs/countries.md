@@ -821,8 +821,9 @@ home's (rent in the apartment's), a loan payment in the loan's, carried debt in 
 balance, instalments and year-end lines in that system's currency. In a model with more than one currency the payment
 unit pays its lines currency by currency. The banks in the bill's currency pay first, then the others, each group in
 its usual order (lowest yield first); a bank in another currency pays what converts into the amount still due at this
-month's rate, net of the FX spread (`ledger.source_amount_for`), and the line is posted from it in its own currency (a transfer's destination,
-such as a tax balance or a loan, receives the line's amount after conversion). The waterfall's later steps raise the
+month's rate, net of the FX spread (`ledger.source_amount_for`), and the line is posted from it in its own currency, with
+the spread as an `fx_cost` entry beside it (a transfer's destination, such as a tax balance or a loan, receives the
+line's amount after conversion). The waterfall's later steps raise the
 remaining gap, in the payment currency, into each member's bank; within a step a member's accounts in the bank's
 currency are drawn first, the others through `post_transfer`, and the bank is credited with what arrives. Income
 lands converted too (`Person.receive_cash(..., currency=)`, `ledger.post_inflow`). The unit's cash
@@ -1105,6 +1106,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
 | `financed_fee_pct` | The most that a fee the household's new mortgage lends besides the price can be, in percent of the rest of the loan (the U.S.: 3.3, the highest VA funding fee). The validator takes a loan above the price less the down payment by up to that as such a fee (`financed_fee`), and refuses a larger one. Default: 0. |
+| `upfront_insurance_months(fee, loan, made)` | The months for which such a fee, lent besides `loan` in the month `made`, insures the mortgage (`Mortgage.upfront_insurance`, which a tax system can deduct over them): 1 for one that counts at once, None for a fee that is not for insurance (the U.S.: 84 for the FHA's 1.75%, 1 for the VA's and the USDA's rates). Default: None. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country, whether or not somebody inherits (`estate.inheritor` is None when nobody does). |
 | `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 
@@ -1261,8 +1263,8 @@ records hold (`SpecFragment.documents`; the household's default country when the
 - **Itemized deductions in other currencies.** The U.S. return converts its inputs into dollars at the year's
   average rate: a foreign home's mortgage interest and property tax, and the medical costs, cash and property gifts,
   donor-advised fund contributions and long-term-care premiums by the currency each agent booked them in (a move can
-  split a year's costs between currencies). A long-term-care policy's payout comes off the care costs in the
-  spending's currency, and HSA reimbursements are taken to be in dollars.
+  split a year's costs between currencies). A long-term-care policy's payout comes off the care costs booked in its
+  own currency first, then off the others, and HSA reimbursements are taken to be in dollars.
 - **A renewed mortgage** carries one grandfathered balance in its renewal state (the largest of the caps of the
   systems taxing the borrower), and a loan resumed from it gives that balance to every system with a grandfather
   month.
@@ -1270,8 +1272,7 @@ records hold (`SpecFragment.documents`; the household's default country when the
   [moving-between-countries.md](moving-between-countries.md), with the U.S. side (citizens abroad, dual-status
   years, non-resident aliens, Form 1116 and Form 2555, foreign accounts and PFICs, §988, estates, Medicare abroad)
   in its "The United States" section.
-- **Currencies.** A person's U.S. tax stats are in dollars whatever the reporting currency; `explain()`'s ledger
-  sections add amounts in their own currencies. The cost bands of children and long-term care and the end-of-life
+- **Currencies.** The cost bands of children and long-term care and the end-of-life
   costs are the residence country's cost levels, in its currency, which is the spending's (an entered cost is the
   spending's); medical cost bands are in the health system's currency and insurance premiums in the policy's, both
   converted. Inheritances are converted: a

@@ -9,7 +9,7 @@ These are what the ``life-model`` command line, the MCP server and an LLM tool d
 Each takes a household spec in any form :func:`load_spec` accepts (a
 :class:`~life_model.spec.HouseholdSpec`, a dict, YAML/JSON text, or a path) and is a thin layer over
 :mod:`life_model.spec` (build, validate) and :class:`~life_model.results.RunResult` (outputs). The
-spec's JSON Schema (``life_model.spec.json_schema()``) is their input schema.
+spec's JSON Schema (``life_model.spec.json_schema()``, or part by part :func:`schema`) is their input schema.
 
 ::
 
@@ -62,6 +62,8 @@ COLLECT_MODES = ("year", "month")
 SUMMARY_COLUMNS = ("Year", "Income", "Taxes", "Spending", "Housing", "Bank Balance", "Debt", "Net Worth")
 #: The columns that together hold every country's taxes, in the frame of any household but a U.S.-only one.
 NEUTRAL_TAX_COLUMNS = ("Income Tax", "Payroll Contributions")
+#: The ``section`` of :func:`schema` that is all of it.
+WHOLE_SCHEMA = "all"
 #: Event kind that marks a year the household could not pay its bills (carried as new debt).
 SHORTFALL_KIND = "shortfall_debt"
 
@@ -142,8 +144,11 @@ def unreadable(error: Exception) -> str:
 
 
 def _read_data(source: "str | Path", what: str) -> Any:
-    """The data of a YAML or JSON file, or of YAML or JSON text (``source`` a ``str``); ``what`` names it in errors."""
+    """The data of a YAML or JSON file, or of YAML or JSON text (``source`` a ``str``); ``what`` names it in errors. A key
+    given twice in one place is one."""
     import yaml
+
+    from .spec.text import read_text
 
     name = what
     try:
@@ -151,8 +156,11 @@ def _read_data(source: "str | Path", what: str) -> Any:
             name = str(source)
             if not source.is_file():
                 raise FileNotFoundError(f"No such {what} file: {source}")
-            source = source.read_text(encoding="utf-8")
-        return yaml.safe_load(source)
+            return read_text(source.read_text(encoding="utf-8"), "json" if source.suffix.lower() == ".json" else "yaml")
+        if source.lstrip().startswith("{"):
+            with contextlib.suppress(json.JSONDecodeError):  # else it is a YAML mapping in braces
+                return read_text(source, "json")
+        return read_text(source, "yaml")
     except (yaml.YAMLError, ValueError) as error:
         raise InputError(f"{name}: {unreadable(error)}") from None
 
@@ -222,6 +230,22 @@ def list_examples() -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def schema(section: str | None = None) -> dict[str, Any]:
+    """The household spec's JSON Schema: ``{"schema": ...}`` for all of it, or one ``section`` of it
+    (:func:`~life_model.spec.schema_section`), or for ``section="index"`` the list of the sections, ``{"sections":
+    ...}`` (:func:`~life_model.spec.schema_index`)."""
+    from .spec import UnknownSectionError, json_schema, schema_index, schema_section
+
+    if section is None or section == WHOLE_SCHEMA:
+        return {"schema": json_schema()}
+    if section == "index":
+        return {"sections": schema_index()}
+    try:
+        return schema_section(section)
+    except UnknownSectionError as error:
+        raise InputError(str(error)) from None
 
 
 def _replace_meta(spec: "HouseholdSpec", **updates: Any) -> "HouseholdSpec":
@@ -741,12 +765,14 @@ def parse_assignment(text: str) -> tuple[str, Any]:
     and flow collections such as ``{action: retire, ...}``)."""
     import yaml
 
+    from .spec.text import read_text
+
     if "=" not in text:
         raise InputError(f"Expected PATH=VALUE, got {text!r}")
     path, raw = text.split("=", 1)
     try:
-        value = yaml.safe_load(raw) if raw.strip() else ""
-    except yaml.YAMLError as error:
+        value = read_text(raw, "yaml") if raw.strip() else ""
+    except (yaml.YAMLError, ValueError) as error:
         raise InputError(f"Cannot read the value of {path!r}: {unreadable(error)}") from None
     return path.strip(), value
 

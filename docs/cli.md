@@ -44,8 +44,8 @@ U.S. dollar (`meta.reporting_currency: CAD`) also gets a `currency` key in its `
 formats its money in that currency (`CA$1,234`); a U.S. summary has no `currency` key.
 
 Seeds are 0 or more, `--workers` is at least 1, and the last year may not be before the first: anything else is
-invalid input (exit code 2), like a spec, change or records file that is not valid YAML or JSON. The message for such
-a file gives the line and column.
+invalid input (exit code 2), like a spec, change or records file that is not valid YAML or JSON, or that gives a key
+twice in one place (only the last would count). The message for such a file gives the line.
 
 ### `run`
 
@@ -173,7 +173,8 @@ differ when the household has random draws: a stochastic economy (`--scenario st
 `economy.mode: stochastic`), stochastic mortality or long-term-care need; otherwise the output says
 every trial was identical. `--out DIR` writes every trial's yearly frame and events (`model.parquet`
 / `events.parquet` with `Trial` and `Seed` columns, or `.csv`) plus `meta.json` and `summary.json`. A trial's frame has
-the columns of `run`'s. The worker processes end with the command, however it ends.
+the columns of `run`'s. The worker processes end with the command, however it ends: Ctrl-C ends the study and them at once, in the middle of
+their trials, and nothing is written.
 
 ### `migrate`
 
@@ -185,8 +186,24 @@ replaces a file that is already there. Comments are kept. With `--json`, `files`
 
 ### `schema`
 
-`life-model schema` prints the household spec's JSON Schema: the input schema of every function
-and tool on this page.
+`life-model schema [SECTION | --index]`
+
+Prints the household spec's JSON Schema: the input schema of every function and tool on this page. All of it is several
+hundred thousand characters, so it can also be read in parts. `--index` lists the sections with a line for each, and `SECTION`
+prints one:
+
+- a field: `meta`, `economy`, `people`, `events`, or a field of a person that holds more than a plain value (`accounts`,
+  `jobs`, `spending`);
+- one kind of a list that has several, as `list.kind`: `accounts.roth_ira`, `events.retire`, `debts.car`,
+  `insurance.ltc`; the kind alone will do when no other list has it (`retire`);
+- a model by its name: `Person`, `Mortgage`, `Payroll`.
+
+The name of a section may also start with its group in the index: `household.meta`, `people.jobs`, `parts.Mortgage`.
+
+A section has `schema` (the JSON Schema of the field with the models it holds, or of the model: every field with its
+description and unit, `x-unit`) and `refers_to`: the sections that its `$ref`s to other models are in, with a line for
+each. An unknown name exits 2 and suggests the nearest ones. In Python: `life_model.spec.json_schema()`,
+`schema_index()` and `schema_section(name)`.
 
 ### `examples`
 
@@ -219,7 +236,11 @@ Failure:
 |---|---|---|
 | 0 | Success | (none) |
 | 2 | Invalid input: the spec fails the schema or the validator, an unknown example or scenario, a year outside the run, a last year before the first, a file that is not valid YAML or JSON, a bad change path, a refused or unwritable output path, a country `reconcile` does not support, bad flags | `validation` |
+| 130 | Interrupted (Ctrl-C) | `interrupted` |
 | 1 | Any other error while running | `runtime` |
+
+Ctrl-C ends a command this way once it has started. In the first second or two, while Python is still importing the
+package, it ends the process with a traceback and no JSON object, as the interrupt it is (a shell shows 130 there too).
 
 Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_year`,
 `final_net_worth`, `final_balances`, `totals`, `shortfall_years`, `conservation_failures`,
@@ -229,7 +250,8 @@ Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_y
 summaries (each with its `yearly` rows), `deltas` (`total_taxes` is null, never 0, when a run has no tax column),
 `montecarlo` and, when the change makes no difference, `note`; `montecarlo` has `summary` (`trials`, `dollars`, `years`,
 `success_rate`, `success_definition`, `final_net_worth` percentiles, `trials_differ`) and `files`;
-`schema` has `schema`; `examples` has `examples` and `scenarios`. Every success also lists the
+`schema` has `schema`, with a section also `section` and `refers_to`, and with `--index` only `sections` (a mapping of
+each group's sections to their lines); `examples` has `examples` and `scenarios`. Every success also lists the
 validator and engine `warnings` raised while running.
 
 ## Python functions
@@ -250,6 +272,7 @@ mc = api.run_montecarlo("my-models/h.yaml", n=500, scenario="stochastic", seed=7
 print(api.montecarlo_summary(mc)["success_rate"])
 report = life_model.reconcile("my-models/h.yaml", 2025)  # ReconciliationReport
 print(report.to_markdown())
+print(api.schema("accounts.roth_ira")["schema"])  # one section of the spec's JSON Schema
 ```
 
 A spec argument may be a `HouseholdSpec`, a dict, YAML/JSON text or a path. `run`, `explain`,
@@ -278,14 +301,19 @@ claude mcp add life-model -- life-model mcp       # Claude Code; or python -m li
 | `compare_change` | Base vs changed run (`change` merge patch and/or `sets`), deltas, optional `montecarlo`. |
 | `explain_year` | The markdown account of one year. |
 | `reconcile_household` | A simulated year against the actual records (`actuals` / `actuals_path`, or the spec's). |
-| `get_schema` | The household spec JSON Schema. |
+| `get_schema` | The household spec JSON Schema in parts (those of `life-model schema`, above): without arguments the index (`sections`), with `section` one of them, and with `section: "all"` the whole schema, several hundred thousand characters. |
 | `list_examples` | The example specs (`include_spec` for their YAML) and the scenarios. |
 
 Each tool takes the household as exactly one of `spec` (an object or YAML/JSON text), `spec_path`
-(a file the server can read) or `example`, and returns an object with `ok`, mirroring `--json`
-(a failure carries `error.kind`, `error.message` and `findings`, and is not marked `isError`). The other arguments are
+(a file the server can read) or `example`, and returns an object with `ok`, mirroring `--json`. The other arguments are
 those of the matching command, and each is described in the tool's schema. `real_terms` reports start-year money
-(`real_dollars` is its alias). An argument the tool does not have, or one of the wrong type, is refused with `isError`.
+(`real_dollars` is its alias).
+
+**A failed call** has `ok: false` with `error.kind`, `error.message` and `findings`, and its result is marked `isError`,
+so a client can tell without reading the body. A household that is not valid fails every tool that runs it. It does not
+fail `validate_household`, whose answer it is: that call has `ok: true`, `valid: false` and the findings, also for a spec
+that does not match the schema or is not YAML (a file that does not exist is a failure). An argument the tool does not
+have, or one of the wrong type, is refused before the tool runs: `isError` with a message in plain text, not an object.
 
 **Several calls, and long ones.** The tools run one at a time, so a call waits for the one before it; the server
 answers pings meanwhile. `montecarlo` is at most 1,000 trials of each household, in at most 4 worker processes: use
