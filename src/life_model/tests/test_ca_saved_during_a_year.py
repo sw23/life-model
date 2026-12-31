@@ -314,6 +314,18 @@ class TestThePensions(SavedHouseholdCase):
         self.assertAlmostEqual(later.years, 20.2 + 18 / 12)
         self.assert_goes_on(saved[5].model_dump(mode="json", by_alias=True, exclude_none=True), 1, 6)
 
+    def test_instalments_end_with_a_death(self):
+        """Payments due on or after the date of the death do not have to be made (CRA, Payment due dates)."""
+        filed = [returned("pat", 2025, 80_000) | {"net_tax_owing": 12_000}, returned("robin", 2025, 20_000)]
+        pat = resident("Pat", "1960-06", [bank(200_000)])
+        robin = resident("Robin", "1962-03")
+        events = [event("die", "pat", 2026, 8)]
+        spec = in_canada(pat, robin, married=True, end=2028, events=events, canada={"earlier_returns": filed})
+        self.assert_goes_on(spec, 8, 10)
+        model, _ = self.saves(spec)
+        paid = {e.month: e.amount for e in model.ledger.entries if e.year == 2026 and "instalment" in str(e.cause)}
+        self.assertEqual(paid, {3: 3_000, 6: 3_000})
+
 
 class TestAHouseholdDescribedInJuly(unittest.TestCase):
     def test_a_pay_stub_and_what_went_into_the_plans(self):
