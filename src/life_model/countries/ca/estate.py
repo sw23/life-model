@@ -166,7 +166,8 @@ def leave_holdings(person: Any) -> None:
 
 def pass_funds(person: Any) -> None:
     """Pass on the RRSPs and RRIFs of ``person``, who died, that go on as their spouse's. An RRSP goes to a spouse past the age
-    for one as a RRIF (Income Tax Act, s.60(l) and 146(2)(b.4)), a new one: its minimum starts the next year, on their age. A
+    for one as a RRIF (Interpretation Bulletin IT-500R, paragraph 27, on s.60(l) of the Income Tax Act, and Information
+    Circular IC72-22, paragraph 11, on s.146(2)(b.4)), a new one: its minimum starts the next year, on their age. A
     RRIF goes on as it is. What they pay from now on is eligible pension
     income at any age, not what the spouse already has to report of them as the contributor to a spousal plan; the minimum
     stays on ``person``'s age (:func:`~life_model.countries.ca.accounts.taken_over`)."""

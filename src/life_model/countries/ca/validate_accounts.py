@@ -6,11 +6,12 @@
 """The validator checks of what a registered account's owner may have by their age, and of the events that come too late for an
 RRSP (among the neutral checks: the CA fragment's ``SpecFragment.check_points``). All are errors:
 
-* ``rrsp_past_conversion_age``: an RRSP held after the year its owner reaches the conversion age (Income Tax Act,
-  s.146(2)(b.4));
-* ``tfsa_before_eligibility_age``: money in a TFSA before the year its owner reaches the age for one (s.146.2(1),
-  "qualifying arrangement");
-* ``rrif_takes_no_contributions``: a contribution plan into a RRIF, or an event that contributes to one (s.146.3(2)(f));
+* ``rrsp_past_conversion_age``: an RRSP held after the year its owner reaches the conversion age (Information Circular
+  IC72-22, paragraph 11, on s.146(2)(b.4) of the Income Tax Act);
+* ``tfsa_before_eligibility_age``: money in a TFSA before the year its owner reaches the age for one (Information
+  Circular IC18-1, paragraph 13, on "qualifying arrangement" in s.146.2(1));
+* ``rrif_takes_no_contributions``: a contribution plan into a RRIF, or an event that contributes to one (Information Circular
+  IC78-18, paragraph 19, on s.146.3(2)(f): it accepts only what is transferred from another plan);
 * ``taken_over_birth_year_misplaced``: the field on an account that is not a RRIF of the start of the run;
 * ``event_after_rrsp_became_rrif``: a conversion of an RRSP, a contribution to it, or a Home Buyers' Plan withdrawal or a transfer
   to an FHSA from it, once it is a RRIF: after the conversion age, or after an event that converted it.

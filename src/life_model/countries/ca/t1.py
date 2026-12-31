@@ -126,8 +126,7 @@ class T1Facts:
     child_care_limit: float = 0.0
     #: Whether this is the return of the year of death.
     final: bool = False
-    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18;
-    #: Income Tax Act, s.60.03(1), "split-pension amount").
+    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18).
     split_share: float = 1.0
     #: Whether the person's spouse died in the year.
     widowed: bool = False
