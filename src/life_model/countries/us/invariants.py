@@ -7,7 +7,8 @@
 :mod:`life_model.invariants` for a model that involves the U.S.
 
 * ``contribution_limits`` (after ``no_draw_above_cash_floor``): 401(k) elective deferrals (402(g) + catch-up),
-  415(c) annual additions per plan, IRA and HSA contributions stay within the year's limits;
+  415(c) annual additions per plan, IRA and HSA contributions stay within the year's limits, and what the IRAs keep
+  within the return's compensation;
 * ``rmd_minimum`` (after ``payroll_maximums``): from the start age, each pre-tax IRA/401(k) paid out at least the
   prior year-end pre-tax balance over the Uniform Lifetime Table (or joint life) divisor (from the year-start snapshot
   of the pre-tax balances, :func:`pretax_balances`);
@@ -54,11 +55,47 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
     return out
 
 
+def _over_compensation(ctx: YearContext, ira: "dict[int | None, float]") -> list[Violation]:
+    """The returns whose members put more in IRAs (``ira``, by person), after what was taken out again at the year end, than
+    their compensation (IRC §219(b)(1)(B), (c)): wages, and each business's profit less the deductions for half the
+    self-employment tax and the owner's plan. A return that excludes foreign earned income is left out: it does not show
+    the compensation left. So are the contributions of somebody who died: an heir has the account."""
+    from .cross_border import EXCLUSION_SOURCE
+    from .tax.household import RETURNED_IRA_CONTRIBUTIONS
+
+    people = ctx.people()
+    returned: dict[int | None, float] = {}
+    for entry in ctx.entries:
+        if entry.cause in RETURNED_IRA_CONTRIBUTIONS and entry.from_account is not None:
+            returned[entry.agent_id] = returned.get(entry.agent_id, 0.0) + entry.amount
+    violations = []
+    for r in ctx.returns:
+        living = [m for m in r.member_ids if m in people and not people[m].is_deceased]
+        kept = sum(ira.get(member, 0.0) - returned.get(member, 0.0) for member in living)
+        if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
+            continue
+        business = sum(max(0.0, line.self_employment_income) for line in r.fica)
+        business -= r.self_employment_tax_deduction + r.adjustments.get("self_employed_plan", 0.0)
+        compensation = r.wages + max(0.0, business)
+        if kept > compensation + MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "contribution_limits",
+                    f"IRA contributions over the year's compensation: {kept:,.2f} contributed, limit {compensation:,.2f}",
+                    amount=kept - compensation,
+                    person_id=r.member_ids[0],
+                )
+            )
+    return violations
+
+
 def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
     catch-up) across a person's 401(k)s, 415(c) annual additions per employer (the dollar limit, without the
-    catch-up), the shared IRA limit (plus the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
-    month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
+    catch-up), the shared IRA limit (plus the age-50 catch-up) and the return's compensation
+    (:func:`_over_compensation`), and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for
+    every month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
     account now."""
     from .accounts import job_401k_catch_up_limit, regular_401k_deferrals
     from .agents.hsa import HealthSavingsAccount, HSAType
@@ -156,7 +193,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         catch_up = hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0
         limit = max((base + catch_up) * (1.0 if months == 12 else months / 12) for base, months in coverages)
         over(person_id, paid, limit, "HSA contributions")
-    return violations
+    return violations + _over_compensation(ctx, ira)
 
 
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:

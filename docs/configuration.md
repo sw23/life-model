@@ -602,6 +602,12 @@ Contribution limits are enforced per person per year and reset at year end:
   counts only the months it simulated. A solo 401(k) is not affected, since a business's profit is not wages.
 - `retirement.ira.contribution_limit` — one limit shared by a person's Roth and Traditional
   IRAs, plus the year's `limit_ira_catch_up` from age 50.
+  They take no more than the year's compensation, on a joint return the couple's (IRC §219(b)(1)(B) and (c), §408A(c)(2)):
+  wages, and business profit less half the self-employment tax and the owner's own plan contributions, but not a pension,
+  interest or Social Security. A contribution plan, a sweep or a dated contribution puts nothing in an IRA in a year in
+  which nobody on the return has been paid or has a job still to pay. What a year with some compensation leaves over it goes back to the
+  bank at the year end, the Roth IRA's first, and is not deducted. The validator warns of an IRA contribution that would
+  put nothing in (`ira_without_compensation`).
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus
   `catch_up_amount` from `catch_up_age`. Employer contributions count against the same limit. Both are
   prorated by the months of HDHP coverage an HSA states (`hdhp_start` / `hdhp_end`): a twelfth for each

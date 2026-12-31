@@ -18,6 +18,7 @@ from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
 from ....base_classes import Investment
 from ....ledger import FlowKind
+from ..accounts import US_IRA_LIMIT, may_have_compensation
 
 if TYPE_CHECKING:
     from ....jurisdiction import Jurisdiction
@@ -113,8 +114,14 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         by the caller) when given; otherwise it is posted as new money from ``source``. ``amount`` and the return
         are in ``from_account``'s currency: from an account in another currency, the room is converted and the
         account is credited with what ``post_transfer`` delivers.
+
+        An IRA takes nothing from a household account (a contribution plan, a sweep, a dated contribution) in a year in
+        which its owner cannot have compensation (:func:`~life_model.countries.us.accounts.may_have_compensation`).
         """
         if amount <= 0:
+            return 0.0
+        is_ira = self.limit_group == US_IRA_LIMIT.limit_group
+        if is_ira and from_account is not None and not may_have_compensation(self.person):
             return 0.0
         ledger = self.model.ledger
         if ledger.converts(from_account, self):

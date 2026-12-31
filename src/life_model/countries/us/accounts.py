@@ -275,6 +275,27 @@ def ira_contribution_limit(person, year: int) -> float:
     return US_IRA_LIMIT.limit(person, year)
 
 
+def may_have_compensation(person) -> bool:
+    """Whether ``person`` has had compensation this year, or a job still to pay some, or the spouse of a joint return has
+    (IRC §219(b)(1)(B) and (c)). Without any, an IRA takes nothing; with some, the year end takes out what is over it
+    (``tax/household.py``)."""
+    from .income_rules import ledger_self_employment_income, ledger_wages
+    from .profile import us_profile
+    from .tax.federal import FilingStatus
+
+    couple = [person]
+    if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
+        spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
+        if spouse is not None:
+            couple.append(spouse)
+    return any(
+        ledger_wages(p.income) > 0
+        or ledger_self_employment_income(p.income) > 0
+        or any(job.pay_months_left() for job in p.jobs)
+        for p in couple
+    )
+
+
 def _hsa_base(person, year, account) -> float:
     hsa_config = person.model.year_config.accounts.hsa
     family = account is not None and account.hsa_type.value == "Family"

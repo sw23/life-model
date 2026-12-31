@@ -421,7 +421,7 @@ class TestAUSCitizenInZY(unittest.TestCase):
         model, _sam, _zy, roth = self._run(feie=True, roth=True, wages=480_000)
         self.assertEqual(roth.balance, 0.0)
         frame = model.ledger.to_frame()
-        returned = frame[frame.cause == "excess Roth IRA contribution returned (MAGI over the limit)"]
+        returned = frame[frame.cause == "excess Roth IRA contribution returned (over compensation)"]
         out = returned[(returned.kind == "withdrawal") & (returned.currency == "USD")]
         self.assertAlmostEqual(out.amount.sum(), 7_000.0, places=6)
 

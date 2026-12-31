@@ -75,7 +75,10 @@ class TestAJobLeftInTheYear(_Case):
         self.assertEqual(self.deducted(self.person("Alex", 200_000, plan_pct=0, end="2024-06")), 7_000)
 
     def test_not_covered_the_year_after(self):
-        self.assertEqual(self.deducted(self.person("Alex", 400_000, plan_pct=5, end="2024-12"), year=2025), 7_000)
+        alex = self.person("Alex", 200_000, plan_pct=10, end="2024-12")
+        pay = Salary(self.model, base_annual=200_000, raise_pct=0)
+        Job(alex, company="A new employer", role="Analyst", salary=pay, start_year="2025-01")
+        self.assertEqual(self.deducted(alex, year=2025), 7_000)
 
     def test_a_job_that_goes_on(self):
         self.assertEqual(self.deducted(self.person("Alex", 100_000, plan_pct=10)), 0)

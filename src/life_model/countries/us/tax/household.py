@@ -60,6 +60,13 @@ if TYPE_CHECKING:
     from ..filing_unit import USFilingUnit
     from .tax import TaxesDue
 
+#: Ledger causes of an IRA contribution taken out again at the year end, by the limit it was over.
+EXCESS_TRADITIONAL_OVER_COMPENSATION = "excess traditional IRA contribution returned (over compensation)"
+EXCESS_ROTH_OVER_COMPENSATION = "excess Roth IRA contribution returned (over compensation)"
+EXCESS_ROTH_OVER_MAGI = "excess Roth IRA contribution returned (MAGI over the limit)"
+RETURNED_IRA_CONTRIBUTIONS = frozenset(
+    {EXCESS_TRADITIONAL_OVER_COMPENSATION, EXCESS_ROTH_OVER_COMPENSATION, EXCESS_ROTH_OVER_MAGI}
+)
 #: Ledger sources of the year-end adjustments posted by :func:`post_year_end_adjustments`.
 SE_DEDUCTION_SOURCE = "se_tax_deduction"
 #: What is business income for a net operating loss: an employee's wages count too (Form 172 instructions).
@@ -710,6 +717,55 @@ def _agi_before_ira_deduction(unit: "USFilingUnit") -> tuple[float, float]:
     return base, unit.taxable_social_security(additional_income=deducted)
 
 
+def _compensation(member: "Person") -> float:
+    """``member``'s compensation for the year (§219(b)(1)(B) and (f)(1); Pub. 590-A, "What Is Compensation?"): wages, and
+    self-employment earnings less the deductions for half the self-employment tax and the owner's own plan contributions
+    (a loss is not taken off the wages), without the foreign earned income the return excludes (§911(d)(9))."""
+    from ..cross_border import view_of
+
+    business = ledger_self_employment_income(member.income) + sum(
+        e.amount for e in member.income.legacy_entries() if e.source in (SE_DEDUCTION_SOURCE, "self_employed_plan")
+    )
+    view = view_of(member) if member.model.multi_country else None
+    excluded = view.excluded if view is not None else 0.0
+    return max(0.0, ledger_wages(member.income) + max(0.0, business) - excluded)
+
+
+def ira_compensation_limit(unit: "USFilingUnit", member: "Person") -> float:
+    """The most ``member`` may put in IRAs for the year by the compensation test: their own compensation (§219(b)(1)(B))
+    or, on a joint return when the spouse's is larger, that plus the spouse's less the spouse's own IRA contributions,
+    traditional and Roth (§219(c)(1))."""
+    own = _compensation(member)
+    if unit.filing_status != FilingStatus.MARRIED_FILING_JOINTLY:
+        return own
+    for spouse in unit.members:
+        if spouse is not member and _compensation(spouse) > own:
+            contributed = _ira_contributions(spouse, "traditional") + _ira_contributions(spouse, "roth")
+            return own + max(0.0, _compensation(spouse) - contributed)
+    return own
+
+
+def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
+    """Take out what the members put in IRAs above the compensation test, before the return is due (§408(d)(4)). A Roth
+    IRA may take what the limit leaves after the contributions to other IRAs (§408A(c)(2)), so its money goes first."""
+    for member in unit.members:
+        traditional, roth = _ira_contributions(member, "traditional"), _ira_contributions(member, "roth")
+        if traditional + roth <= 0:
+            continue
+        limit = ira_compensation_limit(unit, member)
+        roth_excess = roth - max(0.0, limit - traditional)
+        if roth_excess > 0.005:
+            _return_excess_roth(member, roth_excess, EXCESS_ROTH_OVER_COMPENSATION)
+        if traditional - limit > 0.005:
+            _return_excess_traditional(member, traditional - limit)
+    # The account of somebody who died may be an heir's by now, and keeps its money: only the deduction is cut.
+    died = next((m for m in unit.members if m.is_deceased), None)
+    if died is not None:
+        excess = sum(_ira_deducted(m) for m in unit.members) - sum(_compensation(m) for m in unit.members)
+        if excess > 0.005:
+            died.income.add(IncomeType.ORDINARY, excess, source="ira_deduction", currency=US_TAX_CURRENCY)
+
+
 def _spouse_covered(unit: "USFilingUnit", member: "Person") -> bool:
     """Whether ``member``'s spouse was an active participant this year: the other person on the return or, on a separate
     return, the spouse who files their own (one who died this year included). The model's spouses share a household, so
@@ -756,7 +812,12 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     traditional IRA deduction, less the income of the year's conversions to a Roth IRA (§408A(c)(3)(B)(i); Worksheet
     2-1, line 2: an in-plan 401(k) Roth rollover is not one). Neither includes the student loan interest deduction,
     posted after these.
+
+    What was put in over the year's compensation is taken out first, with or without phase-outs in the year's
+    parameters. The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth
+    limit's the lesser of the dollar limit and the compensation (Worksheet 2-2, line 6).
     """
+    _return_contributions_over_compensation(unit)
     params = unit.config.tax.federal.ira_phaseouts
     if params is None:
         return
@@ -776,22 +837,15 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
         contributed = _ira_contributions(member, "traditional")
-        if abroad is not None:
-            # §219(b)(1)(B) and (c): at most the U.S.-taxable compensation (the couple's on a joint return); wages the
-            # exclusion leaves out do not count (§911(d)(9)). An excess traditional contribution is returned with its
-            # deduction.
-            limit = min(limit, abroad.compensation_limit(member))
-            if contributed - limit > 0.005:
-                _return_excess_traditional(member, contributed - limit)
-                contributed = limit
         if contributed > 0:
-            nondeductible = contributed - _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            eligible = min(contributed, ira_compensation_limit(unit, member))
+            nondeductible = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
             if nondeductible > 0:
                 member.income.add(IncomeType.ORDINARY, nondeductible, source="ira_deduction", currency=US_TAX_CURRENCY)
                 _add_nondeductible_basis(member, nondeductible)
         roth = _ira_contributions(member, "roth")
         if roth > 0:
-            roth_contributions.append((member, limit, roth))
+            roth_contributions.append((member, min(limit, ira_compensation_limit(unit, member)), roth))
     if not roth_contributions:
         return
     with unit.capital_losses_netted():
@@ -808,7 +862,7 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         fraction = range_.fraction_allowed(roth_magi)
         allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
         if roth - allowed > 0.005:
-            _return_excess_roth(member, roth - allowed)
+            _return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI)
 
 
 def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
@@ -838,7 +892,8 @@ def _add_nondeductible_basis(member: "Person", amount: float) -> None:
 
 def _return_excess_traditional(member: "Person", excess: float) -> None:
     """A traditional IRA contribution over the compensation limit is withdrawn before the due date (a corrective
-    distribution; its earnings are ignored): its deduction is reversed and the money lands back in the bank."""
+    distribution; its earnings are ignored): its deduction is reversed and the money lands back in the bank. What the
+    account no longer holds was withdrawn already; it is not deducted either."""
     from ....ledger import FlowKind
 
     remaining = excess
@@ -854,7 +909,7 @@ def _return_excess_traditional(member: "Person", excess: float) -> None:
             ira,
             destination,
             FlowKind.WITHDRAWAL,
-            cause="excess traditional IRA contribution returned (over U.S.-taxable compensation)",
+            cause=EXCESS_TRADITIONAL_OVER_COMPENSATION,
             agent=member,
         )
         member.receive_cash(arrived, post=False)
@@ -862,9 +917,10 @@ def _return_excess_traditional(member: "Person", excess: float) -> None:
         remaining -= take
 
 
-def _return_excess_roth(member: "Person", excess: float) -> None:
-    """A Roth contribution over the MAGI-reduced limit is withdrawn before the due date (a corrective
-    distribution; its earnings are ignored) and lands back in the bank."""
+def _return_excess_roth(member: "Person", excess: float, cause: str) -> None:
+    """A Roth contribution over the limit is withdrawn before the due date (a corrective distribution; its earnings are
+    ignored) and lands back in the bank. ``cause`` names the limit: :data:`EXCESS_ROTH_OVER_MAGI` or
+    :data:`EXCESS_ROTH_OVER_COMPENSATION`."""
     from ....ledger import FlowKind
 
     remaining = excess
@@ -881,7 +937,7 @@ def _return_excess_roth(member: "Person", excess: float) -> None:
             ira,
             destination,
             FlowKind.WITHDRAWAL,
-            cause="excess Roth IRA contribution returned (MAGI over the limit)",
+            cause=cause,
             agent=member,
         )
         member.receive_cash(arrived, post=False)
@@ -1009,8 +1065,7 @@ def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -
             if contributed <= 0:
                 continue
             limit = ira_contribution_limit(member, member.model.year)
-            if abroad is not None and abroad.excluded > 0:
-                limit = min(limit, abroad.compensation_limit(member))
+            contributed = min(contributed, ira_compensation_limit(unit, member))
             change = _ira_deducted(member) - _ira_deduction_allowed(unit, member, contributed, limit, magi)
             if change:
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)

@@ -1,0 +1,303 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""An IRA takes no more than the year's compensation, on the published 2026 year of the packaged ``tax_years`` table.
+
+* IRC §219(b)(1): the contribution is at most the dollar limit or "the compensation includible in the individual's gross
+  income", if less. Pub. 590-A, "What Is Compensation?": wages (Form W-2 box 1) and self-employment earnings less half the
+  self-employment tax and the owner's own plan contributions; a business's loss is not taken off the wages. Pensions,
+  interest and Social Security are not compensation.
+* §219(c): on a joint return the spouse with less may use the couple's, less what the other put in their own IRAs.
+* §408A(c)(2): a Roth IRA takes what the same limit leaves after the contributions to other IRAs.
+* What was put in above the limit is taken out by the due date of the return (§408(d)(4)).
+* Pub. 590-A Worksheet 1-2: the phase-outs reduce the dollar limit; the deduction is the smallest of that (line 4), the
+  compensation (line 5) and the contribution (line 6).
+
+2026: 7,500 (8,600 from 50); a covered single person's deduction is phased out from 81,000 to 91,000."""
+
+import unittest
+import warnings
+from dataclasses import replace
+
+from ..account.bank import BankAccount
+from ..countries.us.agents.job401k import Job401kAccount
+from ..countries.us.agents.roth_ira import RothIRA
+from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.profile import us_profile
+from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax.household import RETURNED_IRA_CONTRIBUTIONS
+from ..invariants import check_model
+from ..ledger import FlowKind, account_label
+from ..lifeevents import LifeEvent, LifeEvents
+from ..model import LifeModel
+from ..people.family import Family
+from ..people.person import Person, Spending
+from ..policies import ContributionPlan, SavingsPolicy
+from ..spec import HouseholdSpec, build_household, validate_spec
+from ..tax.income import IncomeType
+from ..work.job import Job, Salary
+from ..work.pay import BusinessProfit
+from .spec_helpers import minimal
+
+JOINT, SEPARATE = FilingStatus.MARRIED_FILING_JOINTLY, FilingStatus.MARRIED_FILING_SEPARATELY
+
+
+class _Case(unittest.TestCase):
+    def setUp(self):
+        self.start()
+
+    def start(self, end_year: int = 2026) -> None:
+        self.model = LifeModel(start_year=2026, end_year=end_year, checks="strict")
+        self.family = Family(self.model)
+
+    def person(self, name="Alex", wages=0.0, *, profit=0.0, age=40, end=None) -> Person:
+        person = Person(self.family, name, age, 70, Spending(self.model, 0), state="TX")
+        BankAccount(person, company="Bank", balance=100_000, interest_pct=0)
+        if wages:
+            salary = Salary(self.model, base_annual=wages, raise_pct=0)
+            Job(person, company="Co", role="Clerk", salary=salary, end_year=end)
+        if profit:
+            salary = Salary(self.model, base_annual=profit, raise_pct=0)
+            Job(person, company="Self", role="Owner", salary=salary, pay=BusinessProfit())
+        return person
+
+    def ira(self, kind, person, amount=0.0):
+        account = kind(person, balance=0, growth_pct=0)
+        self.assertEqual(account.contribute(amount), amount)
+        return account
+
+    def filed(self, year=2026):
+        return self.model.tax_returns.for_year(year)
+
+
+class TestOnePerson(_Case):
+    def test_wages_under_the_limit(self):
+        alex = self.person(wages=3_000)
+        ira = self.ira(TraditionalIRA, alex, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(ira.balance, 3_000)
+        # The rest is in the bank, with the pay less the year's tax.
+        tax = self.filed()[0].total_tax
+        self.assertAlmostEqual(alex.bank_account_balance, 100_000 + 4_500 + 3_000 - tax, places=2)
+        self.assertAlmostEqual(self.filed()[0].adjustments["ira_deduction"], 3_000)
+        self.assertAlmostEqual(ira.nondeductible_basis, 0)
+
+    def test_the_roth_ira_takes_what_the_other_leaves(self):
+        alex = self.person(wages=4_000)
+        traditional, roth = self.ira(TraditionalIRA, alex, 2_500), self.ira(RothIRA, alex, 3_000)
+        self.model.step_year()
+        self.assertAlmostEqual(traditional.balance, 2_500)
+        self.assertAlmostEqual(roth.balance, 1_500)
+        self.assertAlmostEqual(roth.contribution_basis, 1_500)
+
+    def test_a_business(self):
+        # 5,000 of profit less half of 5,000 x 92.35% x 15.3%.
+        ira = self.ira(TraditionalIRA, self.person(profit=5_000), 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(ira.balance, 5_000 - 5_000 * 0.9235 * 0.153 / 2, places=2)
+
+    def test_a_business_loss_does_not_lower_the_wages(self):
+        alex = self.person(wages=8_000)
+        alex.income.add(IncomeType.SELF_EMPLOYMENT, -5_000)
+        ira = self.ira(TraditionalIRA, alex, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(ira.balance, 7_500)
+
+    def test_the_phase_out_reduces_the_dollar_limit(self):
+        # A pension of 83,000, and wages of 3,000 at a job with a 401(k): (91,000 - 86,000) x 75% = 3,750, more than the
+        # 3,000 of compensation, which is all deducted.
+        alex = self.person(wages=3_000)
+        Job401kAccount(alex.jobs[0], pretax_contrib_pct=0)
+        alex.income.add(IncomeType.PENSION, 83_000)
+        ira = self.ira(TraditionalIRA, alex, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(self.filed()[0].adjustments["ira_deduction"], 3_000)
+        self.assertAlmostEqual(ira.nondeductible_basis, 0)
+
+
+class TestACouple(_Case):
+    def couple(self, status=JOINT, kim_wages=10_000, lee_wages=0.0):
+        kim, lee = self.person("Kim", kim_wages), self.person("Lee", lee_wages)
+        kim.get_married(lee)
+        for person in (kim, lee):
+            us_profile(person).filing_status = status
+        return kim, lee
+
+    def test_the_spouse_uses_what_the_other_leaves(self):
+        kim, lee = self.couple()
+        kims, lees = self.ira(TraditionalIRA, kim, 7_500), self.ira(TraditionalIRA, lee, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(kims.balance, 7_500)
+        self.assertAlmostEqual(lees.balance, 2_500)
+
+    def test_the_other_s_roth_contributions_count(self):
+        kim, lee = self.couple()
+        kims, lees = self.ira(RothIRA, kim, 6_000), self.ira(TraditionalIRA, lee, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(kims.balance, 6_000)
+        self.assertAlmostEqual(lees.balance, 4_000)
+
+    def test_enough_for_both(self):
+        kim, lee = self.couple(kim_wages=60_000)
+        kims, lees = self.ira(TraditionalIRA, kim, 7_500), self.ira(RothIRA, lee, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(kims.balance + lees.balance, 15_000)
+
+    def test_separate_returns(self):
+        _, lee = self.couple(SEPARATE, kim_wages=60_000, lee_wages=1_000)
+        lees = self.ira(TraditionalIRA, lee, 7_500)
+        self.model.step_year()
+        self.assertAlmostEqual(lees.balance, 1_000)
+
+
+class TestPlans(_Case):
+    def contributed(self, account, year: int) -> float:
+        label = account_label(account)
+        return sum(
+            e.amount
+            for e in self.model.ledger.entries
+            if e.kind == FlowKind.CONTRIBUTION.value and e.to_account == label and e.year == year
+        )
+
+    def test_a_plan_stops_after_the_last_year_of_work(self):
+        self.start(2028)
+        ann = self.person("Ann", 60_000, age=62, end="2026-06")
+        ira = self.ira(TraditionalIRA, ann)
+        ann.add_contribution_plan(ContributionPlan(ira, amount_annual="max"))
+        self.model.run()
+        self.assertAlmostEqual(self.contributed(ira, 2026), 8_600)
+        self.assertEqual((self.contributed(ira, 2027), self.contributed(ira, 2028)), (0, 0))
+
+    def test_a_spouse_still_working_keeps_it_going(self):
+        self.start(2027)
+        ann, bea = self.person("Ann", age=62), self.person("Bea", 60_000, age=55)
+        ann.get_married(bea)
+        ira = self.ira(RothIRA, ann)
+        ann.add_contribution_plan(ContributionPlan(ira, amount_annual="max"))
+        self.model.run()
+        self.assertAlmostEqual(self.contributed(ira, 2026), 8_600)
+        self.assertGreaterEqual(self.contributed(ira, 2027), 8_600)
+        self.assertAlmostEqual(ira.balance, self.contributed(ira, 2026) + self.contributed(ira, 2027))
+
+    def test_a_sweep_leaves_the_cash_in_the_bank(self):
+        self.start(2027)
+        ann = self.person("Ann", age=62)
+        roth = self.ira(RothIRA, ann)
+        ann.savings_policy = SavingsPolicy(cash_floor=10_000, sweep_to=roth)
+        self.model.run()
+        self.assertEqual((roth.balance, ann.bank_account_balance), (0, 100_000))
+
+    def test_a_sweep_in_january_before_the_first_pay(self):
+        self.start(2027)
+        ann = self.person("Ann", 60_000)
+        roth = self.ira(RothIRA, ann)
+        ann.savings_policy = SavingsPolicy(cash_floor=10_000, sweep_to=roth)
+        self.model.run()
+        self.assertGreaterEqual(roth.balance, 7_500)
+
+
+class TestADeathInTheYear(_Case):
+    def filed_after(self, heir: str):
+        """The 2026 return of Alex, who puts 7,500 in an IRA in February and dies in March, after three months of 2,000."""
+        alex = self.person("Alex", 24_000, age=45)
+        if heir != "nobody":
+            other = self.person("Bo", age=45 if heir == "spouse" else 20)
+            if heir == "spouse":
+                alex.get_married(other)
+        ira = self.ira(TraditionalIRA, alex)
+        self.model.step()
+        ira.contribute(7_500)
+        LifeEvents(self.model, [LifeEvent(2026, "death", alex.die, month=3)])
+        self.model.run()
+        (filed,) = [r for r in self.filed() if "Alex" in r.member_names]
+        return filed
+
+    def test_the_deduction_stays_within_the_compensation(self):
+        for heir in ("spouse", "child", "nobody"):
+            with self.subTest(heir=heir):
+                self.start()
+                filed = self.filed_after(heir)
+                self.assertAlmostEqual(filed.wages, 6_000)
+                self.assertAlmostEqual(filed.adjustments["ira_deduction"], 6_000)
+
+
+class TestInvariant(_Case):
+    def test_a_contribution_over_the_compensation_is_reported(self):
+        alex = self.person(wages=3_000)
+        ira = self.ira(TraditionalIRA, alex)
+        self.model.step()
+        ira.contribute(7_500)
+        self.model.step_year()
+        self.assertEqual(check_model(self.model, only=["contribution_limits"]), [])
+        # Take away what says that the money over the compensation was a returned contribution.
+        entries = self.model.ledger.entries
+        for i, entry in enumerate(entries):
+            if entry.cause in RETURNED_IRA_CONTRIBUTIONS:
+                entries[i] = replace(entry, cause="another withdrawal")
+        (found,) = check_model(self.model, only=["contribution_limits"])
+        self.assertIn("over the year's compensation: 7,500.00 contributed, limit 3,000.00", found.message)
+
+
+class TestValidator(unittest.TestCase):
+    CODE = "ira_without_compensation"
+
+    def findings(self, data):
+        return [f.path for f in validate_spec(HouseholdSpec.model_validate(data)) if f.code == self.CODE]
+
+    def spec(self, *, plan=None, sweep=False, job=False, spouse_works=False, separate=False, events=()):
+        """Alex, 62 in 2026, who retires at 65; with a ``job`` until then, and a spouse who works or none."""
+        accounts = [
+            {"kind": "bank", "id": "bank", "balance": 200_000},
+            {"kind": "roth_ira", "id": "roth", "balance": 0},
+        ]
+        fields: dict = {"age": 62, "retirement_age": 65, "accounts": accounts}
+        if plan is not None:
+            fields["contribution_plans"] = [{"account": "roth", **plan}]
+        if sweep:
+            fields["savings_policy"] = {"cash_floor": 1_000, "sweep_to": "roth"}
+        data = {"spec_version": 2, **minimal(**fields), "events": list(events)}
+        if not job:
+            del data["people"][0]["jobs"]
+        if spouse_works:
+            data["people"].append(minimal(id="bo", name="Bo")["people"][0])
+            data["people"][1]["jobs"][0]["id"] = "bo_job"
+            data["relationships"] = {"marriages": [{"spouses": ["alex", "bo"]}]}
+            if separate:
+                data["tax_elections"] = [{"person": "alex", "election": "married_filing_separately"}]
+        return data
+
+    def test_a_plan_or_a_sweep_that_would_contribute_nothing(self):
+        plan = {"max_out": True}
+        self.assertEqual(self.findings(self.spec(plan=plan)), ["people[0].contribution_plans[0]"])
+        self.assertEqual(self.findings(self.spec(sweep=True)), ["people[0].savings_policy.sweep_to"])
+
+    def test_a_plan_that_starts_after_the_work(self):
+        # Born in January 1964: 65, and retired, in January 2029.
+        plan = {"amount_annual": 7_000, "start": "2030-01"}
+        self.assertEqual(self.findings(self.spec(plan=plan, job=True)), ["people[0].contribution_plans[0]"])
+
+    def test_compensation_from_work_or_a_joint_return(self):
+        plan = {"max_out": True}
+        self.assertEqual(self.findings(self.spec(plan=plan, job=True)), [])
+        self.assertEqual(self.findings(self.spec(plan=plan, spouse_works=True)), [])
+        separate = self.spec(plan=plan, spouse_works=True, separate=True)
+        self.assertEqual(self.findings(separate), ["people[0].contribution_plans[0]"])
+
+    def test_a_dated_contribution(self):
+        event = {"action": "contribute", "person": "alex", "account": "roth", "amount": 5_000, "at": {"year": 2027}}
+        self.assertEqual(self.findings(self.spec(events=[event])), ["events[0]"])
+        self.assertEqual(self.findings(self.spec(events=[event], job=True)), [])
+
+    def test_the_household_runs(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built = build_household(HouseholdSpec.model_validate(self.spec(plan={"max_out": True})))
+            built.model.checks = "strict"
+            built.model.run()
+        self.assertEqual(built.people["alex"].roth_iras[0].balance, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
