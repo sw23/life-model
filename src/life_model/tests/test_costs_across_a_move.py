@@ -16,6 +16,7 @@ and the parent cost 18,000 in 2026, 7 x 1,500 + 5 x 1,500/4 = 12,375 in 2027 and
 import unittest
 
 from ..account.bank import BankAccount
+from ..config.financial_config import FinancialConfig
 from ..countries.us.person_rules import unreimbursed_medical_expenses
 from ..healthcare.long_term_care import LongTermCare
 from ..insurance.coverage import LongTermCareCoverage
@@ -141,6 +142,30 @@ class TestLongTermCareInAnotherCurrency(unittest.TestCase):
         self.assertAlmostEqual(self.bank.balance, 100_000 + 4 * limit, places=4)
         self.assertAlmostEqual(care.stat_medical_costs, gross - limit, places=4)
         self.assertAlmostEqual(unreimbursed_medical_expenses(self.abe), gross - limit, places=4)
+
+    def test_a_rate_that_moves_before_the_claim(self):
+        """A year of care at 9,581.25 ZZD a month and a policy that pays 100,000 ZZD of it in December: 14,975 ZZD are
+        left. ZZD converts at 4 a dollar, and at 3 in December, so the payout is worth more dollars (33,333) than the
+        months of care were when they were charged (29,542): the column has no cost left. The U.S. return deducts the
+        14,975 ZZD at the year's average, (11/4 + 1/3)/12, whatever the report is in."""
+        rates = {"mode": "path", "rate": 4, "paths": {"2026-12": 3}}
+        expected = 14_975 * (11 / 4 + 1 / 3) / 12
+        for reporting, column in (("USD", 0.0), ("ZZD", 14_975.0)):
+            with self.subTest(reporting=reporting):
+                config = FinancialConfig()
+                config.apply_scenario("rates", {"economy": {"fx": {"pairs": {"USD/ZZD": rates}}}})
+                model = LifeModel(start_year=2026, end_year=2026, seed=1, config=config, reporting_currency=reporting)
+                spending = Spending(model, base_annual=0)
+                abe = Person(Family(model), "Abe", 72, 100, spending, country="ZZ", citizenships=["US", "ZZ"])
+                BankAccount(abe, company="Bank", balance=900_000, interest_pct=0, currency="ZZD")
+                Insurance(abe, LongTermCareCoverage(elimination_months=0), "Co", 0, 100_000, currency="ZZD")
+                care = LongTermCare(abe)
+                care.in_care, care.care_months_remaining = True, 24
+                result = model.run()
+                self.assertAlmostEqual(result.model_frame["Medical Costs"].iloc[0], column, places=2)
+                self.assertAlmostEqual(care.costs_by_currency["ZZD"], 14_975, places=2)
+                (filed,) = result.tax_returns.values()
+                self.assertAlmostEqual(filed.itemized_components["medical"], expected, places=2)
 
 
 if __name__ == "__main__":
