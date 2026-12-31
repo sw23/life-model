@@ -118,7 +118,8 @@ match looks harmless, ask the owner.
   (a couple who pay separately, with a joint bank or brokerage account or reserve) take the waterfall's steps together
   (`people/shared_settlement.py`): before each step a joint account is divided by what each still needs beyond their own
   money, so neither borrows or draws an IRA while there is money in it, and in December their sales are sized together,
-  because each books half of a joint account's gain on the other's return. `Person.cash` (money of somebody without a
+  because each books half of a joint account's gain on the other's return (spouses who pay separately always raise
+  December's cash before either return is figured, since a return may go by the income of both). `Person.cash` (money of somebody without a
   bank account) pays like a bank account. Settlement is order-independent:
   `tests/test_construction_order.py`, `tests/test_like_accounts_order.py` and
   `tests/test_couples_who_pay_separately.py` build households in shuffled construction orders and require

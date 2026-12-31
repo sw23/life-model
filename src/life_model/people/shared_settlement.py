@@ -19,9 +19,11 @@ A unit uses its share and no more. So while one of them still has a need at a st
 neither borrows or goes on to an account taxed more while there is money in a joint one. What a unit raises is its own,
 also when it arrives in a shared bank account.
 
-In December each unit's sale can put half of a gain on the other's return, so the sales are sized together
+In December spouses in separate units settle together even when they share no account: a return may go by the income of both
+(a state's deduction), and what each draws to pay the tax is income too. So both have raised their cash before either return
+is figured. A sale of a joint account puts half of its gain on the other's return, so the sales are sized together
 (:func:`_sell_together`), each with what the other's plan adds to the tax or takes off it, before anything is sold. Units
-that settle a December lump come first, so that every gain is booked before a unit that has paid during the year figures its
+that settle a December lump come first, so that all of it is booked before a unit that has paid during the year figures its
 return.
 
 Every other unit settles by itself (:meth:`PaymentUnit.settle_month`, :meth:`PaymentUnit.settle_year`).
@@ -94,21 +96,24 @@ def _outside(unit: "PaymentUnit", account: Any) -> bool:
     return joint is not None and not (joint in unit.members and account.person in unit.members)
 
 
-def units_together(units: "list[PaymentUnit]") -> "list[list[PaymentUnit]]":
-    """``units`` in groups that settle together, in order: those that can use the same account, else a unit alone."""
+def units_together(units: "list[PaymentUnit]", *, spouses: bool = False) -> "list[list[PaymentUnit]]":
+    """``units`` in groups that settle together, in order: those that can use the same account and, with ``spouses``, those
+    of a married couple; else a unit alone."""
     if len(units) == 1:
         return [units]
     groups: list[list[PaymentUnit]] = []
     reach: list[set[int]] = []
     for unit in units:
-        accounts = {id(account) for _, account in _joint(unit)}
-        found = next((i for i, held in enumerate(reach) if held & accounts), None)
+        linked = {id(account) for _, account in _joint(unit)}
+        if spouses:
+            linked |= {id(who) for member in unit.members for who in (member, member.spouse) if who is not None}
+        found = next((i for i, held in enumerate(reach) if held & linked), None)
         if found is None:
             groups.append([unit])
-            reach.append(accounts)
+            reach.append(linked)
         else:
             groups[found].append(unit)
-            reach[found] |= accounts
+            reach[found] |= linked
     return groups
 
 
@@ -214,7 +219,7 @@ def _settle_month_together(units: "list[PaymentUnit]") -> None:
 
 def settle_year(units: "list[PaymentUnit]") -> None:
     """Settle the tax year of every one of ``units``, in December, after the month's bills."""
-    for group in units_together(units):
+    for group in units_together(units, spouses=True):
         if len(group) > 1:
             group = _in_order(group)
             for unit in group:
