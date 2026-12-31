@@ -324,6 +324,11 @@ def federal_deductions_by_month(ledger: "IncomeLedger") -> "dict[int | None, dic
     return out
 
 
+def ledger_ira_deduction(ledger: "IncomeLedger") -> float:
+    """The deduction for traditional IRA contributions in the ledger (Schedule 1 line 20)."""
+    return -sum(e.amount for e in ledger.legacy_entries() if e.source == "ira_deduction")
+
+
 def ledger_wages(ledger: "IncomeLedger") -> float:
     """W-2 box 1 wages (ordinary wage entries, net of pre-tax deferrals and excluded benefits)."""
     return sum(e.amount for e in ledger.legacy_entries() if e.income_type == IncomeType.WAGES)

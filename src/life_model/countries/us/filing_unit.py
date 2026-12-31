@@ -38,11 +38,13 @@ from .income_rules import (
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     CAPITAL_LOSS_NETTING_SOURCE,
     US_TAX_CURRENCY,
+    add_deduction,
     capital_gains_by_month,
     early_distributions,
     federal_deductions_by_month,
     ledger_benefit_test_income,
     ledger_fica_wages,
+    ledger_ira_deduction,
     ledger_ordinary_taxable,
     ledger_preferential_income,
     ledger_retirement_income,
@@ -77,6 +79,7 @@ from .tax.household import (
     se_profits,
     ss_wages,
 )
+from .tax.net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
 from .tax.net_operating_loss import net_operating_loss_deduction
 from .tax.return_record import TaxReturn, build_tax_return
 from .tax.self_employment import self_employment_tax
@@ -124,6 +127,24 @@ _MONTHLY_SOURCES = frozenset({"bank_interest", "disability_benefits", "rmd", "se
 #: bills and required withdrawals (which can be paid early).
 _CUMULATIVE_SOURCES = frozenset({"401k", "ira", "rmd"})
 
+#: The ``source`` of the deductions for contributions made at the owner's choice, with the person's accounts that take
+#: them: a projection counts on those of the months to come only as far as every month has had one.
+_CONTRIBUTION_DEDUCTIONS = {"ira_deduction": "traditional_iras", "hsa_deduction": "hsas"}
+
+#: The income that capital losses are set against.
+_CAPITAL_GAIN_TYPES = (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN)
+
+#: The ``source`` of what a projected year has once: the deductions above, whose months to come are figured apart, a net
+#: capital loss after the year's limit, and what losses of earlier years take off.
+_YEARLY_SOURCES = frozenset(
+    {
+        *_CONTRIBUTION_DEDUCTIONS,
+        CAPITAL_LOSS_DEDUCTION_SOURCE,
+        CAPITAL_LOSS_CARRYFORWARD_SOURCE,
+        NET_OPERATING_LOSS_SOURCE,
+    }
+)
+
 
 def regular_share(entry) -> float:
     """The share of an income entry that comes every month: a paycheck or business profit without its bonus, while the
@@ -140,6 +161,28 @@ def regular_share(entry) -> float:
     if entry.income_type is IncomeType.PENSION:
         return 0.0 if attributes.get("payment") == "lump_sum" else 1.0
     return 1.0 if entry.income_type is IncomeType.SS_BENEFIT or entry.source in _MONTHLY_SOURCES else 0.0
+
+
+def _deductions_to_come(member: "Person", source: str) -> float:
+    """The deductions of ``source`` (:data:`_CONTRIBUTION_DEDUCTIONS`) that ``member``'s contributions of the rest of the
+    year will bring if they go on as they have: in each month, the least that the months before this one have had (in the
+    first month of the year, this one's), within what the year's limit leaves. A contribution made at once has none."""
+    model = member.model
+    by_month: dict[int | None, float] = {}
+    for entry in member.income.legacy_entries():
+        if entry.source == source:
+            by_month[entry.month] = by_month.get(entry.month, 0.0) - entry.amount
+    if not by_month or member.is_deceased:
+        return 0.0
+    first, month = model.first_month_of_year, model.month
+    monthly = min(by_month.get(earlier, 0.0) for earlier in (range(first, month) if month > first else (month,)))
+    if monthly <= 0:
+        return 0.0
+    to_come = monthly * (12 - month) + max(0.0, monthly - by_month.get(month, 0.0))
+    room = max(
+        (a.remaining_contribution_room() for a in getattr(member, _CONTRIBUTION_DEDUCTIONS[source])), default=0.0
+    )
+    return min(to_come, room)
 
 
 def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[FilingUnit]":
@@ -498,9 +541,13 @@ class USFilingUnit:
         fewer months."""
         full = None
         if self.members[0].model.months_in_year(year) < 12:
+            # The foreign tax credit that the return leaves for :meth:`USReturnAbroad.record` is the return's own.
+            credit = None if self.abroad is None else self.abroad.credit
             with self._full_year_income(settled=True):
                 self._choose_deductions()
                 full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
+            if self.abroad is not None:
+                self.abroad.credit = credit
         household = household_of(self)
         for member in self.members:
             record = us_profile(member)
@@ -516,8 +563,9 @@ class USFilingUnit:
 
         At the year end (``settled``), income that adds up over the year (withdrawals for the bills, required
         withdrawals) is scaled from the months simulated to twelve, and the deduction for half the self-employment tax is
-        that of the full year's profit. Before it, such withdrawals count once and the deduction is not in it."""
-        with self._full_year_income(settled=settled):
+        that of the full year's profit. Before it, such withdrawals count once and the deduction is not in it; the year's
+        capital losses so far are netted, within the year's limit."""
+        with self.capital_losses_netted(), self._full_year_income(settled=settled):
             return self.agi()
 
     @contextmanager
@@ -1164,13 +1212,21 @@ class USFilingUnit:
     def capital_losses_netted(self) -> "Iterator[None]":
         """The members' ledgers as the return will read them for the gains and losses realized so far: netted, with at
         most the year's limit of a net loss deducted (IRC §1211(b)) and the net operating loss deduction figured on
-        that income. Put back afterwards, with the carryforwards: settlement nets them for good after its last sale."""
+        that income. Put back afterwards, with the carryforwards: settlement nets them for good after its last sale. A
+        loss that is netted already is not netted again."""
+        with self._income_and_losses_preserved():
+            if not self._capital_losses_settled():
+                self._apply_capital_loss_netting()
+            self.post_net_operating_loss()
+            yield
+
+    @contextmanager
+    def _income_and_losses_preserved(self) -> "Iterator[None]":
+        """Run the block, then put back the members' ledgers and capital loss carryforwards."""
         carried = [(us_profile(m), us_profile(m).capital_loss_carryforward) for m in self.members]
         netted = self._netted_loss
         try:
             with preserved_income(self.members):
-                self._apply_capital_loss_netting()
-                self.post_net_operating_loss()
                 yield
         finally:
             self._netted_loss = netted
@@ -1423,9 +1479,8 @@ class USFilingUnit:
         return self._projected_taxes()
 
     def _projected_taxes(self) -> TaxesDue:
-        model = self.members[0].model
-        if model.month == 12:
-            return self.get_income_taxes_due()
+        if self.members[0].model.year in us_profile(self.members[0]).tax_returns:
+            return self.get_income_taxes_due()  # the return is filed: nothing is left to project
         try:
             with self._projected_year():
                 return self.get_income_taxes_due()
@@ -1439,14 +1494,17 @@ class USFilingUnit:
 
         Income is scaled from the months so far to the year's, and so are the costs paid month by month
         (:attr:`year_over_months`), with the deductions for half the self-employment tax and for student loan interest
-        that the year end figures. What does not come again counts once: a gift to charity, a loan repaid or on a home
-        sold, long-term care, medical costs that a health policy caps for the year, a college or marketplace coverage that
-        has ended. Property tax is already the whole year's."""
+        that the year end figures, and what the year's income allows of the IRA deduction. What does not come again counts
+        once: a net capital loss, within the year's limit, and what losses of earlier years take off; an IRA or HSA
+        contribution, unless every month has had one (:func:`_deductions_to_come`); a gift to charity, a loan repaid or on
+        a home sold, long-term care, medical costs that a health policy caps for the year, a college or marketplace
+        coverage that has ended. Property tax is already the whole year's."""
         model = self.members[0].model
         simulated = model.months_in_year(model.year)
         factor = simulated / max(1, simulated - (12 - model.month))
-        saved = [(m, len(m.income.entries)) for m in self.members]
-        try:
+        with self._income_and_losses_preserved(), self._costs_multiplied_by(factor, looks_ahead=True):
+            gains = self._unit_gains({m.unique_id: self._capital_gain_totals(m) for m in self.members})
+            net_loss = sum(gains.values()) <= 0
             for member in self.members:
                 extra = [
                     replace(
@@ -1456,16 +1514,33 @@ class USFilingUnit:
                         gross=entry.gross * (factor - 1),
                     )
                     for entry in member.income.entries
+                    if factor != 1
+                    and entry.source not in _YEARLY_SOURCES
+                    and not (net_loss and entry.income_type in _CAPITAL_GAIN_TYPES)
                 ]
                 member.income.entries.extend(extra)
                 member.income.touch()
-            with self._costs_multiplied_by(factor, looks_ahead=True):
-                post_projected_deductions(self)
-                yield
-        finally:
-            for member, length in saved:
-                del member.income.entries[length:]
-                member.income.touch()
+            if not self._capital_losses_settled():
+                self._apply_capital_loss_netting()
+            self._post_contributions_to_come()
+            yield
+
+    def _post_contributions_to_come(self) -> None:
+        """Post the deductions of a projected year that depend on the whole of it: half the self-employment tax, student
+        loan interest, and those for IRA and HSA contributions, made and to come (:func:`_deductions_to_come`), as far as
+        the year's income allows them."""
+        to_come = {
+            source: [(m, amount) for m in self.members if (amount := _deductions_to_come(m, source)) > 0]
+            for source in _CONTRIBUTION_DEDUCTIONS
+        }
+        for member, amount in to_come["hsa_deduction"]:
+            add_deduction(member.income, amount, source="hsa_deduction")
+        made = {member.unique_id: ledger_ira_deduction(member.income) for member in self.members}
+        refigure_income_limited_deductions(self, settled=True)
+        for member, amount in to_come["ira_deduction"]:
+            # An income that does not allow all of what has been contributed allows none of the rest.
+            if ledger_ira_deduction(member.income) >= made[member.unique_id] - _LEAST_SAVING:
+                add_deduction(member.income, amount, source="ira_deduction")
 
     def projected_tax_for_estimates(self, *, refresh_ledger: bool = False) -> float:
         """Form 2210's tax on :meth:`projected_taxes` (a pure read unless ``refresh_ledger``)."""
