@@ -4,14 +4,14 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """Household spec data for the output tests: an Ontario employee, the same person with a U.S.-dollar bank account
-(1.4 CAD per USD in 2026, 1.5 from July 2027), and that person with U.S. citizenship too (returns in both countries)."""
+(1.4 CAD per USD, 1.5 in 2027 but 1.3 in its March), and that person with U.S. citizenship too (returns in both countries)."""
 
 import warnings
 
 from .. import api
 
-#: CAD per USD: 1.4, then 1.5 from July 2027.
-FX_PATH = {2026: 1.4, "2027-07": 1.5}
+#: CAD per USD.
+FX_PATH = {2026: 1.4, 2027: 1.5, "2027-03": 1.3}
 
 
 def ontario(**meta) -> dict:

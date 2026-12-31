@@ -1738,18 +1738,22 @@ class USFilingUnit:
 
         if len(self.members) == 1:
             head = self.members[0]
+
+            def reported(amount: float) -> float:
+                return head.in_reporting(amount, US_TAX_CURRENCY)
+
             if tax_return is not None:
-                head.stat_agi = tax_return.agi
-                head.stat_taxable_income = tax_return.taxable_income
-            head.stat_taxes_paid = taxes.total
-            head.stat_taxes_paid_federal = taxes.federal
-            head.stat_taxes_paid_state = taxes.state
+                head.stat_agi = reported(tax_return.agi)
+                head.stat_taxable_income = reported(tax_return.taxable_income)
+            head.stat_taxes_paid = reported(taxes.total)
+            head.stat_taxes_paid_federal = reported(taxes.federal)
+            head.stat_taxes_paid_state = reported(taxes.state)
             # Self-employment tax is the self-employed person's Social Security and Medicare tax.
-            head.stat_taxes_paid_ss = taxes.ss + sum(se.social_security for se in taxes.se_by_worker)
-            head.stat_taxes_paid_medicare = taxes.medicare + sum(se.medicare for se in taxes.se_by_worker)
-            head.stat_taxes_paid_niit = taxes.niit
-            head.stat_tax_credits = taxes.credits
-            head.stat_tax_penalties = taxes.penalties
+            head.stat_taxes_paid_ss = reported(taxes.ss + sum(se.social_security for se in taxes.se_by_worker))
+            head.stat_taxes_paid_medicare = reported(taxes.medicare + sum(se.medicare for se in taxes.se_by_worker))
+            head.stat_taxes_paid_niit = reported(taxes.niit)
+            head.stat_tax_credits = reported(taxes.credits)
+            head.stat_tax_penalties = reported(taxes.penalties)
             return
 
         shares = self._member_shares()
@@ -1797,17 +1801,21 @@ class USFilingUnit:
                 medicare += se.medicare
                 if se_total > 0:
                     medicare += taxes.additional_medicare_se * se.net_earnings / se_total
-            member.stat_taxes_paid_federal = federal
-            member.stat_taxes_paid_state = state
-            member.stat_taxes_paid_ss = ss
-            member.stat_taxes_paid_medicare = medicare
-            member.stat_taxes_paid_niit = niit
-            member.stat_tax_credits = credits
-            member.stat_tax_penalties = penalties
+
+            def reported(amount: float, member: "Person" = member) -> float:
+                return member.in_reporting(amount, US_TAX_CURRENCY)
+
+            member.stat_taxes_paid_federal = reported(federal)
+            member.stat_taxes_paid_state = reported(state)
+            member.stat_taxes_paid_ss = reported(ss)
+            member.stat_taxes_paid_medicare = reported(medicare)
+            member.stat_taxes_paid_niit = reported(niit)
+            member.stat_tax_credits = reported(credits)
+            member.stat_tax_penalties = reported(penalties)
             if tax_return is not None:
-                member.stat_agi = share * tax_return.agi
-                member.stat_taxable_income = share * tax_return.taxable_income
-            member.stat_taxes_paid = federal + state + ss + medicare + niit - credits
+                member.stat_agi = reported(share * tax_return.agi)
+                member.stat_taxable_income = reported(share * tax_return.taxable_income)
+            member.stat_taxes_paid = reported(federal + state + ss + medicare + niit - credits)
 
 
 def tax_for_estimates(taxes: TaxesDue) -> float:
