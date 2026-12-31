@@ -2578,7 +2578,7 @@ class _SpecChecker:
 
     def country_in(self, p: s.Person, month: int) -> str:
         """The country ``p`` lives in in ``month`` (``model.month_index``), after their dated ``residency`` entries and the
-        ``move`` events of the two spouses."""
+        ``move`` events of the two spouses. Before the run it is the first one."""
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         moves = [(place.month, place.country) for place in self.residences(p)]
         household = {p.id, self.start_spouses().get(p.id)}
@@ -2587,7 +2587,8 @@ class _SpecChecker:
                 moved, country = self._event_index(event, by_id), self.move_country(event)
                 if moved is not None and country is not None:
                     moves.append((moved, country))
-        return [country for _, country in sorted((m for m in moves if m[0] <= month), key=lambda m: m[0])][-1]
+        lived = [country for _, country in sorted((m for m in moves if m[0] <= month), key=lambda m: m[0])]
+        return lived[-1] if lived else self.first_country(p)
 
     def check_purchase(self, event: s.BuyHomeEvent, path: str, as_of: tuple[int, int]) -> None:
         """The terms of the mortgage a home is bought with in the month ``as_of``, and that the mortgage and a stated down

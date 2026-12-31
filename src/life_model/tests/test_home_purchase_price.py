@@ -117,6 +117,13 @@ class TestWhatDoesNotAddUp(unittest.TestCase):
         self.assertEqual(finding.code, "loan_terms")
         self.assertTrue(finding.path.startswith("events[0].home.mortgage."))
 
+    def test_a_purchase_before_the_run(self):
+        """The buyer's country is then the one they live in first."""
+        for loan, down in ((None, 1000), (LOAN, 50000), ({**LOAN, "original_amount": 306450}, 0)):
+            data = _household(loan, down_payment=down, at={"year": 2024, "month": 3})
+            with self.subTest(down=down):
+                self.assertIn("event_before_start", [f.code for f in _findings(data)])
+
     def test_a_home_already_owned_is_not_asked(self):
         data = _household()
         data["people"][0]["housing"] = [HOME]
