@@ -17,6 +17,7 @@ import time
 import unittest
 import warnings
 from pathlib import Path
+from unittest import mock
 
 import pandas as pd
 
@@ -122,6 +123,25 @@ class TestStop(unittest.TestCase):
                 MonteCarlo(_build_trial, n=5000, seed=1, workers=2, stop=event).run()
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(set(multiprocessing.active_children()) - before, set())
+
+    def test_a_pool_of_short_trials_stops_too(self):
+        # Each trial is done before the study would wait for it, so it must look at the signal between them.
+        class SetOnTheThirdLook:
+            looks = 0
+
+            def is_set(self):
+                self.looks += 1
+                return self.looks >= 3
+
+        done = mock.Mock(result=dict)
+        pool = mock.MagicMock()
+        pool.return_value.__enter__.return_value.submit.return_value = done
+        with (
+            mock.patch("life_model.montecarlo.ProcessPoolExecutor", pool),
+            mock.patch("life_model.montecarlo.wait", return_value=mock.Mock(done={done})),
+            self.assertRaises(StudyStopped),
+        ):
+            MonteCarlo(_build_trial, n=50, seed=1, workers=2, stop=SetOnTheThirdLook()).run()
 
     @unittest.skipIf(sys.platform == "win32", "lists the processes with ps")
     def test_the_workers_end_with_their_parent(self):

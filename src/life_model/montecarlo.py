@@ -412,11 +412,11 @@ class MonteCarlo:
         return trials
 
     def _run_in_pool(self, args: list[tuple]) -> list[dict]:
-        self._check_stop()
         with ProcessPoolExecutor(max_workers=self.workers, initializer=_end_with_parent) as executor:
             futures = [executor.submit(_run_trial, trial) for trial in args]
             try:
                 for future in futures:
+                    self._check_stop()
                     while not wait([future], timeout=_STOP_POLL).done:
                         self._check_stop()
                     future.result()  # the first failure ends the study
