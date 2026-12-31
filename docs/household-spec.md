@@ -962,6 +962,15 @@ Builds: `DonorAdvisedFund`.
 | `distribution_pct` | number | percent (typically > 1) | `5.0` | `DonorAdvisedFund.distribution_rate` | Share granted to charity each year. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this fund; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the fund's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
+| `year_to_date` | [DonorAdvisedFundYearToDate](#donoradvisedfundyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has gone into a donor-advised fund this year before the start. |
+
+## DonorAdvisedFundYearToDate
+
+What has gone into a donor-advised fund this year before the start.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `contributed` | number (optional) | money | — | `DonorAdvisedFund.contributions_by_currency` | Contributed so far, in the person's currency: deductible as a gift this year. |
 
 ## Trust
 

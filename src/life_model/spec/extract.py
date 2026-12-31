@@ -1900,7 +1900,13 @@ class _Extractor:
         def keeps_years(d) -> bool:
             return d.start_year > self.start or d.frequency_years > 1
 
-        return [
+        # What somebody who died this year gave to a fund that another advises now is a gift on their last return.
+        to_funds = [
+            s.Donation(kind="donation", charity=fund.fund_name, amount_annual=0, year_to_date={"cash_given": given})
+            for fund in (person.donor_advised_funds if person.is_deceased else ())
+            if (given := fund.year_so_far().get("contributed"))
+        ]
+        return to_funds + [
             s.Donation(
                 kind="donation",
                 id=self.item_id(d),

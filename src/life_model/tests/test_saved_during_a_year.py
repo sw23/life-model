@@ -110,6 +110,17 @@ class TestTheYearsTaxes(SavedHouseholdCase):
         self.assertIsNone(saved[3].people[0].housing[0].mortgage.year_to_date.balances)
         self.assertEqual(len(saved[11].people[0].housing[0].mortgage.year_to_date.balances), 11)
 
+    def test_a_gift_to_a_donor_advised_fund(self):
+        """60,000 given in March is deducted on the year's return, also on the last one of a donor who dies in the year."""
+        fund = {"kind": "daf", "id": "fund", "name": "Giving Fund", "balance": 20_000}
+        gift = event("contribute", "john", 2026, 3, account="fund", amount=60_000)
+        john = person("John", "1970-06", [bank(200_000), fund], jobs=[job(200_000)])
+        saved = self.assert_goes_on(household(john, end=2028, state="CA", events=[gift]), 2, 3, 7, 11, 13)
+        self.assertEqual(saved[7].people[0].accounts[-1].year_to_date.contributed, 60_000)
+        jane = person("Jane", "1972-05", spend=20_000)
+        spec = household(john, jane, married=True, end=2028, state="CA", events=[gift, event("die", "john", 2026, 8)])
+        self.assert_goes_on(spec, 7, 8, 11)
+
     def test_a_couple_with_a_child_in_care(self):
         child = {"name": "Kit", "birth_year": 2021, "birth_month": 6, "care_expenses_annual": 9_000}
         john = person("John", "1984-06", jobs=[job(95_000, payroll={**W4, "dependent_care_fsa_annual": 5_000})])

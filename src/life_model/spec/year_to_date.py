@@ -644,6 +644,17 @@ class DonationYearToDate(YearToDate):
     )
 
 
+class DonorAdvisedFundYearToDate(YearToDate):
+    """What has gone into a donor-advised fund this year before the start."""
+
+    contributed: NonNegativeMoney | None = spec_field(
+        None,
+        description="Contributed so far, in the person's currency: deductible as a gift this year.",
+        unit="money",
+        core="DonorAdvisedFund.contributions_by_currency",
+    )
+
+
 class PensionBenefitYearToDate(YearToDate):
     """The Social Security benefits of the year before the start, which its earnings test goes by."""
 
@@ -708,6 +719,7 @@ BLOCKS: dict[str, type[YearToDate]] = {
     "Healthcare": HealthcareYearToDate,
     "Child": ChildYearToDate,
     "Donation": DonationYearToDate,
+    "DonorAdvisedFund": DonorAdvisedFundYearToDate,
     "SocialSecurity": PensionBenefitYearToDate,
     "ContributionPlan": PlanYearToDate,
 }
