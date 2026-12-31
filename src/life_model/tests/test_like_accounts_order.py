@@ -100,6 +100,31 @@ class TestLikeAccountsOrder(unittest.TestCase):
             with self.subTest(name):
                 self.check(steps)
 
+    def test_a_reserve_that_follows_the_economy(self):
+        """It is drawn by what it earns (3% here), so one that pays less goes first and one that pays more stays."""
+        for rate, first in ((4.5, "Economy"), (1, "Stated")):
+            for order in ((rate, None), (None, rate)):
+                with self.subTest(order=order):
+                    model, person = household(years=1)
+                    BankAccount(
+                        person,
+                        company="Stated" if order[0] else "Economy",
+                        balance=60000,
+                        interest_pct=order[0],
+                        reserve=True,
+                    )
+                    BankAccount(
+                        person,
+                        company="Stated" if order[1] else "Economy",
+                        balance=60000,
+                        interest_pct=order[1],
+                        reserve=True,
+                    )
+                    model.run()
+                    left = {bank.company: bank.balance for bank in person.bank_accounts if bank.reserve}
+                    self.assertLess(left.pop(first), 10000)
+                    self.assertGreater(left.popitem()[1], 60000)
+
     def test_holdings_of_one_maturity_and_name(self):
         self.check(
             [
@@ -174,6 +199,15 @@ class TestLikeAccountsOrder(unittest.TestCase):
             model.run()
             self.assertGreater(funds[0].balance, 5000, growths)
             self.assertLess(funds[1].balance, 1500, growths)
+
+    def test_the_lists_of_a_person_and_the_first_one_built(self):
+        """Once the model runs, a person's lists are in the order of the draws; the registry still knows the first built."""
+        model, person = household(years=1)
+        built = [TraditionalIRA(person, balance=1000, growth_pct=growth) for growth in (9, None, 2)]
+        self.assertIs(person.traditional_iras[0], built[0])
+        model.step()
+        self.assertEqual(person.traditional_iras, [built[2], built[0], built[1]])
+        self.assertIs(model.registries.traditional_iras.first(person), built[0])
 
     def test_a_spec_keeps_its_own_order(self):
         """Two IRAs without ids of their own order go by id, whatever they grow at."""

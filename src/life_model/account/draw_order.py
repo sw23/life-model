@@ -6,11 +6,13 @@
 """The order a person's like accounts (two IRAs, two cards) are drawn, charged or paid in.
 
 A model built with constructors puts each person's like accounts in one order when its first month begins
-(:meth:`~life_model.registry.ModelRegistries.put_in_order`), so that the order they were built in decides nothing: the
-lowest stated rate first (:func:`stated_rate`: what is left then earns the most, as in the waterfall's order of bank
-accounts, and the cheapest card is charged first), those without one last, then by name, the larger balance first, then by
-whatever else they were given (:func:`_terms`). An account opened during the run comes after those already there. A model
-built from a household spec keeps the spec's order, which is by id.
+(:meth:`~life_model.registry.ModelRegistries.put_in_order`), so that the order they were built in does not decide it: the
+lowest rate first (:func:`stated_rate`: what is left then earns the most, as in the waterfall's order of bank accounts, and
+the cheapest card is charged first), investments that follow the economy last, then by name, the larger balance first, then
+by whatever else they were given (:func:`_terms`). Two that are alike in all of it stay in the order they were built: it
+makes no difference unless something else names one of them (a contribution plan pays into it, a savings policy sweeps to
+it). An account opened during the run comes after those already there. A model built from a household spec keeps the spec's
+order, which is by id.
 """
 
 import math
@@ -25,8 +27,8 @@ _NOT_TERMS = frozenset({"model", "unique_id", "person", "pos", "random", "rng", 
 
 
 def stated_rate(account: Any) -> float:
-    """The yearly rate (percent) ``account`` was given: an account's return or interest, a debt's interest. Infinity for one
-    that follows the economy, whose rate is not known before the run."""
+    """The yearly rate (percent) of ``account``: a bank account's yield, the return an investment was given, a debt's
+    interest. Infinity for an investment that follows the economy, whose return is not known before the run."""
     rate = getattr(account, "stated_rate_pct", None)
     return math.inf if rate is None else float(rate)
 
