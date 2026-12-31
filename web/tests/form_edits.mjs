@@ -147,6 +147,7 @@ for (const [name, start] of Object.entries({
     addTo("stop investing", edit.setSavings(start, p, undefined));
     for (const { position } of edit.savingsChoices(person))
       addTo(`invest in account ${position}`, edit.setSavings(start, p, { position, cash_floor: 5000 }));
+    (person.housing ?? []).forEach((home, i) => home.mortgage && addTo(`remove the mortgage of housing ${i}`, edit.removeMortgage(start, p, i)));
     for (const list of ["jobs", "accounts", "debts", "housing", "children"])
       (person[list] ?? []).forEach((_, i) => {
         if (list !== "accounts" || edit.canRemoveAccount(person, i))
