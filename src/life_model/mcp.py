@@ -21,16 +21,28 @@ Tools (thin wrappers over :mod:`life_model.api`; no simulation logic lives here)
 * ``get_schema``: the household spec JSON Schema;
 * ``list_examples``: the shipped synthetic examples (optionally with their YAML) and the scenarios.
 
-Every tool takes the household as exactly one of ``spec`` (an object or YAML/JSON text),
+Every tool that takes a household takes it as exactly one of ``spec`` (an object or YAML/JSON text),
 ``spec_path`` (a file the server can read) or ``example`` (a shipped example name), and returns a
 JSON object with ``ok``; a failure has ``error`` (``kind`` ``validation`` or ``runtime``,
-``message``) and ``findings``, mirroring ``life-model --json``.
+``message``) and ``findings``, mirroring ``life-model --json``. An argument a tool does not have, or one of the wrong
+type, is refused (``isError``).
+
+The tools run one at a time, on a worker thread: collecting a call's warnings changes state the whole process shares.
+The server goes on answering pings while one runs. A call the client cancels, or leaves open when it disconnects, is
+abandoned: its Monte Carlo study ends after the trials that are running, while a single run (seconds) finishes unread
+before the next call starts. A study has at most :data:`MAX_TRIALS` trials and :data:`MAX_WORKERS` worker processes.
 """
 
+import functools
 import inspect
+import logging
 import sys
+import threading
 from collections.abc import Callable
-from typing import Any
+from contextvars import ContextVar
+from typing import Annotated, Any
+
+from pydantic import Field
 
 from . import __version__, api
 
@@ -43,10 +55,62 @@ INSTRUCTIONS = (
 )
 
 
+#: The most trials ``compare_change`` runs of each household, and the most worker processes it runs them in.
+MAX_TRIALS = 1000
+MAX_WORKERS = 4
+
+#: Held by the one tool body that runs (see the module docstring).
+_running = threading.Lock()
+#: Set when the client gives up on the call this context runs.
+_stop: ContextVar[threading.Event | None] = ContextVar("life_model_mcp_stop", default=None)
+
+_ONE_OF = "Give exactly one of spec, spec_path and example."
+Spec = Annotated[
+    dict[str, Any] | str | None,
+    Field(
+        description=f"The household spec: an object, or its YAML or JSON text (get_schema has the format). {_ONE_OF}"
+    ),
+]
+SpecPath = Annotated[
+    str | None, Field(description=f"The path of a spec file (.yaml, .yml or .json) the server can read. {_ONE_OF}")
+]
+Example = Annotated[
+    str | None, Field(description=f"The name of a shipped example household (list_examples has them). {_ONE_OF}")
+]
+Seed = Annotated[
+    int | None, Field(description="Random seed, 0 or more. Default: the spec's meta.seed, else a drawn one.")
+]
+Years = Annotated[
+    int | None,
+    Field(description="Number of calendar years to simulate, from meta.start_year. Not together with end_year."),
+]
+EndYear = Annotated[
+    int | None, Field(description="Last calendar year to simulate (inclusive). Not together with years.")
+]
+Scenario = Annotated[
+    str | None,
+    Field(
+        description="A named scenario (list_examples has them) in place of the spec's meta.scenario, such as "
+        "'recession', or 'stochastic' for random returns and inflation."
+    ),
+]
+RealTerms = Annotated[
+    bool, Field(description="Report money in start-year terms (inflation taken out) instead of nominal amounts.")
+]
+RealDollars = Annotated[bool, Field(description="Another name of real_terms.")]
+Checks = Annotated[
+    str,
+    Field(
+        description="'warn' (default) reports validator warnings and failed invariants, 'strict' fails on them, 'off' "
+        "skips the checks."
+    ),
+]
+
+
 def _spec_source(spec: Any = None, spec_path: str | None = None, example: str | None = None) -> Any:
     given = [value is not None for value in (spec, spec_path, example)]
     if sum(given) != 1:
-        raise api.InputError("Pass exactly one of spec, spec_path or example")
+        raise api.InputError("Pass exactly one of spec, spec_path and example")
     if example is not None:
         return api.example_spec(example)
     if spec_path is not None:
@@ -57,11 +121,11 @@ def _spec_source(spec: Any = None, spec_path: str | None = None, example: str | 
 
 
 def _call(function: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """Run a tool body under the CLI's error contract."""
+    """Run a tool body, alone, under the CLI's error contract."""
     from .spec import SpecValidationError
 
     try:
-        with api.collected_warnings() as messages:
+        with _running, api.collected_warnings() as messages:
             payload = function()
         return {"ok": True, **payload, "warnings": messages}
     except SpecValidationError as error:
@@ -71,7 +135,7 @@ def _call(function: Callable[[], dict[str, Any]]) -> dict[str, Any]:
             "error": {"kind": "validation", "message": f"{len(findings)} validation error(s)"},
             "findings": findings,
         }
-    except (api.InputError, FileNotFoundError) as error:
+    except api.invalid_input() as error:
         return {"ok": False, "error": {"kind": "validation", "message": str(error)}, "findings": []}
     except Exception as error:  # noqa: BLE001 - every other failure is a runtime error
         return {
@@ -85,21 +149,22 @@ def _call(function: Callable[[], dict[str, Any]]) -> dict[str, Any]:
 
 
 def run_household(
-    spec: dict[str, Any] | str | None = None,
-    spec_path: str | None = None,
-    example: str | None = None,
-    seed: int | None = None,
-    years: int | None = None,
-    end_year: int | None = None,
-    scenario: str | None = None,
-    real_dollars: bool = False,
-    checks: str = "warn",
-    yearly: bool = True,
+    spec: Spec = None,
+    spec_path: SpecPath = None,
+    example: Example = None,
+    seed: Seed = None,
+    years: Years = None,
+    end_year: EndYear = None,
+    scenario: Scenario = None,
+    real_terms: RealTerms = False,
+    real_dollars: RealDollars = False,
+    checks: Checks = "warn",
+    yearly: Annotated[bool, Field(description="Include the key columns of every year in the summary.")] = True,
 ) -> dict[str, Any]:
     """Run a household spec and summarize it: final-year net worth and balances, run totals (income,
-    taxes, spending, housing), years with unpaid bills, and key columns per year (``yearly``).
-    ``years`` is the number of simulated years; ``scenario`` a named scenario such as 'stochastic'
-    or 'recession'; ``checks`` 'warn' (default), 'strict' or 'off'."""
+    taxes, spending, housing), years with unpaid bills, and key columns per year. Give the household as exactly one of
+    spec, spec_path and example. Money is in the household's reporting currency (summary.currency, when it is not the
+    default one)."""
 
     def body() -> dict[str, Any]:
         result = api.run(
@@ -108,7 +173,7 @@ def run_household(
             years=years,
             end_year=end_year,
             scenario=scenario,
-            real_dollars=real_dollars,
+            real_terms=real_terms or real_dollars,
             checks=checks,  # type: ignore[arg-type]
         )
         return {"summary": api.summarize(result, yearly=yearly)}
@@ -117,44 +182,66 @@ def run_household(
 
 
 def validate_household(
-    spec: dict[str, Any] | str | None = None,
-    spec_path: str | None = None,
-    example: str | None = None,
-    scenario: str | None = None,
+    spec: Spec = None,
+    spec_path: SpecPath = None,
+    example: Example = None,
+    scenario: Scenario = None,
 ) -> dict[str, Any]:
     """Validate a household spec: every finding (level 'error' or 'warning', path, message, fix,
-    code). ``valid`` is false when any finding is an error."""
+    code). valid is false when any finding is an error. accepted_count is how many warnings are left out because the
+    spec accepts them (meta.accepted_warnings). Give the household as exactly one of spec, spec_path and example."""
 
     def body() -> dict[str, Any]:
-        findings = api.validate(_spec_source(spec, spec_path, example), scenario=scenario)
+        source = _spec_source(spec, spec_path, example)
+        findings = api.validate(source, scenario=scenario)
         return {
             "valid": not any(f.level == "error" for f in findings),
             "findings": [api.finding_dict(f) for f in findings],
+            "accepted_count": len(api.validate(source, scenario=scenario, include_accepted=True)) - len(findings),
         }
 
     return _call(body)
 
 
 def compare_change(
-    spec: dict[str, Any] | str | None = None,
-    spec_path: str | None = None,
-    example: str | None = None,
-    change: dict[str, Any] | None = None,
-    sets: list[str] | None = None,
-    seed: int | None = None,
-    years: int | None = None,
-    end_year: int | None = None,
-    scenario: str | None = None,
-    real_dollars: bool = False,
-    montecarlo: int = 0,
+    spec: Spec = None,
+    spec_path: SpecPath = None,
+    example: Example = None,
+    change: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="A JSON merge patch on the spec: null deletes a key, 'key+': [...] appends to a list, and "
+            "{'people': {'<id>': {...}}} patches a list item by id."
+        ),
+    ] = None,
+    sets: Annotated[
+        list[str] | None,
+        Field(description="'path=value' strings applied after change, such as 'people[alex].retirement_age=62'."),
+    ] = None,
+    seed: Seed = None,
+    years: Years = None,
+    end_year: EndYear = None,
+    scenario: Scenario = None,
+    real_terms: RealTerms = False,
+    real_dollars: RealDollars = False,
+    montecarlo: Annotated[
+        int,
+        Field(
+            description=f"Also run this many random trials of each household (at most {MAX_TRIALS}; 0 for none) and "
+            "compare the success rates; use it with scenario='stochastic'. A few hundred can take minutes."
+        ),
+    ] = 0,
 ) -> dict[str, Any]:
-    """Run a household with and without a change and return the deltas (changed minus base) in
-    final net worth, total taxes, final balances and shortfall years. ``change`` is a JSON merge
-    patch on the spec ('key+': [...] appends to a list; {'people': {'<id>': {...}}} patches a list
-    item by id); ``sets`` are 'path=value' strings such as 'people[alex].retirement_age=62'.
-    ``montecarlo=N`` adds N-trial success rates for both (use scenario='stochastic')."""
+    """Run a household with and without a change (change, sets or both) and return the deltas (changed minus base) in
+    final net worth, total taxes, final balances and shortfall years. Give the household as exactly one of spec,
+    spec_path and example."""
 
     def body() -> dict[str, Any]:
+        if montecarlo > MAX_TRIALS:
+            raise api.InputError(
+                f"montecarlo is at most {MAX_TRIALS} trials here, got {montecarlo}: run a larger study with the "
+                "life-model command"
+            )
         comparison = api.compare(
             _spec_source(spec, spec_path, example),
             change,
@@ -163,8 +250,10 @@ def compare_change(
             years=years,
             end_year=end_year,
             scenario=scenario,
-            real_dollars=real_dollars,
+            real_terms=real_terms or real_dollars,
             montecarlo=montecarlo,
+            workers=MAX_WORKERS,
+            stop=_stop.get(),
         )
         return comparison.to_dict()
 
@@ -172,20 +261,26 @@ def compare_change(
 
 
 def explain_year(
-    year: int,
-    spec: dict[str, Any] | str | None = None,
-    spec_path: str | None = None,
-    example: str | None = None,
-    seed: int | None = None,
-    scenario: str | None = None,
-    real_dollars: bool = False,
+    year: Annotated[int, Field(description="The simulated calendar year to explain.")],
+    spec: Spec = None,
+    spec_path: SpecPath = None,
+    example: Example = None,
+    seed: Seed = None,
+    scenario: Scenario = None,
+    real_terms: RealTerms = False,
+    real_dollars: RealDollars = False,
 ) -> dict[str, Any]:
     """Explain one simulated year in markdown: income by source, bills, how they were paid (forced
-    sales, pre-tax withdrawals), each tax return, the change in net worth, and the year's events."""
+    sales, pre-tax withdrawals), each tax return, the change in net worth, and the year's events. Give the household as
+    exactly one of spec, spec_path and example."""
 
     def body() -> dict[str, Any]:
         markdown = api.explain(
-            _spec_source(spec, spec_path, example), year, seed=seed, scenario=scenario, real_dollars=real_dollars
+            _spec_source(spec, spec_path, example),
+            year,
+            seed=seed,
+            scenario=scenario,
+            real_terms=real_terms or real_dollars,
         )
         return {"year": year, "markdown": markdown}
 
@@ -193,20 +288,28 @@ def explain_year(
 
 
 def reconcile_household(
-    year: int,
-    spec: dict[str, Any] | str | None = None,
-    spec_path: str | None = None,
-    example: str | None = None,
-    actuals: dict[str, Any] | None = None,
-    actuals_path: str | None = None,
-    seed: int | None = None,
-    scenario: str | None = None,
-    checks: str = "warn",
+    year: Annotated[int, Field(description="The tax year to reconcile; the simulation ends there.")],
+    spec: Spec = None,
+    spec_path: SpecPath = None,
+    example: Example = None,
+    actuals: Annotated[
+        dict[str, Any] | None,
+        Field(
+            description="The actual records, {year: records} or one year's records, in place of the spec's actuals. "
+            "Not together with actuals_path."
+        ),
+    ] = None,
+    actuals_path: Annotated[
+        str | None, Field(description="The path of a YAML or JSON file of actual records. Not together with actuals.")
+    ] = None,
+    seed: Seed = None,
+    scenario: Scenario = None,
+    checks: Checks = "warn",
 ) -> dict[str, Any]:
     """Compare a simulated tax year with the household's actual records (filed Form 1040 lines by that
     year's line numbers, W-2 boxes, 1099 boxes, paystub, year-end balances): per line simulated vs
-    actual, difference, status (green/yellow/red/not_modeled) and likely cause. Records come from the
-    spec's ``actuals`` or from ``actuals`` / ``actuals_path`` ({year: records} or one year's records)."""
+    actual, difference, status (green/yellow/red/not_modeled) and likely cause. Give the household as exactly one of
+    spec, spec_path and example; one that involves a country whose tax forms are not compared is refused."""
 
     def body() -> dict[str, Any]:
         if actuals is not None and actuals_path is not None:
@@ -231,9 +334,11 @@ def get_schema() -> dict[str, Any]:
     return _call(lambda: {"schema": json_schema()})
 
 
-def list_examples(include_spec: bool = False) -> dict[str, Any]:
+def list_examples(
+    include_spec: Annotated[bool, Field(description="Include each example's YAML text.")] = False,
+) -> dict[str, Any]:
     """The shipped synthetic example households (name, description, whether the engine can run them
-    today; their YAML with ``include_spec``) and the named scenarios."""
+    today) and the named scenarios."""
     from .config.scenarios import list_scenarios
     from .spec import example_path
 
@@ -275,6 +380,39 @@ def _server_class():
         ) from error
 
 
+def _served(tool: Callable[..., dict[str, Any]], turn: Any) -> Callable[..., Any]:
+    """``tool`` as the server calls it: on a worker thread once it is its ``turn`` (an async lock), and abandoned when
+    the client cancels the call or disconnects."""
+    import anyio.to_thread
+
+    @functools.wraps(tool)
+    async def call(**arguments: Any) -> dict[str, Any]:
+        stop = threading.Event()
+
+        def body() -> dict[str, Any]:
+            _stop.set(stop)
+            return tool(**arguments)
+
+        async with turn:
+            try:
+                return await anyio.to_thread.run_sync(body, abandon_on_cancel=True)
+            finally:
+                stop.set()
+
+    return call
+
+
+def _refuse_unknown_arguments(tool: Any) -> None:
+    """Make a registered ``tool`` refuse an argument it does not have, which the SDK drops without a word."""
+    from pydantic import ConfigDict
+
+    class Arguments(tool.fn_metadata.arg_model):
+        model_config = ConfigDict(extra="forbid", title=f"{tool.name} arguments")
+
+    tool.fn_metadata.arg_model = Arguments
+    tool.parameters = {**tool.parameters, "additionalProperties": False}
+
+
 def create_server():
     """The MCP server with every tool in :data:`TOOLS` registered."""
     server_class = _server_class()
@@ -283,8 +421,14 @@ def create_server():
     else:  # FastMCP takes no version, and reports the SDK's own unless its low-level server has one
         server = server_class(SERVER_NAME, instructions=INSTRUCTIONS)
         server._mcp_server.version = __version__
+    import anyio
+
+    turn = anyio.Lock()
     for tool in TOOLS:
-        server.tool()(tool)
+        server.tool()(_served(tool, turn))
+        _refuse_unknown_arguments(server._tool_manager.get_tool(tool.__name__))
+    # The SDK shows log messages from INFO up, and Mesa logs one for every simulated month.
+    logging.getLogger("MESA").setLevel(logging.WARNING)
     return server
 
 

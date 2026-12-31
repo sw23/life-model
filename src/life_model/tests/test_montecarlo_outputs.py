@@ -123,7 +123,7 @@ class TestStop(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(set(multiprocessing.active_children()) - before, set())
 
-    @unittest.skipIf(sys.platform == "win32", "kills a process group member by signal")
+    @unittest.skipIf(sys.platform == "win32", "lists the processes with ps")
     def test_the_workers_end_with_their_parent(self):
         code = (
             "from life_model.montecarlo import MonteCarlo\n"
@@ -138,29 +138,39 @@ class TestStop(unittest.TestCase):
             env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])}
             study = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, env=env)
             study.stdout.readline()
-            workers = _wait_for(lambda: _children(study.pid), lambda found: len(found) >= 2)
+            workers = wait_for(lambda: pool_workers(study.pid), lambda found: len(found) >= 2)
             study.kill()
             study.wait()
             study.stdout.close()
         self.assertGreaterEqual(len(workers), 2)
-        left = _wait_for(lambda: [pid for pid in workers if _alive(pid)], lambda found: not found)
+        left = wait_for(lambda: still_running(workers), lambda found: not found)
         self.assertEqual(left, [])
 
 
-def _children(pid: int) -> list[int]:
-    found = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True, check=False)
-    return [int(line) for line in found.stdout.split()]
+def _processes() -> dict[int, tuple[int, str]]:
+    """The parent and the command of every process that has not ended, by its id."""
+    found = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,command="], capture_output=True, text=True, check=True)
+    rows = (line.split(None, 3) for line in found.stdout.splitlines())
+    return {int(row[0]): (int(row[1]), row[-1]) for row in rows if not row[2].startswith("Z")}
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+def pool_workers(pid: int) -> list[int]:
+    """The worker processes of the study process ``pid`` runs: its descendants, but for the helpers multiprocessing
+    keeps as long as that process lives (the resource tracker, and the fork server the workers may be children of)."""
+    processes = _processes()
+    family = {pid}
+    while more := {p for p, (parent, _) in processes.items() if parent in family} - family:
+        family |= more
+    parents = {parent for parent, _ in processes.values()}
+    return [p for p in family - parents - {pid} if "resource_tracker" not in processes[p][1]]
 
 
-def _wait_for(read, done, seconds: float = 20):
+def still_running(pids: list[int]) -> list[int]:
+    processes = _processes()
+    return [pid for pid in pids if pid in processes]
+
+
+def wait_for(read, done, seconds: float = 20):
     """``read()`` once ``done`` accepts it, or its last answer after ``seconds``."""
     until = time.monotonic() + seconds
     while not done(found := read()) and time.monotonic() < until:
