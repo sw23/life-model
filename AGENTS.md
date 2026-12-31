@@ -278,7 +278,8 @@ match looks harmless, ask the owner.
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
   simulation logic outside the engine, spec and results modules. A command runs inside `interrupts.kept()`
   (`life_model/interrupts.py`), which remembers a Ctrl-C whose `KeyboardInterrupt` Python drops (raised in a finalizer
-  or a garbage-collection callback); a new long loop outside `LifeModel.run` and `MonteCarlo` calls
+  or a garbage-collection callback) and turns an error that ends the command after a Ctrl-C into the interrupt (pydantic
+  raises its own error in its place); a new long loop outside `LifeModel.run` and `MonteCarlo` calls
   `interrupts.check()`. Bad input raises `SpecValidationError` or one of
   `api.invalid_input()` (exit 2, `validation`). The spec's JSON Schema is also given in sections (`spec/sections.py`:
   `life-model schema SECTION | --index`, MCP `get_schema(section)`). A failed MCP call is marked `isError` and keeps the
