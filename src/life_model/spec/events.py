@@ -761,21 +761,26 @@ def _reserve_cash(builder: "_Builder", person, event: s.ReserveCashEvent, name: 
 
 def _contribute(builder: "_Builder", person, account_id: str, amount: float) -> None:
     from ..charity.daf import DonorAdvisedFund
-    from ..policies import move_from_bank
+    from ..policies import contribute_once
 
     account = builder.built.items.get(account_id)
     if account is None:  # an account of somebody who died before opening it
         builder.model.event_log.add(Event(f"contribution skipped: {account_id} was never opened"))
         return
     if isinstance(account, DonorAdvisedFund):
-        available = min(amount, sum(a.balance for a in person.usable_bank_accounts))
+        model, banks = builder.model, person.usable_bank_accounts
+        if model.multi_currency:  # the amount is in the fund's currency, and the fund takes the donor's
+            cash = sum(model.fx.convert(bank.balance, bank.currency, account.currency) for bank in banks)
+            available = model.fx.convert(min(amount, cash), account.currency, person.currency)
+        else:
+            available = min(amount, sum(bank.balance for bank in banks))
         if available > 0:
             account.contribute(available)  # debits the bank itself
         return
     # Every other target goes through the policies' move: a contribution within a tax-advantaged
     # account's or 529's room, a brokerage lot, a fixed-income purchase or a bank transfer, each part
     # posted as a move between the household's own accounts rather than new money from outside.
-    move_from_bank(person, account, amount, cause=f"contribution to {account_id}")
+    contribute_once(person, account, amount, cause=f"contribution to {account_id}")
 
 
 def _elective_payroll(account) -> Any:

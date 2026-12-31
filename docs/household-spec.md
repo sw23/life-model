@@ -269,7 +269,7 @@ Builds: `Person`.
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
-| `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan), the most important first: each month those paid from the bank are made in the order listed, while the month's spendable cash lasts, and what is left of a yearly limit that two of them share (a traditional and a Roth IRA). One plan an account (and bucket of a 401k). |
+| `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan), the most important first: each month those paid from the bank are made in the order listed, while the month's spendable cash lasts, and what is left of a yearly limit that two of them share (a traditional and a Roth IRA). Of two spouses who share an account, the first of the marriage's spouses goes first. One plan an account (and bucket of a 401k). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
 
@@ -1850,7 +1850,7 @@ A one-time contribution from the bank into an account. Tax-advantaged accounts t
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"contribute"` |  | **required** |  |  |
 | `account` | string |  | **required** |  | Target account id. |
-| `amount` | number | money | **required** |  | Amount (one time). |
+| `amount` | number | money | **required** |  | Amount (one time), in the account's currency. |
 
 ## StopContributionEvent
 

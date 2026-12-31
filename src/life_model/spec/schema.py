@@ -3794,7 +3794,8 @@ class Person(SpecModel):
         None,
         description="Recurring contributions (person.add_contribution_plan), the most important first: each month those paid "
         "from the bank are made in the order listed, while the month's spendable cash lasts, and what is left of a yearly "
-        "limit that two of them share (a traditional and a Roth IRA). One plan an account (and bucket of a 401k).",
+        "limit that two of them share (a traditional and a Roth IRA). Of two spouses who share an account, the first of the "
+        "marriage's spouses goes first. One plan an account (and bucket of a 401k).",
         core="ContributionPlan",
     )
     savings_policy: SavingsPolicy | None = spec_field(
@@ -4207,7 +4208,7 @@ class ContributeEvent(EventBase):
 
     action: Literal["contribute"]
     account: Identifier = spec_field(description="Target account id.")
-    amount: NonNegativeMoney = spec_field(description="Amount (one time).", unit="money")
+    amount: NonNegativeMoney = spec_field(description="Amount (one time), in the account's currency.", unit="money")
 
 
 class StopContributionEvent(EventBase):

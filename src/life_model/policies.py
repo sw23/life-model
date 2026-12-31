@@ -29,6 +29,7 @@ changed or removed, so a running model can change it between months:
   ``bracket_top`` and ``conversion_room`` from the U.S. pack (their legacy import path).
 """
 
+import math
 from typing import TYPE_CHECKING, ClassVar
 
 from ._aliases import warn_moved_name
@@ -532,11 +533,13 @@ def _contribute_from_bank(person: "Person", plan: ContributionPlan) -> float:
     return moved
 
 
-def _contribute_converting(person: "Person", account, wanted: float) -> float:
-    """A planned contribution in a multi-currency model: ``wanted`` is in ``account``'s currency. Each of the
-    person's non-reserve banks pays what converts into the rest of it (grossed up for the spread), within the cash
-    left after tax (:func:`available_cash_after_tax`, in the payment currency). Returns the amount credited, in
-    ``account``'s currency."""
+def _contribute_converting(
+    person: "Person", account, wanted: float, *, cash: float | None = None, cause: str = "contribution plan"
+) -> float:
+    """A contribution in a multi-currency model: ``wanted`` is in ``account``'s currency. Each of the
+    person's non-reserve banks pays what converts into the rest of it (grossed up for the spread), within ``cash`` (in
+    the payment currency; None: what a plan can spend, the cash left after tax of :func:`available_cash_after_tax`).
+    Returns the amount credited, in ``account``'s currency."""
     from .account.cash_reserve import CashReserve
     from .people.payment_unit import PaymentUnit
 
@@ -545,7 +548,8 @@ def _contribute_converting(person: "Person", account, wanted: float) -> float:
     model = person.model
     ledger = model.ledger
     unit = PaymentUnit.for_member(person)
-    cash = available_cash_after_tax(person, refresh_ledger=True)
+    if cash is None:
+        cash = available_cash_after_tax(person, refresh_ledger=True)
     credited = 0.0
     for bank in person.usable_bank_accounts:
         if bank.reserve or bank is account or bank.balance <= 0:
@@ -560,12 +564,21 @@ def _contribute_converting(person: "Person", account, wanted: float) -> float:
         )
         if want <= 0.005:
             continue
-        taken, arrived = _pay_into(person, bank, account, want, cause="contribution plan")
+        taken, arrived = _pay_into(person, bank, account, want, cause=cause)
         if taken <= 0:
             break
         credited += arrived
         cash -= unit._to_unit(taken, currency)
     return credited
+
+
+def contribute_once(person: "Person", account, amount: float, *, cause: str) -> float:
+    """A single contribution of ``amount``, in ``account``'s currency, from ``person``'s non-reserve banks, each of which
+    converts what it pays from its own (:func:`move_from_bank` otherwise). Returns the amount credited."""
+    if not person.model.multi_currency:
+        return move_from_bank(person, account, amount, cause=cause)
+    with person.model.ledger.caused_by(cause):
+        return _contribute_converting(person, account, amount, cash=math.inf, cause=cause)
 
 
 def move_from_bank(
@@ -638,6 +651,8 @@ def sweep(person: "Person", policy: SavingsPolicy) -> float:
     bank = policy.source_bank
     if bank is not None and (bank.person is not person or bank.reserve):
         raise ValueError("A savings sweep's source must be a spendable bank owned by the person")
+    if bank is None and person.model.multi_currency:
+        return _sweep_converting(person, policy)
     cash = person.usable_bank_balance if bank is None else bank.balance
     surplus = cash - policy.cash_floor
     if surplus < 1.0:
@@ -645,4 +660,25 @@ def sweep(person: "Person", policy: SavingsPolicy) -> float:
     moved = move_from_bank(person, policy.sweep_to, surplus, cause="savings sweep", source_bank=bank)
     if moved > 0:
         person.model.event_log.add(Event(f"{person.name} swept {person.model.format_money(moved)} of surplus cash"))
+    return moved
+
+
+def _sweep_converting(person: "Person", policy: SavingsPolicy) -> float:
+    """:func:`sweep` from the person's banks in a multi-currency model: ``policy.cash_floor`` is in the person's currency, and
+    so is the cash it is compared with. Returns the amount credited, in the currency of ``policy.sweep_to``."""
+    from .people.payment_unit import PaymentUnit
+
+    model, own = person.model, person.currency
+    cash = sum(
+        model.fx.convert(bank.balance, bank.currency, own) for bank in person.usable_bank_accounts if not bank.reserve
+    )
+    surplus = cash - policy.cash_floor
+    if surplus < 1.0:
+        return 0.0
+    surplus = model.fx.convert(surplus, own, PaymentUnit.for_member(person).currency)
+    with model.ledger.caused_by("savings sweep"):
+        moved = _contribute_converting(person, policy.sweep_to, math.inf, cash=surplus, cause="savings sweep")
+    if moved > 0:
+        money = model.format_money(person.in_reporting(moved, policy.sweep_to.currency))
+        model.event_log.add(Event(f"{person.name} swept {money} of surplus cash"))
     return moved
