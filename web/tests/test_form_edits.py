@@ -19,17 +19,18 @@ EDITS = Path(__file__).with_name("form_edits.mjs")
 BRIDGE = Path(__file__).resolve().parents[1] / "src" / "engine" / "bridge.py"
 
 
-def simulated_regions() -> dict:
-    """The regions the page's menus offer."""
+def catalog() -> dict:
+    """What the simulator tells the page of the regions and the usual growth rates."""
     spec = importlib.util.spec_from_file_location("web_bridge_for_edits", BRIDGE)
     bridge = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bridge)
-    return bridge.catalog()["regions"]
+    return bridge.catalog()
 
 
 def edited_households() -> dict:
     examples = {row["name"]: to_data(api.example_spec(row["name"])) for row in api.list_examples()}
-    given = {"examples": examples, "regions": simulated_regions()}
+    known = catalog()
+    given = {"examples": examples, "regions": known["regions"], "rates": known["rates"]}
     done = subprocess.run(["node", str(EDITS)], input=json.dumps(given), capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise RuntimeError(done.stderr)
@@ -72,6 +73,18 @@ class TestFormEdits(unittest.TestCase):
             if start.startswith("new in ") and edit.removeprefix("Alex: ").startswith("add "):
                 with self.subTest(name):
                     self.assertEqual(api.summarize(api.run(household))["shortfall_years"], [])
+
+    def test_a_new_salary_is_what_the_job_would_pay_until_it_is_changed(self):
+        unchanged = {country: household for _, country, household in self.new_households("unchanged")}
+        edits = ("add change_job", "change_job added, two years later", "change_job added, the job goes on")
+        for name, country, household in self.new_households(*edits):
+            with self.subTest(name):
+                self.assertNotEqual(household, unchanged[country])
+                pay = [
+                    [round(row["Income"], -1) for row in api.summarize(api.run(each))["yearly"][:15]]
+                    for each in (unchanged[country], household)
+                ]
+                self.assertEqual(*pay)
 
     def test_a_household_that_changes_country_runs(self):
         for name, household in self.households.items():

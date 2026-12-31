@@ -3,10 +3,13 @@ import {
   EVENT_ACTIONS,
   type EventAction,
   eventChoices,
+  eventYear,
   housingChoices,
   jobChoices,
   type Named,
+  priceGrowth,
   removeEvent,
+  salaryAt,
   updateEvent,
 } from "../household/edit";
 import { countryOf, formOf, placeOf } from "../household/countries";
@@ -14,12 +17,12 @@ import type { EventTime, Household, Housing, LifeEvent } from "../household/type
 import { AddMenu, Entry } from "./Entry";
 import type { EditorProps } from "./HouseholdEditor";
 import { PurchaseFields, RentalFields } from "./HousingFields";
-import { NumberField, SelectField, YearField } from "./fields";
+import { NumberField, SelectField, useMoney, YearField } from "./fields";
 
 export function EventsCard({ household, catalog, onChange, onRemove, onNotice, onEditText }: EditorProps) {
   const events = household.events ?? [];
   const add = (action: EventAction) => {
-    const next = addEvent(household, action, catalog.regions);
+    const next = addEvent(household, action, catalog.regions, catalog.rates);
     if (typeof next === "string") onNotice(next);
     else onChange(next);
   };
@@ -38,7 +41,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
           >
             <EventFields
               {...{ household, catalog, event, onEditText }}
-              onChange={(change) => onChange(updateEvent(household, position, change))}
+              onChange={(change) => onChange(updateEvent(household, position, change, catalog.rates))}
             />
           </Entry>
         );
@@ -89,7 +92,8 @@ function EventFields({ household, catalog, event, onChange, onEditText }: Fields
   return (
     <>
       <TimeFields {...{ household, event, onChange }} />
-      <Details {...{ household, catalog, event, onChange, onEditText }} />
+      <Details {...{ household, catalog, event, onChange }} />
+      <MoneyNote {...{ household, catalog, event }} />
     </>
   );
 }
@@ -137,19 +141,45 @@ function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household
   );
 }
 
+/** Whose money an event's amounts are in, for their labels: the simulator does not adjust them for inflation. */
+function moneyOf(household: Household, event: LifeEvent): string {
+  const year = Number.isInteger(event.at.relative?.years ?? 0) ? eventYear(household, event) : undefined;
+  return year === undefined ? "in that year's money" : `in ${year} money`;
+}
+
+/** What an amount of today comes to by the time of an event that has one. */
+function MoneyNote({ household, catalog, event }: Pick<FieldsProps, "household" | "catalog" | "event">) {
+  const money = useMoney();
+  const year = eventYear(household, event);
+  const growth = year === undefined ? undefined : priceGrowth(household, year, catalog.rates);
+  const hasAmount = [event.amount, event.amount_annual, event.salary_annual, event.down_payment, event.rental].some(
+    (value) => value !== undefined && typeof value !== "string",
+  );
+  if (!hasAmount || growth === undefined || growth === 1) return null;
+  const today = household.meta.start_year;
+  return (
+    <p className="note">
+      What costs {money(10000)} in {today} costs about {money(Math.round(growth * 100) * 100)} in {year}.
+      {event.action === "recurring_expense" && " This expense stays the same every year, so it does not keep up with prices."}
+      {event.action === "buy_home" && ` What the home costs a year is in ${year} money too.`}
+    </p>
+  );
+}
+
 const asOptions = (choices: Named[]) => choices.map(({ id, label }) => ({ value: id, label }));
 
-function Details({ household, catalog, event, onChange, onEditText }: FieldsProps) {
+function Details({ household, catalog, event, onChange }: Omit<FieldsProps, "onEditText">) {
   const buyer = household.people.find(({ id }) => id === event.person);
   const fees = buyer && formOf(countryOf(household, buyer))?.homeFees;
+  const money = moneyOf(household, event);
   switch (event.action as EventAction) {
     case "one_time_expense":
-      return <NumberField label="Amount" money value={event.amount} onChange={(amount) => onChange({ amount })} />;
+      return <NumberField label={`Amount ${money}`} money value={event.amount} onChange={(amount) => onChange({ amount })} />;
     case "recurring_expense":
       return (
         <div className="row">
           <NumberField
-            label="Amount a year"
+            label={`Amount a year ${money}`}
             money
             value={event.amount_annual}
             onChange={(amount_annual) => onChange({ amount_annual })}
@@ -176,17 +206,17 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
         />
       ) : (
         <NumberField
-          label="New yearly spending"
+          label={`New yearly spending ${money}`}
           money
           value={event.amount_annual}
           onChange={(amount_annual) => onChange({ amount_annual })}
         />
       );
     case "change_job":
-      return <JobChange {...{ household, event, onChange, onEditText }} />;
+      return <JobChange {...{ household, catalog, event, onChange }} />;
     case "buy_home":
       return typeof event.home === "object" ? (
-        <PurchaseFields {...{ event, fees, onChange }} home={event.home} />
+        <PurchaseFields {...{ event, fees, onChange }} home={event.home} when={money} />
       ) : null;
     case "sell_home":
       return (
@@ -201,6 +231,7 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
       return typeof event.rental === "object" ? (
         <RentalFields
           item={event.rental}
+          when={money}
           onChange={(change) => onChange({ rental: { ...(event.rental as Housing), ...change } })}
         />
       ) : null;
@@ -230,12 +261,11 @@ function Details({ household, catalog, event, onChange, onEditText }: FieldsProp
   }
 }
 
-function JobChange({ household, event, onChange }: Omit<FieldsProps, "catalog">) {
+function JobChange({ household, catalog, event, onChange }: Omit<FieldsProps, "onEditText">) {
   if (event.new_job !== undefined) return <p className="note">This starts a new job; edit it as text.</p>;
   const jobs = household.people.flatMap((person) =>
     jobChoices(person).map(({ id, label }) => ({ value: id, label: `${person.name}: ${label}`, person })),
   );
-  const salary = jobs.find(({ value }) => value === event.job)?.person.jobs?.find(({ id }) => id === event.job)?.salary_annual;
   return (
     <>
       {event.job !== undefined && (
@@ -251,14 +281,18 @@ function JobChange({ household, event, onChange }: Omit<FieldsProps, "catalog">)
           type="checkbox"
           checked={event.stop === true}
           onChange={({ target }) =>
-            onChange(target.checked ? { stop: true, salary_annual: undefined } : { stop: undefined, salary_annual: salary ?? 0 })
+            onChange(
+              target.checked
+                ? { stop: true, salary_annual: undefined }
+                : { stop: undefined, salary_annual: salaryAt(household, event, catalog.rates) },
+            )
           }
         />
         The job ends
       </label>
       {!event.stop && (
         <NumberField
-          label="New yearly salary"
+          label={`New yearly salary ${moneyOf(household, event)}`}
           money
           value={event.salary_annual}
           onChange={(salary_annual) => onChange({ salary_annual })}

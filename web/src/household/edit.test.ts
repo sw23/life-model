@@ -34,6 +34,7 @@ import {
   contributionTo,
   EVENT_ACTIONS,
   eventChoices,
+  eventYear,
   type EventAction,
   freeId,
   homeRegion,
@@ -52,6 +53,7 @@ import {
   removeEvent,
   removeItem,
   removePerson,
+  salaryAt,
   savingsChoices,
   setAge,
   setBirthMonth,
@@ -63,9 +65,11 @@ import {
   setRetirementAge,
   setSavings,
   setYears,
+  updateEvent,
+  updateItem,
   updatePerson,
 } from "./edit";
-import type { Household, Residence } from "./types";
+import type { Household, LifeEvent, Residence } from "./types";
 
 const REGIONS = { US: ["CA", "NY"], CA: ["ON"] };
 
@@ -304,6 +308,47 @@ describe("household edits", () => {
     const sale = household.events?.find(({ action }) => action === "sell_home");
     expect(sale?.home).toBe(household.people[0].housing?.[0].id);
     expect(sale?.home).toBeTypeOf("string");
+  });
+
+  describe("a new salary", () => {
+    const rates = { wage_growth: 3 };
+    const start = newHousehold(2026);
+    const add = (household: Household) => addEvent(household, "change_job", REGIONS, rates) as Household;
+    const salaries = (household: Household) => household.events?.map(({ salary_annual }) => salary_annual);
+
+    it("starts from what the job pays by then, with its raises", () => {
+      expect(salaries(add(start))).toEqual([81149]); // 70,000 with five raises of 3%
+      expect(salaries(add(setRate(start, "wage_growth", 0)))).toEqual([70000]);
+      expect(salaries(add(updateItem(start, 0, "jobs", 0, { raise_pct: 1 })))).toEqual([73571]);
+      expect(salaries(add(updateItem(start, 0, "jobs", 0, { raise_pct: undefined, raises: [[2030, 10]] })))).toEqual([77000]);
+    });
+
+    it("follows the event to another year until it is changed", () => {
+      const later = updateEvent(add(start), 0, { at: { year: 2045 } }, rates);
+      expect(salaries(later)).toEqual([122745]);
+      expect(salaries(updateEvent(later, 0, { at: { age: 36 } }, rates))).toEqual([72100]);
+      const own = updateEvent(later, 0, { salary_annual: 90000 }, rates);
+      expect(salaries(updateEvent(own, 0, { at: { year: 2031 } }, rates))).toEqual([90000]);
+    });
+
+    it("starts from an earlier event's salary", () => {
+      const promoted = updateEvent(add(start), 0, { salary_annual: 100000 }, rates);
+      expect(salaries(updateEvent(add(promoted), 1, { at: { year: 2033 } }, rates))).toEqual([100000, 106090]);
+    });
+
+    it("comes back when the job no longer ends", () => {
+      const ends = updateEvent(add(start), 0, { stop: true, salary_annual: undefined }, rates);
+      expect(salaryAt(ends, ends.events?.[0] as LifeEvent, rates)).toBe(81149);
+    });
+  });
+
+  it("knows the year someone reaches an age", () => {
+    const at40 = (household: Household) =>
+      eventYear(household, { action: "one_time_expense", person: "person_1", at: { age: 40 } });
+    const start = newHousehold(2026); // 35 in January 2026
+    expect(at40(start)).toBe(2031);
+    expect(at40(setBirthMonth(start, 0, 6))).toBe(2030); // born in June 1990
+    expect(at40(updatePerson(start, 0, { birth: undefined }))).toBe(2031);
   });
 
   it("explains why an event cannot be added", () => {

@@ -112,11 +112,13 @@ interface PurchaseProps {
   home: Housing;
   /** What its shared costs are called where it is. */
   fees?: string;
+  /** Whose money the amounts are in, such as "in 2031 money". */
+  when: string;
   onChange(change: Partial<LifeEvent>): void;
 }
 
 /** The purchase of a home. The loan is whatever the down payment does not cover. */
-export function PurchaseFields({ event, home, fees, onChange: onChangeEvent }: PurchaseProps) {
+export function PurchaseFields({ event, home, fees, when, onChange: onChangeEvent }: PurchaseProps) {
   const { mortgage, purchase_price: price = 0 } = home;
   const { down_payment: down = 0 } = event;
   const onChange = (change: Partial<Housing>) => onChangeEvent({ home: merge(home, change) });
@@ -134,8 +136,8 @@ export function PurchaseFields({ event, home, fees, onChange: onChangeEvent }: P
     <>
       <TextField label="Home" value={home.name ?? ""} onChange={(name) => onChange({ name })} />
       <div className="row">
-        <NumberField label="Price" money value={price} onChange={(value) => finance(value, down)} />
-        <NumberField label="Down payment" money value={down} onChange={(value) => finance(price, value)} />
+        <NumberField label={`Price ${when}`} money value={price} onChange={(value) => finance(value, down)} />
+        <NumberField label={`Down payment ${when}`} money value={down} onChange={(value) => finance(price, value)} />
       </div>
       {mortgage && (
         <div className="row">

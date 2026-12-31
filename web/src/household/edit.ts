@@ -369,6 +369,9 @@ export type Rate = keyof typeof RATES;
 
 const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
 
+/** The usual growth rates, in percent a year. */
+export type UsualRates = Partial<Record<Rate, number>>;
+
 const varies = (economy: Economy | undefined) => economy?.mode === "stochastic";
 
 /** Whether the rates change from year to year, around the ones in the form. */
@@ -381,6 +384,16 @@ export const canEditRates = ({ economy, meta }: Household) => !meta.scenario && 
 export function ownRate({ economy }: Household, rate: Rate): number | undefined {
   const value = varies(economy) ? economy?.stochastic?.[averageOf(rate)] : economy?.[`${rate}_pct`];
   return typeof value === "number" ? value : undefined;
+}
+
+/**
+ * How many times as high prices are in `year` as at the start; undefined when they do not grow by one rate that the form
+ * knows.
+ */
+export function priceGrowth(household: Household, year: number, usual: UsualRates): number | undefined {
+  const rate = ownRate(household, "inflation") ?? usual.inflation;
+  if (!canEditRates(household) || rate === undefined) return undefined;
+  return (1 + rate / 100) ** Math.max(0, year - household.meta.start_year);
 }
 
 /** Set a growth rate, or go back to the usual one. */
@@ -562,12 +575,14 @@ export function eventChoices(household: Household, regions: Regions): Partial<Re
 }
 
 /** The year an event happens; undefined when that cannot be told. */
-function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
+export function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
   const { year, age, relative } = event.at;
   if (year !== undefined) return year;
   if (age !== undefined) {
-    const person = household.people.find(({ id }) => id === event.person);
-    return person && household.meta.start_year + Math.ceil(age - person.age);
+    const person = household.people.find(({ id }) => id === (event.at.person ?? event.person));
+    if (!person) return undefined;
+    const born = Number(person.birth?.slice(0, 4) ?? household.meta.start_year - person.age);
+    return born + Math.ceil(age);
   }
   const other = household.events?.find(({ id }) => id !== undefined && id === relative?.after);
   if (!other || seen.includes(other)) return undefined;
@@ -583,8 +598,32 @@ function yearToEnd(household: Household, id: string): number {
   return ((source && eventYear(household, source)) ?? household.meta.start_year) + 5;
 }
 
+/**
+ * What the job that `event` changes would pay in that year without it: today's salary, or that of an event in between,
+ * with each year's raise. Where the household's growth of pay is not one rate, the raises are the usual ones.
+ */
+export function salaryAt(household: Household, event: LifeEvent, usual: UsualRates): number {
+  const { people, events = [], meta } = household;
+  const job = people.flatMap(({ jobs = [] }) => jobs).find(({ id }) => id !== undefined && id === event.job);
+  const yearly = job?.raise_pct === "economy" ? (ownRate(household, "wage_growth") ?? usual.wage_growth) : job?.raise_pct;
+  const raises = new Map((job?.raises ?? []) as [number, number][]);
+  const changes = events.filter((other) => other !== event && other.job === event.job && other.salary_annual !== undefined);
+  const last = eventYear(household, event) ?? meta.start_year;
+  let salary = job?.salary_annual ?? 0;
+  for (let year = meta.start_year; year < last; year++) {
+    salary = changes.find((change) => eventYear(household, change) === year)?.salary_annual ?? salary;
+    salary *= 1 + (raises.get(year + 1) ?? Number(yearly ?? 0)) / 100;
+  }
+  return Math.round(salary);
+}
+
 /** The household with a new event, or the reason there cannot be one. */
-export function addEvent(original: Household, action: EventAction, regions: Regions): Household | string {
+export function addEvent(
+  original: Household,
+  action: EventAction,
+  regions: Regions,
+  usual: UsualRates = {},
+): Household | string {
   const household = withIds(original);
   const { people, meta } = household;
   const worker = people.find((person) => jobChoices(person).length > 0);
@@ -598,11 +637,7 @@ export function addEvent(original: Household, action: EventAction, regions: Regi
     one_time_expense: () => ({ amount: 10000 }),
     recurring_expense: () => ({ amount_annual: 5000 }),
     change_spending: () => ({ change_pct: -10 }),
-    change_job: () => {
-      const job = jobChoices(worker)[0].id;
-      const { salary_annual = 0 } = worker?.jobs?.find(({ id }) => id === job) ?? {};
-      return { person: worker?.id, job, salary_annual };
-    },
+    change_job: () => ({ person: worker?.id, job: jobChoices(worker)[0].id }),
     buy_home: () => ({
       home: {
         kind: "home",
@@ -630,12 +665,28 @@ export function addEvent(original: Household, action: EventAction, regions: Regi
     action,
     ...details[action](),
   };
+  if (action === "change_job") event.salary_annual = salaryAt(household, event, usual);
   return { ...household, events: [...(household.events ?? []), event] };
 }
 
-export function updateEvent(household: Household, position: number, change: Partial<LifeEvent>): Household {
+/** Change an event. A new salary that is still what the job would pay anyway stays so when the year or the job changes. */
+export function updateEvent(
+  household: Household,
+  position: number,
+  change: Partial<LifeEvent>,
+  usual: UsualRates = {},
+): Household {
   const events = household.events ?? [];
-  return { ...household, events: replaceAt(events, position, merge(events[position], change)) };
+  const before = events[position];
+  const after = merge(before, change);
+  const next = { ...household, events: replaceAt(events, position, after) };
+  const unset =
+    before.action === "change_job" &&
+    before.salary_annual !== undefined &&
+    !("salary_annual" in change) &&
+    before.salary_annual === salaryAt(household, before, usual);
+  if (unset) after.salary_annual = salaryAt(next, after, usual);
+  return next;
 }
 
 /** Remove an event and the events that depend on it: timed after it, or about a home it buys. */

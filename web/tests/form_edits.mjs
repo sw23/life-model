@@ -1,5 +1,5 @@
-// Reads {examples: {name: household}, regions: {country: codes}}, and prints what each edit the form offers makes of each
-// example and of a new household in each country, as {"household: edit": household}.
+// Reads {examples: {name: household}, regions: {country: codes}, rates: {name: percent}}, and prints what each edit the
+// form offers makes of each example and of a new household in each country, as {"household: edit": household}.
 // test_form_edits.py gives the results to the simulator.
 import * as ca from "../src/household/countries/ca.ts";
 import { accountChoices, accountKind, COUNTRIES, COUNTRY_CODES, countryOf, householdCountry } from "../src/household/countries/index.ts";
@@ -7,7 +7,7 @@ import * as us from "../src/household/countries/us.ts";
 import { setCountry } from "../src/household/country.ts";
 import * as edit from "../src/household/edit.ts";
 
-const { examples, regions } = JSON.parse(await new Response(process.stdin).text());
+const { examples, regions, rates } = JSON.parse(await new Response(process.stdin).text());
 const results = {};
 
 /** `household` with a country and a currency on everything that can have them. */
@@ -85,7 +85,7 @@ for (const [name, start] of Object.entries({
       for (const percent of [0, 2.5, 20]) add(`${rate} ${percent}%`, edit.setRate(start, rate, percent));
       add(`usual ${rate}`, edit.setRate(start, rate, undefined));
     }
-  for (const action of Object.keys(edit.eventChoices(start, regions))) add(`add ${action}`, edit.addEvent(start, action, regions));
+  for (const action of Object.keys(edit.eventChoices(start, regions))) add(`add ${action}`, edit.addEvent(start, action, regions, rates));
 
   start.people.forEach((person, p) => {
     const addTo = (label, household) => add(`${person.name}: ${label}`, household);
@@ -140,10 +140,20 @@ for (const [name, start] of Object.entries({
       });
   });
 
+  const raised = edit.addEvent(start, "change_job", regions, rates);
+  if (typeof raised !== "string") {
+    const last = raised.events.length - 1;
+    add("change_job added, two years later", edit.updateEvent(raised, last, { at: { year: start.meta.start_year + 7 } }, rates));
+    const ended = edit.updateEvent(raised, last, { stop: true, salary_annual: undefined }, rates);
+    add("change_job added, the job ends", ended);
+    const salary_annual = edit.salaryAt(ended, ended.events[last], rates);
+    add("change_job added, the job goes on", edit.updateEvent(ended, last, { stop: undefined, salary_annual }, rates));
+  }
+
   (start.events ?? []).forEach((event, i) => {
     add(`remove event ${i}`, edit.removeEvent(start, i));
     for (const { id, name } of start.people)
-      if (event.action !== "change_job") add(`event ${i} is ${name}'s`, edit.updateEvent(start, i, { person: id }));
+      if (event.action !== "change_job") add(`event ${i} is ${name}'s`, edit.updateEvent(start, i, { person: id }, rates));
   });
 }
 console.log(JSON.stringify(results));
