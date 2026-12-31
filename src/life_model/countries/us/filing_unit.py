@@ -1737,6 +1737,8 @@ class USFilingUnit:
                 member.stat_marginal_rate = tax_return.marginal_rate
                 member.stat_standard_deduction_taken = tax_return.deduction_taken == "standard"
 
+        # (A whole-number 0 without one, so that a column of zeros keeps its type.)
+        estimated_penalty = taxes.estimated_tax_penalty or 0
         if len(self.members) == 1:
             head = self.members[0]
 
@@ -1746,15 +1748,15 @@ class USFilingUnit:
             if tax_return is not None:
                 head.stat_agi = reported(tax_return.agi)
                 head.stat_taxable_income = reported(tax_return.taxable_income)
-            head.stat_taxes_paid = reported(taxes.total + taxes.estimated_tax_penalty)
-            head.stat_taxes_paid_federal = reported(taxes.federal + taxes.estimated_tax_penalty)
+            head.stat_taxes_paid = reported(taxes.total + estimated_penalty)
+            head.stat_taxes_paid_federal = reported(taxes.federal + estimated_penalty)
             head.stat_taxes_paid_state = reported(taxes.state)
             # Self-employment tax is the self-employed person's Social Security and Medicare tax.
             head.stat_taxes_paid_ss = reported(taxes.ss + sum(se.social_security for se in taxes.se_by_worker))
             head.stat_taxes_paid_medicare = reported(taxes.medicare + sum(se.medicare for se in taxes.se_by_worker))
             head.stat_taxes_paid_niit = reported(taxes.niit)
             head.stat_tax_credits = reported(taxes.credits)
-            head.stat_tax_penalties = reported(taxes.penalties + taxes.estimated_tax_penalty)
+            head.stat_tax_penalties = reported(taxes.penalties + estimated_penalty)
             return
 
         shares = self._member_shares()
@@ -1790,7 +1792,7 @@ class USFilingUnit:
             share = shares[member.unique_id]
             penalties = member.income.penalties
             if index == 0:
-                penalties += taxes.estimated_tax_penalty  # the first member pays it (_settle_paid_as_you_go)
+                penalties += taxes.estimated_tax_penalty or 0  # the first member pays it (_settle_paid_as_you_go)
             federal = share * income_federal + penalties
             state = share * taxes.state
             niit = share * taxes.niit

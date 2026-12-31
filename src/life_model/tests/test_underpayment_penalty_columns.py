@@ -68,6 +68,10 @@ class TestUnderpaymentPenaltyColumns(unittest.TestCase):
         data["relationships"] = {"marriages": [{"spouses": ["sam", "alex"]}]}
         self._check(data)
 
+    def test_without_a_penalty_the_column_is_a_whole_zero(self):
+        frame = quiet_run(api.example_spec("single_renter"), years=2, seed=1).model_frame
+        self.assertEqual(frame[["Penalties"]].to_csv(index=False), "Penalties\n0\n0\n")
+
     def test_real_terms_and_a_saved_result(self):
         result = quiet_run(_household(), seed=1)
         found = result.tax_returns.results_for_year(2026)[0][2]
