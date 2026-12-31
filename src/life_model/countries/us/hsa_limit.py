@@ -123,20 +123,24 @@ def catch_up_twelfths(person: Any, year: int, months: HSAMonths, law: Any) -> fl
     return law.catch_up_amount * months.total if person.age_in(year) >= law.catch_up_age else 0.0
 
 
-def _contributions(person: Any) -> "list[tuple[int, float]]":
-    """What went into HSAs for the person this year, whoever holds them now: ``(when, amount)`` with ``when`` 0 for the
-    start of the year, else the month."""
+def _accounts(person: Any) -> list:
+    """The HSAs that may have taken a contribution for the person this year, whoever holds them now."""
     from .profile import us_record
 
     record = us_record(person)
     held = person.model.registries.hsa_accounts.get_all_items()
-    accounts = {id(a): a for a in [*held, *(() if record is None else record.hsas_opened)]}.values()
-    return [paid for account in accounts for paid in account.contributed_by.get(person.unique_id, {}).items()]
+    return list({id(a): a for a in [*held, *(() if record is None else record.hsas_opened)]}.values())
 
 
 def contributed(person: Any) -> float:
     """What went into the person's HSAs this year, the employers' money included."""
-    return sum(amount for _, amount in _contributions(person))
+    return sum(account.contributed_ytd_by.get(person.unique_id, 0.0) for account in _accounts(person))
+
+
+def _contributed_before(person: Any, month: int) -> float:
+    """What of :func:`contributed` went in before ``month`` (0: the start of the year)."""
+    paid = [item for a in _accounts(person) for item in a.contributed_by.get(person.unique_id, {}).items()]
+    return sum(amount for when, amount in paid if when < month)
 
 
 def _payers(person: Any, month: Period) -> list:
@@ -247,8 +251,7 @@ def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Cla
     model = person.model
     apart = _apart_from(person, spouse, year, law)
     now = 0 if model.current_stage == "on_year_start" else model.month
-    paid = _contributions(person)
-    before = sum(amount for when, amount in paid if when < now)
+    before = _contributed_before(person, now)
     planned = planned_contributions(person, year, apart + shared / 2)
     due, to_come = sum(planned[:now]), sum(planned[now:])
     pace = min(1.0, max(0.0, before / due)) if due > 0 else 1.0
@@ -258,7 +261,7 @@ def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Cla
         share,
         unused if unused >= 0.005 else 0.0,
         max(0.0, sum(planned_contributions(person, year, apart + shared)) - apart),
-        max(0.0, sum(amount for _, amount in paid) - apart),
+        max(0.0, contributed(person) - apart),
     )
 
 

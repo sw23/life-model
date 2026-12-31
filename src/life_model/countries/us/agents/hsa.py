@@ -123,6 +123,8 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         #: This year's contributions by whose they were (``unique_id``: at a death the account goes on with the spouse) and
         #: when: 0 for the start of the year, else the month.
         self.contributed_by: dict[int, dict[int, float]] = {}
+        #: The year's total of each of them, added up as the contributions came in.
+        self.contributed_ytd_by: dict[int, float] = {}
         self.model.registries.hsa_accounts.register(person, self)
 
     @property
@@ -166,13 +168,16 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
 
     def _count_contribution(self, amount: float) -> None:
         """Note ``amount`` as the owner's contribution of the year."""
-        by_month = self.contributed_by.setdefault(self.person.unique_id, {})
+        who = self.person.unique_id
+        by_month = self.contributed_by.setdefault(who, {})
         when = 0 if self.model.current_stage == "on_year_start" else self.model.month
         by_month[when] = by_month.get(when, 0.0) + amount
+        self.contributed_ytd_by[who] = self.contributed_ytd_by.get(who, 0.0) + amount
 
     def reset_annual_contributions(self):
         super().reset_annual_contributions()
         self.contributed_by = {}
+        self.contributed_ytd_by = {}
 
     def contribute(self, amount: float, **kwargs) -> float:
         """Contribute up to the remaining limit; the owner's contribution is deductible.
