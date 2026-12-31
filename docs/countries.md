@@ -1564,8 +1564,8 @@ of both spouses:
 - *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
 - *Investments.* Gains are on the average cost, which starts from the cost of the lots or from the account's
   `canada.adjusted_cost_base`. The model splits what a couple's joint account earns evenly: interest, dividends, gains and any denied
-  loss are half each on the two returns, whoever it is titled to. The CRA goes by what each of them paid into it
-  ("Line 12100 – Interest and other investment income"). When one spouse paid in everything, hold the account in that spouse's name
+  loss are half each on the two returns, whoever it is titled to. For interest the CRA goes by what
+  each of them contributed ("Line 12100 – Interest and other investment income"). When one spouse paid in everything, hold the account in that spouse's name
   alone (`joint: false`): there are no other shares. The superficial-loss rule counts months (the month before, of and after a sale), within one year.
   The part of a loss it denies is by value, what was bought over what was sold, where the CRA counts units. The two are
   the same at a steady price or within a month. After a fall in the price since the sale too little is denied, after a rise
