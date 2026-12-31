@@ -544,6 +544,7 @@ def models() -> CASpecModels:
             "property_tax_paid",
             "rrsp_contributed",
             "rrsp_contributed_own",
+            "rrsp_deduction_limit",
             "fhsa_contributed",
             "fhsa_transferred",
             "hbp_not_deductible",
@@ -591,6 +592,12 @@ def models() -> CASpecModels:
         )
         rrsp_contributed_own: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] | None = s.spec_field(
             None, description="The part of them in the person's own plans. Unset: all of it.", unit="money"
+        )
+        rrsp_deduction_limit: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="For somebody who died this year (relationships.final_returns): their RRSP deduction limit of the year, "
+            "from the notice of assessment. A living person's is the opening_room of an RRSP.",
+            unit="money",
         )
         fhsa_contributed: s.NonNegativeMoney | None = s.spec_field(
             None, description="Deductible FHSA contributions so far.", unit="money"

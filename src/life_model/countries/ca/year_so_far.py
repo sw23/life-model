@@ -125,6 +125,8 @@ def _plans(profile: CAProfile, year: int) -> dict[str, Any]:
         found["rrsp_contributed"] = {month: total for month, (total, _) in rrsp.given.items()}
         if any(total != own for total, own in rrsp.given.values()):
             found["rrsp_contributed_own"] = {month: own for month, (_, own) in rrsp.given.items()}
+        if profile.person is not None and profile.person.is_deceased:
+            found["rrsp_deduction_limit"] = rrsp.available  # (the account that has it is the heir's)
     if fhsa is not None and fhsa.year == year:
         found |= {"fhsa_contributed": fhsa.fresh, "fhsa_transferred": fhsa.transferred}
     return found | {
@@ -380,13 +382,16 @@ def _resume_year(build: Any, given: Any) -> None:
         profile.acb_pools.gains[person.unique_id, year] = gains
     if given.rent_paid or given.property_tax_paid:
         profile.housing_so_far = (year, HousingPaid(given.rent_paid or 0.0, given.property_tax_paid or 0.0))
-    fhsa, plan = profile.rooms.get("fhsa"), profile.hbp
+    plan = profile.hbp
     if given.rrsp_contributed:
         rrsp = room_state(person, kind_for(CA, "rrsp"), year)
         rrsp.contributed = max(rrsp.contributed, *given.rrsp_contributed.values())
+        if given.rrsp_deduction_limit is not None:
+            rrsp.available = given.rrsp_deduction_limit
         own = given.rrsp_contributed_own or given.rrsp_contributed
         rrsp.given = {month: (total, own.get(month, 0.0)) for month, total in sorted(given.rrsp_contributed.items())}
-    if fhsa is not None:
+    if given.fhsa_contributed or given.fhsa_transferred or "fhsa" in profile.rooms:
+        fhsa = room_state(person, kind_for(CA, "fhsa"), year)
         fhsa.fresh, fhsa.transferred = given.fhsa_contributed or 0.0, given.fhsa_transferred or 0.0
     if given.hbp_not_deductible:
         plan.not_deductible[year] = given.hbp_not_deductible

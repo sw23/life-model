@@ -1967,6 +1967,7 @@ What the Canadian return and benefits of a year under way have of its months bef
 | `property_tax_paid` | number (optional) | CAD | — |  | Property tax paid so far, the same way. |
 | `rrsp_contributed` | map[integer → number] (optional) | CAD | — |  | RRSP contributions of the year by the end of each month that had one: the person's, a spouse's plan included. |
 | `rrsp_contributed_own` | map[integer → number] (optional) | CAD | — |  | The part of them in the person's own plans. Unset: all of it. |
+| `rrsp_deduction_limit` | number (optional) | CAD | — |  | For somebody who died this year (relationships.final_returns): their RRSP deduction limit of the year, from the notice of assessment. A living person's is the opening_room of an RRSP. |
 | `fhsa_contributed` | number (optional) | CAD | — |  | Deductible FHSA contributions so far. |
 | `fhsa_transferred` | number (optional) | CAD | — |  | Transferred from an RRSP to an FHSA so far. |
 | `hbp_not_deductible` | number (optional) | CAD | — |  | RRSP contributions of the year that a withdrawal under the Home Buyers' Plan within 89 days keeps from being deducted. |

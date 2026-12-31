@@ -58,6 +58,19 @@ class TestTheYearsReturn(SavedHouseholdCase):
         rrsp = next(one for one in saved[6].people[0].accounts if one.kind == "rrsp")
         self.assertAlmostEqual(rrsp.year_to_date.room_contributed, 3_000)
 
+    def test_the_plans_of_somebody_who_died_in_the_year(self):
+        """What Pat put in an RRSP and an FHSA before the death is deducted on the last return."""
+        accounts = [
+            bank(40_000),
+            plan("rrsp", 40_000, opening_room=9_000),
+            plan("fhsa", 8_000, canada={"opened": 2024}),
+        ]
+        plans = [{"account": kind, "amount_annual": 6_000} for kind in ("rrsp", "fhsa")]
+        pat = resident("Pat", "1978-06", accounts, jobs=[job(90_000)], contribution_plans=plans)
+        robin = resident("Robin", "1979-03", jobs=[job(30_000, id="other", company="Bargain Ben")], spend=10_000)
+        spec = in_canada(pat, robin, married=True, end=2028, events=[event("die", "pat", 2026, 8)])
+        self.assert_goes_on(spec, 7, 8, 11)
+
     def test_a_job_that_ended_earlier_in_the_year(self):
         """Its CPP contributions are still on the year's return, with those of the next one."""
         pat = resident("Pat", "1980-06", jobs=[job(80_000)])
