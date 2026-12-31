@@ -68,7 +68,7 @@ export const FORM_FIXES: Record<string, string> = {
   purchase_price_not_covered: "Change the price or the down payment under Events.",
   down_payment_below_minimum: "Raise the down payment under Events.",
   cpp_statement_above_maximum: "Enter only the pension at 65, a month, as their statement has it.",
-  earlier_returns_not_given: "“Edit as text” can add them, under “canada”.",
+  earlier_returns_not_given: "“Edit as text” can add them, as each person's tax history.",
   oas_residence_not_given: "Enter the years at “Years in Canada since 18”.",
   oas_residence_too_short: "If that is not right, correct “Years in Canada since 18”.",
   prior_residence_too_long: "Correct “Years in Canada since 18”.",
@@ -184,7 +184,7 @@ export const LABELS: Record<string, string> = {
 const PEOPLE = ["name", "names", "child", "parent", "whose", "account"];
 
 /** Names, or something of theirs, with a stand-in for each that was left empty. */
-const named = (names: string) => names.split(/(, | and )/).map((name) => name.replace(/^(?='s |$)/, "Unnamed")).join("");
+const named = (names: string) => names.split(/(, |; | and )/).map((name) => name.replace(/^(?='s |$)/, "Unnamed")).join("");
 
 /** The code whose text fits: some fields that a household has no use for are in the form. */
 const textCode = ({ code, path }: Finding) => (code === "unused_field" && path.endsWith(".match_tiers") ? "unused_match" : code);

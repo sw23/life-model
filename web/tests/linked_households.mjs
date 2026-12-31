@@ -136,6 +136,9 @@ const canadian = {
   people: [
     spouse("alex", "Alex", {
       ...ontario,
+      tax_history: {
+        canada: { returns: [{ year: 2025, net_income: 80000 }], designated_years: [2010, 2011], last_lived_in_own_home: 2011 },
+      },
       accounts: [
         { kind: "bank", id: "alex_bank", balance: 50000, joint: true },
         { kind: "rrsp", country: "CA", id: "alex_rrsp", balance: 57500 },
@@ -145,6 +148,7 @@ const canadian = {
     }),
     spouse("dana", "Dana", {
       ...ontario,
+      tax_history: { canada: { returns: [{ year: 2025, net_income: 70000 }] } },
       accounts: [
         { kind: "rrsp", country: "CA", id: "dana_rrsp", balance: 40000 },
         { kind: "fhsa", country: "CA", id: "dana_fhsa", balance: 9000, opening_room: 8000, canada: { opened: 2025, contributed: 8000 } },
@@ -152,18 +156,11 @@ const canadian = {
     }),
   ],
   relationships: { marriages: married },
-  canada: {
-    earlier_returns: [
-      { person: "alex", year: 2025, net_income: 80000 },
-      { person: "dana", year: 2025, net_income: 70000 },
-    ],
-    designated_years: [{ person: "alex", years: [2010, 2011] }],
-    last_lived_in_own_home: [{ person: "alex", year: 2011 }],
-  },
   tax_elections: [
     { election: "pension_split", person: "alex", share: 40 },
     { election: "rrif_spouse_age", person: "dana" },
     { election: "fhsa_deduction", person: "dana", amount: 1000 },
+    { election: "child_benefit_recipient", person: "alex" },
   ],
   events: [
     { id: "to_rrsp", person: "dana", action: "fhsa_transfer", at: { year: 2027 }, account: "dana_fhsa", to: "dana_rrsp", amount: 1000 },
