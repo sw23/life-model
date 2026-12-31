@@ -100,11 +100,14 @@ __all__ = ["USFilingUnit", "tax_for_estimates", "unmarried_status", "us_filing_u
 
 
 def _pays_during_year(member: "Person") -> bool:
-    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year."""
+    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year, in the run or
+    before it."""
     record = us_record(member)
     if getattr(record, "estimated_payments", None) is not None or getattr(record, "tax_payments", None):
         return True
-    return any(getattr(job, "withholding", None) is not None for job in member.jobs)
+    return getattr(record, "paid_before_the_run", None) is not None or any(
+        getattr(job, "withholding", None) is not None for job in member.jobs
+    )
 
 
 def unmarried_status(member: "Person") -> "FilingStatus | None":

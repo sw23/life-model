@@ -58,6 +58,9 @@ class USProfile(CountryProfile):
         self.estimated_payments: EstimatedPayments | None = None
         #: Tax payments by tax year (withholding, estimated payments): ``TaxPayments`` records.
         self.tax_payments: dict = {}
+        #: How the person paid tax during a year before the run: ``"withholding"`` (from the pay of a job, which passes to
+        #: their heir) or ``"estimates"``; None when they did not, or it is not known.
+        self.paid_before_the_run: str | None = None
         #: The balance due on a filed return, payable in April (a liability, ``TaxDue:<id>``), and a refund
         #: receivable in April (an asset, ``TaxRefund:<id>``).
         self.taxes_owed: float = 0.0

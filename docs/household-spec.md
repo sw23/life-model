@@ -1757,6 +1757,7 @@ What a person's earlier U.S. returns leave for later ones: amounts carried forwa
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `returns` | list[[PastReturn](#pastreturn)] (optional) |  | — |  | The returns of the last three years. |
+| `paid_during_year` | `"withholding"` \\| `"estimates"` (optional) |  | — | `USProfile.paid_before_the_run` | How the person paid tax during an earlier year, for somebody who pays none that way now: tax withheld from the pay of a job that has ended, or estimated payments. The balance of each return is then settled in April. Unset: in the December of a year without withholding or estimates. |
 | `capital_loss` | number (optional) | USD | — | `USProfile.capital_loss_carryforward` | Capital losses carried to this year (Schedule D's carryover worksheet); a couple's may be on one of them. |
 | `net_operating_loss` | number (optional) | USD | — | `USProfile.net_operating_loss_carryforward` | Net operating losses carried to this year. |
 | `qualified_business_loss` | number (optional) | USD | — | `USProfile.qbi_loss_carryforward` | Qualified business losses carried to this year (Form 8995 line 3). |

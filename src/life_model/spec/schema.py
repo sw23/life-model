@@ -3574,6 +3574,7 @@ class TaxHistory(SpecModel):
 
     _OMIT_WHEN_NONE = (
         "returns",
+        "paid_during_year",
         "capital_loss",
         "net_operating_loss",
         "qualified_business_loss",
@@ -3587,6 +3588,13 @@ class TaxHistory(SpecModel):
     )
 
     returns: list[PastReturn] | None = spec_field(None, description="The returns of the last three years.")
+    paid_during_year: Literal["withholding", "estimates"] | None = spec_field(
+        None,
+        description="How the person paid tax during an earlier year, for somebody who pays none that way now: tax withheld "
+        "from the pay of a job that has ended, or estimated payments. The balance of each return is then settled in "
+        "April. Unset: in the December of a year without withholding or estimates.",
+        core="USProfile.paid_before_the_run",
+    )
     capital_loss: NonNegativeMoney | None = spec_field(
         None,
         description="Capital losses carried to this year (Schedule D's carryover worksheet); a couple's may be on one of "

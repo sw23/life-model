@@ -21,6 +21,31 @@ class TestTheTaxHistory(SavedHouseholdCase):
         self.assertEqual((balance.country, filed.year), ("US", 2026))
         self.assertGreater(balance.due + balance.refund, 0)
 
+    def test_a_retirees_returns_are_still_settled_in_april(self):
+        """Somebody who had tax withheld settles in April from then on, also years after the last paycheck, and so does the
+        widow(er) who takes over what they had."""
+        ira = {"kind": "traditional_ira", "id": "ira", "balance": 900_000, "growth_pct": 5}
+        john = person("John", "1951-06", [bank(), ira], jobs=[job(120_000, payroll=W4)], retire=76, spend=60_000)
+        jane = person("Jane", "1956-06", spend=20_000)
+        spec = household(john, jane, married=True, end=2033, state="CA", events=[event("die", "john", 2030, 5)])
+        saved = self.assert_goes_on(spec, 14, 24, 37, 52, 60, 66)
+        history = {month: [one.tax_history.paid_during_year for one in copy.people] for month, copy in saved.items()}
+        self.assertEqual((history[14], history[24]), ([None, None], ["withholding", None]))
+        self.assertEqual(history[60], ["withholding"])
+
+    def test_somebody_who_paid_estimates(self):
+        business = {"kind": "self_employed", "id": "job", "business": "Example Analytics", "net_profit_annual": 90_000}
+        ira = {"kind": "traditional_ira", "id": "ira", "balance": 900_000, "growth_pct": 5}
+        john = person("John", "1951-06", [bank(), ira], jobs=[business], retire=76)
+        jane = person("Jane", "1956-06", spend=20_000)
+        paid = {"person": "john", "quarterly": 4_000}
+        events = [event("retire", "john", 2027, 6), event("die", "john", 2030, 5)]
+        spec = household(john, jane, married=True, end=2033, estimated_payments=[paid], events=events)
+        self.assert_goes_on(spec, 24, 37, 60)
+        # Without a retirement the payments go on until the death, in a year whose joint return is settled in April.
+        spec["events"] = [event("die", "john", 2028, 3)]
+        self.assert_goes_on(spec, 26, 27, 30)
+
     def test_losses_and_gifts_carried_forward(self):
         fund = {
             "kind": "brokerage",

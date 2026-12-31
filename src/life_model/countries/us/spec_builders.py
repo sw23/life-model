@@ -238,6 +238,7 @@ def build_tax_history(context: Any) -> None:
         else:
             filers = (person,)
         record.return_households[filed.year] = ReturnHousehold(filers, filed.dependents or 0)
+    record.paid_before_the_run = history.paid_during_year
     record.capital_loss_carryforward = history.capital_loss or 0.0
     record.net_operating_loss_carryforward = history.net_operating_loss or 0.0
     record.qbi_loss_carryforward = history.qualified_business_loss or 0.0

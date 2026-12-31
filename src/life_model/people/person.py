@@ -1978,7 +1978,7 @@ class Person(LifeModelAgent):
 
         # Determine who inherits before moving any money.
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
-        inheritor = spouse if spouse is not None else self._find_beneficiary()
+        inheritor = self.heir
 
         # 1b. Joint accounts pass to the surviving co-owner by right of survivorship, outside the estate.
         self._settle_joint_accounts()
@@ -2146,6 +2146,14 @@ class Person(LifeModelAgent):
                     account.joint_owner = None
                     if hasattr(account, "joint_primary"):
                         account.joint_primary = False
+
+    @property
+    def heir(self) -> Optional["Person"]:
+        """Who the estate goes to at the person's death: a surviving spouse, else a named beneficiary or another member of the
+        family; None with nobody left."""
+        if self.spouse is not None and not self.spouse.is_deceased:
+            return self.spouse
+        return self._find_beneficiary()
 
     def _find_beneficiary(self) -> Optional["Person"]:
         """Non-spouse beneficiary: an explicit designation, else the first surviving family member."""

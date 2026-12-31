@@ -108,6 +108,7 @@ def tax_history(context: Any) -> Any:
     stashed = record.estimated_q4
     history = {
         "returns": earlier_returns(context.person, record, start),
+        "paid_during_year": paid_during_year(context),
         "capital_loss": record.capital_loss_carryforward or None,
         "net_operating_loss": record.net_operating_loss_carryforward or None,
         "qualified_business_loss": record.qbi_loss_carryforward or None,
@@ -126,6 +127,24 @@ def tax_history(context: Any) -> Any:
         or None,
     }
     return s.TaxHistory(**history) if any(value is not None for value in history.values()) else None
+
+
+def paid_during_year(context: Any) -> "str | None":
+    """How the person has paid tax during the year, as far as nothing else of the saved household says that they did: from
+    then on their returns are settled in April."""
+    from .profile import us_record
+
+    person, record = context.person, us_record(context.person)
+    if not context.extractor.stepped:
+        return None
+    withheld = [job for job in person.jobs if getattr(job, "withholding", None) is not None]
+    if any(not job.retired for job in withheld):
+        return None
+    if withheld or record.paid_before_the_run == "withholding":
+        return "withholding"
+    # (The payments of somebody who died end with them, and the last return is settled in April all the same.)
+    estimates = record.tax_payments if record.estimated_payments is None else person.is_deceased
+    return "estimates" if estimates else record.paid_before_the_run
 
 
 #: How many years back a later return, premium or loan payment looks.
