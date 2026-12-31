@@ -56,6 +56,7 @@ def _estimate_advance(policy: Any, premium: float, slcsp: float) -> float:
     (:func:`~life_model.countries.us.earlier_income.last_agi`)."""
     from ....people.payment_unit import PaymentUnit
     from ..earlier_income import last_agi
+    from ..policies import us_return_of
     from ..tax.household import dependent_counts
     from ..tax.ptc import estimated_advance_monthly
 
@@ -64,7 +65,7 @@ def _estimate_advance(policy: Any, premium: float, slcsp: float) -> float:
         return 0.0
     income = last_agi(policy.person, policy.model.year)
     unit = PaymentUnit.for_member(policy.person)
-    status = unit.coordinator.filing_unit("US").state.filing_status
+    status = us_return_of(policy.person).filing_status
     counts = dependent_counts(unit)
     size = (2 if status.name == "MARRIED_FILING_JOINTLY" else 1) + counts["ctc"] + counts["other"]
     return estimated_advance_monthly(income, size, premium, slcsp, status, params)

@@ -28,7 +28,7 @@ from .profile import us_profile
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["RothConversionPolicy", "bracket_top", "conversion_room", "convert_to_roth"]
+__all__ = ["RothConversionPolicy", "bracket_top", "conversion_room", "convert_to_roth", "us_return_of"]
 
 
 class RothConversionPolicy:
@@ -87,13 +87,9 @@ class RothConversionPolicy:
 def bracket_top(person: "Person", rate_pct: float) -> float:
     """The top of the ordinary bracket taxed at ``rate_pct`` for ``person``'s return this year (taxable
     income dollars)."""
-    from ...people.payment_unit import PaymentUnit
     from .tax.federal import get_federal_tax_brackets
 
-    unit = PaymentUnit.for_member(person)
-    for low, high, rate in get_federal_tax_brackets(
-        unit.coordinator.filing_unit("US").state.filing_status, unit.config
-    ):
+    for low, high, rate in get_federal_tax_brackets(us_return_of(person).filing_status, person.model.year_config):
         if abs(rate - rate_pct) < 1e-9:
             return float(high)
     raise ValueError(f"no {rate_pct:g}% bracket for this return")
@@ -115,11 +111,17 @@ def conversion_room(person: "Person", rate_pct: float, *, refresh_ledger: bool =
     return _conversion_room(person, rate_pct)
 
 
-def _conversion_room(person: "Person", rate_pct: float) -> float:
+def us_return_of(person: "Person"):
+    """The U.S. return (``USFilingUnit``) that ``person`` is on this year. Somebody who settles the last return of a person who
+    died has another one in their payment unit."""
     from ...people.payment_unit import PaymentUnit
 
-    unit = PaymentUnit.for_member(person)
-    filing_unit = unit.coordinator.filing_unit("US").state
+    units = PaymentUnit.for_member(person).coordinator.filing_units("US")
+    return next(unit.state for unit in units if person in unit.members)
+
+
+def _conversion_room(person: "Person", rate_pct: float) -> float:
+    filing_unit = us_return_of(person)
     top = bracket_top(person, rate_pct)
 
     def ordinary(extra: float) -> float:
@@ -144,10 +146,9 @@ def _conversion_room(person: "Person", rate_pct: float) -> float:
 def _has_ira_basis_or_limit(person: "Person") -> bool:
     """Whether what the return taxes of a conversion depends on more than its amount: the person's IRAs hold basis, or the
     year has contributions whose deduction the return can cut (:func:`~.tax.household.conversion_income`)."""
-    from ...people.payment_unit import PaymentUnit
     from .tax.household import ira_deduction_can_be_cut
 
-    unit = PaymentUnit.for_member(person).coordinator.filing_unit("US").state
+    unit = us_return_of(person)
     return Form8606(person).basis > 0 or any(ira_deduction_can_be_cut(unit, member) for member in unit.members)
 
 
@@ -155,10 +156,9 @@ def _gross_to_fill(person: "Person", rate_pct: float, available: float) -> float
     """The conversion, at most ``available`` dollars, that brings the return's ordinary taxable income at the year end to
     the top of the ``rate_pct`` bracket. What of it is not taxed and what it takes off the IRA deduction are figured as the
     return will."""
-    from ...people.payment_unit import PaymentUnit
     from .tax.household import conversion_income
 
-    unit = PaymentUnit.for_member(person).coordinator.filing_unit("US").state
+    unit = us_return_of(person)
     top = bracket_top(person, rate_pct)
 
     def ordinary(gross: float) -> float:

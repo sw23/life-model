@@ -351,7 +351,8 @@ class TestASpousesPlanThatCannotPay(_Household):
         self.assertAlmostEqual(sum(found[0]), 8000)
 
     def test_the_order_does_not_matter_when_the_bank_cannot_pay(self):
-        # 100 a month against the 333 that Blake's plan needs, with a gift in October.
+        # 100 a month against the 333 that Blake's plan needs, with a gift in October. Until December the plan goes on at
+        # that pace; then Blake's bank can pay all that Alex has not used, which is within Blake's half.
         found = []
         for order in ((0, 1), (1, 0)):
             self.setUp()
@@ -365,8 +366,8 @@ class TestASpousesPlanThatCannotPay(_Household):
             self.assertEqual(check_model(self.model), [])
             found.append([self.paid_in(person, 2026) for person in couple])
         self.assertEqual(found[0], found[1])
-        self.assertAlmostEqual(found[0][1], 1200, delta=60)
-        self.assertAlmostEqual(sum(found[0]), 8000, delta=60)
+        self.assertAlmostEqual(found[0][1], 11 * 100 + 687.88, places=2)
+        self.assertAlmostEqual(sum(found[0]), 8000, places=2)
 
 
 class TestASurvivor(_Household):

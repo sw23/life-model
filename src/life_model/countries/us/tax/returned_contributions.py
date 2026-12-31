@@ -132,7 +132,7 @@ class _IRAYear:
 
     def worth(self, since: int, until: int) -> float:
         """What a dollar put in from the entry at ``since`` on was worth at the entry at ``until``, on average: what was
-        taken out in between took its share of the dollars and of what they had earned."""
+        taken out in between took its share of the dollars and of what they had earned, a returned contribution its own."""
         balance = put_in = self.balance_before(since)
         for entry in self.entries:
             if entry.seq < since:
@@ -140,7 +140,10 @@ class _IRAYear:
             if entry.seq >= until:
                 break
             if entry.to_account != self.label:
-                put_in -= put_in * min(1.0, entry.amount / balance) if balance > 0 else 0.0
+                if entry.cause in RETURNED_IRA_CONTRIBUTIONS:
+                    put_in -= entry.amount
+                elif entry.cause != RETURNED_INCOME and balance > 0:
+                    put_in -= put_in * min(1.0, entry.amount / balance)
                 balance -= entry.amount
                 continue
             balance += entry.amount
@@ -198,11 +201,20 @@ def _returnable(member: "Person", ira: Any, excess: float) -> tuple[float, float
     together = [r for r in returned if r.period == ira.model.period]
     before, income_before = sum(r.amount for r in together), sum(r.income for r in together)
     held = money_of(ira).balance
-    amount, rate = excess, 0.0
-    for _ in range(2):  # fewer contributions were held for less time
+
+    def most(amount: float) -> tuple[float, float]:
+        """The rate for a return of ``amount``, and what the account can pay at it."""
         rate = _earned_since(ira, _IRAYear(ira).held_since(member, earlier + amount))
-        amount = min(amount, (held + income_before - rate * before) / (1 + rate)) if rate > -1 else 0.0
-    amount = max(0.0, amount)
+        return rate, max(0.0, (held + income_before - rate * before) / (1 + rate)) if rate > -1 else 0.0
+
+    amount = excess
+    for _ in range(5):  # fewer contributions were held for less time
+        rate, payable = most(amount)
+        if abs(min(excess, payable) - amount) < _NOTHING:
+            break
+        amount = min(excess, payable)
+    rate, payable = most(amount)
+    amount = min(amount, payable)
     return amount, rate * (before + amount) - income_before
 
 
@@ -330,11 +342,13 @@ def _return_converted(member: "Person", ira: Any, excess: float) -> float:
     to. The contribution's net income is what it earned in ``ira`` until the conversion and in the Roth IRA since, each
     conversion's part by itself. Returns the contributions returned."""
     record = us_profile(member).ira_year
+    # A surviving spouse may have converted what somebody put in before they died.
+    conversions = [d for who in {member, ira.person} for d in us_profile(who).ira_year.distributions if d.transfers]
     year = _IRAYear(ira)
     since = year.held_since(member, excess + sum(r.amount for r in record.returned.get(ira.unique_id, [])))
     returned = 0.0
     for entry, roth in year.conversions(since):
-        conversion = next((d for d in record.distributions if entry.seq in d.transfers), None)
+        conversion = next((d for d in conversions if entry.seq in d.transfers), None)
         if conversion is None or excess - returned <= _NOTHING:
             continue
         before = year.worth(since, entry.seq)
@@ -347,7 +361,7 @@ def _return_converted(member: "Person", ira: Any, excess: float) -> float:
             continue
         conversion.shrink(amount * before)
         roth.conversions.drop_spent()
-        us_profile(member).roth_conversions_ytd -= amount * before
+        us_profile(conversion.person).roth_conversions_ytd -= amount * before
         _pay_out(member, roth, amount, amount * (whole - 1), EXCESS_TRADITIONAL_OVER_COMPENSATION)
         ira.take_back_contribution(member, amount)
         _deduction_not_made(member, ira, amount)

@@ -21,7 +21,7 @@ from ..countries.us.agents.inherited import InheritedPretaxAccount, InheritedRot
 from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
-from ..countries.us.policies import convert_to_roth
+from ..countries.us.policies import RothConversionPolicy, convert_to_roth
 from ..invariants import check_model
 from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
@@ -111,8 +111,10 @@ class TestASpouseWhoContributesToo(_Case):
 class TestAChildAsHeir(_Case):
     """Alex, 45, dies in March after three months of pay; Bo, 22, has the money in an inherited account."""
 
-    def family_of(self, wages, *, growth_pct=0, kind=TraditionalIRA, bos_wages=0, contributed=7_500):
+    def family_of(self, wages, *, growth_pct=0, kind=TraditionalIRA, bos_wages=0, bos_ira=0, contributed=7_500):
         self.alex, self.bo = self.person("Alex", wages, covered=True), self.person("Bo", bos_wages, age=22)
+        if bos_ira:
+            TraditionalIRA(self.bo, balance=bos_ira, growth_pct=0)
         ira = kind(self.alex, growth_pct=growth_pct)
         ira.contribute(contributed)
         self.model.step()
@@ -182,6 +184,25 @@ class TestAChildAsHeir(_Case):
         TraditionalIRA(self.bo, growth_pct=0).contribute(7_500)
         self.finish()
         self.assertAlmostEqual(self.filed("Bo").adjustments["ira_deduction"], 7_500)
+
+    def test_the_heir_fills_a_bracket(self):
+        # Bo's return is one of two that Bo settles. 105,700 of taxable income is the top of the 22% bracket.
+        self.family_of(24_000, bos_wages=60_000, bos_ira=200_000)
+        self.bo.roth_conversion_policy = RothConversionPolicy(fill_bracket_pct=22)
+        self.finish()
+        self.assertAlmostEqual(self.filed("Bo").taxable_income, 105_700, delta=1)
+
+    def test_a_survivor_converts_what_the_late_spouse_put_in(self):
+        # Neither has any pay after January's 2,000 of Alex, so 5,500 of the 7,500 comes back out of Bo's Roth IRA.
+        alex, bo = self.person("Alex", 24_000), self.person("Bo", age=60)
+        alex.get_married(bo)
+        ira, roth = TraditionalIRA(alex, growth_pct=0), RothIRA(bo, growth_pct=0)
+        self.dies(alex, 1)
+        ira.contribute(7_500)
+        bo.roth_conversion_policy = RothConversionPolicy(amount_annual=20_000, target=roth)
+        self.finish()
+        self.assertAlmostEqual(roth.balance, 2_000)
+        self.assertAlmostEqual(self.filed("Bo").agi, 2_000 - 2_000 + 2_000)
 
     def test_a_lump_sum_to_the_heir(self):
         # Of the 7,500 paid out, the 1,500 was no income: it was a contribution over the compensation.

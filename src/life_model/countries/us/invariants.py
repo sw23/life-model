@@ -56,31 +56,38 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
 
 
 def _over_compensation(
-    ctx: YearContext, ira: "dict[int | None, float]", accounts: "dict[int | None, list[Any]]"
+    ctx: YearContext, paid_in: "dict[int | None, dict[bool, list[tuple[Any, float]]]]"
 ) -> list[Violation]:
-    """The returns whose members put more in IRAs (``ira``, by person), after what was taken out again at the year end, than
+    """The returns whose members put more in IRAs (``paid_in``: by person and whether to a Roth IRA, the accounts with the
+    contributions), after what was taken out again at the year end, than
     their compensation (IRC §219(b)(1)(B), (c)): wages, and each business's profit less the deductions for half the
     self-employment tax and the owner's plan. Left out are:
 
     * the year a run starts within, whose earlier pay the model does not know;
     * a return that excludes foreign earned income, which does not show the compensation left;
-    * those of somebody who has nothing left in the ``accounts`` they went to, nor of the year's conversions from them in a
-      Roth IRA (there was nothing more to take out)."""
+    * those to traditional or to Roth IRAs of somebody who has nothing left in them, nor of the year's conversions from them
+      in a Roth IRA (there was nothing more to take out)."""
     from .compensation import compensation_known
     from .cross_border import EXCLUSION_SOURCE
-    from .tax.returned_contributions import RETURNED_IRA_CONTRIBUTIONS
+    from .tax.returned_contributions import EXCESS_TRADITIONAL_OVER_COMPENSATION, RETURNED_IRA_CONTRIBUTIONS
 
     if not compensation_known(ctx.model, ctx.year):
         return []
     people = ctx.people()
-    returned: dict[int | None, float] = {}
+    returned: dict[tuple[int | None, bool], float] = {}
     for entry in ctx.entries:
         if entry.cause in RETURNED_IRA_CONTRIBUTIONS and entry.from_account is not None:
-            returned[entry.agent_id] = returned.get(entry.agent_id, 0.0) + entry.amount
+            key = entry.agent_id, entry.cause != EXCESS_TRADITIONAL_OVER_COMPENSATION
+            returned[key] = returned.get(key, 0.0) + entry.amount
     violations = []
     for r in ctx.returns:
-        holders = [m for m in r.member_ids if m in people and _still_holds(ctx, accounts.get(m, []))]
-        kept = sum(ira.get(member, 0.0) - returned.get(member, 0.0) for member in holders)
+        kept = sum(
+            sum(amount for _, amount in accounts) - returned.get((member, roth), 0.0)
+            for member in r.member_ids
+            if member in people
+            for roth, accounts in paid_in.get(member, {}).items()
+            if _still_holds(ctx, [account for account, _ in accounts])
+        )
         if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
             continue
         business = sum(max(0.0, line.self_employment_income) for line in r.fica)
@@ -110,8 +117,15 @@ def _still_holds(ctx: YearContext, accounts: "list[Any]") -> bool:
         return True
     agents = ctx.agents_by_label()
     converted_to = conversions_after_contributions(ctx.entries, {account_label(a) for a in accounts})
-    conversions = [getattr(agents.get(label), "conversions", None) for label in converted_to]
-    return any(c is not None and c.of_year(ctx.year) > MONEY_TOLERANCE for c in conversions)
+    roths = [agents.get(label) for label in converted_to]
+    # After a loss the conversions can be more than what is left in the account.
+    return any(
+        roth is not None
+        and roth.balance > MONEY_TOLERANCE
+        and hasattr(roth, "conversions")
+        and roth.conversions.of_year(ctx.year) > MONEY_TOLERANCE
+        for roth in roths
+    )
 
 
 def contribution_limits(ctx: YearContext) -> list[Violation]:
@@ -134,7 +148,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     people: dict[int | None, Any] = dict(ctx.people().items())
     deferrals: dict[int | None, float] = {}
     ira: dict[int | None, float] = {}
-    ira_accounts: dict[int | None, list[Any]] = {}
+    ira_accounts: dict[int | None, dict[bool, list[tuple[Any, float]]]] = {}
     hsa: dict[int | None, tuple[float, list[Any]]] = {}
     # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions,
     # and whose they are.
@@ -155,7 +169,8 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
                 deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
             elif isinstance(account, (TraditionalIRA, RothIRA)):
                 ira[person_id] = ira.get(person_id, 0.0) + amount
-                ira_accounts.setdefault(person_id, []).append(account)
+                by_kind = ira_accounts.setdefault(person_id, {})
+                by_kind.setdefault(isinstance(account, RothIRA), []).append((account, amount))
             elif isinstance(account, HealthSavingsAccount):
                 paid, accounts = hsa.get(person_id, (0.0, []))
                 hsa[person_id] = (paid + amount, [*accounts, account])
@@ -212,7 +227,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         over(person_id, paid, limit, "IRA contributions")
     for person_id, paid, limit, what in _hsa_excess(ctx, config.accounts.hsa, people, hsa):
         over(person_id, paid, limit, what)
-    return violations + _over_compensation(ctx, ira, ira_accounts)
+    return violations + _over_compensation(ctx, ira_accounts)
 
 
 def _hsa_excess(
