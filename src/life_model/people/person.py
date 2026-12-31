@@ -168,7 +168,7 @@ class Person(LifeModelAgent):
         :attr:`age_years_fractional` drives thresholds such as 59.5.
 
         Give everyone who earns or spends money a :class:`~life_model.account.bank.BankAccount`: without one their income
-        is held as :attr:`cash`, which pays no bills, and the bills become debt (``LifeModel.validate`` says so).
+        is held as :attr:`cash`, which pays their bills and taxes but earns nothing (``LifeModel.validate`` reports it).
 
         Args:
             family (Family): Family of which the person is a part.
@@ -361,7 +361,7 @@ class Person(LifeModelAgent):
         self.public_pension_claims: dict[str, Any] = {}
         self.retirement_triggered = False
         self._retirement_age_event_logged = False
-        # Cash held when the person has no bank account (see receive_cash).
+        # Cash held when the person has no bank account (see receive_cash). It pays bills before any bank account does.
         self.cash = 0.0
         self._warned_no_bank_account = False
         # Standing savings policies (see life_model.policies).
@@ -1627,7 +1627,7 @@ class Person(LifeModelAgent):
     ):
         """Receive cash into the person's primary bank account.
 
-        If the person has no bank account, the cash is held in an untracked ``cash`` bucket and a
+        If the person has no bank account, the cash is held in :attr:`cash` (which pays their bills) and a
         warning event is logged once, rather than raising mid-simulation.
 
         The receipt is posted to the ledger (keyword-only options): a transfer from ``from_account``

@@ -41,7 +41,7 @@ from ..account.classes import (
     steps_balance,
     withdraw_from_class,
 )
-from ..ledger import FlowKind, debt_label
+from ..ledger import FlowKind, cash_label, debt_label
 from ..model import Event, EventKind, round_money, snap_money
 from ..tax.income import IncomeEntry, IncomeType, preserved_income
 from ..tax_coordinator import TaxCoordinator, registered_tax_systems
@@ -398,18 +398,16 @@ class PaymentUnit:
     @property
     def bank_account_balance(self) -> float:
         """Cash the unit's bills and taxes are paid from: every member's bank accounts except
-        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account). In the payment
+        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account), and the cash they
+        hold outside any (:attr:`Person.cash`). In the payment
         currency: a bank in another currency counts at this month's rate."""
         model = self.members[0].model
+        accounts = [a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)] + self._cash_held()
         if not model.multi_currency:
-            return sum(a.balance for a in self._unit_bank_accounts() if not getattr(a, "reserve", False))
+            return sum(a.balance for a in accounts)
         target = self.currency
         fx = model.fx
-        return sum(
-            fx.convert(a.balance, _currency_of(a, target), target)
-            for a in self._unit_bank_accounts()
-            if not getattr(a, "reserve", False)
-        )
+        return sum(fx.convert(a.balance, _currency_of(a, target), target) for a in accounts)
 
     def _to_unit(self, amount: float, currency: str | None) -> float:
         """``amount`` of ``currency`` in the payment currency at this month's rate."""
@@ -433,6 +431,10 @@ class PaymentUnit:
             for account in member.usable_bank_accounts:
                 seen.setdefault(id(account), account)
         return list(seen.values())
+
+    def _cash_held(self) -> "list[_CashHeld]":
+        """The cash members hold outside any bank account, as accounts the unit pays from (none without any)."""
+        return [_CashHeld(member) for member in self.members if member.cash > 0]
 
     def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
         """Withdraw ``amount`` from the members' money in ``treatment_class``, turn by turn (:meth:`_turns`),
@@ -495,9 +497,9 @@ class PaymentUnit:
         return sorted((a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)), key=key)
 
     def _paying_accounts(self) -> list:
-        """The bank accounts in the order a payment draws them: :meth:`_bank_accounts_in_draw_order`, those shared with
-        another unit last in a unit that raised its cash ahead of the others' (:meth:`_raise_ahead`)."""
-        accounts = self._bank_accounts_in_draw_order()
+        """What a payment draws, in order: cash held outside a bank, then :meth:`_bank_accounts_in_draw_order`, those shared
+        with another unit last in a unit that raised its cash ahead of the others' (:meth:`_raise_ahead`)."""
+        accounts = self._cash_held() + self._bank_accounts_in_draw_order()
         return sorted(accounts, key=self._is_shared) if self._own_banks_first else accounts
 
     def _is_shared(self, account) -> bool:
@@ -540,12 +542,13 @@ class PaymentUnit:
                 return 0.0
             taken = account.withdraw(amount)
             amount -= taken
+            holder = _holder(account)
             if paid_from is not None and taken > 0:
-                paid_from[account] = paid_from.get(account, 0.0) + taken
+                paid_from[holder] = paid_from.get(holder, 0.0) + taken
             if kind is not None and taken > 0:
-                account.model.ledger.post_transfer(
+                model.ledger.post_transfer(
                     taken,
-                    account,
+                    holder,
                     to_account,
                     kind,
                     sink=None if to_account is not None else (sink or cause),
@@ -561,7 +564,7 @@ class PaymentUnit:
         # The banks in the bill's currency pay first, each group in its draw order (lowest yield first); a bank in
         # another currency is converted for what is still due. In a unit that raised its cash ahead of the others', its
         # own banks still come before a shared one (:meth:`_paying_accounts`).
-        accounts = sorted(self._bank_accounts_in_draw_order(), key=lambda a: _currency_of(a, currency) != currency)
+        accounts = sorted(self._paying_accounts(), key=lambda a: _currency_of(a, currency) != currency)
         if self._own_banks_first:
             accounts.sort(key=self._is_shared)
         for account in accounts:
@@ -576,13 +579,14 @@ class PaymentUnit:
                 taken = account.withdraw(need)
                 covered = amount if taken >= need else fx.convert(taken * spread, own, currency)
             amount -= covered
+            holder = _holder(account)
             if paid_from is not None and taken > 0:
-                so_far = paid_from.get(account, (0.0, 0.0))
-                paid_from[account] = (so_far[0] + covered, so_far[1] + taken)
+                so_far = paid_from.get(holder, (0.0, 0.0))
+                paid_from[holder] = (so_far[0] + covered, so_far[1] + taken)
             if kind is not None and taken > 0:
                 model.ledger.post_transfer(
                     taken,
-                    account,
+                    holder,
                     to_account,
                     kind,
                     sink=None if to_account is not None else (sink or cause),
@@ -1967,14 +1971,51 @@ def _loan_lines(
     return lines
 
 
+class _CashHeld:
+    """The cash ``person`` holds outside any bank account (:attr:`Person.cash`), as an account a payment unit pays from.
+    The ledger knows it by its label (:func:`_holder`)."""
+
+    joint_owner = None
+
+    def __init__(self, person: "Person"):
+        self.person = person
+        self.label = cash_label(person)
+        person.model.ledger.name_label(self.label, f"{person.name}'s cash")
+
+    @property
+    def balance(self) -> float:
+        return self.person.cash
+
+    @property
+    def currency(self) -> str:
+        return self.person.currency
+
+    def withdraw(self, amount: float) -> float:
+        taken = min(amount, self.person.cash)
+        self.person.cash -= taken
+        return taken
+
+
+def _holder(account):
+    """What the ledger posts for ``account``: the account, or the label of cash held outside one."""
+    return account.label if isinstance(account, _CashHeld) else account
+
+
 def _currency_of(account, default: str) -> str:
     """An account agent's currency (``default`` for a label or an agent without one)."""
     return getattr(account, "currency", None) or default
 
 
+def _payer_currency(model, account, default: str) -> str:
+    """The currency of the account or cash label a bill is posted from (``default`` when it has none)."""
+    return (
+        model.ledger.currency_of(account) if isinstance(account, str) else _currency_of(account, default)
+    ) or default
+
+
 def _source_for(model, account, amount: float, currency: str) -> float:
     """The amount of ``account``'s currency that converts (net of the FX spread) into ``amount`` of ``currency``."""
-    own = _currency_of(account, currency)
+    own = _payer_currency(model, account, currency)
     if own == currency:
         return amount
     fx = model.fx
@@ -1983,7 +2024,7 @@ def _source_for(model, account, amount: float, currency: str) -> float:
 
 def _received_for(model, account, amount: float, currency: str) -> float:
     """``amount`` of ``currency`` arriving in ``account``, in its currency, net of the FX spread."""
-    own = _currency_of(account, currency)
+    own = _payer_currency(model, account, currency)
     if own == currency:
         return amount
     fx = model.fx
