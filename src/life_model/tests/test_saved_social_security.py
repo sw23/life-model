@@ -179,6 +179,12 @@ class TestAStatementsBenefitAndRecord(SavedHouseholdCase):
         (again,) = self.saves(saved[30].model_dump(mode="json", by_alias=True), 12)[1].values()
         self.assertEqual(again.people[0].public_pensions[0].statement_year, 2026)
 
+    def test_a_statement_without_a_record(self):
+        """The estimate is written to the last digit: it is cut to ten cents at 62, where half a cent can be ten."""
+        john = person("John", "1971-01", public_pensions=[social_security(62, 3100)])
+        economy = {"inflation_pct": 2, "wage_growth_pct": 3}
+        self.assert_goes_on(household(john, end=2035, economy=economy), 12, 61)
+
     def test_a_late_spouses(self):
         john = {**self.ENTRY, "pia_override_monthly": 3000}
         spec = couple(john, social_security(67, 500), born=("1966-03", "1968-05"), death=(2029, 8), end=2037)

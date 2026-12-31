@@ -1044,7 +1044,7 @@ class SocialSecurity(LifeModelAgent):
                 pia = _to_the_dime(pia)
         for cola_year in range(first_cola_year, year):
             pia = _to_the_dime(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0))
-        return round(pia, 2)
+        return pia
 
     @property
     def normal_retirement_age(self) -> float:
