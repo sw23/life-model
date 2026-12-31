@@ -25,7 +25,8 @@ life-model validate my-models/household.yaml
 - `--write` keeps the original beside the file, as `household.yaml.bak`, and stops rather than replace a `.bak` that is
   already there. `--output FILE` writes a new file instead and leaves yours alone.
 - Several files can be given at once. All of them are migrated and checked before any is written.
-- Comments and layout are kept: a comment moves with the field it is on. The script checks that the edited text reads
+- Comments and layout are kept: a comment moves with the field it is on, and one on a block that is gone stays where
+  the block was. The script checks that the edited text reads
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), it
   writes the file out again without comments, and says so.
 - The migration does not change results, with two exceptions, both under "Buying a home" below: a home with
@@ -91,7 +92,7 @@ list, `<<: [*a, *b]`.
 | `insurance[].benefits_taxable` (disability) | `insurance[].premiums_pretax` |
 | `giving[].tax_deductible` | `giving[].qualified_charity` |
 | `people[].unpaid_bills_debt` | An item of `people[].debts[]` with `kind: unpaid_bills_debt` and its `balance` |
-| `people[].jobs[].sep_ira_contrib_pct`, `sep_account` | `people[].contribution_plans[]`: `account` and `profit_pct` |
+| `people[].jobs[].sep_ira_contrib_pct`, `sep_account` | `people[].contribution_plans[]`: `account` and `profit_pct`. The `account` is the business's solo 401(k) when it has one, whatever `sep_account` named |
 | `housing[].mortgage.renewal_state` | `housing[].mortgage.original_schedule` |
 | `renewal_state.acquisition_cap`, `renewal_state.grandfathered_cap` | `acquisition_debt` and `grandfathered_debt` of the mortgage |
 | `meta.accepted_warnings: [warning]` | `[event_after_end]`: the warning of an event after the run has this code now |
