@@ -284,9 +284,7 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             "ss_fra_by_birth_year",
         )
     if ss.spousal_benefit:
-        spouse_ids = {pid for m in checker.spec.relationships.marriages if p.id in m.spouses for pid in m.spouses} - {
-            p.id
-        }
+        spouse_ids = _spouse_ids(checker, p)
         spouses = [q for q in checker.spec.people if q.id in spouse_ids]
         if not spouses or all(q.public_pension(SOCIAL_SECURITY) is None for q in spouses):
             checker.warn(
@@ -294,6 +292,13 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
                 f"{p.name} has no spouse with Social Security, so there is no spousal benefit.",
                 code="unused_field",
             )
+
+
+def _spouse_ids(checker: Any, p: Any) -> set[str]:
+    """Everyone the person is married to at the start or marries in the run."""
+    couples = [m.spouses for m in checker.spec.relationships.marriages]
+    couples += [(event.person, event.spouse) for event in checker.spec.events if event.action == "marry"]
+    return {pid for couple in couples if p.id in couple for pid in couple} - {p.id}
 
 
 # --- event ---------------------------------------------------------------------------------------

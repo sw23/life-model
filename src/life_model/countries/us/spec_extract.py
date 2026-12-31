@@ -16,6 +16,7 @@
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
 * ``person``: the standing Roth conversion (``roth_conversion``);
+* ``marriage``: the year of a marriage a Social Security spousal benefit depends on;
 * ``household``: the ``estimated_payments`` entries.
 """
 
@@ -367,6 +368,13 @@ def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, f
     )
 
 
+def marriage_fields(context: Any) -> dict[str, Any]:
+    """The year of the marriage, when it is known and a spousal benefit of either spouse depends on it."""
+    claims = [person.social_security for person in (context.person, context.item)]
+    years = [claim.married_in[0] for claim in claims if claim and claim.spousal_benefit and claim.married_in]
+    return {"year": years[0]} if years else {}
+
+
 #: The U.S. extractors by extraction stage (``SpecFragment.extractors``).
 EXTRACTORS = {
     "meta": meta_fields,
@@ -378,6 +386,7 @@ EXTRACTORS = {
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
     "person": person_fields,
+    "marriage": marriage_fields,
     "household": household_fields,
 }
 

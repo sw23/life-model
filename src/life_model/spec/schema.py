@@ -2990,8 +2990,9 @@ class SocialSecurity(SpecModel):
     )
     spousal_benefit: bool = spec_field(
         False,
-        description="Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own "
-        "(with its delayed credits), reduced for each month before full retirement age.",
+        description="Pay the spousal benefit once both spouses claim and a year after the wedding: half the spouse's PIA "
+        "less the person's own (with its delayed credits), reduced for each month from its start to full retirement age. "
+        "A remarried widow(er) gets the larger of it and the survivor's benefit.",
         core="SocialSecurity.spousal_benefit",
     )
     fra_from_birth_year: bool = spec_field(
@@ -3755,7 +3756,8 @@ class Marriage(SpecModel):
     spouses: tuple[Identifier, Identifier] = spec_field(description="The two person ids; the first is the head.")
     year: Year | None = spec_field(
         None,
-        description="Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event.",
+        description="Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. "
+        "In the U.S. a Social Security spousal_benefit starts no sooner than a year after January of it.",
         unit="year",
     )
 

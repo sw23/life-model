@@ -167,8 +167,14 @@ class USProfile(CountryProfile):
         return [*kept, ElectionTerm(SEPARATE_RETURNS, True, None, None)]
 
     def on_marriage(self, spouse: "Person") -> None:
-        """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`)."""
+        """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`), and
+        a wedding in the run is when a Social Security claim on the spouse's record can begin."""
         self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
+        claim = self.person.public_pension_claims.get("social_security") if self.person is not None else None
+        if claim is not None:
+            model = claim.model
+            under_way = model.period > 0 or model.current_stage is not None
+            claim.note_marriage((model.year, model.month) if under_way else None)
 
     def on_widowhood_over(self) -> None:
         """A surviving spouse files jointly for the year of the death, then single (or, through the unit's grouping,
