@@ -55,10 +55,7 @@ import { EventsCard } from "./EventsCard";
 import { GrowthFields } from "./GrowthFields";
 import { RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
-import { CurrencySymbol, type DraftRef, EditingContext, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
-
-/** The oldest the simulator takes. */
-const MAX_AGE = 119;
+import { CurrencySymbol, type DraftRef, EditingContext, MAX_AGE, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
 
 const MONTHS = [
   "January",

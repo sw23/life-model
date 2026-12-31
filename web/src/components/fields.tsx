@@ -24,7 +24,7 @@ export const CurrencySymbol = createContext("$");
 /** How the form shows an amount outside a field, to the whole unit. */
 export function useMoney(): (value: number) => string {
   const symbol = useContext(CurrencySymbol);
-  return (value) => symbol + Math.round(value).toLocaleString("en-US");
+  return (value) => symbol + Math.round(value).toLocaleString("en-US", { signDisplay: "negative" });
 }
 
 /** The household that the fields are about, for a field to go back to what it was when its typing began. */
@@ -50,6 +50,9 @@ export type DraftRef = RefObject<Draft | null>;
 
 export const EditingContext = createContext<Editing | null>(null);
 
+/** The oldest the simulator takes. */
+export const MAX_AGE = 119;
+
 interface NumberFieldProps {
   label: string;
   value: number | undefined;
@@ -73,7 +76,7 @@ function describeProblem(text: string, { money, whole, min = 0, max = Infinity }
     return "Use a point only before cents, as in 10.50, and commas between thousands, as in 10,000.";
   if (!whole && text.includes(",")) return "Use a point for decimals, as in 6.5.";
   const number = whole ? "a whole number" : "a number";
-  if (max !== Infinity) return `Enter ${number} from ${min} to ${max}.`;
+  if (max !== Infinity) return min > 0 && min < 1 ? `Enter ${number} above 0, up to ${max}.` : `Enter ${number} from ${min} to ${max}.`;
   return min >= 0 && min < 1 ? `Enter ${number}, ${min === 0 ? "0 or more" : "more than 0"}.` : `Enter ${number}, ${min} or more.`;
 }
 

@@ -18,7 +18,7 @@ import type { EventTime, Household, Housing, LifeEvent } from "../household/type
 import { AddMenu, Entry } from "./Entry";
 import type { EditorProps } from "./HouseholdEditor";
 import { PurchaseFields, RentalFields } from "./HousingFields";
-import { NumberField, SelectField, useMoney, YearField } from "./fields";
+import { MAX_AGE, NumberField, SelectField, useMoney, YearField } from "./fields";
 
 export function EventsCard({ household, catalog, onChange, onRemove, onNotice, onEditText }: EditorProps) {
   const events = household.events ?? [];
@@ -128,7 +128,7 @@ function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household
             onChange={(kind) => onChange({ at: timedBy(household, event, kind === "age" ? "age" : "year") })}
           />
           {byAge ? (
-            <NumberField label="Age" whole value={atAge} onChange={(age) => onChange({ at: { ...rest, age } })} />
+            <NumberField label="Age" whole max={MAX_AGE} value={atAge} onChange={(age) => onChange({ at: { ...rest, age } })} />
           ) : (
             <YearField label="Year" value={year} onChange={(year) => onChange({ at: { ...rest, year } })} />
           )}
@@ -198,6 +198,7 @@ function Details({ household, catalog, event, onChange }: Omit<FieldsProps, "onE
           label="Change (a minus sign for less)"
           suffix="%"
           min={-100}
+          max={1000}
           value={event.change_pct}
           onChange={(change_pct) => onChange({ change_pct })}
         />

@@ -23,6 +23,8 @@ from life_model.model import LifeModel
 from life_model.spec import SpecValidationError, dumps, json_schema
 from life_model.spec.io import to_data
 from life_model.spec.migrate import MigrationError, migrate_data, outdated
+from life_model.spec.text import DuplicateKeyError, read_text
+from life_model.spec.validate import duplicate_key
 
 #: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
 DEFAULT_SEED = 1
@@ -30,13 +32,44 @@ DEFAULT_SEED = 1
 #: The growth rates the editor shows.
 _RATES = ("equity_return", "inflation", "wage_growth", "home_appreciation", "cash_yield")
 
-#: What the package warns of that has no code there: the page's code for it, and the names that its text needs.
+#: Messages of the package that the page has its own text for: the page's code, and the names that the text needs. A message
+#: that has changed matches nothing, and is then shown as it is.
 _CODES = {
+    "years": r"end_year (?P<end>\d+) is before start_year (?P<start>\d+): the run has no months\.",
     "event_after_end": r"'\w+' resolves to (?P<year>\d+), after end_year (?P<end>\d+); it never fires\.",
+    "event_before_start": r"'\w+' (?:resolves to|is dated) (?P<year>[\d-]+), before (?:start_year|the first simulated month) "
+    r"(?P<start>[\d-]+); it would never fire\.",
+    "event_until_before_at": r"'until' \((?P<until>\d+)\) is before 'at' \((?P<at>\d+)\)\.",
     "event_out_of_run": r"Life event .* is dated \d+, after the simulation's end year \d+; it will not fire\.",
     "spouses_in_different_regions": r"TaxUnit members declare .* taxed in the head's state '(?P<region>[^']*)'\. .*",
     "supplement_not_paid": r"(?P<names>.*)'s income is low enough in at least one year for (?P<benefit>.*), which the "
     r"model does not pay: .*",
+    "retirement_before_age": r"retirement_age (?P<retires>\S+) is below age (?P<age>\d+); .*",
+    "ss_claim_too_early": r"Social Security claim age (?P<age>.+) is below (?P<earliest>\d+) \(core raises\)\.",
+    "loan_never_paid": r"(?P<payment>\S+) never pays the loan off \(below the interest\)",
+    "no_bank_account": r"(?P<name>.*) has no bank account.*; income would go to an untracked cash bucket\.",
+    "only_reserve_banks": r"(?P<name>.*)'s only bank accounts are emergency reserves; .*",
+    "no_primary_bank": r"(?P<name>.*) has (?P<number>\d+) bank accounts and none is primary; .*",
+    "joint_without_spouse": r"a joint account needs (?P<name>.*)'s spouse: .*",
+    "unmarried_adults": r"\d+ adults in one family are not married at the start \((?P<names>.*)\); .*",
+    "birth_assumed": r"(?P<name>.*) has no birth month; January is assumed, .*",
+    "default_child_costs": r"(?P<child>.*) gets the configured child costs by default, at start-year prices and on top of "
+    r"(?P<parent>.*)'s spending \(.*?\): (?P<costs>.*)\.",
+    "child_cost_not_given": r"the Canadian pack has no cost for a child, and (?P<child>.*) is (?P<ages>.*) in the run\.",
+    "no_health_coverage": r"(?P<name>.*) retires before Medicare and the spec has (?P<gaps>.*)\.",
+    "ss_estimate_assumes_work": r"the SSA statement's estimate assumes (?P<name>.*) keeps working at .* full retirement age "
+    r"\((?P<full>\S+)\), but they retire at (?P<retires>\S+): .*",
+    "ira_without_compensation": r".* puts nothing in the IRA.*: an IRA takes no more than .*, and (?P<name>.*) has none in "
+    r"those years\.",
+    "fraction_percent": r"(?P<value>\S+) looks like a fraction; .*",
+    "financed_fee": r".* (?P<more>\S+) more than the price of (?P<price>\S+): taken as a fee that the loan pays .*",
+    "country_data_partial": r"(?P<country>.*?)'s '\w+' feature \(.*?\) is only partly filled in: (?P<what>.*)\. Used by: .*",
+    "country_data_incomplete": r"(?P<country>.*?)'s '\w+' feature \(.*?\) is not filled in yet, and this household needs it: "
+    r"(?P<what>.*) \(.*\)\.",
+    "earlier_returns_not_given": r".*, and some are not given \((?P<whose>.*)\): what they set is not paid\.",
+    "opening_room_not_given": r"(?P<account>.*) has no opening_room, so (?P<known>.*) can be contributed in the first .*",
+    "oas_residence_not_given": r"(?P<name>.*) has no prior_residence in Canada, so .*",
+    "prior_residence_too_long": r"(?P<years>\S+) years lived after age 18 is more than (?P<name>.*) has had at (?P<age>\d+)\.",
 }
 
 _last_result: Any = None
@@ -51,15 +84,7 @@ def _coded(finding: dict[str, Any]) -> dict[str, Any]:
 
 
 def _findings(household: Any) -> list[dict[str, Any]]:
-    findings = [_coded(api.finding_dict(finding)) for finding in api.validate(household)]
-    meta = household.get("meta")
-    if not isinstance(meta, dict):  # the findings say so
-        return findings
-    start, end = meta.get("start_year"), meta.get("end_year")
-    if isinstance(start, int) and isinstance(end, int) and end < start:  # the package runs no years, and then fails
-        message = f"The last year ({end}) is before the first year ({start})."
-        findings.append({"level": "error", "path": "meta.end_year", "message": message, "fix": None, "code": "years"})
-    return findings
+    return [_coded(api.finding_dict(finding)) for finding in api.validate(household)]
 
 
 def _found_running(caught: list[warnings.WarningMessage]) -> list[dict[str, Any]]:
@@ -159,7 +184,9 @@ def upgrade(household: dict[str, Any]) -> dict[str, Any]:
 def parse(text: str) -> dict[str, Any]:
     """A household from YAML or JSON text; ``household`` is None when the text does not match the schema."""
     try:
-        data = yaml.safe_load(text)
+        data = read_text(text, "yaml")
+    except DuplicateKeyError as error:
+        return {"household": None, "findings": [api.finding_dict(duplicate_key(error))]}
     except yaml.YAMLError as error:
         return {"household": None, "findings": [_text_finding(f"This is not valid YAML: {error}")]}
     if not isinstance(data, dict):
