@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from ...people.person import Person
     from ...tax_system import ReturnHousehold
     from .agents.hsa import HealthSavingsAccount
+    from .joint_return import SeparateTax
     from .tax.payments import EstimatedPayments, Form2210
     from .tax.return_record import TaxReturn
 
@@ -72,6 +73,9 @@ class USProfile(CountryProfile):
         #: The person's part of the tax on their joint return, ``(tax year, 0 to 1)``, when the two spouses file apart the
         #: year after (:mod:`~life_model.countries.us.prior_year_tax`).
         self.part_of_joint_tax: tuple[int, float] | None = None
+        #: The person's tax on a separate return for the year of their last joint one that left a balance or a refund,
+        #: ``(tax year, tax)`` (:mod:`~life_model.countries.us.joint_return`).
+        self.separate_tax: tuple[int, SeparateTax] | None = None
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
         self.agi_estimate: tuple[int, float] | None = None

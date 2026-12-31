@@ -220,7 +220,12 @@ class TaxCoordinator:
     # The waterfall's questions
     # ----------------------------------------------------------------------------------------------
 
-    def tax_with(self, entries: "tuple[Hypothetical, ...] | list[Hypothetical]" = ()) -> float:
+    def tax_with(
+        self,
+        entries: "tuple[Hypothetical, ...] | list[Hypothetical]" = (),
+        *,
+        by_currency: "dict[str, float] | None" = None,
+    ) -> float:
         """The year's tax across every system taxing the members, in the payment currency, with the hypothetical
         additions ``entries`` (``(member, IncomeEntry)`` pairs: a prospective draw or sale) on top of the
         income recorded so far. The waterfall sizes its taxable steps against it. Nothing is recorded.
@@ -231,6 +236,8 @@ class TaxCoordinator:
         additions as it books them (a prospective withdrawal of a kind it taxes by its own treatment:
         :func:`~life_model.cross_border.accounts.prospective_entries_for`), and a source-only system joins the
         question when an addition is sourced in its country.
+
+        ``by_currency``, when given, gets the tax due in each currency (each system's in its own).
         """
         plan = self._systems_and_units(entries)
         year = self._year
@@ -238,7 +245,10 @@ class TaxCoordinator:
             system, (unit,) = plan[0]
             entries = _as_booked(system, entries)
             inputs = TaxInputs(hypothetical=tuple(entries)) if entries else _NO_INPUTS
-            return self._in_payment_currency(system.preview(unit, year, inputs), system.currency)
+            amount = system.preview(unit, year, inputs)
+            if by_currency is not None:
+                by_currency[system.currency] = amount
+            return self._in_payment_currency(amount, system.currency)
         total = 0.0
         foreign = _Passed()
         for index, (system, units) in enumerate(plan):
@@ -251,6 +261,8 @@ class TaxCoordinator:
                     result = system.compute(unit, year, inputs)
                     computed.append((unit, result))
                     amount = result.total
+                if by_currency is not None:
+                    by_currency[system.currency] = by_currency.get(system.currency, 0.0) + amount
                 total += self._in_payment_currency(amount, system.currency)
             for unit, result in computed:
                 _collect_foreign_tax(foreign, system.country, result, unit)
@@ -735,8 +747,8 @@ def _on_return(unit: FilingUnit, entries) -> tuple:
 
 
 def registered_tax_systems() -> "list[TaxSystem]":
-    """Every registered country's tax system, in registry order (the systems a person may hold a balance in or
-    pay instalments to, whether or not one taxes them this year)."""
+    """Every registered country's tax system, in registry order (the systems a person may hold a balance in, whether or
+    not the model involves the country: :func:`involved_tax_systems`)."""
     from .countries import known_countries
 
     return [country.tax_system for country in known_countries() if country.tax_system is not None]

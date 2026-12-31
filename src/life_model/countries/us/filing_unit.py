@@ -57,6 +57,7 @@ from .income_rules import (
     set_taxable_social_security,
     special_distributions,
 )
+from .joint_return import record_separate_taxes
 from .prior_year_tax import last_years_returns, parts_of_joint_tax
 from .profile import us_profile, us_record
 from .tax.deductions import (
@@ -1711,6 +1712,7 @@ class USFilingUnit:
             us_profile(member).tax_returns[tax_return.year] = tax_return
         agi = self.agi()
         self._record_agi(year, agi)
+        record_separate_taxes(self)
         record_year_end(self, taxes, agi)
         self._carry_unused_capital_loss(taxes)
         itemized_claimed = taxes.itemized_deduction if taxes.itemize else 0.0

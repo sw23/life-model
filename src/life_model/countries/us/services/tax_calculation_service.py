@@ -35,9 +35,9 @@ class TaxCalculationService:
             total_expenses: Total expenses including bills and current taxes
 
         Returns:
-            Amount needed from pre-tax 401k (0 if bank balance is sufficient)
+            Amount needed from pre-tax 401k (0 if the bank balance and the cash held outside a bank are sufficient)
         """
-        return max(0, total_expenses - self.person.bank_account_balance)
+        return max(0, total_expenses - self.person.bank_account_balance - self.person.cash)
 
     def calculate_taxes_on_401k_withdrawal(self, withdrawal_amount: float) -> float:
         """Additional taxes (and any early-withdrawal penalty) a pre-tax withdrawal would trigger.
@@ -60,7 +60,7 @@ class TaxCalculationService:
         Side-effect free. The map is a contraction because the marginal rate (plus penalty) stays
         below 100%, so it converges in a handful of iterations.
         """
-        bank = self.person.bank_account_balance
+        bank = self.person.bank_account_balance + self.person.cash
         gross = 0.0
         for _ in range(100):
             needed = max(0.0, expenses_without_taxes + get_income_taxes_due(self.person, gross).total - bank)

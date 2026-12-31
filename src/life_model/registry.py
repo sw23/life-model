@@ -12,6 +12,7 @@ their estate.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +51,8 @@ class PersonRegistry[T]:
 
     def __init__(self):
         self._items: dict[str, list[T]] = {}
+        # The first item each owner registered, once :meth:`put_in_order` has moved it.
+        self._first: dict[str, T] = {}
 
     @staticmethod
     def _key(owner: Person) -> str:
@@ -72,6 +75,25 @@ class PersonRegistry[T]:
     def get_items(self, owner: Person) -> list[T]:
         """Get all items for an owner"""
         return self._items.get(self._key(owner), [])
+
+    def first(self, owner: Person) -> T | None:
+        """The first item registered for ``owner`` of those they have, whatever :meth:`put_in_order` has done (where money
+        without a named destination goes); None without any."""
+        items = self.get_items(owner)
+        first = self._first.get(self._key(owner))
+        return first if first in items else items[0] if items else None
+
+    def put_in_order(self, key: Callable[[T], Any]) -> list[tuple[T, T]]:
+        """Sort each owner's items by ``key``. Returns, for each item of an owner with several, the item that was in its
+        place before."""
+        places = []
+        for owner, items in self._items.items():
+            if len(items) > 1:
+                before = list(items)
+                self._first[owner] = before[0]
+                items.sort(key=key)
+                places += zip(items, before, strict=True)
+        return places
 
     def clear(self, owner: Person) -> None:
         """Clear all items for an owner"""
@@ -128,6 +150,10 @@ class KindRegistry:
 #: Field metadata of a registry whose items do not pass to the owner's heir with the rest of what they hold.
 _NOT_IN_ESTATE = {"in_estate": False}
 
+#: Field metadata of a registry of like things a person's money is drawn from or paid to, whose order therefore matters
+#: (:meth:`ModelRegistries.put_in_order`).
+_DRAWN = {"drawn": True}
+
 
 @dataclass(eq=False, repr=False)
 class ModelRegistries:
@@ -138,11 +164,11 @@ class ModelRegistries:
     """
 
     bank_accounts: PersonRegistry[BankAccount] = field(default_factory=PersonRegistry)
-    brokerage_accounts: PersonRegistry[BrokerageAccount] = field(default_factory=PersonRegistry)
-    hsa_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
-    roth_iras: PersonRegistry[Any] = field(default_factory=PersonRegistry)
-    traditional_iras: PersonRegistry[Any] = field(default_factory=PersonRegistry)
-    job_401k_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    brokerage_accounts: PersonRegistry[BrokerageAccount] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    hsa_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    roth_iras: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    traditional_iras: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    job_401k_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_DRAWN)
     jobs: PersonRegistry[Job] = field(default_factory=PersonRegistry)
     homes: PersonRegistry[Home] = field(default_factory=PersonRegistry)
     apartments: PersonRegistry[Apartment] = field(default_factory=PersonRegistry)
@@ -162,11 +188,13 @@ class ModelRegistries:
     donor_advised_funds: PersonRegistry[DonorAdvisedFund] = field(
         default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE
     )
-    car_loans: PersonRegistry[CarLoan] = field(default_factory=PersonRegistry)
-    credit_cards: PersonRegistry[RevolvingDebt] = field(default_factory=PersonRegistry)
-    student_loans: PersonRegistry[StudentLoan] = field(default_factory=PersonRegistry)
+    car_loans: PersonRegistry[CarLoan] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    credit_cards: PersonRegistry[RevolvingDebt] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    student_loans: PersonRegistry[StudentLoan] = field(default_factory=PersonRegistry, metadata=_DRAWN)
     mortgages: PersonRegistry[Mortgage] = field(default_factory=PersonRegistry)
-    home_equity_lines: PersonRegistry[HomeEquityLine | DatedBridgeLine] = field(default_factory=PersonRegistry)
+    home_equity_lines: PersonRegistry[HomeEquityLine | DatedBridgeLine] = field(
+        default_factory=PersonRegistry, metadata=_DRAWN
+    )
     #: A person's medical costs, Medicare and long-term care end with them and stay theirs: the return of the year of a
     #: death deducts what they paid.
     medical_costs: PersonRegistry[MedicalCosts] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)
@@ -177,12 +205,12 @@ class ModelRegistries:
     qualifying_relatives: PersonRegistry[Dependent] = field(default_factory=PersonRegistry)
     pensions: PersonRegistry[Pension] = field(default_factory=PersonRegistry)
     #: Retirement accounts inherited from someone other than a spouse.
-    inherited_pretax_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
-    inherited_roth_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry)
+    inherited_pretax_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_DRAWN)
+    inherited_roth_accounts: PersonRegistry[Any] = field(default_factory=PersonRegistry, metadata=_DRAWN)
     #: CDs, Treasuries, I bonds and bond funds.
-    fixed_income: PersonRegistry[FixedIncomeHolding] = field(default_factory=PersonRegistry)
+    fixed_income: PersonRegistry[FixedIncomeHolding] = field(default_factory=PersonRegistry, metadata=_DRAWN)
     #: The generic accounts of a country's registered kinds.
-    registered_accounts: PersonRegistry[RegisteredAccount] = field(default_factory=PersonRegistry)
+    registered_accounts: PersonRegistry[RegisteredAccount] = field(default_factory=PersonRegistry, metadata=_DRAWN)
     #: Those that ended at their owner's death, paid to an heir: the owner's still, for the returns of the year.
     ended_registered_accounts: PersonRegistry[RegisteredAccount] = field(
         default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE
@@ -193,6 +221,26 @@ class ModelRegistries:
     #: Every account of a kind (the U.S. tax-advantaged classes, 529s, inherited and registered accounts), by
     #: kind. It is not by owner, so not in :meth:`iter_registries`.
     accounts_by_kind: KindRegistry = field(default_factory=KindRegistry)
+    #: Whether the order things were registered in is one somebody chose, to keep (a household spec's).
+    keep_order: bool = False
+
+    def put_in_order(self) -> dict[Any, Any]:
+        """Put each person's like accounts and debts in the order they are drawn or charged in
+        (:mod:`life_model.account.draw_order`), unless their registration order is to be kept (:attr:`keep_order`). The bank
+        account income is paid into stays first. Returns, for each that moved, the one whose place it took."""
+        if self.keep_order:
+            return {}
+        from .account.draw_order import draw_order_key
+
+        paid_into = set()
+        for items in self.bank_accounts._items.values():
+            paid_into.add(id(next((a for a in items if not a.reserve), items[0])))
+        places: list[tuple[Any, Any]] = []
+        places += self.bank_accounts.put_in_order(lambda one: (id(one) not in paid_into, draw_order_key(one)))
+        for f in fields(self):
+            if f.metadata.get("drawn"):
+                places += getattr(self, f.name).put_in_order(draw_order_key)
+        return {item: before for item, before in places if item is not before}
 
     def _by_owner(self, *, estate_only: bool = False) -> list[PersonRegistry]:
         return [

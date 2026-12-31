@@ -597,6 +597,7 @@ class _Builder:
     def __init__(self, model: LifeModel, spec: s.HouseholdSpec):
         self.model = model
         self.spec = spec
+        model.registries.keep_order = True  # the canonical order, by id
         self.family = Family(
             model,
             withdrawal_order=None if spec.withdrawal_order is None else tuple(spec.withdrawal_order),
