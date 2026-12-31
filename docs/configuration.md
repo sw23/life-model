@@ -251,7 +251,8 @@ portion unless `ss_taxable: true`; gains, but not qualified dividends, with
 long-term gain, and the federal deduction for seniors with
 `federal_senior_deduction: true`, both Arizona's; municipal interest unless
 `municipal_interest_taxable: true`, Illinois's; a partial `retirement_exclusion` of distributions and pensions, or an age deduction
-against any income with `applies_to: any` and `phaseout_start`; a
+against any income with `applies_to: any` and `phaseout_start`; the federally taxed gain on a main home with
+`main_home_gain_taxable: false`, Pennsylvania's; a
 `senior_deduction` against any income, or investment income, where it is larger
 than the retirement exclusion, Michigan's), then the standard
 deduction and exemptions (`personal_exemption`, `dependent_exemption`,
@@ -323,6 +324,14 @@ Michigan, Missouri and Virginia. New Jersey counts the birthday itself. The mode
 Maryland and Massachusetts too, whose forms do not say. Where the older spouse decides (Michigan), it is the one born
 first, also when that spouse died in the year.
 
+**Employers' plans.** With `employer_plans_only: true` a `retirement_exclusion` covers employers' pensions and 401(k)s,
+not IRAs, annuities bought from an insurer or inherited accounts, and with `less_social_security: true` each person's
+`amount` is less by all the Social Security they received, taxed or not (both Maryland's, Worksheet 13A).
+
+**Main homes.** A state taxes the part of the gain on a main home that the federal return does, above $250,000 or
+$500,000. Pennsylvania (`main_home_gain_taxable: false`) exempts all of it on a sale that meets the federal tests: owned
+and used for two of the last five years, and no other exempt sale in two years.
+
 **Income limits.** `income_limits_on` says which income the pack's limits, bands
 and phase-outs read: `federal_agi` (the default), `federal_agi_less_social_security`,
 without the taxable benefits in it (Virginia's age deduction), or `state_income`, the state's
@@ -335,7 +344,10 @@ income limit for those born on or before January 1, 1939).
 
 **Part-year residents.** Income entries carry the month they were booked in;
 each month's income belongs to the head's state that month (wages by the
-months worked there, investment income by residence at receipt). Each state
+months worked there, investment income by residence at receipt). What the
+federal return figures at the year end goes with the income it comes from: half
+of self-employment tax with the profit, the netting of capital losses with the
+gains and losses netted, student loan interest over the year. Each state
 taxes its share by the income-ratio method of California's Form 540NR and New
 York's IT-203: the tax as a full-year resident on the year's income, times the
 state's share of the base (deductions, exemptions and credits prorated the same

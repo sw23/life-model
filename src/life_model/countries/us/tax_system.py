@@ -19,6 +19,7 @@ afterwards, as the waterfall does. ``compute`` does not net capital gains and lo
 step (:meth:`USTaxSystem.realize_gains`); ``preview`` nets them as settlement will, a previewed sale's included.
 """
 
+import datetime
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -587,7 +588,11 @@ class USTaxSystem(TaxSystemDefaults):
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """The last earnings test of the person's Social Security, and the repayment of what it finds overpaid
-        (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`)."""
+        (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`); the end of the interest
+        in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`)."""
+        from .tax.payments import end_penalty_at_death
+
+        end_penalty_at_death(person, datetime.date(*month, 1))
         claim = person.public_pension("social_security")
         if claim is not None:
             claim.settle_at_death()

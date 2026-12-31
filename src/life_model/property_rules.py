@@ -18,6 +18,8 @@ situs). They cover:
   the mortgage's principal (a Canadian CMHC premium), as a :class:`~life_model.death.Charge`;
 * :attr:`~PropertyRules.financed_fee_pct`: how large a fee of its own a new mortgage can lend with the price (the U.S.:
   an FHA upfront premium, a VA funding fee), which a household gives as part of the loan;
+* :meth:`~PropertyRules.upfront_insurance_months`: whether such a fee is a premium for mortgage insurance, and for how many
+  months;
 * :meth:`~PropertyRules.probate`: a probate fee or estate administration tax on the part of an estate in the country
   (:class:`~life_model.death.EstateInCountry`), charged after every estate tax at a death, to the inheritor or, when
   there is none, to the estate;
@@ -103,6 +105,12 @@ class PropertyRules(Protocol):
         the mortgage's principal at closing (in the home's currency); None for none."""
         ...
 
+    def upfront_insurance_months(self, fee: float, loan: float, made: "tuple[int, int]") -> "int | None":
+        """The months that a ``fee`` which a new mortgage lends besides ``loan``, in the month ``made`` (``(year, month)``),
+        insures it for, as a tax return counts it (``Mortgage.upfront_insurance``): 1 for one that counts at once; None for
+        a fee that is not for insurance."""
+        ...
+
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
         """The probate fee or estate administration tax on the part of an estate in this country; None for none."""
         ...
@@ -128,6 +136,9 @@ class PropertyRulesDefaults:
         return None
 
     def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
+        return None
+
+    def upfront_insurance_months(self, fee: float, loan: float, made: "tuple[int, int]") -> "int | None":
         return None
 
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":

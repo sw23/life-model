@@ -38,8 +38,10 @@ from .income_rules import (
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     CAPITAL_LOSS_NETTING_SOURCE,
     US_TAX_CURRENCY,
+    add_deduction,
     capital_gains_by_month,
     early_distributions,
+    employer_plan_income,
     federal_deductions_by_month,
     ledger_benefit_test_income,
     ledger_fica_wages,
@@ -48,11 +50,14 @@ from .income_rules import (
     ledger_retirement_income,
     ledger_social_security_benefits,
     ledger_taxable_social_security,
+    main_home_gains,
     net_investment_income,
+    old_age_benefits,
     set_net_operating_loss,
     set_taxable_social_security,
     special_distributions,
 )
+from .prior_year_tax import last_years_returns, parts_of_joint_tax
 from .profile import us_profile, us_record
 from .tax.deductions import (
     additional_standard_deduction,
@@ -77,6 +82,7 @@ from .tax.household import (
     se_profits,
     ss_wages,
 )
+from .tax.net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
 from .tax.net_operating_loss import net_operating_loss_deduction
 from .tax.return_record import TaxReturn, build_tax_return
 from .tax.self_employment import self_employment_tax
@@ -84,7 +90,7 @@ from .tax.state import StateHousehold, StateMember, StateSpouse, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from ...people.person import Person
     from .tax.payments import Form2210
@@ -124,6 +130,24 @@ _MONTHLY_SOURCES = frozenset({"bank_interest", "disability_benefits", "rmd", "se
 #: bills and required withdrawals (which can be paid early).
 _CUMULATIVE_SOURCES = frozenset({"401k", "ira", "rmd"})
 
+#: The ``source`` of the deductions for contributions made at the owner's choice, with the person's accounts that take
+#: them: a projection counts on those of the months to come only as far as every month has had one.
+_CONTRIBUTION_DEDUCTIONS = {"ira_deduction": "traditional_iras", "hsa_deduction": "hsas"}
+
+#: The income that capital losses are set against.
+_CAPITAL_GAIN_TYPES = (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN)
+
+#: The ``source`` of what a projected year has once: the deductions above, whose months to come are figured apart, a net
+#: capital loss after the year's limit, and what losses of earlier years take off.
+_YEARLY_SOURCES = frozenset(
+    {
+        *_CONTRIBUTION_DEDUCTIONS,
+        CAPITAL_LOSS_DEDUCTION_SOURCE,
+        CAPITAL_LOSS_CARRYFORWARD_SOURCE,
+        NET_OPERATING_LOSS_SOURCE,
+    }
+)
+
 
 def regular_share(entry) -> float:
     """The share of an income entry that comes every month: a paycheck or business profit without its bonus, while the
@@ -140,6 +164,28 @@ def regular_share(entry) -> float:
     if entry.income_type is IncomeType.PENSION:
         return 0.0 if attributes.get("payment") == "lump_sum" else 1.0
     return 1.0 if entry.income_type is IncomeType.SS_BENEFIT or entry.source in _MONTHLY_SOURCES else 0.0
+
+
+def _deductions_to_come(member: "Person", source: str) -> float:
+    """The deductions of ``source`` (:data:`_CONTRIBUTION_DEDUCTIONS`) that ``member``'s contributions of the rest of the
+    year will bring if they go on as they have: in each month, the least that the months before this one have had (in the
+    first month of the year, this one's), within what the year's limit leaves. A contribution made at once has none."""
+    model = member.model
+    by_month: dict[int | None, float] = {}
+    for entry in member.income.legacy_entries():
+        if entry.source == source:
+            by_month[entry.month] = by_month.get(entry.month, 0.0) - entry.amount
+    if not by_month or member.is_deceased:
+        return 0.0
+    first, month = model.first_month_of_year, model.month
+    monthly = min(by_month.get(earlier, 0.0) for earlier in (range(first, month) if month > first else (month,)))
+    if monthly <= 0:
+        return 0.0
+    to_come = monthly * (12 - month) + max(0.0, monthly - by_month.get(month, 0.0))
+    room = max(
+        (a.remaining_contribution_room() for a in getattr(member, _CONTRIBUTION_DEDUCTIONS[source])), default=0.0
+    )
+    return min(to_come, room)
 
 
 def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[FilingUnit]":
@@ -284,6 +330,9 @@ class USFilingUnit:
         #: The last netting that left a loss (:meth:`_apply_capital_loss_netting`): each member's gains, the losses they
         #: carried in, and what the return deducts. None without one.
         self._netted_loss: tuple[dict[int, dict[IncomeType, float]], dict[int, float], float] | None = None
+        #: The settled return's Form 2210 (:func:`~life_model.countries.us.tax.payments.underpayment_penalty`) as a function
+        #: of the date of death (``died``), set by :meth:`_estimated_tax_figures`.
+        self.form_2210: Callable[..., Form2210] | None = None
 
     def filing_unit(self, year: int) -> FilingUnit:
         """This return's :class:`~life_model.tax_system.FilingUnit` record for ``year`` (made once)."""
@@ -400,11 +449,12 @@ class USFilingUnit:
     def _standard_deduction(self, spouse_itemizes: "bool | None" = None) -> float:
         """The return's standard deduction with the §63(f) amount for each member 65+. ``spouse_itemizes`` is for a
         separate return, whose standard deduction is then zero (§63(c)(6)(A)); None asks
-        ``person_rules.standard_deduction``, which compares the spouse's two deductions."""
+        ``person_rules.standard_deduction``, which compares the spouse's two deductions, for somebody who elected one."""
         standard_deduction = get_federal_standard_deduction(self.filing_status, self.config)
         if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
             if spouse_itemizes is None:
-                standard_deduction = person_rules.standard_deduction(self.members[0])
+                if us_profile(self.members[0]).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
+                    standard_deduction = person_rules.standard_deduction(self.members[0])
             elif spouse_itemizes:
                 standard_deduction = 0.0
         if self.abroad is not None and self.abroad.dual_status:
@@ -455,8 +505,13 @@ class USFilingUnit:
 
     def mortgage_insurance_deduction(self, additional_income: float = 0.0) -> float:
         """The return's deduction for mortgage insurance premiums (from 2026), phased out by its AGI."""
-        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status)
-        premiums *= self._loans_year_over_months
+        premiums = person_rules.mortgage_insurance_premiums(
+            self.members,
+            self.filing_status,
+            loans_year_over_months=self._loans_year_over_months,
+            year_over_months=self.year_over_months,
+            looks_ahead=self.looks_ahead,
+        )
         if not premiums:
             return 0.0
         return deductible_mortgage_insurance(premiums, self.filing_status, self.agi(additional_income), self.config)
@@ -495,12 +550,19 @@ class USFilingUnit:
 
     def _record_agi(self, year: int, agi: float) -> None:
         """Record the settled return's ``agi`` and household on every member, and a full year's AGI and tax when it covers
-        fewer months."""
+        fewer months; after a joint return that is the last for now, each member's part of its tax."""
         full = None
         if self.members[0].model.months_in_year(year) < 12:
+            # The foreign tax credit that the return leaves for :meth:`USReturnAbroad.record` is the return's own.
+            credit = None if self.abroad is None else self.abroad.credit
             with self._full_year_income(settled=True):
                 self._choose_deductions()
                 full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
+                parts = parts_of_joint_tax(self)
+            if self.abroad is not None:
+                self.abroad.credit = credit
+        else:
+            parts = parts_of_joint_tax(self)
         household = household_of(self)
         for member in self.members:
             record = us_profile(member)
@@ -508,6 +570,8 @@ class USFilingUnit:
             record.return_households[year] = household
             if full is not None:
                 record.full_year_agi[year], record.full_year_tax[year] = full
+            if parts is not None:
+                record.part_of_joint_tax = (year, parts[member.unique_id])
 
     def annual_agi(self, *, settled: bool = False) -> float:
         """The return's AGI at this month's rate of income, for a program that measures a year's income when no return
@@ -516,8 +580,9 @@ class USFilingUnit:
 
         At the year end (``settled``), income that adds up over the year (withdrawals for the bills, required
         withdrawals) is scaled from the months simulated to twelve, and the deduction for half the self-employment tax is
-        that of the full year's profit. Before it, such withdrawals count once and the deduction is not in it."""
-        with self._full_year_income(settled=settled):
+        that of the full year's profit. Before it, such withdrawals count once and the deduction is not in it; the year's
+        capital losses so far are netted, within the year's limit."""
+        with self.capital_losses_netted(), self._full_year_income(settled=settled):
             return self.agi()
 
     @contextmanager
@@ -603,7 +668,9 @@ class USFilingUnit:
         HSA is never an early distribution."""
         income = member.income.totals_by_type()
         early, special = early_distributions(member), special_distributions(member.income)
+        from_employer = employer_plan_income(member.income)
         if draw > 0:
+            from_employer += person_rules.prospective_401k_draw(member, draw)
             hsa = person_rules.prospective_hsa_draw(member, draw)
             special["hsa"] = special.get("hsa", 0.0) + hsa
             special["inherited"] = special.get("inherited", 0.0) + inherited
@@ -616,6 +683,9 @@ class USFilingUnit:
                 deductions[kind] = deductions.get(kind, 0.0) + amount
         if spouse_loss:
             deductions["spouse_capital_loss"] = spouse_loss
+        home = main_home_gains(member)
+        if home:
+            deductions["main_home_gain"] = sum(home.values())
         wages = max(0.0, ledger_fica_wages(member.income))
         payroll_tax = social_security_tax(wages, self.config) + medicare_tax(wages, self.filing_status, self.config)
         if business > 0:
@@ -631,6 +701,8 @@ class USFilingUnit:
             payroll_tax=payroll_tax,
             attained_age=attained_age(member, year),
             born_january_1=member.birth_month == 1 and member.birth_day == 1,
+            social_security=old_age_benefits(member.income),
+            employer_plan_income=from_employer,
         )
 
     def _separate_state_spouse(self) -> "StateSpouse | None":
@@ -813,6 +885,9 @@ class USFilingUnit:
         benefits = {m.unique_id: ledger_social_security_benefits(m.income) for m in self.members}
         total = sum(benefits.values())
         if total <= 0:
+            # Repaid in full: nothing is taxable (§86(d)(2)(A)), whatever an earlier computation recorded.
+            for member in self.members:
+                set_taxable_social_security(member.income, 0.0)
             return
         taxable = self.taxable_social_security(additional_income, additional_preferential)
         for member in self.members:
@@ -1164,13 +1239,21 @@ class USFilingUnit:
     def capital_losses_netted(self) -> "Iterator[None]":
         """The members' ledgers as the return will read them for the gains and losses realized so far: netted, with at
         most the year's limit of a net loss deducted (IRC §1211(b)) and the net operating loss deduction figured on
-        that income. Put back afterwards, with the carryforwards: settlement nets them for good after its last sale."""
+        that income. Put back afterwards, with the carryforwards: settlement nets them for good after its last sale. A
+        loss that is netted already is not netted again."""
+        with self._income_and_losses_preserved():
+            if not self._capital_losses_settled():
+                self._apply_capital_loss_netting()
+            self.post_net_operating_loss()
+            yield
+
+    @contextmanager
+    def _income_and_losses_preserved(self) -> "Iterator[None]":
+        """Run the block, then put back the members' ledgers and capital loss carryforwards."""
         carried = [(us_profile(m), us_profile(m).capital_loss_carryforward) for m in self.members]
         netted = self._netted_loss
         try:
             with preserved_income(self.members):
-                self._apply_capital_loss_netting()
-                self.post_net_operating_loss()
                 yield
         finally:
             self._netted_loss = netted
@@ -1355,7 +1438,7 @@ class USFilingUnit:
         if policy.quarterly is not None:
             return float(policy.quarterly[index])
         year = member.model.year
-        required = self._required_annual_payment(member, policy, projected=True)
+        required = self._required_annual_payment(policy, projected=True)
         simulated = member.model.months_in_year(year)
         months = max(1, simulated - (12 - member.model.month))
         withheld = self._withholding_for_estimates(year) * simulated / months
@@ -1369,34 +1452,46 @@ class USFilingUnit:
 
         return first_installment(self.members[0].model.first_month_of_year)
 
-    def _required_annual_payment(self, member: "Person", policy, *, projected: bool, taxes=None) -> float:
+    def _required_annual_payment(self, policy, *, projected: bool, taxes=None) -> float:
         """What ``policy`` aims to pay for the year (withholding included): last year's tax (100%, 110% over
-        the AGI threshold) or 90% of this year's tax (projected from the year so far, or ``taxes``)."""
+        the AGI threshold; :func:`~life_model.countries.us.tax.payments.required_for_last_year`) or 90% of this year's tax
+        (projected from the year so far, or ``taxes``)."""
+        from .tax.payments import required_for_last_year
+
         rules = self.config.tax.federal.estimated_tax
         if policy.policy == "safe_harbor":
-            prior_tax, prior_agi = self._prior_year(member)
-            if prior_tax is None:
-                return 0.0
-            threshold = rules.high_income_agi / (2 if self.filing_status.name == "MARRIED_FILING_SEPARATELY" else 1)
-            pct = rules.required_prior_high_income_pct if (prior_agi or 0.0) > threshold else rules.required_prior_pct
-            return prior_tax * pct / 100
+            separate = self.filing_status.name == "MARRIED_FILING_SEPARATELY"
+            return required_for_last_year(self._prior_returns(), separate=separate, config=self.config)
         current = (
             tax_for_estimates(taxes) if taxes is not None else self.projected_tax_for_estimates(refresh_ledger=True)
         )
         return current * rules.required_current_pct / 100
 
-    def _prior_year(self, member: "Person") -> "tuple[float | None, float | None]":
-        """Last year's Form 2210 tax and AGI: from last year's return (a full year's figures, when the return covers
-        fewer months), else the policy's inputs. In a part-year first year, the tax for the months simulated."""
-        year = member.model.year
-        prior = us_profile(member).last_year_for_estimates(year)
-        if prior is not None:
-            return prior
-        for m in self.members:
-            policy = getattr(us_record(m), "estimated_payments", None)
-            if policy is not None and policy.prior_year_tax is not None:
-                return policy.prior_year_tax * member.model.months_in_year(year) / 12, policy.prior_year_agi
-        return None, None
+    def _prior_returns(self) -> "list[tuple[float, float | None]]":
+        """The Form 2210 tax and AGI of each of last year's returns that this one goes by: from the run
+        (:func:`~life_model.countries.us.prior_year_tax.last_years_returns`), else the policies' inputs (of both
+        spouses, when each filed their own before a wedding this year). In a part-year first year, the tax for the months
+        simulated. Empty when it is not known."""
+        model = self.members[0].model
+        prior = last_years_returns(self.members, model.year)
+        if prior:
+            return list(prior)
+        policies = [getattr(us_record(m), "estimated_payments", None) for m in self.members]
+        given = [
+            (p.prior_year_tax, p.prior_year_agi) for p in policies if p is not None and p.prior_year_tax is not None
+        ]
+        if not self._married_this_year():
+            given = given[:1]
+        return [(tax * model.months_in_year(model.year) / 12, agi) for tax, agi in given]
+
+    def _married_this_year(self) -> bool:
+        """Whether the two members married in this year of the run."""
+        model = self.members[0].model
+        start = (model.start_year, model.start_month)
+        return len(self.members) == 2 and any(
+            spouse is self.members[1] and wedding is not None and wedding >= start and wedding[0] == model.year
+            for spouse, wedding in us_profile(self.members[0]).marriages
+        )
 
     def _withholding_for_estimates(self, year: int) -> float:
         """Withholding that counts as estimated tax so far this year: federal income tax and the Additional
@@ -1423,9 +1518,8 @@ class USFilingUnit:
         return self._projected_taxes()
 
     def _projected_taxes(self) -> TaxesDue:
-        model = self.members[0].model
-        if model.month == 12:
-            return self.get_income_taxes_due()
+        if self.members[0].model.year in us_profile(self.members[0]).tax_returns:
+            return self.get_income_taxes_due()  # the return is filed: nothing is left to project
         try:
             with self._projected_year():
                 return self.get_income_taxes_due()
@@ -1439,14 +1533,17 @@ class USFilingUnit:
 
         Income is scaled from the months so far to the year's, and so are the costs paid month by month
         (:attr:`year_over_months`), with the deductions for half the self-employment tax and for student loan interest
-        that the year end figures. What does not come again counts once: a gift to charity, a loan repaid or on a home
-        sold, long-term care, medical costs that a health policy caps for the year, a college or marketplace coverage that
-        has ended. Property tax is already the whole year's."""
+        that the year end figures, and what the year's income allows of the IRA deduction. What does not come again counts
+        once: a net capital loss, within the year's limit, and what losses of earlier years take off; an IRA or HSA
+        contribution, unless every month has had one (:func:`_deductions_to_come`); a gift to charity, a loan repaid or on
+        a home sold, long-term care, medical costs that a health policy caps for the year, a college or marketplace
+        coverage that has ended. Property tax is already the whole year's."""
         model = self.members[0].model
         simulated = model.months_in_year(model.year)
         factor = simulated / max(1, simulated - (12 - model.month))
-        saved = [(m, len(m.income.entries)) for m in self.members]
-        try:
+        with self._income_and_losses_preserved(), self._costs_multiplied_by(factor, looks_ahead=True):
+            gains = self._unit_gains({m.unique_id: self._capital_gain_totals(m) for m in self.members})
+            net_loss = sum(gains.values()) <= 0
             for member in self.members:
                 extra = [
                     replace(
@@ -1456,16 +1553,30 @@ class USFilingUnit:
                         gross=entry.gross * (factor - 1),
                     )
                     for entry in member.income.entries
+                    if factor != 1
+                    and entry.source not in _YEARLY_SOURCES
+                    and not (net_loss and entry.income_type in _CAPITAL_GAIN_TYPES)
                 ]
                 member.income.entries.extend(extra)
                 member.income.touch()
-            with self._costs_multiplied_by(factor, looks_ahead=True):
-                post_projected_deductions(self)
-                yield
-        finally:
-            for member, length in saved:
-                del member.income.entries[length:]
-                member.income.touch()
+            if not self._capital_losses_settled():
+                self._apply_capital_loss_netting()
+            self._post_contributions_to_come()
+            yield
+
+    def _post_contributions_to_come(self) -> None:
+        """Post the deductions of a projected year that depend on the whole of it: half the self-employment tax, student
+        loan interest, and those for IRA and HSA contributions, made and to come (:func:`_deductions_to_come`). The income
+        limit of the IRA deduction applies to the two together."""
+        to_come = {
+            source: [(m, amount) for m in self.members if (amount := _deductions_to_come(m, source)) > 0]
+            for source in _CONTRIBUTION_DEDUCTIONS
+        }
+        for source, deductions in to_come.items():
+            for member, amount in deductions:
+                add_deduction(member.income, amount, source=source)
+        ira = {member.unique_id: amount for member, amount in to_come["ira_deduction"]}
+        refigure_income_limited_deductions(self, settled=True, ira_to_come=ira)
 
     def projected_tax_for_estimates(self, *, refresh_ledger: bool = False) -> float:
         """Form 2210's tax on :meth:`projected_taxes` (a pure read unless ``refresh_ledger``)."""
@@ -1568,6 +1679,9 @@ class USFilingUnit:
             us_profile(member).estimated_q4 = (year, q4)
         records = [payments_of(m, year) for m in self.members]
         taxes.estimated_tax_penalty = form2210.penalty
+        if form2210.penalty > 0:
+            for member in self.members:
+                us_profile(member).penalty_by_death = (year, self.form_2210)
         tax_return = build_tax_return(self, taxes, self._payments_summary(taxes, form2210, estimated_q4))
         model.tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
         for member in self.members:
@@ -1649,7 +1763,7 @@ class USFilingUnit:
             if policy.quarterly is not None:
                 q4 = float(policy.quarterly[3])
             else:
-                required = self._required_annual_payment(member, policy, projected=False, taxes=taxes)
+                required = self._required_annual_payment(policy, projected=False, taxes=taxes)
                 paid = sum(payments_of(m, year).estimated_total for m in self.members) + estimated_q4
                 q4 = max(0.0, required - self._withholding_for_estimates(year) - paid)
             if q4 > 0.005:
@@ -1660,8 +1774,9 @@ class USFilingUnit:
         estimated = [item for r in records for item in r.estimated]
         if estimated_q4:
             estimated.append((3, estimated_q4))
-        prior_tax, prior_agi = self._prior_year(self.members[0])
-        form2210 = underpayment_penalty(
+        (prior_tax, prior_agi), *others = self._prior_returns() or [(None, None)]
+        self.form_2210 = partial(
+            underpayment_penalty,
             year,
             tax_for_estimates(taxes),
             summary["federal_income_tax_withheld"]
@@ -1670,12 +1785,12 @@ class USFilingUnit:
             estimated,
             prior_year_tax=prior_tax,
             prior_year_agi=prior_agi,
+            other_prior_returns=others,
             separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
             config=self.config,
             first_installment=self._first_installment(),
-            died=self._date_of_death(),
         )
-        return installments, estimated_q4, form2210
+        return installments, estimated_q4, self.form_2210(died=self._date_of_death())
 
     def _date_of_death(self) -> "datetime.date | None":
         """The date of death on a return whose members have all died (the later death's: a joint return with a survivor
