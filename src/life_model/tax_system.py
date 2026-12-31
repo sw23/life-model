@@ -634,7 +634,9 @@ class Pay:
     * ``prior_supplemental``: this employer's supplemental wages earlier in the year;
     * ``separate``: whether the payment is made beside the month's paycheck (a vest) and is not the paycheck itself;
     * ``month_regular`` / ``month_supplemental``: for a separate payment, the taxable regular and supplemental wages the
-      job has paid earlier in the month (its paycheck).
+      job has paid earlier in the month (its paycheck);
+    * ``month_payroll_wages``: the part of ``prior_payroll_wages`` paid earlier in this month (the paycheck of the
+      worker's other job at the same employer, a vest): a contribution with an allowance for each month gives it once.
     """
 
     regular: float
@@ -646,6 +648,7 @@ class Pay:
     separate: bool = False
     month_regular: float = 0.0
     month_supplemental: float = 0.0
+    month_payroll_wages: float = 0.0
 
 
 @dataclass(frozen=True)

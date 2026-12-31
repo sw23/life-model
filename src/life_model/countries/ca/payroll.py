@@ -7,7 +7,8 @@
 (Schedule 8), and the income tax a payer withholds (the CRA's T4127 formulas, option 1).
 
 * :func:`contributions_on`: CPP (base and first additional), CPP2 and EI on one payment, after what the same employer
-  paid and withheld earlier in the year. The basic exemption is a twelfth a month.
+  paid and withheld earlier in the year. The basic exemption is a twelfth a month, on all that the employer pays the
+  person in the month: two positions at one employer share it, as they share the yearly maximums.
 * :func:`settle_contributions`: the year's contributions as the return sees them: an employee's over-contribution (two
   employers, or an exemption not used in full) is refunded, and a self-employed person pays both halves.
 * :func:`paycheque_tax`, :func:`pension_tax` and :func:`lump_sum_tax`: the withholding. A periodic payment is taxed as a
@@ -54,6 +55,8 @@ class PaidEarlier:
     cpp_wages: float = 0.0
     #: Whether this month's share of the exemption is already used (a payment beside the month's paycheque).
     exemption_used: bool = False
+    #: The part of ``wages`` paid earlier in this month, which the month's share of the exemption was used on.
+    month_wages: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -98,7 +101,7 @@ def contributions_on(
     before = earlier.wages
     cpp_wages = cpp2_wages = 0.0
     if pensionable and wages > 0:
-        exemption = 0.0 if earlier.exemption_used else law.cpp_basic_exemption / MONTHS
+        exemption = 0.0 if earlier.exemption_used else max(0.0, law.cpp_basic_exemption / MONTHS - earlier.month_wages)
         room = (law.cpp_ympe - law.cpp_basic_exemption) * share - earlier.cpp_wages
         cpp_wages = min(max(0.0, wages - exemption), max(0.0, room))
         low, high = law.cpp_ympe * share, law.cpp2_yampe * share

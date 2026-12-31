@@ -67,13 +67,17 @@ class EmployerPay:
         """The year's payments so far."""
         return tuple(self._this_year())
 
-    def before(self, payment: EmployerPayment | None = None, *, currency: str | None = None) -> PaidBefore:
-        """The year's payments made before ``payment`` (all of them when it is None or not recorded this year), in
-        ``currency`` at this month's rate (default: as paid)."""
+    def before(
+        self, payment: EmployerPayment | None = None, *, currency: str | None = None, this_month: bool = False
+    ) -> PaidBefore:
+        """The year's payments (with ``this_month``, the month's) made before ``payment`` (all of them when it is None or
+        not recorded this year), in ``currency`` at this month's rate (default: as paid)."""
         payroll_wages = supplemental = 0.0
         for earlier in self._this_year():
             if earlier is payment:
                 break
+            if this_month and earlier.period != self.model.period:
+                continue
             paid_in = earlier.job.currency
             rate = 1.0 if currency is None or paid_in == currency else self.model.fx.rate(paid_in, currency)
             payroll_wages += earlier.payroll_wages * rate

@@ -646,7 +646,8 @@ class Job(LifeModelAgent):
 
         work, home = self._tax_systems()
         booked = self._booked_this_month() is not None
-        before = self.employer_pay.before(self._paycheck if booked and not separate else None, currency=self.currency)
+        this = self._paycheck if booked and not separate else None
+        before = self.employer_pay.before(this, currency=self.currency)
         month = self.employer_pay.this_month(self) if separate else []
         pay = Pay(
             regular,
@@ -658,6 +659,7 @@ class Job(LifeModelAgent):
             separate=separate,
             month_regular=sum(payment.regular for payment in month),
             month_supplemental=sum(payment.supplemental for payment in month),
+            month_payroll_wages=self.employer_pay.before(this, currency=self.currency, this_month=True).payroll_wages,
         )
         taxes = home.withholding(self, pay) if home is not None and home.withholds_from(self) else None
         items = []

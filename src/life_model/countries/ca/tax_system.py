@@ -441,15 +441,24 @@ class CATaxSystem(TaxSystemDefaults):
         law = year_law(owner, model.year).payroll
         payments = ca_profile(owner).payments_for(model.year)
         months = pensionable_months(owner.birth_year, owner.birth_month, model.year, law)
-        beside = pay.separate and pay.month_regular + pay.month_supplemental > 0
-        # The month's paycheque is figured again at a true-up: what it withheld is not "earlier" for it.
-        before = range(1, model.month + 1 if pay.separate else model.month)
-        earlier = PaidEarlier(
-            pay.prior_payroll_wages * rate, payments.employer_wages(job.employer_pay, CPP, before), beside
-        )
-        wages = pay.payroll_wages * rate
-        found = contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
-        return found, earlier
+        before, month = pay.prior_payroll_wages * rate, pay.month_payroll_wages * rate
+
+        def on(wages: float, earlier: PaidEarlier) -> Contributions:
+            return contributions_on(wages, earlier, law, months=len(months), pensionable=model.month in months)
+
+        def contributed(through: int) -> float:
+            return payments.employer_wages(job.employer_pay, CPP, range(1, through + 1))
+
+        if pay.separate:
+            earlier = PaidEarlier(before, contributed(model.month), exemption_used=month > 0)
+        else:
+            # The month's paycheque is figured again at a true-up, so what the month's earlier payments contributed on is
+            # figured with it. What this paycheque withheld is not "earlier" for it.
+            cpp_wages = contributed(model.month - 1)
+            if month:
+                cpp_wages += on(month, PaidEarlier(before - month, cpp_wages)).cpp_wages
+            earlier = PaidEarlier(before, cpp_wages, month_wages=month)
+        return on(pay.payroll_wages * rate, earlier), earlier
 
     def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
         """CPP, CPP2 and EI on one payment by a job in Canada, with the employer's share: the same for CPP and CPP2, a
