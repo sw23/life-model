@@ -1079,7 +1079,10 @@ class LifeModel(mesa.Model):
         places = self.registries.put_in_order()
         if places:
             turns = {agent: turn for turn, agent in enumerate(self.agents)}
-            self.agents.sort(lambda agent: turns[places.get(agent, agent)], ascending=True, inplace=True)
+            # An account removed before the first month is still its owner's, but takes no turn.
+            self.agents.sort(
+                lambda agent: turns.get(places.get(agent, agent), turns[agent]), ascending=True, inplace=True
+            )
 
     def _run_stages(self, stages, *, year_end: bool = False) -> None:
         """Run ``stages`` over every agent in priority order.

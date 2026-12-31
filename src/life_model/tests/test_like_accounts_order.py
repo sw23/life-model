@@ -245,6 +245,17 @@ class TestLikeAccountsOrder(unittest.TestCase):
             self.assertLess(pats.redeemable, 30000, rates)
             self.assertGreater(robins.redeemable, 39000, rates)
 
+    def test_an_account_removed_before_the_first_month(self):
+        model, person = household(years=2)
+        funds = [
+            BrokerageAccount(person, company=name, balance=balance, growth_pct=growth)
+            for name, balance, growth in (("Zinc", 1, 5), ("Amber", 300000, 1), ("Birch", 300000, 3))
+        ]
+        funds[0].remove()
+        model.run()
+        self.assertLess(funds[1].balance, 250000)
+        self.assertGreater(funds[2].balance, 300000)
+
 
 if __name__ == "__main__":
     unittest.main()
