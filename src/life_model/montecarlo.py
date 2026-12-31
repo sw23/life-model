@@ -48,8 +48,8 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
-from . import interrupts
 from .currency import _default_currency_code
+from .interrupts import check as check_interrupted
 from .model import LifeModel, MoneyStat
 
 # A callable that builds a ready-to-run model for a given random seed.
@@ -432,7 +432,7 @@ class MonteCarlo:
         )
 
     def _check_stop(self) -> None:
-        interrupts.check()
+        check_interrupted()
         if self.stop is not None and self.stop.is_set():
             raise StudyStopped("the study was stopped before its last trial")
 
