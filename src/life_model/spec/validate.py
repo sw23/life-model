@@ -2293,6 +2293,16 @@ class _SpecChecker:
                 "purchase_after_start",
             )
 
+    def check_event_home(self, event: s.BuyHomeEvent, path: str) -> None:
+        """The home of a ``buy_home`` event is bought, not inherited."""
+        if event.home.inherited_from is not None:
+            self.error(
+                f"{path}.home.inherited_from",
+                "a home that a buy_home event buys is not inherited.",
+                "leave inherited_from out, or list a home inherited before the run in the person's housing.",
+                "bought_and_inherited",
+            )
+
     def check_grants(self, job: s.Job, path: str, entered: int) -> None:
         """An existing stock grant with an ``unvested_value`` has shares left to vest when the job enters the run, in the
         month ``entered`` (a month index), and a value they had."""
@@ -3039,6 +3049,8 @@ class _SpecChecker:
                 )
             if isinstance(event, s.MarryEvent):
                 self.check_person_ref(event.spouse, f"{path}.spouse")
+            if isinstance(event, s.BuyHomeEvent):
+                self.check_event_home(event, path)
             if isinstance(event, s.BuyHomeEvent) and year is not None:
                 first = self.start_month if year == self.start else 1
                 self.check_purchase(event, path, (year, self.event_month(event, by_id) or first))

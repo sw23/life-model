@@ -110,6 +110,7 @@ class Home(LifeModelAgent):
         currency: str | None = None,
         joint: bool = True,
         community_property: bool | None = None,
+        inherited_from: Literal["late_spouse", "other"] | None = None,
     ):
         """Home
 
@@ -141,7 +142,15 @@ class Home(LifeModelAgent):
             community_property (bool, optional): Whether a joint home is community property, whose whole basis moves
                 at the first death (IRC §1014(b)(6)). None: by the law of the state in its ``jurisdiction``
                 (:func:`~life_model.property_rules.is_community_property`).
+            inherited_from (str, optional): Who left it to the owner at their death, so that a gain on it is long-term
+                however soon it is sold (IRC §1223(9)). ``"late_spouse"``: the owner's spouse, whose own it was, or with
+                whom it was community property; ``purchase_year`` is when the couple bought it. ``"other"``: somebody
+                else; ``purchase_year`` is the month of that death. None: the owner bought it.
         """
+        if inherited_from not in (None, "late_spouse", "other"):
+            raise ValueError(f"Home inherited_from must be 'late_spouse', 'other' or None, not {inherited_from!r}")
+        if inherited_from is not None and purchase is not None:
+            raise ValueError("A home that is being bought (purchase=) is not inherited: leave inherited_from out")
         if purchase is not None and not isinstance(purchase, HomePurchase):
             instead = (
                 "for a home already owned, leave it out"
@@ -192,10 +201,10 @@ class Home(LifeModelAgent):
         self.purchase_period: tuple[int, int] | None = _purchase_month(purchase_year)
         if purchase is not None:
             self.purchase_period = (self.model.year, self.model.month)
-        #: Whether its owner, or their late spouse, inherited it: :attr:`purchase_period` is then the month of that death.
-        self.inherited = False
-        #: Whether all of its basis was set at an owner's death, so that it counts as held for over a year (IRC §1223(9)).
-        self.held_since_a_death = False
+        #: Whose death all of its basis was set at, so that it counts as held for over a year (IRC §1223(9)): the owner's
+        #: spouse's (``"late_spouse"``), or that of somebody they, or their late spouse, inherited it from (``"other"``), whose
+        #: month is then the :attr:`purchase_period`. None: it was bought.
+        self.inherited_from: Literal["late_spouse", "other"] | None = inherited_from
         self.expenses._init_assessment()
 
         #: The last housing payment by line (see :meth:`make_monthly_payment` and
@@ -230,8 +239,9 @@ class Home(LifeModelAgent):
                 self.model.ledger.post_opening(self.mortgage, self.mortgage.principal, liability=True)
 
     def bought_within(self, months: int) -> bool:
-        """Whether the home was bought, not inherited, in the last ``months``."""
-        if self.purchase_period is None or self.inherited:
+        """Whether the home was bought in the last ``months``, by its owner or their late spouse, and not inherited from
+        anybody else."""
+        if self.purchase_period is None or self.inherited_from == "other":
             return False
         return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) <= months
 
@@ -240,7 +250,7 @@ class Home(LifeModelAgent):
         """Whether a gain on a sale now is long-term (IRC §1222): bought twelve months ago or more, as for a tax lot, or from
         a decedent (§1223(9)). A purchase known only by its year counts from January, and one with no date is long ago. A
         surviving spouse who had half of a joint home of their own before the death keeps the date it was bought."""
-        if self.purchase_period is None or self.inherited or self.held_since_a_death:
+        if self.purchase_period is None or self.inherited_from is not None:
             return True
         return month_index(self.model.year, self.model.month) - month_index(*self.purchase_period) >= 12
 
@@ -593,7 +603,8 @@ class Home(LifeModelAgent):
         before = self.cost_basis + self.total_improvements
         self.cost_basis = before + (self.home_value - before) * fraction
         self.total_improvements = 0.0
-        self.held_since_a_death = self.held_since_a_death or fraction >= 1.0
+        if self.inherited_from is None and fraction >= 1.0:
+            self.inherited_from = "late_spouse"
         if self.cost_basis != before:
             whose = "an owner" if decedent is None else decedent.name
             self.model.event_log.add(
@@ -609,7 +620,7 @@ class Home(LifeModelAgent):
         self.joint = False
         self.community_property = None
         self.purchase_period = (self.model.year, self.model.month)
-        self.inherited = True
+        self.inherited_from = "other"
 
     def pass_on(self) -> "Home":
         """The home is leaving its owner, at their death or a sale: return it as it stands, with the property tax and the

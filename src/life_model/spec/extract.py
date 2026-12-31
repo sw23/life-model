@@ -1329,6 +1329,7 @@ class _Extractor:
                     else _year_or_month(home.purchase_period, first=True),
                     joint=home.joint,
                     community_property=self.community_property(home, home.joint),
+                    inherited_from=home.inherited_from,
                     **self.situs(home),
                     **self.item_blocks(home, "Home"),
                 )

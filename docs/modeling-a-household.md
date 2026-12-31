@@ -180,8 +180,8 @@ is the one of the rest with the most interest.
   Of several, the first one bought does, even if it was meant as a second home. In the months between a sale and a later
   purchase, the next home in the list is the main one. A home that is inherited takes no place.
 - A home that the second spouse buys takes the place only when the first spouse has no other home. So have the first spouse
-  buy it if they own a cabin, say. A household saved between the sale and the purchase does not know of the sale, and it
-  keeps only the year of a purchase, so there the cabin can stay the main one.
+  buy it if they own a cabin, say. A household saved between the sale and the purchase does not know of the sale, so
+  there the cabin can stay the main one.
 - The deduction is still wrong when the main home is not the first one, when you live in an apartment you rent (the first
   home you own then counts as the main one), and for a home that is let, which has rules of its own.
 
@@ -192,8 +192,8 @@ home only**, the same first home. The gain on any other home is taxed.
   run counts as the main one since its purchase; without a `purchase_year` it passes.
 - A gain on a home sold less than twelve months after its purchase is short-term, taxed like other income (§1222). A
   `purchase_year` without a month counts from January, here and for the two years above: a home bought in November 2024 needs
-  `purchase_year: 2024-11`. An inherited home's gain is long-term from the start (§1223(9)). A loss on a home is
-  not deducted.
+  `purchase_year: 2024-11`. An inherited home's gain is long-term from the start (§1223(9)): give a home inherited before the
+  run `inherited_from: other`, or `late_spouse` when it was the late spouse's own. A loss on a home is not deducted.
 - Once a gain was excluded, no other sale in the next two years has an exclusion.
 - After the first home is sold, the next one needs two years as the main home. The gain is then divided by time: the part for
   the months it was a second home stays taxed. A second home without a `purchase_year` counts as bought when the run starts,

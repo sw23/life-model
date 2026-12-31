@@ -2593,7 +2593,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property",)
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2652,6 +2652,15 @@ class Home(SpecModel):
         "community_property) at the start, or when they bought it in the run. Set it for a home in another state than "
         "the one they lived in.",
         core="Home.community_property",
+    )
+    inherited_from: Literal["late_spouse", "other"] | None = spec_field(
+        None,
+        description="Who left this person the home at their death. In the U.S. a gain on it is then long-term, however soon "
+        "it is sold. 'other': somebody other than a spouse; purchase_year is the month of that death, cost_basis the value "
+        "then, and joint: false says that it is not a spouse's too. 'late_spouse': a spouse whose own it was, or with whom it "
+        "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
+        "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
+        core="Home.inherited_from",
     )
 
     @model_validator(mode="after")
