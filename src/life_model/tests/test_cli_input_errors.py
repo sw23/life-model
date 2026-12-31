@@ -155,6 +155,19 @@ class TestOutputs(ErrorTestCase):
     def test_migrate_a_directory(self):
         self.assert_invalid("migrate", str(self.tmp), says="is a directory")
 
+    def test_migrate_an_unreadable_file_says_where(self):
+        for name, content, says in (
+            ("bad.yaml", MALFORMED.encode(), r"bad\.yaml: not valid YAML: line 3, column \d+: "),
+            ("bad.json", b'{"secret_key": "SK-1234", "meta": }', r"bad\.json: not valid JSON: line 1, column \d+: "),
+            ("bytes.yaml", b"\xff\xfe\x00\x81", "it is not UTF-8 text"),
+        ):
+            with self.subTest(name=name):
+                (self.tmp / name).write_bytes(content)
+                payload = self.assert_invalid("migrate", str(self.tmp / name), says="not valid")
+                self.assertRegex(payload["error"]["message"], says)
+                for quoted in ("SK-1234", "unclosed", "^"):
+                    self.assertNotIn(quoted, payload["error"]["message"])
+
 
 class TestReconcileElsewhere(ErrorTestCase):
     def test_the_country_is_checked_before_the_records(self):
@@ -216,6 +229,21 @@ class TestChangeWithoutEffect(CliTestCase):
             _, payload = invoke_json(*base, change)
             self.assertIn(note, payload["note"])
         _, payload = invoke_json(*base, "people[john].spending.amount_annual=1000")
+        self.assertNotIn("note", payload)
+
+    def test_not_when_the_random_trials_differ(self):
+        spec = api.example_spec("single_renter").model_dump(mode="json", exclude_none=True)
+        spec["events"] = []
+        bank = {"kind": "bank", "company": "Community Bank", "balance": 400000}
+        spec["people"][0].update(age=86, birth="1940-01", jobs=[], public_pensions=[], accounts=[bank])
+        path = str(self.write_spec(spec))
+        # The one run of each outlives these years; some of the trials do not.
+        change = ("--set", "people[sam].mortality=immortal", "--years", "6", "--seed", "2")
+        _, payload = invoke_json("compare", path, *change)
+        self.assertIn("no difference", payload["note"])
+        _, payload = invoke_json("compare", path, *change, "--montecarlo", "6", "--workers", "1")
+        trials = payload["montecarlo"]
+        self.assertNotEqual(trials["base"]["final_net_worth"], trials["changed"]["final_net_worth"])
         self.assertNotIn("note", payload)
 
 

@@ -126,7 +126,7 @@ def _looks_like_text(value: str) -> bool:
     return "\n" in value or stripped.startswith(("{", "spec_version"))
 
 
-def _unreadable(error: Exception) -> str:
+def unreadable(error: Exception) -> str:
     """Why a file or text could not be read as YAML or JSON, in one line. It says where, and does not quote the text."""
     import yaml
 
@@ -154,7 +154,7 @@ def _read_data(source: "str | Path", what: str) -> Any:
             source = source.read_text(encoding="utf-8")
         return yaml.safe_load(source)
     except (yaml.YAMLError, ValueError) as error:
-        raise InputError(f"{name}: {_unreadable(error)}") from None
+        raise InputError(f"{name}: {unreadable(error)}") from None
 
 
 def load_spec(spec: SpecLike) -> "HouseholdSpec":
@@ -189,7 +189,7 @@ def load_spec(spec: SpecLike) -> "HouseholdSpec":
     except SpecValidationError:
         raise
     except (yaml.YAMLError, ValueError) as error:
-        raise SpecValidationError([Finding(ERROR, "(root)", _unreadable(error), None, "unreadable")]) from None
+        raise SpecValidationError([Finding(ERROR, "(root)", unreadable(error), None, "unreadable")]) from None
     raise TypeError(f"Cannot read a household spec from {type(spec).__name__}")
 
 
@@ -747,7 +747,7 @@ def parse_assignment(text: str) -> tuple[str, Any]:
     try:
         value = yaml.safe_load(raw) if raw.strip() else ""
     except yaml.YAMLError as error:
-        raise InputError(f"Cannot read the value of {path!r}: {_unreadable(error)}") from None
+        raise InputError(f"Cannot read the value of {path!r}: {unreadable(error)}") from None
     return path.strip(), value
 
 
@@ -919,8 +919,10 @@ class Comparison:
 
     @property
     def note(self) -> str | None:
-        """That the change does nothing, when both runs are the same."""
+        """That the change does nothing, when both runs, and both sets of Monte Carlo trials, are the same."""
         if not self.base.model_frame.equals(self.changed.model_frame):
+            return None
+        if self.montecarlo is not None and self.montecarlo["base"] != self.montecarlo["changed"]:
             return None
         if self.base_spec == self.changed_spec:
             return "the change leaves the household as it was"

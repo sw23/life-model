@@ -554,6 +554,8 @@ def _migrate_add(parser: argparse.ArgumentParser) -> None:
 def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
     """Report what each file's migration changes, and write the results when asked. Every file is migrated and
     checked before any is written."""
+    import yaml
+
     from .spec.migrate import MigrationError, migrate_text
 
     if args.output and len(args.files) > 1:
@@ -567,7 +569,11 @@ def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
             text = path.read_text(encoding="utf-8")
             result = migrate_text(text, "json" if path.suffix.lower() == ".json" else "yaml")
         except (MigrationError, UnicodeDecodeError) as error:
-            raise api.InputError(f"{name}: {' '.join(str(error).split())}") from None
+            # For text that is not YAML or JSON, the parser's error under it, which says where without quoting the text.
+            parser_error = error.__context__
+            if isinstance(parser_error, (yaml.YAMLError, json.JSONDecodeError)):
+                error = parser_error
+            raise api.InputError(f"{name}: {api.unreadable(error)}") from None
         findings = _schema_errors(result.text, path)
         backup = path.with_name(path.name + ".bak")
         if args.write and result.changes and backup.exists():

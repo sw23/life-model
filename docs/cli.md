@@ -95,7 +95,8 @@ growth, a rate that looks like a fraction) all come back with a stable `code`.
 `life-model explain SPEC --year Y`
 
 Runs the household and prints the markdown account of year `Y`: income by source, growth, bills by category (money in
-another currency than the reporting one converted at the rate of its month), how they were paid (every forced sale and
+another currency than the reporting one converted at the rate of its month; money the household converts between its own
+accounts is not a bill, and the spread that costs is), how they were paid (every forced sale and
 pre-tax withdrawal and its cause, and the 529 and HSA withdrawals that paid college and medical costs), savings moves
 (each with its target account), each tax return line by line, the change in net worth, and the year's events
 (`RunResult.explain`). A year outside the run exits 2.
@@ -152,7 +153,7 @@ events+:                     # "key+" appends to the list "key"
 
 `null` deletes a key (or, in the by-id form, the list item); anything else replaces. `--change`
 may be repeated: each file is applied to what the one before it left (`changes.patch` in the JSON payload is then the
-list of patches). A change that makes no difference is reported on a `note:` line (`note` in the payload). `--set PATH=VALUE` assigns one value after the patches:
+list of patches). A change that makes no difference, to the runs or to the Monte Carlo trials, is reported on a `note:` line (`note` in the payload). `--set PATH=VALUE` assigns one value after the patches:
 the path is dotted keys with list selectors (`people[0].age`, `people[jane].age` or
 `people.jane.age` for the item with that id, `events[+]` to append), and the value is read as YAML
 (`62`, `economy`, `null`, `'{action: retire, ...}'`). Examples:
@@ -224,7 +225,8 @@ Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_y
 `net_worth_peak`, `lowest_cash`, `lowest_cash_retired`, `yearly`) and `files`; `validate` has
 `valid`, `error_count`, `warning_count`, `findings` and `accepted`;
 `explain` has `year` and `markdown`; `compare` has `seed`, `changes`, `base` and `changed`
-summaries (each with its `yearly` rows), `deltas`, `montecarlo` and, when the change makes no difference, `note`; `montecarlo` has `summary` (`trials`, `dollars`, `years`,
+summaries (each with its `yearly` rows), `deltas` (`total_taxes` is null, never 0, when a run has no tax column),
+`montecarlo` and, when the change makes no difference, `note`; `montecarlo` has `summary` (`trials`, `dollars`, `years`,
 `success_rate`, `success_definition`, `final_net_worth` percentiles, `trials_differ`) and `files`;
 `schema` has `schema`; `examples` has `examples` and `scenarios`. Every success also lists the
 validator and engine `warnings` raised while running.
@@ -288,7 +290,8 @@ those of the matching command, and each is described in the tool's schema. `real
 answers pings meanwhile. `montecarlo` is at most 1,000 trials of each household, in at most 4 worker processes: use
 `life-model compare` or `life-model montecarlo` for a larger study. When the client cancels a call or disconnects, its
 Monte Carlo study ends once the trials that are running finish, usually a few seconds. A single run is not interrupted:
-it finishes unread, and the next call waits for it.
+it finishes unread, and the next call waits for it. A cancelled call that was still waiting its turn does not run. The
+server ends when the client disconnects, or at once on Ctrl-C or SIGTERM, and its worker processes with it.
 
 **What the server can reach.** It runs as your user and reads any path you can read that a call names in `spec_path` or
 `actuals_path`; it writes no files and uses no network. It is not a way to read other files: a file that is not a spec
