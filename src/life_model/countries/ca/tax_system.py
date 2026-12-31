@@ -81,6 +81,7 @@ from .estate import (
 )
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import missing
+from .first_home import keep_homes
 from .on428 import ontario_return
 from .payroll import (
     CPP,
@@ -858,7 +859,8 @@ class CATaxSystem(TaxSystemDefaults):
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), settle the
         years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
-        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over.
+        spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over
+        and the homes the two had.
         The deemed sales are :meth:`basis_at_death`'s and :meth:`inherit_deferred`'s, which are asked only for what somebody inherits: when
         nobody does, the holdings and homes are deemed sold here, and :meth:`end_deferred` ends the plans. The first-home
         plans and a TFSA's excess pass to a spouse (:func:`~life_model.countries.ca.estate.pass_first_home_plans`,
@@ -874,6 +876,7 @@ class CATaxSystem(TaxSystemDefaults):
         settle_cpp_at_death(person)
         heir = heir_of(person)
         leave_children(person)
+        keep_homes(person)
         after_death(person, heir)
         if heir is None:
             leave_holdings(person)

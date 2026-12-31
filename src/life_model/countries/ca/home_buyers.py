@@ -7,8 +7,10 @@
 
 The home must be in Canada, and the person or their spouse buys it. The person must be a first-time buyer: in no month from
 the start of the fourth calendar year before to the one before the purchase did they live in a home that they, or their spouse
-during the marriage, owned. The test is by the homes of :mod:`~life_model.countries.ca.first_home`, where one that is owned is
-taken to be lived in, and one sold before the run is known only from ``accounts[].canada.last_lived_in_own_home``.
+during the marriage, owned: the spouse at the purchase, so a home that only a late spouse owned counts for one bought
+before the death and not after it. The test is by the homes of :mod:`~life_model.countries.ca.first_home`, where one
+that is owned is taken to be lived in, and one sold before the run is known only from
+``accounts[].canada.last_lived_in_own_home``.
 
 The amount is for the home, so a couple who both qualify share one (s.118.05(4)): :func:`share` divides it so that it reduces
 the most tax.
@@ -33,13 +35,15 @@ def _homes(person: Any) -> list:
     return [*person.homes, *sold, *person.paid_in_last_year.homes]
 
 
-def _owned(member: Any) -> list[Owned]:
-    """The homes that count against ``member``, with those of somebody who died as they were at the death."""
+def _owned(member: Any, month: int) -> list[Owned]:
+    """The homes that count against ``member`` for one bought in ``month`` (:func:`month_number`): with those of
+    somebody who died as they were at the death, and those of a spouse who died after ``month``."""
     left = [
         Owned(None if home.purchase_period is None else month_number(*home.purchase_period))
         for home in member.paid_in_last_year.homes
     ]
-    return [*owned_homes(member), *left]
+    late = [home for died, home in member.profile("CA").late_spouses_homes if month <= died]
+    return [*owned_homes(member), *left, *late]
 
 
 def bought_first_home(member: Any, year: int, years: int) -> bool:
@@ -50,22 +54,23 @@ def bought_first_home(member: Any, year: int, years: int) -> bool:
 
     couple = _couple(member)
     buyers = {who.unique_id for who in couple}
+    last = 12 if member.death_period is None or member.death_period[0] != year else member.death_period[1]
     purchases = []
     for event in reversed(member.model.event_log.list):
         if event.year < year:
             break
-        if event.kind == EventKind.HOME_BOUGHT and event.year == year and event.person_id in buyers:
+        in_time = event.year == year and event.month <= last
+        if event.kind == EventKind.HOME_BOUGHT and in_time and event.person_id in buyers:
             purchases.append(event)
     if not purchases:
         return False
     in_canada = {account_label(home) for who in couple for home in _homes(who) if home.jurisdiction.country == "CA"}
-    owned = _owned(member)
     first = month_number(year - years, 1)
-    return any(
-        event.account in in_canada
-        and not any(home.overlaps(first, month_number(year, event.month) - 1) for home in owned)
-        for event in purchases
-    )
+
+    def is_first(month: int) -> bool:
+        return not any(home.overlaps(first, month - 1) for home in _owned(member, month))
+
+    return any(event.account in in_canada and is_first(month_number(year, event.month)) for event in purchases)
 
 
 def share(amounts: "tuple[float, float]", useful: "tuple[float, float]", first: int) -> tuple[float, float]:

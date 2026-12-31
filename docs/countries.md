@@ -1600,7 +1600,9 @@ both can pay for the same one.
 - *Who is a first-time buyer* differs by law, so each test is its own (`countries/ca/first_home.py`). To open an FHSA: no home
   of the person or their spouse lived in during this calendar year or the four before. For an FHSA's qualifying withdrawal: the
   same years, the person's own homes only, and not the last 30 days. For the Home Buyers' Plan: the same years, a spouse's home
-  too, and not the last 30 days. A spouse's homes count from the marriage on. For the land transfer tax refund: never to have owned a home anywhere, which the
+  too, and not the last 30 days. A spouse's homes count from the marriage on. After a spouse's death a home the couple owned
+  together still counts, since it was the survivor's too, also when they marry again; one that only the late spouse owned does
+  not (the CRA asks about the spouse at the time of the withdrawal or the opening). For the land transfer tax refund: never to have owned a home anywhere, which the
   spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
   withdrawal, or when the spec contradicts it. A home sold before the run is the account's `last_lived_in_own_home`,
   on an account of the person who owned it.
@@ -1631,7 +1633,8 @@ both can pay for the same one.
   limits before the run is `above_limits`, not `contributed`; the validator warns of a `contributed` that the limits
   since the opening cannot hold (`fhsa_contributed_above_limits`).
 - *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
-  whose spouse, owned none that year before the purchase nor in the four years before. A couple who both qualify divide it so that
+  whose spouse, owned none that year before the purchase nor in the four years before. The spouse is the one at the purchase, so a
+  home that only a late spouse owned counts for a purchase before the death, not after it. A couple who both qualify divide it so that
   it saves the most. A home sold before the run counts when it is given as the account's `last_lived_in_own_home`.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at

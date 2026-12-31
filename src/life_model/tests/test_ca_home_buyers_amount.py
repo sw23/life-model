@@ -182,6 +182,11 @@ class TestADeath(unittest.TestCase):
         owned = [home("cottage", 200000, purchase_year=2015)]
         self.assertEqual(claimed(self.with_heir(buy(), self.die(), owned=owned)), {"pat": 0, "robin": 0})
 
+    def test_a_home_the_survivor_buys_after_the_death(self):
+        # Nobody bought it as Pat's spouse, so Pat's last return has none of it.
+        found = claimed(household(self.die(), buy(person="robin", month=11, joint=False), robin=60000))
+        self.assertEqual(found, {"pat": 0, "robin": 10000})
+
     def test_the_survivor_of_the_buyer(self):
         found = claimed(household(buy(joint=True), self.die(), robin=60000))
         self.assertEqual(sum(found.values()), 10000)
