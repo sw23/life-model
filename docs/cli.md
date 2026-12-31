@@ -239,6 +239,9 @@ Failure:
 | 130 | Interrupted (Ctrl-C) | `interrupted` |
 | 1 | Any other error while running | `runtime` |
 
+Ctrl-C ends a command this way once it has started. In the first second or two, while Python is still importing the
+package, it ends the process with a traceback and no JSON object, as the interrupt it is (a shell shows 130 there too).
+
 Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_year`,
 `final_net_worth`, `final_balances`, `totals`, `shortfall_years`, `conservation_failures`,
 `net_worth_peak`, `lowest_cash`, `lowest_cash_retired`, `yearly`) and `files`; `validate` has
