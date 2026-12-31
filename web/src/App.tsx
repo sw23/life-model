@@ -276,7 +276,7 @@ export function App() {
                 </p>
               ) : (
                 <p>
-                  <strong>{status.message}…</strong> The first visit downloads about 22 MB. You can edit the household
+                  <strong>{status.message}…</strong> The first visit downloads about 26 MB. You can edit the household
                   meanwhile.
                 </p>
               )}
