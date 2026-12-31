@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
@@ -25,6 +25,8 @@ from .types import GenderAtBirth, MortalityMode
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from ..account.bank import BankAccount
+    from ..account.brokerage import BrokerageAccount
     from ..dependents.child import Child
 
 
@@ -168,7 +170,7 @@ class Person(LifeModelAgent):
         :attr:`age_years_fractional` drives thresholds such as 59.5.
 
         Give everyone who earns or spends money a :class:`~life_model.account.bank.BankAccount`: without one their income
-        is held as :attr:`cash`, which pays no bills, and the bills become debt (``LifeModel.validate`` says so).
+        is held as :attr:`cash`, which pays their bills and taxes but earns nothing (``LifeModel.validate`` reports it).
 
         Args:
             family (Family): Family of which the person is a part.
@@ -364,7 +366,9 @@ class Person(LifeModelAgent):
         self.public_pension_claims: dict[str, Any] = {}
         self.retirement_triggered = False
         self._retirement_age_event_logged = False
-        # Cash held when the person has no bank account (see receive_cash).
+        #: What the estate was valued from, at a death (:meth:`_value_estate`).
+        self._estate_parts: _EstateParts | None = None
+        # Cash held when the person has no bank account (see receive_cash). It pays bills before any bank account does.
         self.cash = 0.0
         self._warned_no_bank_account = False
         # Standing savings policies (see life_model.policies).
@@ -1137,8 +1141,13 @@ class Person(LifeModelAgent):
 
     @property
     def usable_bank_accounts(self) -> list:
-        """The bank accounts this person can pay from: their own, then the joint ones titled to the spouse."""
-        return [*self.bank_accounts, *self.joint_bank_accounts]
+        """What this person can pay from: the cash they hold outside a bank account, if any (:attr:`cash`, as a
+        :class:`~life_model.account.cash.Cash`), then their own bank accounts, then the joint ones titled to the spouse.
+        Whatever pays or takes from a person's bank accounts goes by this list, so somebody without one pays from cash."""
+        from ..account.cash import Cash
+
+        held = [Cash(self)] if self.cash > 0 else []
+        return [*held, *self.bank_accounts, *self.joint_bank_accounts]
 
     @property
     def usable_bank_balance(self) -> float:
@@ -1177,7 +1186,8 @@ class Person(LifeModelAgent):
         include_reserve: bool = True,
         currency: str | None = None,
     ) -> float:
-        """Deducts money from bank accounts.
+        """Deducts money from what the person can pay from (:attr:`usable_bank_accounts`: cash held outside a bank account
+        first, emergency reserves last).
 
         A bare call is a primitive: it moves money without posting it, for callers that post the
         flow themselves. Pass ``kind`` (keyword-only) to post what was paid to the ledger: to
@@ -1268,8 +1278,9 @@ class Person(LifeModelAgent):
 
     @property
     def spendable_bank_balance(self) -> float:
-        """Bank balances the waterfall's ``bank`` step spends (reserve accounts excluded)."""
-        return sum(a.balance for a in self.bank_accounts if not getattr(a, "reserve", False))
+        """What the waterfall's ``bank`` step spends of this person's own: bank balances (reserve accounts excluded) and
+        cash held outside a bank account."""
+        return sum(a.balance for a in self.bank_accounts if not getattr(a, "reserve", False)) + self.cash
 
     @property
     def cash_destination(self):
@@ -1408,12 +1419,13 @@ class Person(LifeModelAgent):
 
     @property
     def spendable_resources(self) -> float:
-        """Everything the payment waterfall can draw to pay this person's bills: bank and brokerage balances and the
-        accounts in the tax-deferred and tax-free classes."""
+        """Everything the payment waterfall can draw to pay this person's bills: cash, bank and brokerage balances,
+        fixed income that can be cashed, and the accounts in the tax-deferred and tax-free classes."""
         from ..account.classes import class_balance
 
         deferred = class_balance(self, "tax_deferred")
-        return self.bank_account_balance + self.brokerage_balance + deferred + class_balance(self, "tax_free")
+        held = self.bank_account_balance + self.cash + sum(h.redeemable for h in self.fixed_income_holdings)
+        return held + self.brokerage_balance + deferred + class_balance(self, "tax_free")
 
     def _kind_treatment(self, kind):
         """How ``kind``'s own country taxes this person's money in it this year (an ``AccountTreatment`` or None)."""
@@ -1498,9 +1510,11 @@ class Person(LifeModelAgent):
         return sum(a.balance for a in self.bank_accounts if getattr(a, "reserve", False))
 
     def _redemption_order(self, reserve: bool) -> list:
+        # Of one maturity and name: a household spec's own order (by id), else the order the first month put them in.
+        by_id = self.model.registries.keep_order
         return sorted(
             (h for h in self.fixed_income_holdings if h.reserve == reserve and h.redeemable > 0),
-            key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id),
+            key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id if by_id else 0),
         )
 
     def preview_redemption(
@@ -1554,15 +1568,21 @@ class Person(LifeModelAgent):
             max_reduction=max_reduction,
         )
 
-    def draw_reserves(self, amount: float, *, max_reduction: float | None = None) -> float:
+    def draw_reserves(
+        self,
+        amount: float,
+        *,
+        max_reduction: float | None = None,
+        accounts: "list[tuple[BankAccount, float]] | None" = None,
+    ) -> float:
         """Move up to ``amount`` from emergency reserves into the primary bank: reserve bank accounts
-        first, then reserve fixed-income holdings. Returns the cash raised."""
+        first, then reserve fixed-income holdings. Returns the cash raised. ``accounts``: the bank accounts to draw instead
+        of this person's, in order, each with the most to take from it."""
         primary = self.primary_bank_account
-        reserves = [
-            a for a in self.bank_accounts if getattr(a, "reserve", False) and a.balance > 0 and a is not primary
-        ]
+        if accounts is None:
+            accounts = [(a, a.balance) for a in self.bank_accounts if getattr(a, "reserve", False)]
         raised = self._draw_to_bank(
-            [(a, a.withdraw) for a in reserves],
+            [(a, partial(_withdraw_at_most, a, most)) for a, most in accounts if most > 0 and a is not primary],
             amount,
             FlowKind.TRANSFER,
             "reserve draw",
@@ -1573,8 +1593,11 @@ class Person(LifeModelAgent):
             raised += self.redeem_fixed_income(amount - raised, reserve=True, max_reduction=remaining_reduction)
         return raised
 
-    def withdraw_from_brokerage_accounts(self, amount: float) -> float:
-        """Withdraws money from brokerage accounts into the bank account.
+    def withdraw_from_brokerage_accounts(
+        self, amount: float, *, accounts: "list[tuple[BrokerageAccount, float]] | None" = None
+    ) -> float:
+        """Withdraws money from brokerage accounts into the bank account: this person's in order, or ``accounts``, each
+        with the most to take from it.
 
         Accounts are looped explicitly rather than through ``_withdraw_sequence`` because each
         account posts its own realized capital gains to the income ledger from its own tax lots;
@@ -1583,8 +1606,12 @@ class Person(LifeModelAgent):
         Returns:
             float: Amount actually withdrawn.
         """
+        if accounts is None:
+            draws: list = [(account, account.withdraw) for account in self.brokerage_accounts]
+        else:
+            draws = [(account, partial(_withdraw_at_most, account, most)) for account, most in accounts]
         return self._draw_to_bank(
-            [(account, account.withdraw) for account in self.brokerage_accounts],
+            draws,
             amount,
             FlowKind.SALE,
             "brokerage sale",
@@ -1633,7 +1660,7 @@ class Person(LifeModelAgent):
     ):
         """Receive cash into the person's primary bank account.
 
-        If the person has no bank account, the cash is held in an untracked ``cash`` bucket and a
+        If the person has no bank account, the cash is held in :attr:`cash` (which pays their bills) and a
         warning event is logged once, rather than raising mid-simulation.
 
         The receipt is posted to the ledger (keyword-only options): a transfer from ``from_account``
@@ -1996,6 +2023,7 @@ class Person(LifeModelAgent):
             self._transfer_estate(inheritor, is_spouse=inheritor is spouse)
             self._settle_unpaid_final_expenses(inheritor)
         else:
+            has_last_return = self._last_death_rules()
             estate = self._value_estate(None, is_spouse=False)
             self.model.event_log.add(Event(f"{self.name}'s estate had no beneficiary; assets dissolved"))
 
@@ -2006,7 +2034,7 @@ class Person(LifeModelAgent):
         self._settle_trusts_on_death(inheritor)
 
         if inheritor is None:
-            self._settle_last_returns()
+            self._settle_last_returns(has_last_return)
             self._dissolve_estate(estate)
 
         if spouse is not None:
@@ -2025,29 +2053,36 @@ class Person(LifeModelAgent):
             inheritor.final_returns.append(decedent)
         self.final_returns = []
 
-    def _settle_last_returns(self) -> None:
-        """With no one to inherit, figure this person's last return now, with those of the people they were settling
-        for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it).
+    def _last_death_rules(self) -> bool:
+        """With no one to inherit, run each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death`, when there
+        is a last return or an account that passes by name for it to act on. Returns whether there is a last return: when
+        a system that taxes the person has none yet (``TaxSystem.last_return_at_death``), no system's is made."""
+        from .payment_unit import PaymentUnit
 
-        Each death tax system's :meth:`~life_model.tax_system.TaxSystem.on_death` runs first. Then the accounts that name
+        systems = PaymentUnit([self, *self.final_returns], household=self.family).coordinator.systems()
+        returns = all(getattr(system, "last_return_at_death", True) for system in systems)
+        if returns or self._designated_accounts():
+            for system in self._death_tax_systems():
+                system.on_death(self, (self.model.year, self.model.month))
+        return returns
+
+    def _settle_last_returns(self, returns: bool) -> None:
+        """With no one to inherit, figure this person's last return now, with those of the people they were settling
+        for, and leave its balance due or refund with the estate (:meth:`_dissolve_estate` pays it). ``returns``: whether
+        there is one (:meth:`_last_death_rules`, which ran each system's death rules).
+
+        First the accounts that name
         a surviving beneficiary (somebody of another family) pass to them outside the estate, as beside an heir, and pay
         none of its bills or tax: whether a creditor can reach them is for the law of each state (Commissioner v. Stern,
         357 U.S. 39), which is not modeled. Then comes each system's rule for the accounts left to the estate
-        (:meth:`~life_model.tax_system.TaxSystem.end_deferred`). When a system that taxes them has no last return yet
-        (``TaxSystem.last_return_at_death``), no system's return is made.
+        (:meth:`~life_model.tax_system.TaxSystem.end_deferred`).
         """
         from .payment_unit import PaymentUnit
 
         members = [self, *self.final_returns]
         self.final_returns = []
-        systems = PaymentUnit(members, household=self.family).coordinator.systems()
-        returns = all(getattr(system, "last_return_at_death", True) for system in systems)
-        designated = self._designated_accounts()
-        if returns or designated:
-            for system in self._death_tax_systems():
-                system.on_death(self, (self.model.year, self.model.month))
         steps = None
-        for account, _ in designated:
+        for account, _ in self._designated_accounts():
             steps = self._step_up_basis(account, 1.0, steps)
         self._transfer_designated_accounts()
         if not returns:
@@ -2291,9 +2326,9 @@ class Person(LifeModelAgent):
         Documented simplification: the tax is *charged* to the residual inheritor (no
         per-beneficiary apportionment of who pays), even when a designation created the liability.
         """
-        estate = self._value_estate(inheritor, is_spouse)
-
+        # The death rules first: what they make the estate repay is off its value, what they leave it owing is a debt.
         self._step_up_taxable_basis()
+        estate = self._value_estate(inheritor, is_spouse)
         self._transfer_designated_accounts()
 
         if not is_spouse:
@@ -2308,7 +2343,8 @@ class Person(LifeModelAgent):
         self._reassign_owned_agents(inheritor)
         self._pass_cash_and_debt_to(inheritor)
 
-        self._apply_estate_tax(inheritor, estate.taxable_base, estate)
+        taxed = self._with_tax_of_death_year(estate, is_spouse=is_spouse)
+        self._apply_estate_tax(inheritor, taxed.taxable_base, taxed)
 
         self.model.event_log.add(
             Event(
@@ -2323,15 +2359,35 @@ class Person(LifeModelAgent):
     def _value_estate(self, inheritor: Optional["Person"], is_spouse: bool):
         """The estate (:class:`~life_model.death.Estate`) as it stands before anything is transferred, ``inheritor`` None
         when there is nobody."""
-        gross_estate = self._gross_estate_value()
-        debts = self._debts_of_estate()
-        to_spouse, residue = self._marital_share(is_spouse)
-        # A surviving spouse who takes the residue takes the debts it has to pay: only its net value is sheltered (IRC
-        # §2056(b)(4)(B)), and only the debts beyond it lower what the others get.
-        beyond = max(0.0, debts - residue)
-        taxable_base = max(0.0, gross_estate - to_spouse - residue - beyond)
-        marital = to_spouse + max(0.0, residue - debts)
-        return self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, debts)
+        parts = _EstateParts(self._gross_estate_value(), self._debts_of_estate(), *self._marital_share(is_spouse))
+        self._estate_parts = parts
+        return self._estate(inheritor, is_spouse, parts.gross, parts.taxable_base, parts.marital_share, parts.debts)
+
+    def _with_tax_of_death_year(self, estate, *, is_spouse: bool):
+        """``estate`` with what it owes of the tax on the year's income, or its refund (:meth:`_tax_of_death_year`), figured
+        once everything has passed, on the return as whoever settles it in December will find it. It changes nothing for an
+        estate that all goes to the surviving spouse, unless another country, which may allow no marital deduction, has a
+        say."""
+        if is_spouse and estate.taxable_base == 0 and not self.model.multi_country:
+            return estate
+        owed = self._tax_of_death_year()
+        if abs(owed) < 0.005:
+            return estate
+        due, refund = max(0.0, owed), max(0.0, -owed)
+        before = self._estate_parts
+        parts = replace(
+            before,
+            gross=before.gross + refund,
+            debts=before.debts + due,
+            residue_to_spouse=before.residue_to_spouse + (refund if is_spouse else 0.0),
+        )
+        return replace(
+            estate,
+            gross_value=parts.gross,
+            taxable_base=parts.taxable_base,
+            marital_share=parts.marital_share,
+            deductions=parts.debts,
+        )
 
     def _debts_of_estate(self) -> float:
         """What this person's estate owes (deductible, IRC §2053(a)), in the reporting currency: end-of-life costs still
@@ -2339,9 +2395,7 @@ class Person(LifeModelAgent):
         with the interest accrued on it, and what a mortgage is above its home's value (the rest is taken off the home,
         :meth:`_gross_estate_value`). A debt has one borrower, so all of it is theirs. One discharged by the death is gone
         by now (:meth:`StudentLoan.discharge_at_death <life_model.debt.student_loan.StudentLoan.discharge_at_death>`).
-
-        Simplification: the tax on the income of the year of the death is left out, since that return is figured in
-        December."""
+        The tax on the income of the year of the death joins them after the transfer (:meth:`_with_tax_of_death_year`)."""
         total = self._estate_value(self._unpaid_final_expenses, self) + self._estate_value(self.debt, self)
         total += self._filed_tax_balance(refund=False)
         total += sum(self._estate_value(debt.owed, debt) for debt in self.all_debts)
@@ -2350,43 +2404,112 @@ class Person(LifeModelAgent):
                 total += self._estate_value(max(0.0, home.mortgage.owed - home.home_value), home)
         return total
 
+    def _tax_of_death_year(self) -> float:
+        """What this person's estate owes, in every tax system, of the tax on the income received this year by the death,
+        less what was paid toward it, in the reporting currency; negative for a refund (Treas. Reg. §20.2053-6(f): "taxes on
+        income received after the decedent's death are not deductible").
+
+        The return itself is figured in December, by whoever settles it; this is that return as it stands at the death. For
+        a person without a surviving spouse nothing more comes in on it, so the two are the same but for the adjustments a
+        system makes at the year end (the U.S.: half of the self-employment tax, student loan interest). Of a joint return
+        with a surviving spouse, figured on both spouses' income so far, the estate has this person's part of what is left
+        to pay, as the system divides it between the two (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`),
+        else all but the spouse's part by each one's income (:meth:`_part_beside`). The survivor settles the whole
+        balance in December. Nothing is recorded."""
+        from ..tax.income import preserved_income
+        from .payment_unit import PaymentUnit
+
+        spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
+        members = [self, *self.final_returns]
+        if spouse is not None:
+            members = [spouse, *spouse.final_returns, *members]
+        coordinator = PaymentUnit(members, household=self.family).coordinator
+        # The tax with the year's gains and losses netted, as the settlement nets them, by the currency it is due in.
+        due: dict[str, float] = {}
+        with preserved_income(members):
+            coordinator.tax_with(by_currency=due)
+            results = coordinator.results()
+        owed = 0.0
+        for currency, tax in due.items():
+            returns = [result for result in results if result.currency == currency]
+            whole = sum(result.total for result in returns)
+            for result in returns:
+                total = result.total * tax / whole if whole > 0 else result.total
+                balance = total - result.withheld - result.instalments_paid
+                mine = None
+                if spouse is not None:
+                    if {self.unique_id, spouse.unique_id} <= set(result.by_member):
+                        system = get_country(result.system).tax_system
+                        mine = system.part_of_joint_balance(self, spouse, result, balance)
+                    if mine is None:
+                        mine = self._part_beside(spouse, result) * balance
+                owed += self.in_reporting(balance if mine is None else mine, currency)
+        return owed
+
+    @staticmethod
+    def _part_beside(spouse: "Person", result) -> float:
+        """The part (0 to 1) of ``result``, a return of the year of a death, that is not the surviving ``spouse``'s or that of
+        somebody whose last return the spouse settles: by each one's tax, or by head on a return with no tax."""
+        theirs = {spouse.unique_id, *(one.unique_id for one in spouse.final_returns)}
+        split = {who: max(0.0, tax) for who, tax in result.by_member.items()}
+        everyone = sum(split.values())
+        if everyone <= 0:
+            split, everyone = dict.fromkeys(split, 1.0), float(len(split))
+        return 1 - sum(tax for who, tax in split.items() if who in theirs) / everyone if everyone > 0 else 0.0
+
     def _filed_tax_balance(self, *, refund: bool) -> float:
         """This person's part of the balances due (or, with ``refund``, of the refunds) on last year's returns that are
         not settled yet, in every tax system, in the reporting currency.
 
         A joint return's balance is recorded with one of the couple, but the estate has the decedent's part of it,
-        whichever of them that is (:meth:`_part_of_return`; Treas. Reg. §20.2053-6(f))."""
+        whichever of them that is, as the system divides it between the two
+        (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`), else by :meth:`_part_of_return`. The estate
+        of one who has paid more than their part has a refund, as far as the system says it does."""
         from ..tax_coordinator import registered_tax_systems
         from .payment_unit import tax_balance
 
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
         total = 0.0
         for system in registered_tax_systems():
-            own = tax_balance(self, system.balance_labels(self)[refund])
-            spouses = tax_balance(spouse, system.balance_labels(spouse)[refund]) if spouse is not None else 0.0
-            if own or spouses:
+            people = [self] if spouse is None else [self, spouse]
+            due, back = ([tax_balance(one, system.balance_labels(one)[i]) for one in people] for i in (0, 1))
+            if not any(due) and not any(back):
+                continue
+            result = self._joint_return_of_last_year(system, spouse)
+            mine = None
+            if result is not None:
+                mine = system.part_of_joint_balance(self, spouse, result, sum(due) - sum(back))
+            if mine is not None:
+                mine = max(0.0, -mine if refund else mine)
+            else:
+                balances = back if refund else due
                 part = self._part_of_return(system, spouse)
-                mine = own if part is None else part * (own + spouses)
-                total += self.in_reporting(mine, system.currency)
+                mine = balances[0] if part is None else part * sum(balances)
+            total += self.in_reporting(mine, system.currency)
         return total
 
-    def _part_of_return(self, system, spouse: Optional["Person"]) -> float | None:
-        """This person's part (0 to 1) of last year's joint return with ``spouse`` in ``system``, None when they filed
-        none: their share of its tax, by each one's income. Simplifications: Treas. Reg. §20.2053-6(f) goes by the tax
-        each would have paid on a separate return, and takes off what each has paid already; here the payments, from
-        money the couple pool, count as made in the same proportion."""
+    def _joint_return_of_last_year(self, system, spouse: Optional["Person"]):
+        """The ``TaxResult`` of last year's return of this person and ``spouse`` in ``system``, None without one."""
         if spouse is None:
             return None
         year, returns = self.model.year - 1, self.model.tax_returns
-        ids = (self.unique_id, spouse.unique_id)
         for unit in returns.units_for_year(year):
-            if unit.system == system.country and set(ids) <= set(unit.member_ids):
-                split = returns.result((unit.system, year, unit.unit_id)).by_member
-                # A system that keeps its own records splits the tax in the members' stats.
-                taxes = [split.get(i, 0.0) for i in ids] if split else [p._tax_of_last_year for p in (self, spouse)]
-                mine, theirs = (max(0.0, tax) for tax in taxes)
-                return mine / (mine + theirs) if mine + theirs > 0 else 0.5
+            if unit.system == system.country and {self.unique_id, spouse.unique_id} <= set(unit.member_ids):
+                return returns.result((unit.system, year, unit.unit_id))
         return None
+
+    def _part_of_return(self, system, spouse: Optional["Person"]) -> float | None:
+        """This person's part (0 to 1) of last year's joint return with ``spouse`` in ``system``, None when they filed
+        none: their share of its tax, by each one's income. What each has paid, from money the couple pool, counts as paid
+        in the same proportion."""
+        result = self._joint_return_of_last_year(system, spouse)
+        if result is None:
+            return None
+        couple, split = (self, spouse), result.by_member
+        # A system that keeps its own records splits the tax in the members' stats.
+        taxes = [split.get(p.unique_id, 0.0) if split else p._tax_of_last_year for p in couple]
+        mine, theirs = (max(0.0, tax) for tax in taxes)
+        return mine / (mine + theirs) if mine + theirs > 0 else 0.5
 
     def _estate_value(self, value: float, holder) -> float:
         """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
@@ -2972,6 +3095,33 @@ class Person(LifeModelAgent):
         self._tax_of_last_year = self.stat_taxes_paid
         for record in self._records():
             record.on_year_end()
+
+
+@dataclass(frozen=True)
+class _EstateParts:
+    """What an estate is valued from, in the reporting currency: its ``gross`` value, its ``debts``, and what of it a
+    surviving spouse gets by name and as the residue, before the debts."""
+
+    gross: float
+    debts: float
+    named_to_spouse: float
+    residue_to_spouse: float
+
+    @property
+    def taxable_base(self) -> float:
+        """What an estate tax applies to. A surviving spouse who takes the residue takes the debts it has to pay: only its
+        net value is sheltered (IRC §2056(b)(4)(B)), and only the debts beyond it lower what the others get."""
+        beyond = max(0.0, self.debts - self.residue_to_spouse)
+        return max(0.0, self.gross - self.named_to_spouse - self.residue_to_spouse - beyond)
+
+    @property
+    def marital_share(self) -> float:
+        """What passes to the surviving spouse, net of the debts it has to pay."""
+        return self.named_to_spouse + max(0.0, self.residue_to_spouse - self.debts)
+
+
+def _withdraw_at_most(account, most: float, amount: float) -> float:
+    return account.withdraw(min(amount, most))
 
 
 def _line_terms(line: "SpendingLine") -> tuple:

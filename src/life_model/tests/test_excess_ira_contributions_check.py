@@ -13,7 +13,6 @@ from unittest import mock
 from ..account.bank import BankAccount
 from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
-from ..countries.us.person_rules import withdraw_from_traditional_iras
 from ..countries.us.policies import convert_to_roth
 from ..countries.us.tax import household
 from ..invariants import check_model
@@ -38,7 +37,7 @@ class TestWithoutCompensation(unittest.TestCase):
     def put_in_and_convert(self):
         """1,000 that is withdrawn, 1,750 that is converted, and 20,000 from another IRA in the same Roth IRA."""
         self.at(1, lambda: self.new.contribute(1_000))
-        self.at(2, lambda: withdraw_from_traditional_iras(self.alex, 1_000))
+        self.at(2, lambda: self.alex.receive_cash(self.new.distribute(1_000), from_account=self.new))
         self.at(3, lambda: self.new.contribute(1_750))
         self.at(4, lambda: convert_to_roth(self.alex, 1_750, source=self.new, target=self.roth))
         self.at(5, lambda: convert_to_roth(self.alex, 20_000, source=self.old, target=self.roth))

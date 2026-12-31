@@ -245,7 +245,7 @@ def convert_to_roth(
         converted = plan.convert_pretax_to_roth(gross)
     else:
         if target is None:
-            target = person.roth_iras[0] if person.roth_iras else _open_roth_ira(person, sources[0])
+            target = model.registries.roth_iras.first(person) or _open_roth_ira(person, sources[0])
         converted = _convert_iras(person, sources, target, gross, taxable_fraction, cause)
     us_profile(person).roth_conversions_ytd += converted
     money = format_money(converted, US_TAX_CURRENCY) if model.multi_currency else model.format_money(converted)

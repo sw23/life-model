@@ -14,8 +14,9 @@ Worksheet
 
 **A ZZ pension paid in USD** (:class:`TestAPensionInAnotherCurrency`). Ann lives in ZY; a ZZ pension pays her 1,000
 USD a month. ZZ withholds 15% of each payment, 150 USD (600 ZZD), 1,800 USD in the year: **7,200 ZZD** credited. ZZ's
-tax: 15% of 12,000 USD = 48,000 ZZD = **7,200 ZZD**, so nothing more is due. Without a bank account to pay the
-withholding from, nothing is collected, nothing is credited, and the return bills the whole **7,200 ZZD**.
+tax: 15% of 12,000 USD = 48,000 ZZD = **7,200 ZZD**, so nothing more is due. Without a bank account
+the pension reaches her as cash, and the withholding comes out of that. When nothing can be collected, nothing is credited
+and the return bills the whole **7,200 ZZD**.
 
 **A ZZ account holding USD** (:class:`TestAnAccountInAnotherCurrency`). Rae (74) lives in ZY with a ``zz_rif`` of
 150,000 USD, which pays its minimum, 150,000 / (90 - 74) = 9,375 USD in the year. ZZ withholds 15% of each payment:
@@ -34,6 +35,7 @@ return.
 import dataclasses
 import unittest
 import warnings
+from unittest import mock
 
 from ..account.bank import BankAccount
 from ..account.pension import Pension
@@ -92,8 +94,16 @@ class TestAPensionInAnotherCurrency(unittest.TestCase):
         self.assertAlmostEqual(result.withheld, 7_200.0, places=6)
         self.assertAlmostEqual(result.balance_due, 0.0, places=6)
 
-    def test_only_what_was_collected_is_credited(self):
+    def test_it_is_withheld_from_cash_without_a_bank_account(self):
         zz, ann, model = self._run(bank=False)
+        self.assertAlmostEqual(_withheld(model).amount.sum(), 12 * 150 * 8, places=6)  # from her cash, in ZYD
+        self.assertAlmostEqual(ann.profile("ZZ").withheld[2030], 7_200.0, places=6)
+        self.assertAlmostEqual(zz.settled[(2030, ann.unique_id)][0].balance_due, 0.0, places=6)
+
+    def test_only_what_was_collected_is_credited(self):
+        """Nothing can be taken from her: the whole tax is due on the return."""
+        with mock.patch.object(Person, "deduct_from_bank_accounts", lambda _, amount, **details: amount):
+            zz, ann, model = self._run(bank=False)
         self.assertTrue(_withheld(model).empty)
         self.assertEqual(ann.profile("ZZ").withheld.get(2030, 0.0), 0.0)
         result = zz.settled[(2030, ann.unique_id)][0]
