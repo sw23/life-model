@@ -148,8 +148,8 @@ class TestTheMonthOfADeath(unittest.TestCase):
         spec = with_robin(parent(canada=returns(y2024=0, y2025=20000)), canada=returns(y2024=0, y2025=0))
         model = ran(dies(dies(spec, "robin", 2026, 10), "pat", 2026, 10))
         last = model.event_log.of_kind("died")[-1].person_name.lower()
-        # 890 a year for the couple at 20,000.
-        self.assertEqual(payees(model, (2026, 10)), {("gst_credit", last): 222.5})
+        # 890 and 2 x 378 a year for the couple at 20,000.
+        self.assertEqual(payees(model, (2026, 10)), {("gst_credit", last): 222.5, ("trillium", last): 63.0})
 
 
 if __name__ == "__main__":
