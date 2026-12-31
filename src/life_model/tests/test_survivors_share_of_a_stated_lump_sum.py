@@ -59,7 +59,7 @@ class TestTheSurvivorsShareOfAStatedLumpSum(unittest.TestCase):
 
     def test_a_household_saved_after_the_death_pays_the_same(self):
         built = _built(_widow(50))
-        for _ in range(9):
+        for _ in range(6):  # (the death in June, the payment in July)
             built.model.step()
         saved = spec_from_model(built.model).model_dump(mode="json", by_alias=True, exclude_none=True)
         self.assertAlmostEqual(_paid(_built(saved)), 100000, places=2)
