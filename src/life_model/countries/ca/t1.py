@@ -435,8 +435,8 @@ def _minimum_amount(
     law: CAFederalYear,
 ) -> float:
     """The minimum amount (Form T691, Part 1): a flat rate on adjusted taxable income above the exemption, less part of
-    the credits. Capital gains count in full, dividends as paid, and part of the listed ``deductions`` (lines 52, 64 and
-    65: child care and CPP) is added back."""
+    the credits. Capital gains count in full, dividends as paid, and part of the listed ``deductions`` (child care and
+    CPP: lines 21400, 22200 and 22215 of the return) is added back."""
     adjusted = taxable_income + untaxed_gains + pct(law.amt_deduction_disallowed_pct) * deductions - gross_ups
     tax = pct(law.amt_rate_pct) * max(0.0, adjusted - law.amt_exemption)
     credits = pct(law.amt_credit_pct) * amount_credit + pct(law.amt_charitable_credit_pct) * gift_credit

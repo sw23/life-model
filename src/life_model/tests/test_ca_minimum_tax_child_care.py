@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """The minimum tax of a parent who deducts child care: Form T691 (5000-T691, 2025), Part 1, line 52 adds the child care
-expenses of line 21400 to the amounts of which 50% (line 68) comes back into adjusted taxable income."""
+expenses of line 21400 to the amounts of which 50% (line 79) comes back into adjusted taxable income."""
 
 import unittest
 
