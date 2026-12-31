@@ -1512,10 +1512,12 @@ of both spouses:
 
 - Each month counts the children of that month: a child is paid for from the month after the birth, changes age band the
   month after the 6th birthday, and is last paid for in the month of the 18th.
-- The child benefits go to the mother, when exactly one of the couple is a woman, else to the first of the couple; the others go
-  to the first of the couple. Of spouses who pay separately (`Family(shared_waterfall=False)`) all of them go to the one whose
-  return is figured last, when both incomes are known. One who settles the tax in December comes before one who has paid during
-  the year, then whoever holds the title of a joint brokerage account comes first, then it goes by name.
+- The child benefits go to the person named in the household's `canada.child_benefit_recipients` (`[{person: kim}]`), the one
+  primarily responsible for the children. Without one they go to the mother, when exactly one of the couple is a woman
+  (`people[].gender`), as the CRA presumes, else to the first of the couple. The other benefits go to the first of the couple: the CRA pays
+  the one whose return it assesses first (Booklet RC4210), which the model does not know. The first of the couple is the first spouse of
+  the marriage in a household spec, and in Python code goes by name. It is the same for spouses who pay separately
+  (`Family(shared_waterfall=False)`).
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
   then. In the month of a death the surviving spouse has the payment, and without a spouse the estate has it. The children of a
   parent without a spouse go to the heir, who has their benefits from the next month.

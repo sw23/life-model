@@ -404,7 +404,7 @@ class TaxCoordinator:
     def _schedule_benefits(self, system, units, year: int) -> None:
         """Schedule the benefits ``system`` pays the members through its returns for ``year``
         (:meth:`~life_model.tax_system.TaxSystem.household_benefits`, with the payment unit as the family), each
-        paid in its month to its recipient."""
+        paid in its month to its recipient: a member, or the spouse of one, who may pay separately."""
         if not self.unit.living_members:
             return  # a last return: nobody is left to be paid
         household_benefits = getattr(system, "household_benefits", None)
@@ -418,7 +418,8 @@ class TaxCoordinator:
         if not payments:
             return
         model = self.unit.members[0].model
-        by_id = {member.unique_id: member for member in self.unit.members}
+        spouses = [member.spouse for member in self.unit.members if member.spouse is not None]
+        by_id = {one.unique_id: one for one in (*spouses, *self.unit.members)}
         for payment in payments:
             recipient = by_id.get(payment.recipient, self.unit.members[0]) if payment.recipient is not None else None
             model.schedule_benefit(system, payment, recipient or self.unit.members[0])

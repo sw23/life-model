@@ -44,6 +44,15 @@ REGION_HELP = (
 )
 
 
+def build_child_benefit_recipients(build: Any) -> None:
+    """Record whether the spec person is named as the one paid the child benefits, before a return from before the run sets them."""
+    from .profile import ca_profile
+
+    block = build.builder.spec.canada
+    if block is not None and any(one.person == build.spec.id for one in block.child_benefit_recipients or ()):
+        ca_profile(build.person).receives_child_benefits = True
+
+
 def build_earlier_returns(build: Any) -> None:
     """Record the spec person's returns from before the run (the ``policies`` build stage, once the children are built)."""
     from .profile import ca_profile
@@ -87,6 +96,7 @@ def build_funds_taken_over(build: Any) -> None:
 
 def _build_policies(build: Any) -> None:
     build_funds_taken_over(build)
+    build_child_benefit_recipients(build)
     build_earlier_returns(build)
     build_home_history(build)
 
@@ -97,8 +107,21 @@ def household_block(extract: Any) -> dict[str, Any]:
     from .spec_models import models
 
     warn_of_what_is_lost(extract)
-    fields = {**earlier_returns(extract), **home_history(extract)}
+    fields = {**earlier_returns(extract), **child_benefit_recipients(extract), **home_history(extract)}
     return {"canada": models().CanadaHousehold(**fields)} if fields else {}
+
+
+def child_benefit_recipients(extract: Any) -> dict[str, Any]:
+    """The living people named as the ones paid the child benefits."""
+    from .spec_models import models
+
+    one = models().ChildBenefitRecipient
+    named = [
+        one(person=extract.extractor.pid(person))
+        for person in extract.people
+        if "CA" in person.profiles and person.profile("CA").receives_child_benefits
+    ]
+    return {"child_benefit_recipients": named} if named else {}
 
 
 def home_history(extract: Any) -> dict[str, Any]:

@@ -23,8 +23,13 @@ run counts from the month after the birth.
 amount, when the family begins to have the benefit later (a first child is born, or an adult turns 19). Whether a benefit is
 small goes by the children born by then. What a later birth adds is paid in its own months.
 
-**Who is paid.** The CCB goes to the mother when the couple has one, else to the first of the two; the others to the first of
-the two. When the family changes, :func:`refigure` figures the payments left again from the next month, as the CRA does: at
+**Who is paid** (:func:`child_benefits_payee`). The child benefits go to whoever the household names as the one primarily responsible
+for the children (``canada.child_benefit_recipients``), else to the mother when the couple has one, else to the first of the two:
+of a marriage in a household spec, else by name. The others go to the first of the two. The CRA's page "Before you apply" for the Canada
+child benefit: "the female parent is presumed to be primarily responsible for the care and upbringing of all the children in the
+home", "if the other parent is primarily responsible, they should apply", and "if the child resides with same-sex parents, only one
+parent should apply for all the children in the home"; Booklet RC4210 has the GST/HST credit paid "to the spouse or common-law partner
+whose tax return is assessed first", which the model does not know. It is the same whichever return the model figures last. When the family changes, :func:`refigure` figures the payments left again from the next month, as the CRA does: at
 a marriage on both incomes, and at a death on the survivor's own. The payment of the month of a death goes to the surviving
 spouse, and without one to the estate (:func:`pay_the_estate`): Booklet RC4210, "If the recipient has died", and question 23 of
 the CRA's questions and answers on the Trillium Benefit. For the child benefits the CRA's page "Keep getting your payments" says
@@ -69,6 +74,7 @@ __all__ = [
     "after_death",
     "ccb_amount",
     "ccb_payments",
+    "child_benefits_payee",
     "earlier_years",
     "family_of",
     "gst_credit_amount",
@@ -140,12 +146,20 @@ def family_of(person: Any, *, without: Any = None, children: "tuple[Any, ...]" =
     if spouse is None or spouse is without or spouse.is_deceased:
         adults = (person,)
     else:
-        adults = tuple(sorted((person, spouse), key=lambda one: one.unique_id))
+        chosen = person.model.registries.keep_order  # a household spec's order, the marriage's
+        adults = tuple(sorted((person, spouse), key=lambda one: (0 if chosen else one.name, one.unique_id)))
     own = children_of(adults)
     known = {id(child) for child in own}
     return Family(
         adults, (*own, *(child for child in children if id(child) not in known)), () if without is None else (without,)
     )
+
+
+def child_benefits_payee(family: Family) -> Any:
+    """Which of ``family``'s adults is paid the child benefits (the module docstring)."""
+    named = [one for one in family.adults if one.profile(CA).receives_child_benefits]
+    mothers = [one for one in family.adults if one.gender is GenderAtBirth.FEMALE]
+    return next((found[0] for found in (named, mothers) if len(found) == 1), family.adults[0])
 
 
 # --------------------------------------------------------------------------------------------------
@@ -247,8 +261,7 @@ def ccb_payments(family: Family, base_year: int, first: "tuple[int, int] | None"
         return year < law.ccb_least_monthly * _MONTHS
 
     months = benefit_year_months(base_year)
-    mothers = [one for one in family.adults if one.gender is GenderAtBirth.FEMALE]
-    payee = mothers[0] if len(mothers) == 1 else family.adults[0]
+    payee = child_benefits_payee(family)
     return [
         *_pay(CCB, canada, months, small, family, payee, base_year, first),
         *_pay(ONTARIO_CHILD_BENEFIT, province, months, lambda _, year: False, family, payee, base_year, first),

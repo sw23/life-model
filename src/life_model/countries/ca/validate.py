@@ -21,6 +21,7 @@ reports each one that is not filled in:
   (:data:`EVENT_ACCOUNTS`);
 * ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
+* ``child_benefit_recipient`` (an error) for a person named twice as the one paid the child benefits, or with their spouse;
 * ``designated_year`` and ``last_lived_in_own_home_year`` (errors) for what the household says of homes sold before the run:
   given twice for a person, or of a year after the run starts;
 * ``down_payment_below_minimum`` and
@@ -401,6 +402,7 @@ def check_spec(spec, config) -> list:
 
     findings = [*_region_findings(spec), *_first_year_findings(spec, config), *_room_findings(spec)]
     findings += [*_purchase_findings(spec, config), *_child_findings(spec, config), *_earlier_return_findings(spec)]
+    findings += _child_benefit_recipient_findings(spec)
     findings += _home_history_findings(spec)
     findings += _cpp_findings(spec, config)
     findings += _oas_findings(spec, config)
@@ -632,6 +634,32 @@ def _earlier_return_findings(spec) -> Iterator:
             "assessment).",
             "earlier_returns_not_given",
         )
+
+
+def _child_benefit_recipient_findings(spec) -> Iterator:
+    """Who is named as the one paid the child benefits: people of the spec, and one of a couple."""
+    from ...spec.validate import ERROR, Finding
+
+    known = {person.id for person in spec.people}
+    seen: set[str] = set()
+    for k, one in enumerate((spec.canada.child_benefit_recipients or ()) if spec.canada is not None else ()):
+        path = f"canada.child_benefit_recipients[{k}].person"
+        if one.person not in known:
+            message, fix = f"{one.person!r} is not a person of the household.", "name a person by their id."
+            yield Finding(ERROR, path, message, fix, "unknown_reference")
+        couple = {
+            pid
+            for marriage in spec.relationships.marriages
+            if one.person in marriage.spouses
+            for pid in marriage.spouses
+        }
+        if seen & (couple | {one.person}):
+            message = (
+                f"{one.person} is named twice, or with their spouse: only one of a couple is paid the child benefits."
+            )
+            fix = "keep the one who is primarily responsible for the children."
+            yield Finding(ERROR, path, message, fix, "child_benefit_recipient")
+        seen.add(one.person)
 
 
 def _home_history_findings(spec) -> Iterator:

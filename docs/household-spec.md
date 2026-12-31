@@ -2245,6 +2245,7 @@ Canadian fields of the household (canada, at the top level).
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
+| `child_benefit_recipients` | list[[ChildBenefitRecipient](#childbenefitrecipient)] (optional) |  | — |  | Who of a couple is paid the Canada Child Benefit and the Ontario Child Benefit, one entry for each couple. Unset: the mother, when exactly one of the two is female (people[].gender), as the CRA presumes; else the first spouse of the marriage. The amounts are the same. |
 | `designated_years` | list[[DesignatedYears](#designatedyears)] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used: no other home can have them. Unset: none. |
 | `last_lived_in_own_home` | list[[LastOwnHome](#lastownhome)] (optional) |  | — |  | The last year each person lived in a home they owned that was sold before the run. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
 
@@ -2259,6 +2260,14 @@ What the benefits of the run's first months are figured on, of a person's return
 | `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
 | `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
 | `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
+
+## ChildBenefitRecipient
+
+The one of a couple who is primarily responsible for the care and upbringing of the children (feature ccb).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who it is. |
 
 ## DesignatedYears
 
