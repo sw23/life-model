@@ -15,8 +15,9 @@ It is the tax on the return for the year before when the same people file this y
   $150,000 test reads the income on the joint return (§6654(d)(1)(C)(i)).
 
 The part is figured when the joint return is settled (:func:`parts_of_joint_tax`), while the year's income is at hand,
-if next year's returns will be separate by a death or an election already made. A couple who part ways otherwise have
-the part that the estate rules use (``Person._part_of_return``).
+if next year's returns will be separate by a death or an election already made and somebody on it pays during the year. A
+couple who part ways otherwise have the part that the estate rules use (``Person._part_of_return``), and a widow(er) of a
+couple who paid nothing during the year all of the tax.
 """
 
 from collections.abc import Sequence
@@ -42,6 +43,8 @@ def _own_part(person: "Person", last: "TaxReturn", filers: "Sequence[Person]", w
     recorded = us_profile(person).part_of_joint_tax
     if recorded is not None and recorded[0] == last.year:
         return recorded[1]
+    if others[0].is_deceased:
+        return 1.0
     from .tax_system import US_TAX_SYSTEM
 
     part = person._part_of_return(US_TAX_SYSTEM, others[0])
@@ -90,8 +93,9 @@ def _status_next_year(unit: "USFilingUnit") -> FilingStatus | None:
 def parts_of_joint_tax(unit: "USFilingUnit") -> "dict[int, float] | None":
     """Each member's part of the tax on ``unit``'s joint return, by ``unique_id``, on the members' ledgers as they stand:
     their tax on a separate return with next year's filing status, over the two such taxes (Pub. 505, "2025 joint return
-    and 2026 separate returns"). None when the two file together again next year. The ledgers are put back."""
-    status = _status_next_year(unit)
+    and 2026 separate returns"). None when the two file together again next year, or nobody on the return pays tax during
+    the year. The ledgers are put back."""
+    status = _status_next_year(unit) if unit.pays_during_year else None
     if status is None:
         return None
     from .filing_unit import USFilingUnit, tax_for_estimates

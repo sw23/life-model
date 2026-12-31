@@ -280,7 +280,7 @@ def employer_plan_income(ledger: "IncomeLedger") -> float:
     return sum(
         entry.amount
         for entry in ledger.legacy_entries()
-        if (entry.income_type is IncomeType.PENSION and entry.source == "pension")
+        if (entry.income_type is IncomeType.PENSION and entry.source != "annuity")
         or (
             entry.income_type is IncomeType.PRETAX_DISTRIBUTION
             and (entry.source == "401k" or isinstance(entry.origin, Job401kAccount))
