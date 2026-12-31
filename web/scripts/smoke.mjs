@@ -176,7 +176,8 @@ async function replaceWhileTyping() {
   equal("The age while it is typed", [await retires.inputValue(), (await person()).retirement_age], ["6", 6]);
   await retires.pressSequentially("0");
   await retires.press("Tab");
-  equal("The policy after an upgrade", [(await person()).retirement_age, (await person()).insurance], [60, [policy]]);
+  const { coverage_amount, ...upgraded } = policy; // a health policy's limit set nothing, and the format dropped it
+  equal("The policy after an upgrade", [(await person()).retirement_age, (await person()).insurance], [60, [upgraded]]);
   await undo.click();
   equal("The age after Undo", (await person()).retirement_age, 65);
 
