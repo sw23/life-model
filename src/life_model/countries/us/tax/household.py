@@ -679,18 +679,10 @@ def _round_ira_limit(amount: float, *, floor_200: bool = True) -> float:
 
 
 def active_participant(member: "Person") -> bool:
-    """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5)): a
-    job with a 401(k), or a self-employed plan. A job that has ended counts for the year when anything was put in its
-    plan in it (Pub. 590-A, "For Which Year(s) Are You Covered?")."""
-    for job in member.jobs:
-        if job.retired:
-            paid = job.year_to_date
-            if sum(paid.contributions()) + paid.after_tax > 0:
-                return True
-            continue
-        if job.retirement_account is not None or getattr(job.pay, "sep_account", None) is not None:
-            return True
-    return False
+    """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5)): a job
+    or business, also one that has ended in it, that put money in its 401(k) or self-employed plan. A plan that takes
+    nothing in the year covers nobody (Pub. 590-A, "For Which Year(s) Are You Covered?", defined contribution plans)."""
+    return any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in member.jobs))
 
 
 def _ira_contributions(member: "Person", kind: str) -> float:

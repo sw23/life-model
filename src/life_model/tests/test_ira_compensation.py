@@ -107,10 +107,10 @@ class TestOnePerson(_Case):
         self.assertAlmostEqual(ira.balance, 7_500)
 
     def test_the_phase_out_reduces_the_dollar_limit(self):
-        # A pension of 83,000, and wages of 3,000 at a job with a 401(k): (91,000 - 86,000) x 75% = 3,750, more than the
-        # 3,000 of compensation, which is all deducted.
+        # A pension of 83,000, and wages of 3,000 at a job with after-tax money put in its 401(k):
+        # (91,000 - 86,000) x 75% = 3,750, more than the 3,000 of compensation, which is all deducted.
         alex = self.person(wages=3_000)
-        Job401kAccount(alex.jobs[0], pretax_contrib_pct=0)
+        Job401kAccount(alex.jobs[0], after_tax_contrib_pct=1)
         alex.income.add(IncomeType.PENSION, 83_000)
         ira = self.ira(TraditionalIRA, alex, 7_500)
         self.model.step_year()

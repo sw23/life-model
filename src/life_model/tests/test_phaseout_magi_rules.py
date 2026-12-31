@@ -142,7 +142,7 @@ class TestCapitalLossesInTheMagi(unittest.TestCase):
     def test_the_ira_deduction(self):
         # 85,000 - 3,000 = 82,000: (87,000 - 82,000) / 10,000 x 7,000 = 3,500 deductible.
         model, alex = _earner(85000)
-        Job401kAccount(alex.jobs[0], pretax_contrib_pct=0)
+        Job401kAccount(alex.jobs[0], after_tax_contrib_pct=1)
         ira = TraditionalIRA(alex, balance=0, growth_pct=0)
         ira.contribute(7000)
         self._loss(alex, 30000)
@@ -163,7 +163,7 @@ class TestCapitalLossesInTheMagi(unittest.TestCase):
         # Wages 155,000 and a 60,000 loss: 152,000 of income, whose 80% limit is over the carried 70,000 (it would not be
         # with the whole loss: 80% x (95,000 - 7,000 - 14,600) = 58,720). MAGI 82,000: 3,500 is deductible.
         model, alex = _earner(155000)
-        Job401kAccount(alex.jobs[0], pretax_contrib_pct=0)
+        Job401kAccount(alex.jobs[0], after_tax_contrib_pct=1)
         ira = TraditionalIRA(alex, balance=0, growth_pct=0)
         ira.contribute(7000)
         self._loss(alex, 60000)

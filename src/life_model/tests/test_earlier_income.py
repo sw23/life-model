@@ -187,7 +187,7 @@ class TestDeductionsOfAPartYear(unittest.TestCase):
     def _household(self, pay: float, *, start_month: int = 7, loan: bool = False, ira: bool = False, age: int = 40):
         model = _model(start_month=start_month)
         person = _person(model, age)
-        Job401kAccount(job=_job(person, pay), pretax_contrib_pct=0)
+        Job401kAccount(job=_job(person, pay), after_tax_contrib_pct=1)
         account = TraditionalIRA(person, balance=0, growth_pct=0)
         if loan:
             StudentLoan(
@@ -326,7 +326,7 @@ class TestMarketplaceAdvance(unittest.TestCase):
             coverage_amount=1000000,
             coverage=HealthCoverage(marketplace=MarketplaceCoverage(slcsp_monthly=1500, advance_monthly="estimate")),
         )
-        Job401kAccount(job=_job(person, 92000), pretax_contrib_pct=0)
+        Job401kAccount(job=_job(person, 92000), after_tax_contrib_pct=1)
         TraditionalIRA(person, balance=0, growth_pct=0).contribute(7500)
         while model.year < 2027:
             model.step()
@@ -340,7 +340,7 @@ class TestEducationCreditReserve(unittest.TestCase):
         person = _person(model, 45)
         child = Child(person, "Kit", birth_year=2006)
         Plan529(person, balance=200000, growth_pct=0, beneficiary=child)
-        Job401kAccount(job=_job(person, pay), pretax_contrib_pct=0)
+        Job401kAccount(job=_job(person, pay), after_tax_contrib_pct=1)
         if ira:
             TraditionalIRA(person, balance=0, growth_pct=0).contribute(ira)
         while model.year < year:

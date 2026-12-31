@@ -28,6 +28,7 @@ from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..work.job import Job, Salary
+from ..work.pay import BusinessProfit
 
 SEPARATE, JOINT = FilingStatus.MARRIED_FILING_SEPARATELY, FilingStatus.MARRIED_FILING_JOINTLY
 
@@ -82,6 +83,52 @@ class TestAJobLeftInTheYear(_Case):
 
     def test_a_job_that_goes_on(self):
         self.assertEqual(self.deducted(self.person("Alex", 100_000, plan_pct=10)), 0)
+
+
+class TestAPlanOfACurrentJob(_Case):
+    """Pub. 590-A, "Defined contribution plan": covered "if amounts are contributed or allocated to your account for the
+    plan year". A plan that nobody pays into covers nobody."""
+
+    def plan(self, salary=100_000, **terms) -> Person:
+        alex = self.person("Alex", salary)
+        Job401kAccount(alex.jobs[0], **{"pretax_contrib_pct": 0, **terms})
+        return alex
+
+    def test_nobody_pays_in(self):
+        self.assertEqual(self.deducted(self.plan()), 7_000)
+
+    def test_after_tax_money(self):
+        self.assertEqual(self.deducted(self.plan(after_tax_contrib_pct=2)), 0)
+
+    def test_roth_money(self):
+        self.assertEqual(self.deducted(self.plan(roth_contrib_pct=2)), 0)
+
+    def test_a_joint_return(self):
+        # Of 250,000, over the 240,000 of a covered spouse.
+        for lees_pct, deducted in ((0, 7_000), (5, 0)):
+            with self.subTest(lees_pct=lees_pct):
+                self.setUp()
+                kim, lee = self.person("Kim", 125_000), self.person("Lee", 125_000, plan_pct=lees_pct)
+                kim.get_married(lee)
+                self.assertEqual(self.deducted(kim), deducted)
+
+
+class TestABusiness(_Case):
+    def deducted_by_owner(self, contribution_pct):
+        alex = self.person("Alex", 0)
+        pay = Salary(self.model, base_annual=150_000, raise_pct=0)
+        sep = TraditionalIRA(alex, balance=0, growth_pct=0)
+        plan = {} if contribution_pct is None else {"sep_account": sep, "plan_contribution_percent": contribution_pct}
+        Job(alex, company="Self", role="Owner", salary=pay, pay=BusinessProfit(**plan))
+        return self.deducted(alex)
+
+    def test_a_sep_with_a_contribution_covers_its_owner(self):
+        self.assertEqual(self.deducted_by_owner(10), 0)
+
+    def test_a_sep_without_one_does_not(self):
+        self.assertEqual(self.deducted_by_owner(0), 7_000)
+        self.setUp()
+        self.assertEqual(self.deducted_by_owner(None), 7_000)
 
 
 class TestTheSpouseOfASeparateFiler(_Case):
