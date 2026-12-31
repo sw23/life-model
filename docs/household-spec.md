@@ -1911,7 +1911,6 @@ A home sold in a month of the year before the start: its mortgage interest and p
 |---|---|---|---|---|---|
 | `month` | integer | month | **required** | `Home.left_in` | The month of the sale. |
 | `id` | string (optional) |  | — | `IncomeEntry.origin` | An id, for income and year_to_date.us.main_homes_sold to name it. |
-| `name` | string (optional) |  | — | `Home.name` | A name for it. |
 | `main` | boolean (optional) |  | — | `Home.rank` | It was the main home until the sale, for somebody with other homes: the interest on that and on one other home is deductible. |
 | `joint` | boolean (optional) |  | — | `Home.joint` | It was both spouses' (as home.joint). Unset: yes, for a married person. |
 | `bought` | string (optional) |  | — | `Home.purchase_period` | The month (YYYY-MM) it was bought, for one bought this year. |

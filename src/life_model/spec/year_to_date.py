@@ -468,7 +468,6 @@ class HomeSoldSoFar(YearToDate):
     id: Identifier | None = spec_field(
         None, description="An id, for income and year_to_date.us.main_homes_sold to name it.", core="IncomeEntry.origin"
     )
-    name: str | None = spec_field(None, description="A name for it.", core="Home.name")
     main: bool | None = spec_field(
         None,
         description="It was the main home until the sale, for somebody with other homes: the interest on that and on one other "

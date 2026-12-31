@@ -1517,7 +1517,7 @@ class _Builder:
             person,
             s.Home(
                 kind="home",
-                name=sold.name or "Home sold",
+                name=sold.id or "home sold",
                 purchase_price=1,
                 purchase_year=sold.bought,
                 joint=sold.joint,

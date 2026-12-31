@@ -1693,7 +1693,6 @@ class _Extractor:
                 {
                     "month": home.left_in,
                     "id": home_id,
-                    "name": home.name,
                     "main": True if len(ranks) > 1 and home.rank == min(ranks) else None,
                     "joint": home.joint,
                     "bought": _ym(bought) if bought is not None and bought[0] == self.start else None,
