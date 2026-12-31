@@ -29,15 +29,18 @@ type, is refused (``isError``).
 
 The tools run one at a time, on a worker thread: collecting a call's warnings changes state the whole process shares.
 The server goes on answering pings while one runs. A call the client cancels, or leaves open when it disconnects, is
-abandoned: its Monte Carlo study ends after the trials that are running, while a single run (seconds) finishes unread
-before the next call starts. A study has at most :data:`MAX_TRIALS` trials and :data:`MAX_WORKERS` worker processes.
+abandoned: one that has not started never does, its Monte Carlo study ends after the trials that are running, and a
+single run (seconds) finishes unread before the next call starts or the server ends. A study has at most :data:`MAX_TRIALS` trials and :data:`MAX_WORKERS` worker processes.
 """
 
+import contextlib
 import functools
 import inspect
 import logging
+import signal
 import sys
 import threading
+import warnings
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import Annotated, Any
@@ -121,12 +124,16 @@ def _spec_source(spec: Any = None, spec_path: str | None = None, example: str | 
 
 
 def _call(function: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """Run a tool body, alone, under the CLI's error contract."""
+    """Run a tool body, alone, under the CLI's error contract. One whose client has given up on it does not run."""
     from .spec import SpecValidationError
 
     try:
-        with _running, api.collected_warnings() as messages:
-            payload = function()
+        with _running:
+            stop = _stop.get()
+            if stop is not None and stop.is_set():
+                raise RuntimeError("the client gave up on this call before it started")
+            with api.collected_warnings() as messages:
+                payload = function()
         return {"ok": True, **payload, "warnings": messages}
     except SpecValidationError as error:
         findings = [api.finding_dict(f) for f in error.findings]
@@ -432,14 +439,64 @@ def create_server():
     return server
 
 
+class _WarningsLeftAlone:
+    """The ``warnings`` module for the low-level server of mcp 1.x, which collects the warnings of every message it
+    handles: it would swap the process's warning state under the tool that runs, and take its warnings."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(warnings, name)
+
+    @staticmethod
+    def catch_warnings(**_: Any) -> Any:
+        return contextlib.nullcontext([])
+
+
+async def _serve_until_disconnect(server: Any) -> None:
+    """Serve low-level mcp 1.x ``server`` over stdio, and cancel its open calls when the client disconnects (mcp before
+    1.27 waits for them to finish)."""
+    import anyio
+    from mcp.server.lowlevel import server as sdk
+    from mcp.server.stdio import stdio_server
+
+    async with stdio_server() as (incoming, outgoing), anyio.create_task_group() as tasks:
+        relay, relayed = anyio.create_memory_object_stream(0)
+
+        async def listen() -> None:
+            async with relay:
+                async for message in incoming:
+                    await relay.send(message)
+            tasks.cancel_scope.cancel()
+
+        tasks.start_soon(listen)
+        sdk.warnings = _WarningsLeftAlone()
+        try:
+            await server.run(relayed, outgoing, server.create_initialization_options())
+        finally:
+            sdk.warnings = warnings
+
+
 def main() -> None:
-    """Serve over stdio until the client disconnects."""
+    """Serve over stdio until the client disconnects. An interrupt (Ctrl-C) ends the server at once, as SIGTERM does, and
+    the worker processes end with it."""
     try:
         server = create_server()
     except ImportError as error:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1) from None
-    server.run("stdio")
+    # (Python's own handler would wait for the thread that reads stdin, which waits for the client.)
+    handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
+    try:
+        if hasattr(server, "_mcp_server"):  # mcp 1.x
+            import anyio
+
+            anyio.run(_serve_until_disconnect, server._mcp_server)
+        else:
+            server.run("stdio")
+        # An abandoned call ends before the interpreter shuts down, which a study with worker processes cannot do well.
+        with _running:
+            pass
+    finally:
+        signal.signal(signal.SIGINT, handler)
 
 
 if __name__ == "__main__":

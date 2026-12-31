@@ -6,15 +6,22 @@
 """How the MCP server treats its calls: their arguments, several at once, and one the client gives up on."""
 
 import json
+import os
 import signal
 import sys
-import time
+import threading
 import unittest
+import warnings
+from contextlib import asynccontextmanager
+from unittest import mock
 
 from .. import mcp as server
 from .ontario_households import ontario
 from .test_mcp import HAS_MCP, _StdioClient
-from .test_montecarlo_outputs import pool_workers, still_running, wait_for
+from .test_montecarlo_outputs import descendants, pool_workers, still_running, wait_for
+
+#: How the server under test starts its worker processes ("spawn", "forkserver" or "fork"), when not the default way.
+START_METHOD = os.environ.get("LIFE_MODEL_TEST_START_METHOD")
 
 RENTER = {"example": "single_renter", "seed": 1, "years": 2, "yearly": False}
 
@@ -64,11 +71,82 @@ class TestToolArguments(unittest.TestCase):
         self.assertEqual([f["code"] for f in unreadable["findings"]], ["unreadable"])
 
 
+class TestAbandonedCalls(unittest.TestCase):
+    def test_a_call_cancelled_before_it_starts_does_not_run(self):
+        stop, body = threading.Event(), mock.Mock(return_value={})
+
+        def call():
+            server._stop.set(stop)
+            answers.append(server._call(body))
+
+        answers: list[dict] = []
+        waiting = threading.Thread(target=call)
+        with server._running:  # another call runs
+            waiting.start()
+            stop.set()
+        waiting.join(60)
+        body.assert_not_called()
+        self.assertFalse(answers[0]["ok"])
+
+    @unittest.skipUnless(HAS_MCP, "the mcp extra is not installed (pip install 'life-model[mcp]')")
+    def test_an_old_sdk_ends_open_calls_at_a_disconnect_and_leaves_their_warnings(self):
+        import anyio
+        from mcp.server.lowlevel import server as sdk
+
+        started, ended = threading.Event(), threading.Event()
+        collected: list = []
+
+        def body():
+            started.set()
+            if server._stop.get().wait(60):
+                ended.set()
+            return {}
+
+        class WaitsForItsCalls:
+            """What matters here of mcp 1.26's low-level server: ``run`` returns once every call has, and collects the
+            warnings of each message."""
+
+            def create_initialization_options(self):
+                return None
+
+            async def run(self, incoming, outgoing, options):
+                with warnings.catch_warnings(record=True) as of_the_tool, sdk.warnings.catch_warnings(record=True):
+                    warnings.warn("from the tool that runs", stacklevel=1)
+                collected.extend(of_the_tool)
+                tool = server._served(lambda: server._call(body), anyio.Lock())
+                async with anyio.create_task_group() as calls:
+                    async for _ in incoming:
+                        calls.start_soon(tool)
+
+        async def messages():
+            yield "a call"
+            while not started.is_set():
+                await anyio.sleep(0.01)
+            # The client disconnects.
+
+        @asynccontextmanager
+        async def client():
+            yield messages(), None
+
+        async def serve():
+            with anyio.fail_after(50):
+                await server._serve_until_disconnect(WaitsForItsCalls())
+
+        with mock.patch("mcp.server.stdio.stdio_server", client):
+            anyio.run(serve)
+        self.assertTrue(ended.wait(60))
+        self.assertEqual(len(collected), 1)
+        self.assertIs(sdk.warnings, warnings)
+
+
 class _Session(_StdioClient):
     """A connected client that can have several calls open."""
 
     def __init__(self):
-        super().__init__([sys.executable, "-m", "life_model.mcp"])
+        serve = "import multiprocessing; from life_model import mcp"
+        if START_METHOD:
+            serve += f"; multiprocessing.set_start_method({START_METHOD!r})"
+        super().__init__([sys.executable, "-c", f"{serve}; mcp.main()"])
         hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}
         self.request(0, "initialize", hello)
         self.send({"method": "notifications/initialized"})
@@ -121,15 +199,14 @@ class TestCallsOverStdio(unittest.TestCase):
             montecarlo=server.MAX_TRIALS,
             seed=1,
         )
-        self.workers = wait_for(
+        workers = wait_for(
             lambda: pool_workers(self.client.process.pid), lambda found: len(found) >= server.MAX_WORKERS, 60
         )
-        self.assertEqual(len(self.workers), server.MAX_WORKERS)
+        self.assertEqual(len(workers), server.MAX_WORKERS)
         return call
 
-    def _assert_workers_ended(self):
-        left = wait_for(lambda: still_running(self.workers), lambda found: not found, 60)
-        self.assertEqual(left, [])
+    def _assert_all_end(self, processes: list[int]):
+        self.assertEqual(wait_for(lambda: still_running(processes), lambda found: not found, 60), [])
 
     def test_arguments_are_described_and_unknown_ones_refused(self):
         tools = self.client.request(1000, "tools/list")["result"]["tools"]
@@ -156,25 +233,40 @@ class TestCallsOverStdio(unittest.TestCase):
         self.assertEqual(answers, expected * 5)
 
     def test_a_cancelled_study_ends_and_the_server_goes_on(self):
-        call = self._start_long_study()
-        started = time.monotonic()
-        self.assertIn("result", self.client.request(2000, "ping", {}, timeout=20))
-        self.assertLess(time.monotonic() - started, 10)
+        call, server_id = self._start_long_study(), self.client.process.pid
+        self.assertIn("result", self.client.request(2000, "ping", {}, timeout=60))
+        self.assertEqual(len(pool_workers(server_id)), server.MAX_WORKERS)  # answered while the study runs
         self.client.send({"method": "notifications/cancelled", "params": {"requestId": call, "reason": "test"}})
         self.assertTrue(self.client.call("run_household", **RENTER)["ok"])
-        self._assert_workers_ended()
+        self.assertEqual(wait_for(lambda: pool_workers(server_id), lambda found: not found, 60), [])
+        self.assertIsNone(self.client.process.poll())
+        helpers = descendants(server_id)
+        self.client.process.stdin.close()
+        self.assertEqual(self.client.process.wait(timeout=60), 0)
+        self._assert_all_end(helpers)
 
     def test_a_study_ends_when_the_client_disconnects(self):
         self._start_long_study()
+        started = descendants(self.client.process.pid)
         self.client.process.stdin.close()
-        self.client.process.wait(timeout=60)
-        self._assert_workers_ended()
+        self.assertEqual(self.client.process.wait(timeout=60), 0)
+        self._assert_all_end(started)
 
     def test_a_study_ends_when_the_server_is_terminated(self):
-        self._start_long_study()
-        self.client.process.send_signal(signal.SIGTERM)
-        self.client.process.wait(timeout=20)
-        self._assert_workers_ended()
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number.name):
+                self._start_long_study()
+                started = descendants(self.client.process.pid)
+                self.client.process.send_signal(number)
+                self.assertEqual(self.client.process.wait(timeout=60), -number)
+                self._assert_all_end(started)
+                self._close()
+                self.client = _Session()
+
+    def test_an_interrupt_ends_an_idle_server(self):
+        self.client.process.send_signal(signal.SIGINT)
+        self.assertEqual(self.client.process.wait(timeout=60), -signal.SIGINT)
+        self.assertNotIn("Traceback", self.client.process.stderr.read())
 
     def test_the_server_does_not_log_every_month(self):
         self.client.call("run_household", **RENTER)
