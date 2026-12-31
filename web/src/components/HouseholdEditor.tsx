@@ -43,7 +43,7 @@ import {
   isCountry,
 } from "../household/countries";
 import type { Catalog } from "../engine/types";
-import type { Account, Household, Person, PersonLists } from "../household/types";
+import type { Account, Household, Housing, Person, PersonLists } from "../household/types";
 import { COUNTRY_FIELDS } from "./countries";
 import { DebtEntry } from "./DebtEntry";
 import { AddMenu, Entry } from "./Entry";
@@ -420,9 +420,9 @@ function PersonCard({
       <h3>Housing</h3>
       {(person.housing ?? []).map((item, h) => {
         const owned = item.kind === "home";
-        const HousingFields = owned ? OwnedHomeFields : RentalFields;
         const title = item.name || (owned ? "Home" : "Apartment");
         const value = item.current_value ?? item.purchase_price ?? 0;
+        const change = (fields: Partial<Housing>) => update("housing", h, fields);
         return (
           <Entry
             key={item.id ?? h}
@@ -430,7 +430,11 @@ function PersonCard({
             detail={owned ? money(value) : `${money(item.rent_monthly ?? 0)} a month`}
             onRemove={() => drop("housing", h, title)}
           >
-            <HousingFields item={item} fees={form?.homeFees} onChange={(change) => update("housing", h, change)} />
+            {owned ? (
+              <OwnedHomeFields item={item} fees={form?.homeFees} onChange={change} onEditText={onEditText} />
+            ) : (
+              <RentalFields item={item} onChange={change} />
+            )}
           </Entry>
         );
       })}

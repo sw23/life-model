@@ -22,6 +22,7 @@ import type {
   LifeEvent,
   Marriage,
   Meta,
+  Mortgage,
   Person,
   PersonLists,
 } from "./types";
@@ -302,14 +303,19 @@ function paymentFor(amount: number, rate_pct: number, months: number): number {
   return Math.round(payment * 100) / 100;
 }
 
+/** What is owed on a loan or a mortgage; undefined when it is partly paid back, by an amount that only the simulator
+ * works out. */
+export function owedOn({ balance, original_amount, origination, payments_made }: Debt | Mortgage): number | undefined {
+  const begun = origination !== undefined || payments_made !== undefined;
+  return balance ?? (begun ? undefined : original_amount);
+}
+
 /** What is owed on a loan and paid each month; undefined when only text can say how it is paid back. */
 export function loanTerms(debt: Debt): { balance: number; payment_monthly: number } | undefined {
   const { original_amount: borrowed, rate_pct = 0, term_years, remaining_months } = debt;
-  const { term_months = term_years && term_years * 12, origination, payments_made } = debt;
+  const { term_months = term_years && term_years * 12 } = debt;
   const special = debt.in_deferment || (debt.repayment_plan ?? "standard") !== "standard" || debt.schedule === "statement";
-  // Partly paid back, by an amount that only the simulator works out.
-  const begun = origination !== undefined || payments_made !== undefined;
-  const balance = debt.balance ?? (begun ? undefined : borrowed);
+  const balance = owedOn(debt);
   if (!isLoan(debt) || special || balance === undefined) return undefined;
   const payment_monthly =
     debt.payment_monthly ??

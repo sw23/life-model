@@ -47,6 +47,7 @@ import {
   newHousehold,
   newJob,
   newRental,
+  owedOn,
   ownRate,
   removeEvent,
   removeItem,
@@ -474,6 +475,14 @@ describe("debts", () => {
       rate_pct: 6.9,
       payment_monthly: 553.11,
     });
+  });
+
+  it("knows what is owed on a mortgage, unless only the simulator can work it out", () => {
+    const mortgage = { original_amount: 300000, rate_pct: 4, term_years: 30 };
+    expect(owedOn(mortgage)).toBe(300000);
+    expect(owedOn({ ...mortgage, balance: 212000, origination: "2014-01" })).toBe(212000);
+    expect(owedOn({ ...mortgage, origination: "2014-01" })).toBeUndefined();
+    expect(owedOn({ ...mortgage, payments_made: 144 })).toBeUndefined();
   });
 
   it("works out a payment from the months left, also without interest", () => {

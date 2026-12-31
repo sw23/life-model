@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { merge } from "../household/edit";
+import { merge, owedOn } from "../household/edit";
 import type { HomeExpenses, Housing, LifeEvent, Mortgage } from "../household/types";
 import { NumberField, TextField } from "./fields";
 
@@ -10,12 +10,17 @@ interface Props {
   onChange(change: Partial<Housing>): void;
 }
 
-export function RentalFields({ item, onChange }: Props) {
+interface OwnedHomeProps extends Props {
+  onEditText(): void;
+}
+
+/** The rental's rent when it starts: now, or in the money that `when` names. */
+export function RentalFields({ item, when, onChange }: Props & { when?: string }) {
   return (
     <div className="row">
       <TextField label="Rental name" value={item.name ?? ""} onChange={(name) => onChange({ name })} />
       <NumberField
-        label="Monthly rent"
+        label={when ? `Monthly rent ${when}` : "Monthly rent"}
         money
         value={item.rent_monthly}
         onChange={(rent_monthly) => onChange({ rent_monthly })}
@@ -25,8 +30,9 @@ export function RentalFields({ item, onChange }: Props) {
 }
 
 /** A home someone has when the simulation starts. */
-export function OwnedHomeFields({ item, fees, onChange }: Props) {
+export function OwnedHomeFields({ item, fees, onChange, onEditText }: OwnedHomeProps) {
   const { mortgage } = item;
+  const owed = mortgage && owedOn(mortgage);
   const setMortgage = (change: Partial<Mortgage>) => mortgage && onChange({ mortgage: merge(mortgage, change) });
   return (
     <>
@@ -61,13 +67,21 @@ export function OwnedHomeFields({ item, fees, onChange }: Props) {
         />
         Has a mortgage
       </label>
-      {mortgage && (
+      {mortgage && owed === undefined && (
+        <p className="note">
+          This mortgage has its own terms.{" "}
+          <button type="button" className="link" onClick={onEditText}>
+            Edit as text
+          </button>
+        </p>
+      )}
+      {mortgage && owed !== undefined && (
         <>
           <div className="row">
             <NumberField
               label="Still owed"
               money
-              value={mortgage.balance ?? mortgage.original_amount}
+              value={owed}
               onChange={(balance) => setMortgage({ balance })}
             />
             <NumberField
