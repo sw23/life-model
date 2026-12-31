@@ -50,6 +50,7 @@ withholding; the rest is due with the return.
 """
 
 from collections.abc import Iterable
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -750,6 +751,51 @@ class USReturnAbroad:
                 category = us_category(entry)
                 income[category] = income.get(category, 0.0) + entry.amount
         return income
+
+    @contextmanager
+    def with_foreign_sale(self, sale: "list[tuple[Any, IncomeEntry]]"):
+        """The previewed ``sale`` (long- and short-term gain entries, in dollars) with what it takes from the members'
+        foreign funds booked while the context lasts, as settlement will find it: the gain on each lot sold on its owners'
+        ledgers, and the fund's lots and balance without what is sold, whose gain its mark-to-market inclusion then no
+        longer has. Gives the entries for the rest of the sale. A return without a foreign fund in the sale gets
+        ``sale`` itself."""
+        from ...cross_border.accounts import ProspectiveSale
+        from ...tax.income import preserved_income
+
+        sales = [(member, entry.origin) for member, entry in sale if isinstance(entry.origin, ProspectiveSale)]
+        parts = [(member, account, amount) for member, one in sales for account, amount in one.parts()]
+        funds = {id(account) for view in self.views() if view.us_person for account in view.foreign_brokerage()}
+        if not any(id(account) in funds for _, account, _ in parts):
+            yield sale
+            return
+        fx = self.unit.members[0].model.fx
+        rest: list[tuple[Any, IncomeEntry]] = []
+        held = []
+        owners = {id(who): who for _, account, _ in parts for who, _ in account.income_owners()}
+        with preserved_income([*self.unit.members, *(o for o in owners.values() if o not in self.unit.members)]):
+            try:
+                for member, account, amount in parts:
+                    gains = zip(
+                        (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN),
+                        account.preview_gain(amount),
+                        strict=True,
+                    )
+                    if id(account) in funds:
+                        for kind, gain in gains:
+                            if gain:
+                                account.add_income(kind, gain, source="brokerage_sale")
+                        held.append((account, account.lots, account.balance))
+                        account.lots = account.lots_after(amount)
+                        account.balance -= amount
+                        continue
+                    share = sum(part for owner, part in account.income_owners() if owner in self.unit.members)
+                    for kind, gain in gains:
+                        ours = fx.convert(gain * share, account.currency, US_TAX_CURRENCY)
+                        rest.append((member, IncomeEntry(kind, ours, currency=US_TAX_CURRENCY)))
+                yield rest
+            finally:
+                for account, lots, balance in reversed(held):
+                    account.lots, account.balance = lots, balance
 
     def by_source(self) -> "dict[tuple[str, str], float]":
         """The return's income by ``(income category, source country)``, in dollars (the exclusion out)."""

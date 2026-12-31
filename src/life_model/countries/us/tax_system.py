@@ -290,13 +290,17 @@ class USTaxSystem(TaxSystemDefaults):
     def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
         """The year's total U.S. tax with ``inputs.hypothetical`` added, the float the waterfall sizes against: the
         year's gains and losses, a previewed sale's included, are netted as settlement will net them
-        (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in :meth:`us_return`."""
+        (``USFilingUnit.taxes_with_sale``), and a sale of a foreign fund, which the U.S. taxes on its change in value, is
+        previewed as settlement will find it (``USReturnAbroad.with_foreign_sale``); other additions map onto the keywords as in :meth:`us_return`."""
         tax_unit = self._tax_unit(unit, year)
         inputs = self._in_dollars(inputs)
         self._check_inputs(inputs, tax_unit)
         sale = [(member, entry) for member, entry in inputs.hypothetical if entry.income_type in _SALE_TYPES]
-        additions = self._additions(tax_unit, inputs)
-        return tax_unit.taxes_with_sale(sale, additional_income=additions.get("additional_income", 0.0))
+        additional_income = self._additions(tax_unit, inputs).get("additional_income", 0.0)
+        if tax_unit.abroad is None or not sale:
+            return tax_unit.taxes_with_sale(sale, additional_income=additional_income)
+        with tax_unit.abroad.with_foreign_sale(sale) as rest:
+            return tax_unit.taxes_with_sale(rest, additional_income=additional_income)
 
     def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
         """The year-end adjustments posted once before the waterfall (``USFilingUnit.prepare_year_end``)."""

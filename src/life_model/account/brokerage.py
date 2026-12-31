@@ -5,7 +5,7 @@
 import html
 from bisect import insort
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..base_classes import Investment
 from ..jurisdiction import Jurisdiction
@@ -502,6 +502,21 @@ class BrokerageAccount(Investment):
                 short_term_gain += gain
             remaining -= take
         return long_term_gain, short_term_gain
+
+    def lots_after(self, amount: float) -> "list[TaxLot]":
+        """The lots that would be left after selling ``amount``, as copies (:meth:`sell`'s order and shares). Nothing is
+        sold."""
+        left = []
+        remaining = amount
+        for lot in self.lots:
+            take = min(max(0.0, remaining), lot.value)
+            remaining -= take
+            if take <= 0:
+                left.append(lot)
+            elif take < lot.value:
+                kept = 1 - take / lot.value
+                left.append(replace(lot, value=lot.value - take, cost_basis=lot.cost_basis * kept))
+        return left
 
     def step_up_basis_at_death(self, fraction: float = 1.0) -> None:
         """Reset basis to fair market value at the owner's death (IRC §1014).
