@@ -147,8 +147,20 @@ versions read a number wrong. Check these in a household that you made with it:
   70. Both are refused now.
 - **A new salary in "Salary changes".** It started from today's pay, so it could be a pay cut. A new one follows the
   job's raises until you enter an amount.
-- **For Canada, "Years in Canada since 18".** Typing an age could change it.
+- **For Canada, "Years in Canada since 18".** Typing an age could change it, and so could closing the page in the middle
+  of one. Neither does now.
 - **The mortgage of a planned home.** Typing a new price could set it back to 6% over 30 years.
+
+You will also notice that:
+
+- **A number is saved** when you press Enter or leave its field, a second after the last digit, and when the page is
+  hidden or closed. If you close the page in the middle of a number, the digits typed so far are kept, so look at that
+  field on your next visit.
+- **Two tabs no longer overwrite each other.** A tab without changes of its own shows what the other one saved. A tab
+  with something that the other one's household would replace stops saving and asks which to go on with.
+- **Removing a person leaves their spouse the joint accounts and the family home**, with its mortgage and the loans on
+  it. A message names the accounts and homes that went and what else changed, and has **Undo**.
+- **What the simulator finds** in a household is in plain words, for everything that the form can lead to.
 
 ### New fields in the household spec
 
