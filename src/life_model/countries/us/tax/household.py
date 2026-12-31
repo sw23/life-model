@@ -48,7 +48,7 @@ from ..income_rules import (
 )
 from ..ira_year import (
     Form8606,
-    add_basis,
+    add_nondeductible,
     attained_70_half,
     contributed_iras,
     from_dollars,
@@ -942,12 +942,16 @@ def adjust_returns_of_ira_owners(unit: "USFilingUnit") -> None:
     """Make the year-end adjustments (:func:`post_year_end_adjustments`) on the last returns of whoever left IRAs to the
     ``unit``'s members this year, ahead of their turn."""
     from ....people.payment_unit import PaymentUnit
+    from ..filing_unit import us_filing_units
 
     for late in _left_iras_to(unit.members):
         settled_by = getattr(late, "settled_by", None) or late
         returns = PaymentUnit.for_member(settled_by).coordinator.filing_units("US")
-        own = next((filed.state for filed in returns if late in filed.members), None)
-        if own is None or _adjusted(own):
+        if not any(late in filed.members for filed in returns):
+            # Whoever settles it died too, with nobody to inherit: their estate makes the returns, each by itself.
+            returns = us_filing_units([late], late.model.year, late.family)
+        own = next(filed.state for filed in returns if late in filed.members)
+        if _adjusted(own):
             continue
         post_year_end_adjustments(own)
         for member in own.members:
@@ -998,7 +1002,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
             more = total - forms[member.unique_id].record.nondeductible
             if more > 0:
                 member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
-                _add_nondeductible_basis(member, more)
+                add_nondeductible(member, more)
     before = sum(_ira_distribution_income(member) + forms[member.unique_id].gifts_taxed for member in unit.members)
     for key, form in forms.items():
         form.figure(contributed=contributions[key] if limited[key] else None)
@@ -1147,18 +1151,6 @@ def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
         and e.source == "roth_conversion"
         and not isinstance(e.origin, Job401kAccount)
     )
-
-
-def _add_nondeductible_basis(member: "Person", amount: float) -> None:
-    """Record nondeductible traditional IRA contributions as Form 8606 basis on the contributed IRAs, or on the inherited
-    accounts that have their money."""
-    remaining = amount
-    for ira in contributed_iras(member, "traditional"):
-        take = min(remaining, in_dollars(ira.model, ira.contributions_of(member), ira.currency))
-        if take > 0:
-            add_basis(ira, take)
-            remaining -= take
-    us_profile(member).ira_year.nondeductible += amount
 
 
 def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False) -> None:
