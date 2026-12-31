@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from ....ledger import FlowKind, account_label
 from ....tax.income import IncomeType
 from ..income_rules import US_TAX_CURRENCY
-from ..ira_year import ReturnedContribution, contributed_iras, from_dollars, in_dollars, money_of
+from ..ira_year import ReturnedContribution, contributed_iras, from_dollars, in_dollars, later_owners, money_of
 from ..profile import us_profile
 
 if TYPE_CHECKING:
@@ -368,8 +368,10 @@ def _return_converted(member: "Person", ira: Any, excess: float) -> float:
     to. The contribution's net income is what it earned in ``ira`` until the conversion and in the Roth IRA since, each
     conversion's part by itself. Returns the contributions returned."""
     record = us_profile(member).ira_year
-    # A surviving spouse may have converted what somebody put in before they died.
-    conversions = [d for who in {member, ira.person} for d in us_profile(who).ira_year.distributions if d.transfers]
+    # A surviving spouse may have converted what somebody put in before they died, and have died this year too.
+    later = [] if record.at_death is None else later_owners(member, record.at_death.iras)
+    owners = {member, *later, ira.person}
+    conversions = [d for who in owners for d in us_profile(who).ira_year.distributions if d.transfers]
     year = _IRAYear(ira)
     since = year.held_since(member, excess + sum(r.amount for r in record.returned.get(ira.unique_id, [])))
     returned = 0.0
