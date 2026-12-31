@@ -287,9 +287,10 @@ class StockPlan(LifeModelAgent):
       shares (or cash) delivered are the value net of the withholding. The spread of a nonqualified option
       is withheld on in the same way (:class:`StockOption`).
 
-    A grant is made at the stock's price in January of its year, also when the job starts later that year; one made with
-    the plan, and what a statement gives (an existing grant's ``unvested_value``, an option's ``value``), is at the price
-    of the month the plan is made in. Vests and exercises happen in January.
+    Vests, exercises and the grants of a year happen in January, or in the first month of a run that starts later in its
+    first year, at that month's price of the stock. So a job that starts in the middle of a later year makes its sign-on
+    grant at that January's price. What a statement gives (an existing grant's ``unvested_value``, an option's
+    ``value``) is at the price of the month the plan is made in.
 
     Refreshers are a fixed dollar value grown at a constant rate. Real refreshers are re-sized
     against the current share price and a performance rating, which dampens both tails; that
@@ -465,7 +466,7 @@ class StockPlan(LifeModelAgent):
         # A grant is made at the January price of its year, and vests nothing until the next.
         for grant in self.grants:
             if grant.grant_year >= self.model.year > self._made_in:
-                grant.price_index_at_grant = self.price_index
+                grant.price_index_at_grant = self.price.now
         self._issue_refresher_if_due()
         self._exercise_options()
         vested = self._vest_current_year()
@@ -491,7 +492,7 @@ class StockPlan(LifeModelAgent):
             if option.exercised or option.exercise_year != self.model.year:
                 continue
             option.exercised = True
-            value = option.value * self.price_index
+            value = option.value * self.price.now
             spread = max(0.0, value - option.exercise_cost)
             account = self.brokerage_account
             if account is None and owner.brokerage_accounts:
@@ -561,7 +562,7 @@ class StockPlan(LifeModelAgent):
             grant.vested_through_year = self.model.year
             if fraction <= 0:
                 continue
-            revaluation = self.price_index / grant.price_index_at_grant
+            revaluation = self.price.now / grant.price_index_at_grant
             total += grant.value_at_grant * fraction * revaluation
             grant.vested_fraction += fraction
         return total

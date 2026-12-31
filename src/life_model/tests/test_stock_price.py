@@ -193,6 +193,19 @@ class TestStockPlanPrice(unittest.TestCase):
         self.assertAlmostEqual(self._exercised(plan)[2027], 50000 * half)
         self.assertAlmostEqual(50000 * half, 52440.44, places=2)
 
+    def test_a_run_from_july_exercises_and_grants_at_julys_price(self):
+        # The run's first month is when its first year's options are exercised and refreshers are made.
+        option = StockOption("nso", 2026, exercise_cost=0, value=50000, sell_at_exercise=True)
+        plan = StockPlan(
+            _job("2026-07", end_year=2027),
+            growth_pct=10,
+            refresher_value=40000,
+            refresher_start_year=0,
+            options=[option],
+        )
+        self._assert_vests(plan, {2027: 10000 * 1.1 ** (6 / 12)})
+        self.assertAlmostEqual(self._exercised(plan)[2026], 50000)
+
     def test_a_change_of_growth_in_the_first_year_leaves_the_starting_value_alone(self):
         # 40,000 in July 2026; from September the stock no longer grows.
         plan = StockPlan(_job("2026-07"), signon_value=40000, growth_pct=10)
