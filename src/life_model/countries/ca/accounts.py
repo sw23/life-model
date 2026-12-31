@@ -636,7 +636,7 @@ _RRIF = AccountRules(
 
 #: Every Canadian account kind, in the order the spec lists them.
 CA_ACCOUNT_KINDS = (
-    AccountKind("rrsp", "CA", _RRSP, name="Registered Retirement Savings Plan"),
+    AccountKind("rrsp", "CA", _RRSP, name="Registered Retirement Savings Plan", short_name="RRSP"),
     AccountKind(
         "spousal_rrsp",
         "CA",
@@ -644,15 +644,27 @@ CA_ACCOUNT_KINDS = (
         replace(_RRSP, contributors=_spouse_contributes, attribution=spousal_attribution, transfers=()),
         name="Spousal RRSP",
     ),
-    AccountKind("rrif", "CA", _RRIF, name="Registered Retirement Income Fund"),
     AccountKind(
-        "tfsa", "CA", AccountRules(room=TFSARoom(), eligibility=_tfsa_eligible), name="Tax-Free Savings Account"
+        "rrif",
+        "CA",
+        _RRIF,
+        name="Registered Retirement Income Fund",
+        short_name="RRIF",
+        minimum_name="minimum amount",
+    ),
+    AccountKind(
+        "tfsa",
+        "CA",
+        AccountRules(room=TFSARoom(), eligibility=_tfsa_eligible),
+        name="Tax-Free Savings Account",
+        short_name="TFSA",
     ),
     AccountKind(
         "fhsa",
         "CA",
         AccountRules(room=FHSARoom(), eligibility=fhsa_eligible, transfers=_FHSA_TRANSFERS),
         name="First Home Savings Account",
+        short_name="FHSA",
         # Kept for the home: a household short of cash draws its RRSPs and RRIFs first.
         draw_rank=DEFAULT_DRAW_RANK + 1,
     ),

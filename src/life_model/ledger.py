@@ -255,7 +255,7 @@ def describe_account(account: Any) -> str:
         or getattr(account, "card_name", None)
         or getattr(account, "school_name", None)
     )
-    text = type(account).__name__
+    text = getattr(account, "described_as", None) or type(account).__name__
     if detail:
         text += f" ({detail})"
     return f"{owner_name}'s {text}" if owner_name else text
@@ -269,6 +269,8 @@ class CashFlowLedger:
         self.entries: list[LedgerEntry] = []
         #: Readable names of the account labels seen (``label -> "John's BankAccount (Chase)"``).
         self.names: dict[str, str] = {}
+        # The earlier names of the accounts whose name changed, each with the first entry it no longer holds for.
+        self._former_names: dict[str, list[tuple[int, str]]] = {}
         self._causes: list[str] = []
         self._suppress_opening = 0
         # label -> currency of the agent seen under it (filled as labels are first posted).
@@ -285,7 +287,20 @@ class CashFlowLedger:
             currency = getattr(account, "currency", None)
             if currency is not None:
                 self._label_currencies[label] = currency
+        elif getattr(account, "described_as", None) is not None:
+            # An account named by its kind can become another kind's, and pass to somebody else.
+            name = describe_account(account)
+            if name != self.names[label]:
+                self._former_names.setdefault(label, []).append((len(self.entries), self.names[label]))
+                self.names[label] = name
         return label
+
+    def _name_at(self, label: str | None, seq: int) -> str | None:
+        """The readable name ``label`` had when entry ``seq`` was posted."""
+        if not label:
+            return None
+        former = self._former_names.get(label, ())
+        return next((name for until, name in former if seq < until), self.names.get(label))
 
     def currency_of(self, account: Any) -> str | None:
         """The currency of an account agent or label: the agent's, a person's own pseudo-accounts' (``Cash:``,
@@ -662,8 +677,8 @@ class CashFlowLedger:
         names = (*_ENTRY_FIELDS, "currency") if self.model.multi_currency else _ENTRY_FIELDS
         for entry in self.entries[start:end]:
             record = {name: getattr(entry, name) for name in names}
-            record["from_name"] = self.names.get(entry.from_account) if entry.from_account else None
-            record["to_name"] = self.names.get(entry.to_account) if entry.to_account else None
+            record["from_name"] = self._name_at(entry.from_account, entry.seq)
+            record["to_name"] = self._name_at(entry.to_account, entry.seq)
             records.append(record)
         return records
 

@@ -637,8 +637,9 @@ and another country's regional tax is its own code.
 
 An account's *kind* is a country's product, and its rules belong to that country: a TFSA is Canadian
 wherever its owner lives. A pack declares its kinds as `Country.account_kinds`, a tuple of
-`AccountKind(code, country, rules)` (`life_model/account/rules.py`); codes are unique across countries.
-`AccountRules` describes the product:
+`AccountKind(code, country, rules)` (`life_model/account/rules.py`); codes are unique across countries. The ledger and
+`explain` call an account of a kind by its `short_name` ("RRIF"), and its yearly required withdrawal by `minimum_name`
+("minimum amount"). `AccountRules` describes the product:
 
 | Rule | What it is |
 |---|---|

@@ -88,6 +88,11 @@ class RegisteredAccount(KindedAccount, Investment):
     STEP_PRIORITY: ClassVar[dict[str, int]] = {"pre_step": -10, "on_year_end": 16}
     STATS_OWNED = frozenset({"stat_required_min_distrib"})
 
+    @property
+    def described_as(self) -> str | None:
+        """What the ledger and ``explain`` call the account: its kind's name now (:attr:`AccountKind.short_name`)."""
+        return self.kind.short_name or self.kind.name or None
+
     #: The year's required minimum withdrawal.
     rmd_for_year = PartAttribute("minimum", "amount")
     #: Contributions still in the account.
@@ -488,7 +493,7 @@ class RegisteredAccount(KindedAccount, Investment):
                 net,
                 kind=FlowKind.RMD,
                 from_account=self,
-                cause=f"{self.model.year} required minimum withdrawal",
+                cause=f"{self.model.year} {self.kind.minimum_name}",
             )
         return gross
 

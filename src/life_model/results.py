@@ -918,6 +918,11 @@ class RunResult:
             labels = frame["to_account" if column == "to_name" else "from_account"]
             return names.where(names.notna() & (names != ""), labels).fillna("")
 
+        def shown_kinds(kinds: pd.Series, accounts: pd.Series) -> pd.Series:
+            """``kinds`` of rows about ``accounts``, for the reader: only some countries call a required withdrawal an RMD."""
+            registered = accounts.fillna("").astype(str).str.startswith("RegisteredAccount:")
+            return kinds.where(~((kinds == "rmd") & registered), "required withdrawal")
+
         lines += ["", "## How they were paid"]
         events = self.events[self.events["year"] == year]
         drawn = 0.0
@@ -1039,6 +1044,7 @@ class RunResult:
         if not contributions.empty:
             lines += ["", "## Savings moves"]
             contributions = contributions.assign(_to=name_of(contributions, "to_name"))
+            contributions["kind"] = shown_kinds(contributions["kind"], contributions["from_account"])
             for kind, cause, target, amount in grouped(contributions, ["kind", "cause", "_to"]):
                 label = cause or ("required minimum distribution" if kind == "rmd" else "contribution")
                 lines.append(f"- {kind}: {label} → {target}: {money(amount)}")
@@ -1083,8 +1089,8 @@ class RunResult:
             ]
 
         lines += ["", "## Events"]
-        for event in events.itertuples():
-            lines.append(f"- [{event.kind}] {event.message}")
+        for kind, event in zip(shown_kinds(events["kind"], events["account"]), events.itertuples(), strict=True):
+            lines.append(f"- [{kind}] {event.message}")
         if events.empty:
             lines.append("- none")
         return _without_negative_zero("\n".join(lines) + "\n")
