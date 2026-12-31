@@ -96,8 +96,9 @@ class TestWhatAnEventAddsTheSameDay(unittest.TestCase):
 
     def test_a_conversion_that_fills_a_bracket_waits_for_december(self):
         ira = {"kind": "traditional_ira", "id": "new", "balance": 10000}
-        converts = _event("convert_to_roth", 2027, source="new", fill_bracket_pct=25)
-        for built in self._run(_event("add_account", "2027-06", account=ira), converts):
+        converts = _event("convert_to_roth", 2027, source="new", fill_bracket_pct=10)
+        stops = _event("change_job", "2026-12", job="job", stop=True)  # (so that the year's income leaves room)
+        for built in self._run(_event("add_account", "2027-06", account=ira), converts, stops):
             self.assertAlmostEqual(built.items["new"].balance, 0, places=2)
         data = _household(_event("add_account", "2028-06", account=ira), converts)
         self.assertEqual(_errors(data), [("event_order", "events[1].source")])

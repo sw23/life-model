@@ -70,8 +70,8 @@ the results with explicit assumptions. You do not need to read `src/`. Reference
      `schedule: statement`; contribution plans end with `end` / `until_age` (a 529 stops at college
      by default).
 5. **Validate until clean.** `life-model validate my-models/<name>.yaml`. Fix every error; for each
-   warning either fix it or keep it deliberately: list its code in `meta.accepted_warnings` and
-   report it as an assumption. Exit code 2 means errors remain.
+   warning either fix it or keep it deliberately: list its code in `meta.accepted_warnings`
+   (`code@path` for one place, as a small percent that is meant) and report it as an assumption. Exit code 2 means errors remain.
 6. **Run.** `life-model run my-models/<name>.yaml --out my-models/out` (add `--seed N` for
    reproducibility, `--real-terms` to compare years in today's money). Check the summary:
    `shortfall_years` (bills the household could not pay) and `conservation_failures` (always

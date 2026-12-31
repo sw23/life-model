@@ -49,6 +49,7 @@ Format 1 (``people[]``)                                   Format 2
 ``housing[].mortgage.renewal_state``                      ``original_schedule``
 ``renewal_state.acquisition_cap``                         the mortgage's ``acquisition_debt``
 ``renewal_state.grandfathered_cap``                       the mortgage's ``grandfathered_debt``
+``meta.accepted_warnings: [warning]``                     ``[event_after_end]``, the warning that had that code
 ========================================================  =====================================================
 
 The marriages' ``filing_status: separate`` is a ``tax_elections[]`` item, ``married_filing_separately``; ``joint`` is what
@@ -67,8 +68,10 @@ other moves from the data, a stage at a time (:data:`_STAGES`), as steps that th
 """
 
 import copy
+import functools
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
@@ -425,8 +428,8 @@ _Path = tuple[Any, ...]
 
 @dataclass(frozen=True)
 class _Remove:
-    """Delete ``key`` from the mapping at ``path``. ``dropped``: its comments stay where they were (they moved with
-    the value otherwise)."""
+    """Delete ``key`` from the mapping at ``path``. ``dropped``: its comments stay where they were. Otherwise those that
+    did not move with the value do."""
 
     path: _Path
     key: str
@@ -576,6 +579,26 @@ def _percent(share: Any) -> Any:
     if isinstance(share, bool) or not percent.is_finite():
         return share
     return int(percent) if percent == int(percent) else float(percent)
+
+
+#: The codes of ``meta.accepted_warnings`` that a warning had under another name (None: no warning has it any more).
+_WARNING_CODES = {"warning": "event_after_end", "country_feature_not_modeled": None}
+
+
+def _plan_warning_codes(data: Mapping) -> "Iterator[_Move]":
+    """The codes of ``meta.accepted_warnings`` that have another name now, or none."""
+    meta = data.get("meta")
+    given = meta.get("accepted_warnings") if isinstance(meta, Mapping) else None
+    old = [code for code in given if code in _WARNING_CODES] if isinstance(given, list) else []
+    if not old:
+        return
+    named = dict.fromkeys(_WARNING_CODES.get(code, code) for code in given)
+    kept = [code for code in named if code is not None]
+    path = _text(("meta", "accepted_warnings"))
+    for k, code in enumerate(old, 1):
+        new = _WARNING_CODES[code]
+        steps = (_Replace(("meta",), "accepted_warnings", "accepted_warnings", kept),) if k == len(old) else ()
+        yield _Move(f"{path} ({code})", f"{path} ({new})" if new else "dropped: no warning has this code", steps)
 
 
 def _plan_cash_percents(data: Mapping) -> "Iterator[_Move]":
@@ -754,8 +777,16 @@ def _plan_business_plans(data: Mapping) -> "Iterator[_Move]":
             item = {"account": account, "profit_pct": percent}
             source = (*path, "sep_ira_contrib_pct")
             steps.append(_Append(("people", i), "contribution_plans", item, source))
-            steps += [_Remove(path, key, dropped=key == "sep_account") for key in old]
+            named = job.get("sep_account")
+            unused = named is not None and named != account  # (its line says so, and removes it)
+            steps += [
+                _Remove(path, key, dropped=key == "sep_account") for key in old if key != "sep_account" or not unused
+            ]
             yield _Move(_text(source), f"people[{i}].contribution_plans[{n}] (into {account})", tuple(steps))
+            if unused:
+                yield _drop(
+                    path, "sep_account", f"the business contributes to its solo 401(k), {account}, not to {named}"
+                )
 
 
 def _business_account(person: Mapping, path: _Path, job: Mapping, steps: list) -> str:
@@ -1208,6 +1239,7 @@ def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
 
 #: The second pass, a stage at a time: each plans its moves from the data as the stages before it left them.
 _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
+    _plan_warning_codes,
     _plan_cash_percents,
     _plan_homes_sold_before,
     _plan_purchase_months,
@@ -1294,6 +1326,10 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
             for move in list(stage(yaml.safe_load(edited))):
                 for step in move.steps:
                     edited = _apply_to_text(edited, step)
+        # A comment whose place is gone, with nothing else to stand by, goes to the end.
+        lost = _missing(_YamlText(text).all_comments(), _YamlText(edited).all_comments())
+        if lost:
+            edited = "\n".join([edited.rstrip("\n"), *lost, ""])
         if read_text(edited, "yaml") == migrated:
             return MigratedText(edited, changes)
     except (_Unhandled, yaml.YAMLError, DuplicateKeyError):
@@ -1308,6 +1344,18 @@ def _column(line: str) -> int:
 
 def _is_comment(line: str) -> bool:
     return line.lstrip(" ").startswith("#")
+
+
+def _missing(comments: list[str], kept: list[str]) -> list[str]:
+    """Those of ``comments`` that ``kept`` does not have, each counted as often as it is there."""
+    left = Counter(kept)
+    left.subtract(comments)
+    missing = []
+    for comment in reversed(comments):
+        if left[comment] < 0:
+            left[comment] += 1
+            missing.append(comment)
+    return missing[::-1]
 
 
 def _shift(line: str, by: int) -> str:
@@ -1404,6 +1452,32 @@ class _YamlText:
         body = [_shift(line, by) for line in self.lines[entry.first + 1 : entry.last + 1]]
         return [*lead, f"{pad}- {head}" + (f"  {rest}" if rest else ""), *body]
 
+    @functools.cached_property
+    def scalars(self) -> dict[int, list[yaml.ScalarToken]]:
+        """The scalars of the file by each line they are on."""
+        found: dict[int, list[yaml.ScalarToken]] = {}
+        for token in yaml.scan(self.text):
+            if isinstance(token, yaml.ScalarToken):
+                for line in range(token.start_mark.line, token.end_mark.line + 1):
+                    found.setdefault(line, []).append(token)
+        return found
+
+    def comment_on(self, line: int) -> list[str]:
+        """The comment on ``line`` of the text, if any (a ``#`` in a quoted value is not one)."""
+        text = self.text.split("\n")[line]
+        for found in re.finditer(r"(?:^|(?<=\s))#", text):
+            at = (line, found.start())
+            if not any(
+                (t.start_mark.line, t.start_mark.column) <= at < (t.end_mark.line, t.end_mark.column)
+                for t in self.scalars.get(line, ())
+            ):
+                return [text[found.start() :].rstrip()]
+        return []
+
+    def all_comments(self) -> list[str]:
+        """Every comment of the text, in its order."""
+        return [comment for line in range(len(self.lines)) for comment in self.comment_on(line)]
+
     def comments(self, entry: _Entry) -> "tuple[list[str], str]":
         """A one-line entry's comments: the lines above it, and the one after its value."""
         above = [line.strip() for line in self.lines[entry.lead : entry.first]]
@@ -1485,6 +1559,7 @@ class _TextMigration(_YamlText):
         pensions: list[str] = []
         fields: dict[str, list[str]] = {entry.key: [] for entry in old}
         pension_home = None
+        before = len(self.elections), len(self.edits)
         for entry in old:
             for part, key, program in self.parts(entry):
                 if program is not None:
@@ -1496,11 +1571,15 @@ class _TextMigration(_YamlText):
                     fields[entry.key] += self.field_lines(part, column)
                 else:
                     self.elsewhere(part, key, node, entries, migrated)
+        moved = [*pensions, *self.elections[before[0] :], *(line for new in fields.values() for line in new)]
+        moved += [line for _, _, new in self.edits[before[1] :] for line in new]
         for entry in old:
             lines: list[str] = []
-            # A comment above a block that is gone stays where it was.
+            # A comment on a block that is gone stays where it was, and so does one in it that nothing took along.
             if entry.key in ("us", "canada"):
                 lines += self.lines[entry.lead : entry.first]
+                inside = [comment for line in range(entry.first, entry.last + 1) for comment in self.comment_on(line)]
+                lines += [" " * column + comment for comment in inside if not any(comment in line for line in moved)]
             if entry.key == pension_home:
                 lines += [" " * column + "public_pensions:", *pensions]
             self.edits.append((entry.lead, entry.last, lines + fields[entry.key]))
@@ -1669,18 +1748,6 @@ class _StepText(_YamlText):
             return above, after[0]
         return above + [comment.strip() for comment in after], ""
 
-    def comment_on(self, line: int) -> list[str]:
-        """The comment on ``line``, if any (a ``#`` in a quoted value is not one)."""
-        tokens = (t for t in yaml.scan(self.text) if isinstance(t, yaml.ScalarToken))
-        inside = [t for t in tokens if t.start_mark.line <= line <= t.end_mark.line]
-        for found in re.finditer(r"(?:^|(?<=\s))#", self.lines[line]):
-            at = (line, found.start())
-            if not any(
-                (t.start_mark.line, t.start_mark.column) <= at < (t.end_mark.line, t.end_mark.column) for t in inside
-            ):
-                return [self.lines[line][found.start() :].rstrip()]
-        return []
-
     # -- steps --
 
     def remove(self, step: _Remove) -> str:
@@ -1701,14 +1768,11 @@ class _StepText(_YamlText):
             raise _Unhandled  # the mapping would be left empty
         k = next(k for k, entry in enumerate(entries) if entry.key == step.key)
         entry = entries[k]
-        kept: list[str] = []
-        if step.dropped:
-            if entry.last > entry.first:  # every comment in it: its lines are not kept
-                found = [comment for line in range(entry.lead, entry.last + 1) for comment in self.comment_on(line)]
-            else:
-                above, after = self.comments(entry)
-                found = [*above, *([after.strip()] if after else ())]
-            kept = [" " * entry.column + comment for comment in found]
+        found = [comment for line in range(entry.lead, entry.last + 1) for comment in self.comment_on(line)]
+        if not step.dropped:  # what moved with the value is somewhere else by now
+            outside = (*range(entry.lead), *range(entry.last + 1, len(self.lines)))
+            found = _missing(found, [comment for line in outside for comment in self.comment_on(line)])
+        kept = [" " * entry.column + comment for comment in found]
         if _column(self.lines[entry.first]) != entry.column:  # the first field, beside its item's dash
             following = entries[k + 1]
             lines = self.lines[entry.last + 1 : following.first + 1]
@@ -1868,6 +1932,8 @@ class _StepText(_YamlText):
         if step.key in entries:  # an empty list: write the block in its place
             entry = entries[step.key]
             above = self.lines[entry.lead : entry.first]
+            if entry.first == entry.last:
+                block[0] += self.comments(entry)[1]
             return self.spliced(entry.lead, entry.last, [*above, *block])
         if holder is self.root:
             return self.insert_top(block)

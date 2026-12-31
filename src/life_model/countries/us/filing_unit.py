@@ -96,7 +96,7 @@ if TYPE_CHECKING:
     from ...people.person import Person
     from .tax.payments import Form2210
 
-__all__ = ["USFilingUnit", "tax_for_estimates", "unmarried_status", "us_filing_units"]
+__all__ = ["USFilingUnit", "status_alone", "tax_for_estimates", "unmarried_status", "us_filing_units"]
 
 
 def _pays_during_year(member: "Person") -> bool:
@@ -107,17 +107,24 @@ def _pays_during_year(member: "Person") -> bool:
     return any(getattr(job, "withholding", None) is not None for job in member.jobs)
 
 
-def unmarried_status(member: "Person") -> "FilingStatus | None":
-    """Qualifying surviving spouse or head of household for an unmarried member, else None (single)."""
-    year = member.model.year
-    child = has_dependent_child(member)
-    death_year = getattr(member, "spouse_death_year", None)
-    if child and death_year is not None and death_year < year <= death_year + 2:
+def status_alone(year: int, *, child: bool, relative: bool, spouse_death_year: int | None = None) -> FilingStatus:
+    """The filing status in ``year`` of somebody unmarried: with a dependent ``child``, a qualifying surviving spouse in the two
+    years after the year their spouse died (IRC §2(a)); else, with a child or a ``relative`` who qualifies them, head of household
+    (§2(b)); else single."""
+    if child and spouse_death_year is not None and spouse_death_year < year <= spouse_death_year + 2:
         return FilingStatus.QUALIFYING_SURVIVING_SPOUSE
-    relative = any(qualifies_for_head_of_household(d) for d in getattr(member, "qualifying_relatives", ()))
-    if child or relative:
-        return FilingStatus.HEAD_OF_HOUSEHOLD
-    return None
+    return FilingStatus.HEAD_OF_HOUSEHOLD if child or relative else FilingStatus.SINGLE
+
+
+def unmarried_status(member: "Person") -> "FilingStatus | None":
+    """Qualifying surviving spouse or head of household for an unmarried member (:func:`status_alone`), else None (single)."""
+    status = status_alone(
+        member.model.year,
+        child=has_dependent_child(member),
+        relative=any(qualifies_for_head_of_household(d) for d in getattr(member, "qualifying_relatives", ())),
+        spouse_death_year=getattr(member, "spouse_death_year", None),
+    )
+    return None if status is FilingStatus.SINGLE else status
 
 
 #: The least a smaller deduction must save to be taken, half a cent: less is floating-point residue.
