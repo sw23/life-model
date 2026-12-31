@@ -132,6 +132,20 @@ class TestThePensionAdjustment(unittest.TestCase):
     def test_nor_does_the_survivor_have_it(self):
         self.assertAlmostEqual(self.room({"action": "die", "person": "pat", "at": JUNE}), 10800, places=6)
 
+    def test_a_second_job_after_the_employers_yearly_maximums(self):
+        # T1 line 20600: "the total of all pension adjustment amounts shown in box 52 of your T4 slips". At the first job's
+        # company the one from October has no CPP or EI withheld, and its adjustment counts: 18% of 180,000 less 20,000.
+        for company in ("Example Analytics", "Example Consulting LLC"):
+            with self.subTest(company=company):
+                first = {**job(180000), "end_year": "2026-09", "canada": {"pension_adjustment": 15000}}
+                then = {**job(180000, "then", company), "start_year": "2026-10", "canada": {"pension_adjustment": 5000}}
+                # Another job there from next year has no adjustment for this one.
+                later = {**job(12000, "later", company), "start_year": "2027-02", "canada": {"pension_adjustment": 900}}
+                spec = employee(birth="1980-06", age=45, jobs=[first, then, later])
+                spec["meta"]["end_year"] = 2027
+                spec["meta"]["accepted_warnings"] += ["earlier_returns_not_given"]
+                self.assertAlmostEqual(ran(spec)["pat"].profile("CA").rooms["rrsp"].accrued, 12400, places=6)
+
 
 class TestTheAges(Lines):
     def turning_70(self, **person) -> dict:
