@@ -23,7 +23,7 @@ from life_model.model import LifeModel
 from life_model.spec import SpecValidationError, dumps, json_schema
 from life_model.spec.io import to_data
 from life_model.spec.migrate import MigrationError, migrate_data, outdated
-from life_model.spec.text import DuplicateKeyError, read_text
+from life_model.spec.text import DuplicateKeyError, NestedTooDeepError, read_text
 from life_model.spec.validate import duplicate_key
 
 #: The seed of a household that names none, so that an edit's effect is not mixed with a new random draw.
@@ -245,6 +245,8 @@ def parse(text: str) -> dict[str, Any]:
         data = read_text(text, "yaml")
     except DuplicateKeyError as error:
         return {"household": None, "findings": [api.finding_dict(duplicate_key(error))]}
+    except NestedTooDeepError as error:
+        return {"household": None, "findings": [_text_finding(f"This text is {error}.")]}
     except yaml.YAMLError as error:
         return {"household": None, "findings": [_text_finding(f"This is not valid YAML: {error}")]}
     if not isinstance(data, dict):
