@@ -312,12 +312,15 @@ class USTaxSystem(TaxSystemDefaults):
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         """The year's return, recorded, and its tax lines (``USFilingUnit.settle``); a return abroad records its
-        foreign tax credit carryovers."""
+        foreign tax credit carryovers, and leaves the gains the residence country's return reported
+        (``USReturnAbroad.recorded_once``)."""
         tax_unit = self._tax_unit(unit, year)
         self._check_inputs(inputs, tax_unit)
         settlement = tax_unit.settle(paid_as_you_go=paid_as_you_go)
         if tax_unit.abroad is not None:
             tax_unit.abroad.record(year)
+            if settlement.finish is not None:
+                settlement.finish = tax_unit.abroad.recorded_once(settlement.finish)
         return settlement
 
     def expected_unpaid(self, unit: FilingUnit, year: int, inputs: "TaxInputs | None" = None) -> float:

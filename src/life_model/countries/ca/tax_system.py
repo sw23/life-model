@@ -401,9 +401,11 @@ class CATaxSystem(TaxSystemDefaults):
             law, carried = year_law(member, year), profile.carried_into(year)
             facts = t1_facts(member, year, result.detail.income, law, carried)
             profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
-            # The frame's gains are whole, as every country's are: line 12700 has the included part. A citizenship system
-            # settles after the residence's, so a U.S. citizen's column is the U.S. return's.
-            member.stat_capital_gains = facts.capital_gains * self._yearly_rate(member.model, year)
+            # The frame's gains are whole, as every country's are: line 12700 has the included part. Somebody who died is not
+            # reported on their own: theirs are the heir's who settles the return.
+            heir = member.settled_by if member.is_deceased else None
+            holder = member if heir is None else heir
+            holder.stat_capital_gains += facts.capital_gains * self._yearly_rate(member.model, year)
             attributed = spousal_income(member, result.detail.income)
             if attributed:
                 profile.attributed[year] = attributed

@@ -49,7 +49,7 @@ withholding; the rest is due with the return.
 ``docs/moving-between-countries.md`` lists every simplification.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -906,6 +906,21 @@ class USReturnAbroad:
             US_FOREIGN_TAX_CREDIT.record(us_profile(self.unit.members[0]), year, self.credit)
         for view in self.views():
             view.record()
+
+    def recorded_once(self, record: "Callable[[], None]") -> "Callable[[], None]":
+        """``record``, which writes the return's yearly stats, without the capital gains of a member who lived abroad in the
+        year when their residence country's return has reported some (``Person.stat_capital_gains``): the two returns
+        have the same gains, and this one has a foreign fund's as ordinary income."""
+
+        def recorded() -> None:
+            abroad = [view.person for view in self.views() if view.crosses]
+            holders = [who for member in abroad for who in (member, member.settled_by) if who is not None]
+            reported = [(who, who.stat_capital_gains) for who in holders if who.stat_capital_gains]
+            record()
+            for who, gains in reported:
+                who.stat_capital_gains = gains
+
+        return recorded
 
     def finish(self, taxes: Any) -> None:
         """Add the non-resident months' FDAP tax to the federal tax as an additional tax (after the credits, which

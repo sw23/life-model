@@ -1181,8 +1181,11 @@ any other country alone (a Canadian one) gets the neutral columns.
 
 `Capital Gains` is a core column, the net gains a person realized in the year, which the tax system that settles their
 return writes (`Person.stat_capital_gains`, in the reporting currency at the year's average rate). It has the whole gain, also
-where a return taxes a part of it: a Canadian return's line 12700 is half of the column. For a U.S. citizen in another country it
-is the U.S. return's.
+where a return taxes a part of it: a Canadian return's line 12700 is half of the column. The gains of somebody who died in the
+year, with those of their last return, are in the column of the heir or spouse who settles it, and so in the model's. Each gain is
+counted once, on the residence country's return: a U.S. citizen in Canada has the Canadian return's gains, though the U.S. return
+has them too (a foreign fund's as ordinary income, so they are not in its own capital gains). When the residence country's return
+reports none, the column is the U.S. return's.
 
 **Country columns.** `Country.frame_columns` lists a country's own columns, as `FrameColumn`s. A stat column
 (`FrameColumn.of_stat(stat, after=, default_column=)`) is an agent stat collected like the core ones, placed after the
