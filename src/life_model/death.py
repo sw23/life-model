@@ -15,7 +15,8 @@ country of each asset's situs) and runs, in this order:
 2. the transfers (designated accounts, inherited pre-tax accounts, the residual estate);
 3. **estate taxes** (``Person._apply_estate_tax``): each system's
    :meth:`~life_model.tax_system.TaxSystem.estate_tax`, in the same order, then each system that taxes a
-   non-resident's estate situated in its country (:func:`situs_estate_systems`);
+   non-resident's estate situated in its country (:func:`situs_estate_systems`), on the estate less the tax still owed on
+   the income of the year by the death (``Person._tax_of_death_year``), the deemed dispositions of step 1 among it;
 4. **probate per property country**: each country the estate holds assets in, in the order first found, charges
    :meth:`~life_model.property_rules.PropertyRules.probate` on its :class:`EstateInCountry`.
 
@@ -73,7 +74,8 @@ class Estate:
       converted into ``currency`` at the death month's rate before it is summed. A pension's survivor benefit is left
       out;
     * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
-      the decedent's debts (the tax due on returns already filed among them), in ``currency``: what an estate tax
+      the decedent's debts (the tax due on returns already filed, and on the year's income by the death, among them), in
+      ``currency``: what an estate tax
       applies to (:meth:`taxable_base_in` gives it in a tax system's currency);
     * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
       order first found. Cash held outside a bank, a tax refund due and life insurance paid to somebody have none;
