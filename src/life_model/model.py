@@ -1160,13 +1160,18 @@ class LifeModel(mesa.Model):
 
     def stat_currency(self, agent: Any) -> str:
         """The currency of ``agent``'s money stats: the reporting currency for one that keeps them in it, else its own
-        (:attr:`agent_currencies`), or, for an agent without one (a stock plan, a gift), its job's or its person's."""
+        (:attr:`agent_currencies`), or, for an agent without one (a salary, a stock plan, a gift), its job's or its
+        person's. The reporting currency for an agent with none of them, which has no money of its own to report."""
+        return self._own_stat_currency(agent) or self.reporting_currency
+
+    def _own_stat_currency(self, agent: Any) -> str | None:
+        """:meth:`stat_currency`, or None for an agent that has nothing to take it from."""
         if agent.STATS_IN_REPORTING_CURRENCY:
             return self.reporting_currency
         code = self.agent_currencies.get(agent.unique_id)
         for name in ("job", "person"):
             code = code or getattr(getattr(agent, name, None), "currency", None)
-        return code or self.reporting_currency
+        return code
 
     def register_country(self, code: str) -> None:
         """Record that the model involves country ``code`` (called when a person connects to a country and when an
