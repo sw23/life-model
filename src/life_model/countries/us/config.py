@@ -816,10 +816,10 @@ class StateTaxPack(StrictModel):
     #: Whether what the federal return taxes of an HSA's distributions is income to the state. No state counts it as
     #: retirement income; one that taxed the contributions does not tax it at all (California, New Jersey).
     hsa_distributions_taxable: bool = True
-    #: The income the pack's income limits, bands and phase-outs read: federal AGI, or the state's own total income
-    #: (after its subtractions of Social Security, Treasury interest and exempt income, before the retirement
-    #: exclusion; New Jersey, Ohio).
-    income_limits_on: Literal["federal_agi", "state_income"] = "federal_agi"
+    #: The income the pack's income limits, bands and phase-outs read: federal AGI, federal AGI less the taxable Social
+    #: Security in it (Virginia), or the state's own total income (after its subtractions of Social Security, Treasury
+    #: interest and exempt income, before the retirement exclusion; New Jersey, Ohio).
+    income_limits_on: Literal["federal_agi", "federal_agi_less_social_security", "state_income"] = "federal_agi"
     # Whether Social Security benefits are taxed by the state. Most states exempt them.
     ss_taxable: bool = False
     # Whether capital gains are taxed by the state (qualified dividends always are: they are not capital gains). The

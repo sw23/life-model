@@ -324,7 +324,8 @@ Maryland and Massachusetts too, whose forms do not say. Where the older spouse d
 first, also when that spouse died in the year.
 
 **Income limits.** `income_limits_on` says which income the pack's limits, bands
-and phase-outs read: `federal_agi` (the default), or `state_income`, the state's
+and phase-outs read: `federal_agi` (the default), `federal_agi_less_social_security`,
+without the taxable benefits in it (Virginia's age deduction), or `state_income`, the state's
 own total, without Social Security and Treasury interest (New Jersey, Ohio).
 
 **Part-year residents.** Income entries carry the month they were booked in;

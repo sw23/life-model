@@ -263,9 +263,18 @@ def _state_base(
     return ordinary, base
 
 
-def _limit_income(pack: "StateTaxPack", household: StateHousehold, state_income: float) -> float:
+def _limit_income(
+    pack: "StateTaxPack",
+    household: StateHousehold,
+    state_income: float,
+    totals_by_type: "Mapping[IncomeType, float]",
+) -> float:
     """The income the pack's limits, bands and phase-outs read (``income_limits_on``)."""
-    return max(0.0, state_income) if pack.income_limits_on == "state_income" else household.federal_agi
+    if pack.income_limits_on == "state_income":
+        return max(0.0, state_income)
+    if pack.income_limits_on == "federal_agi_less_social_security":
+        return household.federal_agi - totals_by_type.get(IncomeType.SS_BENEFIT, 0.0)
+    return household.federal_agi
 
 
 def _status_value(pack: "StateTaxPack", table: "dict[str, Any] | None", filing_status: "FilingStatus"):
@@ -328,7 +337,7 @@ def _retirement_exclusion(
         return 0.0
     if not isinstance(rules, list):
         rules = [rules]
-    limit_income = _limit_income(pack, household, base)
+    limit_income = _limit_income(pack, household, base, totals_by_type)
     total = 0.0
     phaseouts = []
     for rule in rules:
@@ -544,7 +553,7 @@ def state_income_tax_detail(
         sum(_not_retirement(pack, m) for m in household.members),
         sum(_hsa(m) for m in household.members),
     )
-    limit_income = _limit_income(pack, household, base)
+    limit_income = _limit_income(pack, household, base, totals_by_type)
     exemptions = _exemptions(pack, household, filing_status, limit_income)
     excluded = _retirement_exclusion(pack, household, filing_status, base, totals_by_type)
     base -= excluded
