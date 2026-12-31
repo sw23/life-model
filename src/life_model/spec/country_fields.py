@@ -22,7 +22,7 @@ from ..countries import UnknownCountryError, get_country
 from .fragments import CountryField, fragments
 from .schema import SITUS_MODELS, Home, Person
 
-__all__ = ["check_country_fields"]
+__all__ = ["check_country_fields", "drop_unread_terms"]
 
 #: The field of an event that creates an item of each of a person's lists.
 _CREATED = {"accounts": "account", "jobs": "new_job", "housing": "home"}
@@ -111,8 +111,10 @@ class _CountryFields:
         if type(holder).__name__ in SITUS_MODELS:
             return replace(place, item=holder)
         if place.person is None and isinstance(getattr(holder, "person", None), str):
-            home = getattr(holder, "home", None)  # (of a purchase the home itself, of a refinance its id)
-            home = self.homes.get(home) if isinstance(home, str) else home
+            home = getattr(holder, "home", None) or getattr(holder, "debt", None)
+            home = (
+                self.homes.get(home) if isinstance(home, str) else home
+            )  # (a purchase has the home itself, a refinance its id)
             return replace(place, person=self.checker.people.get(holder.person), item=home)
         return place
 
@@ -163,6 +165,24 @@ class _CountryFields:
                 except UnknownCountryError:
                     continue  # (reported by the checks of the countries)
 
+    def drop(self) -> None:
+        """Take out each term of a country's own law that nobody reads (:func:`drop_unread_terms`)."""
+        for fragment in fragments():
+            for field in fragment.fields:
+                if not field.own or field.values:
+                    continue
+                name = field.path.rpartition(".")[2]
+                for place in list(self.places(field.path)):
+                    stated = _states(place.holder, name) is not None
+                    if place.path.startswith("events["):
+                        continue  # (an event to come is as the household wrote it)
+                    if stated and not self.reads(str(fragment.country), field.read_for, place):
+                        default = type(place.holder).model_fields[name].get_default(call_default_factory=True)
+                        setattr(place.holder, name, default)
+        for person in self.spec.people:
+            if person.tax_history is not None and not person.tax_history.model_dump(exclude_none=True):
+                person.tax_history = None
+
     def report(self, place: _Place, name: str, value: Any, readers: list[tuple[str, CountryField]]) -> None:
         field, checker = readers[0][1], self.checker
         said = f"{name}: {value}" if field.values else name
@@ -174,6 +194,14 @@ class _CountryFields:
         else:
             message = f"{said} is not used: only the rules of {countries} read it, and {why}.{more}"
             checker.warn(where, message, field.fix, "unused_field")
+
+
+def drop_unread_terms(spec: Any, config: Any) -> None:
+    """Leave out of ``spec``, a household saved during a run, what it says in the terms of a country's own law that is not concerned
+    with it: a refinanced mortgage knows what part of it is the U.S.'s acquisition debt, wherever the home is."""
+    from .validate import _SpecChecker
+
+    _CountryFields(_SpecChecker(spec, config)).drop()
 
 
 def check_country_fields(checker: Any) -> None:

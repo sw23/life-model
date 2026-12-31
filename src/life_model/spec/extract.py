@@ -27,7 +27,8 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; what tax
+the state); retired jobs are omitted; a term of one country's law that is not concerned with the household by then is left out of
+one saved during a run (:func:`~life_model.spec.country_fields.drop_unread_terms`); what tax
 returns carry forward, a tax balance not yet settled and the beneficiaries of accounts have no field either (the spec
 reference lists them, "Saving a household during a run").
 """
@@ -56,6 +57,7 @@ from .builder import (
     sorted_housing,
     sorted_pensions,
 )
+from .country_fields import drop_unread_terms
 from .residence import ambiguous_region, default_region_country
 
 
@@ -382,6 +384,8 @@ class _Extractor:
             household = (
                 household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
             )
+        if self.stepped:
+            drop_unread_terms(household, self.config)
         return household if self.source is None else with_ids(self.source, household)
 
     def withdrawal_order(self) -> list | None:

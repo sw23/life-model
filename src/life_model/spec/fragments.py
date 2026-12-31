@@ -336,7 +336,9 @@ class SpecFragment:
             "warning_codes",
         ):
             object.__setattr__(self, name, tuple(getattr(self, name)))
-        own = (one.path for one in self.fields if one.own and not one.values)
+        # (The country's block on a model is one of its ``item_blocks``.)
+        block = f".{self.block_field}"
+        own = (one.path for one in self.fields if one.own and not one.values and not one.path.endswith(block))
         object.__setattr__(self, "legacy_fields", tuple(dict.fromkeys((*self.legacy_fields, *own))))
         for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))

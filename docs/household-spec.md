@@ -119,7 +119,9 @@ The account kinds and events every country shares come from the core fragment (`
 Region field: `state`. Currency: USD.
 
 - Blocks: `us` of [TaxLot](#taxlot), `us` of [TaxHistory](#taxhistory).
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].accounts[].state_tax_exempt`, `people[].accounts[].tax_exempt`, `people[].housing[].mortgage.acquisition_debt`, `people[].housing[].mortgage.grandfathered_debt`, `people[].insurance[].marketplace`, `people[].debts[].qualifying_payments`, `estimated_payments`.
+- Values of neutral fields that are its own: `people[].jobs[].stock_plan.options[].kind: iso`, `people[].accounts[].instrument: i_bond`, `people[].giving[].donation_type: qcd`.
+- Fields that its rules read, and not every country's: `people[].accounts[].community_property`, `people[].housing[].community_property`, `people[].housing[].mortgage.pmi`, `people[].housing[].mortgage.pmi_monthly`, `people[].housing[].mortgage.upfront_insurance`, `events[].cash_funding.pmi`, `events[].cash_funding.pmi_monthly`, `events[].pmi`, `events[].upfront_insurance`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -433,7 +435,7 @@ Builds: `StockOption`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `kind` | `"iso"` \\| `"nso"` |  | **required** |  | Incentive (ISO) or nonqualified (NSO) option. |
+| `kind` | `"iso"` \\| `"nso"` |  | **required** |  | Incentive (iso: a U.S. term, for a job in the U.S.) or nonqualified (nso: its gain is pay when it is exercised). |
 | `exercise_year` | integer | year | **required** |  | Year the option is exercised. |
 | `exercise_cost` | number | money | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
 | `value` | number | money | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
@@ -570,7 +572,7 @@ Builds: `FixedIncomeHolding`.
 |---|---|---|---|---|---|
 | `kind` | `"fixed_income"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. |
+| `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. An i_bond is a U.S. savings bond: for somebody the U.S. taxes, or in the U.S. |
 | `name` | string (optional) |  | — | `FixedIncomeHolding.name` | Issuer or fund name. |
 | `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). An I bond's value with all its interest: TreasuryDirect shows a bond less than five years old without the last three months of interest, so add them. |
 | `rate_pct` | number | percent (warns up to 0.099) | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
@@ -1269,8 +1271,8 @@ Builds: `MarketplaceCoverage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `slcsp_monthly` | number | money/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
-| `advance_monthly` | number \\| `"estimate"` (optional) | money/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income; in the first simulated year, from a year's income at the current rate), or unset (none: the whole credit on the return). |
+| `slcsp_monthly` | number | USD/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
+| `advance_monthly` | number \\| `"estimate"` (optional) | USD/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income; in the first simulated year, from a year's income at the current rate), or unset (none: the whole credit on the return). |
 
 ## DisabilityInsurance
 

@@ -1362,7 +1362,12 @@ lacks.
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
   section): `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
-  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`. Last year's return, which the estimated tax of the
+  `people[].jobs[].payroll`, a business's `sstb`, `estimated_payments`, a health policy's `marketplace`, a mortgage's
+  `acquisition_debt` and `grandfathered_debt`, a holding's `state_tax_exempt` and `tax_exempt`, and a student loan's
+  `qualifying_payments`; and the values `kind: iso` of a stock option, `instrument: i_bond` and `donation_type: qcd`. One table
+  (`countries/us/spec.py`, `fields`) is that list and what the validator goes by: in a household that the U.S. has no say in, an
+  incentive stock option and an I bond are refused (`us_term_abroad`), since the engine would leave their income untaxed, and the
+  others are said to be unused (`unused_field`). Last year's return, which the estimated tax of the
   first year goes by, is in the person's `tax_history.us` (`returns`).
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers

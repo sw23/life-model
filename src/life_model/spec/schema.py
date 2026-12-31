@@ -800,7 +800,9 @@ class StockOption(SpecModel):
 
     CORE_CLASS = "StockOption"
 
-    kind: Literal["iso", "nso"] = spec_field(description="Incentive (ISO) or nonqualified (NSO) option.")
+    kind: Literal["iso", "nso"] = spec_field(
+        description="Incentive (iso: a U.S. term, for a job in the U.S.) or nonqualified (nso: its gain is pay when it is exercised)."
+    )
     exercise_year: Year = spec_field(description="Year the option is exercised.", unit="year")
     exercise_cost: NonNegativeMoney = spec_field(
         description="Strike price times shares (cash paid at exercise).", unit="money", core="StockOption.exercise_cost"
@@ -1147,7 +1149,8 @@ class FixedIncomeAccount(SpecModel):
     kind: Literal["fixed_income"]
     id: Identifier | None = _id_field("account")
     instrument: Literal["cd", "treasury", "i_bond", "bond_fund"] = spec_field(
-        description="Instrument type.", core="FixedIncomeHolding.kind"
+        description="Instrument type. An i_bond is a U.S. savings bond: for somebody the U.S. taxes, or in the U.S.",
+        core="FixedIncomeHolding.kind",
     )
     name: str | None = spec_field(None, description="Issuer or fund name.", core="FixedIncomeHolding.name")
     face: NonNegativeMoney = spec_field(

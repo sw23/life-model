@@ -36,7 +36,12 @@ export const US: CountryForm = {
   pensions: [PENSION],
   events: ["claim_social_security", "convert_to_roth", "expatriate"],
   insurance: ["health", "ltc"],
-  fields: ["healthcare", "roth_conversion", "payroll", "sstb", "estimated_payments", "us"],
+  fields: [
+    "healthcare", "roth_conversion", "payroll", "sstb", "estimated_payments", "us", "marketplace", "state_tax_exempt", "tax_exempt",
+    "community_property", "qualifying_payments", "acquisition_debt", "grandfathered_debt", "pmi", "pmi_monthly",
+    "upfront_insurance", "upfront_insurance_kind",
+  ],
+  values: { kind: { iso: "nso" }, instrument: { i_bond: "cd" }, donation_type: { qcd: "cash" } },
   follow(before, after) {
     return withoutPayForNoHsa(before, withInsuranceDates(before, after));
   },

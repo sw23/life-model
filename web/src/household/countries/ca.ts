@@ -46,6 +46,7 @@ export const CA: CountryForm = {
   events: ["convert_rrsp_to_rrif", "hbp_withdrawal", "fhsa_withdrawal", "fhsa_transfer"],
   insurance: [],
   fields: ["canada", "municipality", "first_time_buyer", "last_lived_in_own_home"],
+  values: {},
   follow(before, after) {
     if (after.age === before.age) return after;
     const older = withAdultYears(before, after);

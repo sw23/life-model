@@ -260,9 +260,11 @@ def _owned_currencies() -> tuple[dict[type[BaseModel], str], dict[tuple[type[Bas
     fields: dict[tuple[type[BaseModel], str], str] = {}
     for fragment in countries:
         own = [model for model, country in registered.items() if country == fragment.country]
+        elsewhere = {one.path for one in fragment.fields if one.read_for == "taxed"}
         for path in fragment.legacy_fields:
             model, name = _legacy_field(path)
-            fields[(model, name)] = fragment.country
+            if path not in elsewhere:  # (what somebody it taxes has can be in another country, and its currency)
+                fields[(model, name)] = fragment.country
             # the field's own models, not another country's
             own += [m for m in _direct_models(model.model_fields[name].annotation) if m not in registered]
         roots[fragment.country] = own
@@ -415,7 +417,11 @@ def _countries_section() -> list[str]:
                 "Fields of the neutral models: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + "."
             )
         for label, chosen in (
-            ("Values of neutral fields that are its own", [one for one in fragment.fields if one.values and one.own]),
+            (
+                "Values of neutral fields that are its own",
+                # (Its elections have a line of their own.)
+                [one for one in fragment.fields if one.values and one.own and one.path != "tax_elections[].election"],
+            ),
             ("Fields that its rules read, and not every country's", [one for one in fragment.fields if not one.own]),
         ):
             named = [f"`{one.path}{': ' if value else ''}{value}`" for one in chosen for value in one.values or ("",)]

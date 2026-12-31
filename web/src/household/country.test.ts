@@ -111,6 +111,29 @@ describe("changing the country", () => {
     expect(setCountry(household, "US").household.people[0].tax_history).toEqual({ us: tax_history.us });
   });
 
+  it("leaves no term of U.S. law behind, in what people have or in what is planned", () => {
+    const mortgage = { original_amount: 1000, rate_pct: 4, term_years: 25, pmi: false, acquisition_debt: 900, upfront_insurance: 9 };
+    const home = { kind: "home", id: "h", purchase_price: 2000, expenses: {}, community_property: true, mortgage };
+    const bond = { kind: "fixed_income", id: "bond", instrument: "i_bond", face: 100, rate_pct: 1, state_tax_exempt: true };
+    const option = { kind: "iso", exercise_year: 2030, exercise_cost: 1, value: 2 };
+    const [job] = american.people[0].jobs ?? [];
+    const household: Household = {
+      ...updatePerson(american, 0, {
+        accounts: [...(american.people[0].accounts ?? []), bond],
+        housing: [home],
+        jobs: [{ ...job, stock_plan: { options: [option] } }],
+        giving: [{ kind: "donation", charity: "Food Bank", amount_annual: 10, donation_type: "qcd" }],
+      } as Partial<Household["people"][number]>),
+      events: [{ action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...home, id: "n" } }],
+    };
+    const next = setCountry(household, "CA").household;
+    const text = JSON.stringify([next.people, next.events]);
+    for (const word of COUNTRIES.US.fields) expect(text).not.toContain(`"${word}"`);
+    expect(next.people[0]).toMatchObject({ giving: [{ donation_type: "cash" }], jobs: [{ stock_plan: { options: [{ ...option, kind: "nso" }] } }] });
+    expect(next.people[0].accounts?.at(-1)).toMatchObject({ id: "bond", instrument: "cd", face: 100 });
+    expect(next.people[0].housing?.[0]).toMatchObject({ kind: "home", mortgage: { original_amount: 1000 } });
+  });
+
   it("leaves no U.S. figures of a tax lot behind, and says so", () => {
     const lots = [{ value: 800, cost_basis: 100, us: { included: 500 } }];
     const household = updatePerson(newHousehold(2026, "US"), 0, { accounts: [{ kind: "brokerage", id: "fund", lots }] });
