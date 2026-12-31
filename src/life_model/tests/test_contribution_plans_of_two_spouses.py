@@ -16,8 +16,9 @@ from ..account.brokerage import BrokerageAccount
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
-from ..policies import ContributionPlan
+from ..policies import ContributionPlan, SavingsPolicy
 from ..spec import build_household, spec_from_model
+from ..work.job import Job, Salary
 from .spec_helpers import fixture_config, minimal, spec_of
 
 
@@ -86,6 +87,7 @@ def _balances(built, months: int = 1) -> dict:
 
 BOTH = {"alex": [("alex_taxable", 2500)], "sam": [("sam_taxable", 2500)]}
 ORDERS = (("alex", "sam"), ("sam", "alex"))
+ORDERED = (("Alex", "Sam"), ("Sam", "Alex"))
 
 
 class TestTheJointAccountIsDivided(unittest.TestCase):
@@ -216,23 +218,68 @@ class TestTheOrderDoesNotCount(unittest.TestCase):
                     for name, balance in found[0].items():
                         self.assertAlmostEqual(other[name], balance, delta=0.02, msg=name)
 
+    def _constructed(self, names: tuple, planned: tuple, titled: str, **policy) -> dict:
+        """Alex and Sam made in the order ``names``, with a joint account titled to ``titled``, and given their plans, or a
+        savings policy, in the order ``planned``; a year of it, with the wages of both."""
+        model = LifeModel(start_year=2026, end_year=2026, config=fixture_config())
+        family = Family(model)
+        people = {n: Person(family, n, 40, 65, spending=Spending(model, base_annual=6000)) for n in names}
+        people["Alex"].get_married(people["Sam"])
+        other = {"Alex": "Sam", "Sam": "Alex"}[titled]
+        joint = BankAccount(people[titled], company="B", balance=9000, interest_pct=0, joint_owner=people[other])
+        BankAccount(people["Sam"], company="Own", balance=500, interest_pct=0)
+        taxable = {n: BrokerageAccount(people[n], company="S", balance=0, growth_pct=0) for n in names}
+        for n in names:
+            Job(
+                people[n], company="Co", role="Work", salary=Salary(model, base_annual={"Alex": 90000, "Sam": 40000}[n])
+            )
+        for n in planned:
+            if policy:
+                people[n].savings_policy = SavingsPolicy(sweep_to=taxable[n], **policy)
+            else:
+                monthly = {"Alex": 6000, "Sam": 9000}[n]
+                people[n].add_contribution_plan(ContributionPlan(taxable[n], amount_annual=12 * monthly))
+        model.checks = "strict"
+        for _ in range(12):
+            model.step()
+        return {"joint": round(joint.balance, 2)} | {n: round(taxable[n].balance, 2) for n in ("Alex", "Sam")}
+
     def test_people_constructed_in_either_order(self):
-        """Without a spec: whoever is made, or has a plan, first."""
-        found = []
-        for names in ORDERS:
-            for planned in ORDERS:
-                model = LifeModel(start_year=2026, end_year=2026, config=fixture_config())
-                family = Family(model)
-                people = {n: Person(family, n, 40, 65, spending=Spending(model, base_annual=0)) for n in names}
-                people["alex"].get_married(people["sam"])
-                BankAccount(people["alex"], company="B", balance=3000, interest_pct=0, joint_owner=people["sam"])
-                taxable = {n: BrokerageAccount(people[n], company="S", balance=0, growth_pct=0) for n in names}
-                for n in planned:
-                    monthly = {"alex": 2000, "sam": 4000}[n]
-                    people[n].add_contribution_plan(ContributionPlan(taxable[n], amount_annual=12 * monthly))
-                model.step()
-                found.append((round(taxable["alex"].balance, 2), round(taxable["sam"].balance, 2)))
-        self.assertEqual(found, [(1000, 2000)] * 4)
+        """Without a spec: whoever is made or has a plan first. A yearly sweep of the joint account goes by
+        name when both sweep it."""
+        for policy in ({}, {"cash_floor": 1000}):
+            for titled in ("Alex", "Sam"):  # (whose title it is can decide the account that Sam's pay goes to)
+                found = [
+                    self._constructed(names, planned, titled, **policy) for names in ORDERED for planned in ORDERED
+                ]
+                with self.subTest(policy=policy, titled=titled):
+                    self.assertGreater(found[0]["Alex"], 0)
+                    self.assertEqual([one for one in found if one != found[0]], [])
+
+    def test_the_same_couple_built_from_a_spec_in_both_orders(self):
+        """With the people and the marriage the other way round, and the wages' tax to keep back."""
+        plans = {"alex": [("alex_roth", 500), ("alex_taxable", 7000)], "sam": [("sam_taxable", 6000)]}
+        for owner in ("alex", "sam"):
+            found = [
+                _balances(
+                    _built(
+                        _couple(
+                            4000,
+                            plans=plans,
+                            marriage=marriage,
+                            listed=listed,
+                            owner=owner,
+                            wages={"alex": 90000, "sam": 40000},
+                            accounts={"sam": [_bank("own", 700)]},
+                        )
+                    ),
+                    months=24,
+                )
+                for marriage in ORDERS
+                for listed in (1, -1)
+            ]
+            with self.subTest(owner=owner):
+                self.assertEqual([other for other in found if other != found[0]], [])
 
 
 if __name__ == "__main__":

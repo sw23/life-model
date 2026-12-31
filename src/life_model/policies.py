@@ -19,7 +19,8 @@ changed or removed, so a running model can change it between months:
   replace it (``person.add_contribution_plan`` replaces the plan for the same account and bucket). A person's plans are
   paid in the order they were added while the cash and a shared limit last. Two spouses whose cash cannot pay for all their
   plans of a month divide what they hold jointly by what each still wants beyond their own money (:func:`_share_cash`),
-  whichever of them is listed first.
+  whichever of them is listed or made first. Where one person's policy does go before another's (two sweeps of one joint
+  account, two conversions up to the top of one bracket), they go by name.
 * :class:`SavingsPolicy` (``person.savings_policy = SavingsPolicy(cash_floor=, sweep_to=)``; None holds
   cash): once a year, after the year's taxes are paid, cash in the owner's banks above ``cash_floor``
   moves to ``sweep_to`` (a brokerage account, a fixed-income holding, a savings account or a
@@ -378,9 +379,8 @@ class PolicyRunner(LifeModelAgent):
             self.people.append(person)
 
     def _living(self) -> "list[Person]":
-        """The living people with a policy, in the order they were made: the head of a couple before their spouse,
-        whichever of them had a policy first."""
-        return sorted((p for p in self.people if not p.is_deceased), key=lambda p: p.unique_id)
+        """The living people with a policy, by name: whoever was made, had a policy or is listed in the marriage first."""
+        return sorted((p for p in self.people if not p.is_deceased), key=lambda p: (p.name, p.age))
 
     def on_year_start(self):
         for person in self._living():
@@ -626,7 +626,7 @@ def _cash_of_each(two, banks, wants, open_plans) -> "list[list[float]]":
     from .people.payment_unit import PaymentUnit
 
     units = [PaymentUnit.for_member(person) for person in two]
-    own, wanted, held, kept = [], [], [], []
+    own, wanted, held = [], [], []
     joint = 0.0
     for i, (person, unit) in enumerate(zip(two, units, strict=True)):
         balances = [(unit._to_unit(b.balance, b.currency), b in banks[1 - i]) for b in banks[i]]
@@ -636,12 +636,13 @@ def _cash_of_each(two, banks, wants, open_plans) -> "list[list[float]]":
             sum(unit._to_unit(wants[i][plan], getattr(plan.account, "currency", None)) for plan in open_plans[i])
         )
         held.append(sum(unit._to_unit(b.balance, b.currency) for b in _spendable_banks(person)))
-        kept.append(held[i] - available_cash_after_tax(person, refresh_ledger=True))
     if two[1] in units[0].members:
-        cash = units[0].bank_account_balance
-        spendable = cash * min((1 - tax / have for tax, have in zip(kept, held, strict=True) if have > 0), default=0.0)
+        both_use = [b for b in _spendable_banks(two[0]) if b in _spendable_banks(two[1])]
+        cash = sum(held) - sum(units[0]._to_unit(b.balance, b.currency) for b in both_use)
+        spendable = cash - max(0.0, unit_tax_holdback(units[0], refresh_ledger=True))
     else:  # two returns, each with tax of its own to keep back
-        wanted = [min(want, have - tax) for want, have, tax in zip(wanted, held, kept, strict=True)]
+        kept = [max(0.0, unit_tax_holdback(unit, refresh_ledger=True)) for unit in units]
+        wanted = [max(0.0, min(want, have - tax)) for want, have, tax in zip(wanted, held, kept, strict=True)]
         spendable = sum(own) + joint - min(kept)
     missing = [max(0.0, want - have) for want, have in zip(wanted, own, strict=True)]
     share = min(1.0, joint / sum(missing)) if sum(missing) > 0 else 0.0
