@@ -575,6 +575,7 @@ def end_penalty_at_death(person, died: datetime.date) -> None:
         us_profile(filer).tax_returns[year] = settled
     # Off the balance due, and what it does not hold is a refund.
     from ....people.payment_unit import BillLine
+    from ..income_rules import US_TAX_CURRENCY
 
     owed = min(saved, record.taxes_owed)
     record.taxes_owed -= owed
@@ -584,7 +585,7 @@ def end_penalty_at_death(person, died: datetime.date) -> None:
         if amount:
             label = f"{prefix}:{person.unique_id}"
             if prefix == "TaxRefund":
-                currency = model.ledger.currency_of(f"TaxDue:{person.unique_id}") if model.multi_currency else None
+                currency = US_TAX_CURRENCY if model.multi_currency else None
                 model.ledger.name_label(label, f"{person.name}'s tax refund due", currency=currency)
             line = BillLine(
                 -amount, FlowKind.PENALTY, person, cause, sink="IRS: estimated tax penalty", from_account=label

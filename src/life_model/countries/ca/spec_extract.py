@@ -48,12 +48,14 @@ def public_pensions(extract: Any) -> list[Any]:
 
 def _cpp(person: Any, given: Any) -> Any:
     """The ``ca_cpp`` entry: what the pension pays now, once it has started, else the statement's estimate with the growth
-    of the average maximum since or the record with the run's years, and any survivor's pension paid now."""
+    of the average maximum since or the record with the run's years, and any survivor's pension paid now. Work in the run is a record
+    for somebody without an entry too: a claim, a death benefit or a survivor's pension can come of it later."""
     from .spec_models import models
 
     standing, claim, year = CA_CPP.standing(person), person.public_pension(CA_CPP.program), person.model.year
     survivor = round(CA_CPP.survivor_pension(person)[0], 2) or None
-    if given is None and claim is None and survivor is None:
+    record = CA_CPP.record_for(person).by_year()
+    if given is None and claim is None and survivor is None and not any(record.values()):
         return None
     fields: dict[str, Any] = {"claim_age": None if claim is None else claim.claim_age}
     if CA_CPP._started(person) is not None:
@@ -62,8 +64,8 @@ def _cpp(person: Any, given: Any) -> Any:
     elif standing.statement_monthly is not None:
         grown = CA_CPP._average(person, year) / CA_CPP._average(person, person.model.start_year)
         fields["statement_at_65_monthly"] = round(standing.statement_monthly * grown, 2)
-    elif claim is not None or CA_CPP.record_for(person).entries:
-        fields["earnings_history"] = CA_CPP.record_for(person).by_year()
+    elif claim is not None or record:
+        fields["earnings_history"] = record
         fields["children_raised"] = None if given is None else given.children_raised
     return models().CanadaCPP(program=CA_CPP.program, survivor_pension_monthly=survivor, **fields)
 
