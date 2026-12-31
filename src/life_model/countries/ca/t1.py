@@ -15,7 +15,7 @@ Line numbers are the T1's, Schedule 2's (amounts transferred from a spouse), Sch
 net income; the minimum tax does not add it back (Income Tax Act, s.127.52(1)). Amounts are not rounded: the forms work to the cent.
 
 **Not on the return:** medical expenses (feature ``health``), the income-tested benefits beside the OAS pension (line 14600;
-none is paid), the disability, caregiver, tuition and student-loan amounts, the Canada workers benefit, and carrying a net
+none is paid), the disability, caregiver, tuition and student-loan amounts, the home buyers' amount (line 31270), the Canada workers benefit, and carrying a net
 capital loss back to an earlier year. What a child changes is in :mod:`~life_model.countries.ca.children`. Every dividend from a Canadian source is an eligible one unless its
 entry says otherwise (``attributes={"eligible": False}``); a foreign dividend is taxed like interest.
 """

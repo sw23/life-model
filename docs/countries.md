@@ -1518,12 +1518,15 @@ of both spouses:
 
 **What the returns leave out.** These hold for the features marked done:
 
-- *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
+- *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition, moving expenses and the home
+  buyers' amount (line 31270, 10,000 for a first home, which saves 1,400) are not claimed.
   A net capital loss is carried forward, never back. The Canada caregiver amount, the disability amounts and the Canada
   workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
-  dependant. The 2027 amounts the CRA marks as proposed are used as published.
+  dependant, and can split the pension of the months they were married in. The 2027 amounts the CRA marks as proposed are used as published.
 - *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
-  child care), and tax withheld on pension income that a couple splits stays with the spouse who received it.
+  child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
+  employer (the same `company`) share its CPP and EI maximums and the month's CPP exemption, but income tax is withheld from
+  each as if it were the only one, so a balance is due in April.
   Instalments follow the prior-year option.
 - *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
   monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
