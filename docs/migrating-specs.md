@@ -505,7 +505,12 @@ household, from a file or as it was saved in the browser.
 | Earlier | Now |
 |---|---|
 | `canada.home_purchases[]` with `home` and `month` | The month in that home's `purchase_year` |
-| `accounts[].canada.last_lived_in_own_home` | `canada.last_lived_in_own_home[]` with `person` and `year` |
+| `canada.earlier_returns[]` with `person` | `returns[]` in that person's `tax_history.canada` |
+| `canada.designated_years[]` with `person` and `years` | `designated_years`, a list of years, in that person's `tax_history.canada` |
+| `canada.last_lived_in_own_home[]` with `person` and `year` | `last_lived_in_own_home`, a year, in that person's `tax_history.canada` |
+| `accounts[].canada.last_lived_in_own_home` | The same field of the account's owner |
+| `canada.child_benefit_recipients[]` with `person` | `tax_elections[]` with `election: child_benefit_recipient` and the `person` |
+| `people[].tax_history.ira_deducted_after_70_half` | The same field in `people[].tax_history.us` |
 | `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
 | `housing[].canada` | Gone: it set nothing |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
@@ -520,6 +525,8 @@ people:
       - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025, expenses: {property_tax_pct: 1}}
 canada:
   home_purchases: [{home: house, month: 2025-11}]
+  earlier_returns: [{person: alex, year: 2025, net_income: 47000}]
+  child_benefit_recipients: [{person: alex}]
 
 # Now
 people:
@@ -528,11 +535,16 @@ people:
       - {kind: tfsa, country: CA, balance: 20000}
     housing:
       - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025-11, expenses: {property_tax_pct: 1}}
-canada:
-  last_lived_in_own_home: [{person: alex, year: 2023}]
+    tax_history:
+      canada: {returns: [{year: 2025, net_income: 47000}], last_lived_in_own_home: 2023}
+tax_elections:
+  - {election: child_benefit_recipient, person: alex}
 ```
 
-Each person who owned a home that was sold before the run now has an entry, with or without a registered account.
+The household has no `canada` block any more. What a person's returns from before the run leave for it is in their `tax_history`,
+under `us` or `canada`. Everybody who owned a home that was sold before the run gives its year there, with or without a registered
+account. The script stops at an entry of the old block for a `person` who is not in the household: correct the id, or
+remove the entry.
 
 ## What to update by hand
 
