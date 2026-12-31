@@ -110,8 +110,10 @@ match looks harmless, ask the owner.
   `draw_rank` (`class_draws`, from each account type's `waterfall_draws`; unranked kinds after the ranked ones), and
   the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats. A person's like accounts
   (two IRAs, two cards) go by registry order: the canonical order for a spec-built model, else the stable order the first
-  month puts them in (`ModelRegistries.put_in_order`: `account/draw_order.py`, lowest stated rate first, then name), so
-  build order decides nothing but which one money without a named destination goes to (`PersonRegistry.first`); optional household-wide
+  month puts them in (`ModelRegistries.put_in_order`: `account/draw_order.py`, lowest rate first, then name, balance and the
+  other terms). Build order still decides two things: which one money without a named destination goes to
+  (`PersonRegistry.first`), and which of two that are alike in every term is drawn first, which matters when something
+  names one of them (a contribution plan, a savings policy). Optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
   unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Payment units that can use the same account
