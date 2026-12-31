@@ -157,7 +157,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         rrsp_deduction=_rrsp_deduction(member, year),
         fhsa_deduction=_fhsa_deduction(member, year),
         final=_died_in(member, year),
-        split_share=_months_married(member, year),
+        split_share=_part_married(member, year),
         widowed=getattr(member, "spouse_death_year", None) == year,
         dependants=dependants(member, year, law.ontario.tax_reduction_dependant_age),
         eligible_dependant_income=eligible_dependant_income(member, year, law.federal),
@@ -184,12 +184,15 @@ def age_on_return(member: Any, year: int) -> int:
     return member.age if _died_in(member, year) else member.age_in(year)
 
 
-def _months_married(member: Any, year: int) -> float:
-    """The part of ``year`` a survivor was married, through the month their spouse died (Form T1032, line 18); 1.0 for anyone
-    else, the spouse who died included."""
-    if getattr(member, "spouse_death_year", None) != year:
-        return 1.0
-    return member.spouse_death_month / MONTHS
+def _part_married(member: Any, year: int) -> float:
+    """The part of ``member``'s ``year`` (which a death ends) that they were married in: the months from the one of a marriage
+    in it, through the one their spouse died in (Form T1032, line 18; Income Tax Act, s.60.03(1): the months "at any time
+    during which" the two were married). 1.0 for a marriage that lasted the year, and for somebody who is not married."""
+    in_year = _last_month(member, year)
+    last = member.spouse_death_month if member.spouse_death_year == year else in_year
+    married = member.profile("CA").married_on
+    first = married[1] if married is not None and married[0] == year else 1
+    return max(0, last - first + 1) / in_year
 
 
 def _rrsp_deduction(member: Any, year: int) -> float:

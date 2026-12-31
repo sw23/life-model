@@ -309,6 +309,8 @@ class CAProfile(CountryProfile):
         self.designated_before: frozenset[int] = frozenset()
         #: The year the person married their spouse, None for a marriage from before the run.
         self.married_in: int | None = None
+        #: The year and month of that marriage, None for one from before the run.
+        self.married_on: tuple[int, int] | None = None
         #: The Canada Pension Plan: the statement, the pension in payment, children raised and spouses who died.
         self.cpp = CPPStanding()
         #: Old Age Security: the years stated and the pension awarded.
@@ -382,7 +384,8 @@ class CAProfile(CountryProfile):
         """Keep the year of a marriage in the run. The couple's benefits are figured on both incomes from the next month (once
         both are married: the engine tells each in turn)."""
         model = self.person.model
-        self.married_in = model.year if has_started(model) else None
+        self.married_on = (model.year, model.month) if has_started(model) else None
+        self.married_in = None if self.married_on is None else self.married_on[0]
         if spouse.spouse is self.person and self.country in spouse.profiles:
             refigure(family_of(self.person))
 
