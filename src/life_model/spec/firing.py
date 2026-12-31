@@ -100,11 +100,11 @@ class FiringOrder:
         }
 
     def _before(self, event: Any) -> list[Any]:
-        """The events that ``event`` follows when they are of its day."""
+        """The events that ``event`` follows when they are of its day, each once."""
         found = [self._added_by.get(target) for _, target in event_targets(event)]
         if event.at.relative is not None:
             found.append(self._by_id.get(event.at.relative.after))
-        return [other for other in found if other is not None and other is not event]
+        return list({id(other): other for other in found if other is not None and other is not event}.values())
 
     def key(self, event: Any, _following: tuple[int, ...] = ()) -> tuple | None:
         """The sort key of ``event`` (None: its date does not resolve). It is the natural one, or that of the event it

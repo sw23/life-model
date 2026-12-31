@@ -13,6 +13,7 @@ import warnings
 
 from ..lifeevents import LifeEvents
 from ..spec import build_household, spec_from_model, validate_spec
+from ..spec.firing import FiringOrder
 from ..spec.validate import _SpecChecker
 from .spec_helpers import fixture_config, minimal, spec_of
 
@@ -116,6 +117,29 @@ class TestWhatAnEventAddsTheSameDay(unittest.TestCase):
         saved = _built(spec_from_model(built.model).model_dump(mode="json", exclude_none=True, by_alias=True))
         saved.model.run()
         self.assertAlmostEqual(saved.items["new"].balance, 1000, places=2)
+
+
+class TestTheWorkOfTheOrder(unittest.TestCase):
+    def test_an_event_that_names_and_is_relative_to_the_one_before(self):
+        """The two reasons to follow one event count once, so a chain of them is not followed twice at each link."""
+        events = []
+        for i in range(12):
+            at = {"relative": {"after": f"e{i - 1}", "years": 0}} if i else "2027-03"
+            job = f"n{i - 1}" if i else "job"
+            events.append(_event("change_job", at, id=f"e{i}", job=job, stop=True, new_job={**JOB, "id": f"n{i}"}))
+        spec = spec_of(_household(*events))
+        asked = []
+
+        def natural(event):
+            asked.append(event.id)
+            return "the day", (spec.events.index(event),)
+
+        order = FiringOrder(spec.events, natural)
+        keys = [order.key(event) for event in spec.events]
+        self.assertEqual(keys, sorted(keys))
+        asked.clear()
+        order.key(spec.events[-1])
+        self.assertLessEqual(len(asked), 2 * len(events))
 
 
 class TestTheValidatorsOrder(unittest.TestCase):
