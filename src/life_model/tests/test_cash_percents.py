@@ -12,6 +12,7 @@ from pydantic import ValidationError
 
 from ..model import EventKind
 from ..spec import build_household, dumps, loads, validate_spec
+from ..spec.migrate import migrate_data
 from .spec_helpers import fixture_config, minimal, spec_of
 from .test_mortgage_prepayment import prepayment_inputs
 
@@ -76,12 +77,24 @@ class TestTheSpec(unittest.TestCase):
                     spec_of(data)
 
     def test_a_fraction_is_flagged(self):
-        for data, path in (
-            (_purchase(cash_pct=0.5), "events[0].cash_funding.cash_pct"),
-            (prepayment_inputs(cash_pct=0.5), "events[1].cash_pct"),
-        ):
-            with self.subTest(path=path):
-                self.assertIn(path, [one.path for one in validate_spec(spec_of(data)) if one.level == "warning"])
+        """1 is one percent, and all of the cash to somebody who thinks of a fraction."""
+        for share, meant in ((0.5, "50"), (1, "100"), (1.5, None), (0, None)):
+            for data, path in (
+                (_purchase(cash_pct=share), "events[0].cash_funding.cash_pct"),
+                (prepayment_inputs(cash_pct=share), "events[1].cash_pct"),
+            ):
+                with self.subTest(path=path, share=share):
+                    found = [one.fix for one in validate_spec(spec_of(data)) if one.path == path]
+                    self.assertEqual(found, [] if meant is None else [f"did you mean {meant}?"])
+
+    def test_a_share_under_its_earlier_name_is_converted(self):
+        data = _purchase(down_payment_fraction=1)
+        data["events"].append({"action": "prepay_mortgage", "home": "home", "cash_fraction": 1})
+        buys, pays = migrate_data(data)[0]["events"]
+        self.assertEqual((buys["cash_funding"]["cash_pct"], pays["cash_pct"]), (100, 100))
+        self.assertEqual(
+            [one for one in validate_spec(spec_of(_purchase(cash_pct=100))) if one.code == "fraction_percent"], []
+        )
 
     def test_it_round_trips(self):
         for data in (_purchase(cash_pct=50), prepayment_inputs(cash_pct=50)):

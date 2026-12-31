@@ -58,6 +58,7 @@ NYS_KEY = "x-not-yet-supported"
 UNIT_KEY = "x-unit"
 CORE_KEY = "x-core"
 ABOVE_ONE_KEY = "x-typical-above-one"
+DOUBTFUL_ONE_KEY = "x-doubtful-one"
 
 
 def spec_field(
@@ -68,6 +69,7 @@ def spec_field(
     core: str | None = None,
     not_yet_supported: str | None = None,
     typical_above_one: bool = False,
+    doubtful_one: bool = False,
     **kwargs: Any,
 ) -> Any:
     """A ``pydantic.Field`` carrying the spec metadata (unit, core mapping, support status).
@@ -85,6 +87,8 @@ def spec_field(
             for the field while the marker is present.
         typical_above_one: For ``_pct`` fields whose real-world values are normally above 1
             (growth, contribution, interest rates): a value in ``(0, 1)`` triggers a warning.
+        doubtful_one: With ``typical_above_one``, for a share that is normally all of something: 1 triggers the
+            warning too, as it can be meant as 100%.
     """
     extra: dict[str, Any] = {}
     if unit is not None:
@@ -96,6 +100,8 @@ def spec_field(
         description = f"{description} NOT YET SUPPORTED ({not_yet_supported}): rejected by the validator."
     if typical_above_one:
         extra[ABOVE_ONE_KEY] = True
+    if doubtful_one:
+        extra[DOUBTFUL_ONE_KEY] = True
     return Field(default, description=description, json_schema_extra=extra or None, **kwargs)
 
 
@@ -3912,6 +3918,7 @@ class HomeCashFunding(SpecModel):
         "down (not a percent of the price). minimum_down_payment is put down in any case.",
         unit="percent",
         typical_above_one=True,
+        doubtful_one=True,
     )
     extra_down_payment: ClosingMoney = spec_field(
         0.0, description="Cash to put down on top of cash_pct, subject to available funds.", unit="money"
@@ -4291,6 +4298,7 @@ class MortgagePrepaymentEvent(EventBase):
         description="Percent of the bank cash above the tax holdback and cash_floor to pay.",
         unit="percent",
         typical_above_one=True,
+        doubtful_one=True,
     )
     cash_floor: NonNegativeMoney = spec_field(
         0.0, description="Spendable cash to retain in addition to the tax holdback.", unit="money", allow_inf_nan=False

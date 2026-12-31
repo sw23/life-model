@@ -227,14 +227,18 @@ def not_yet_supported_findings(spec: s.HouseholdSpec) -> list[Finding]:
 
 
 def fraction_percent_findings(spec: s.HouseholdSpec) -> list[Finding]:
-    """Warn for ``_pct`` fields holding a fraction where the typical value is above 1."""
+    """Warn for ``_pct`` fields holding a fraction where the typical value is above 1, or 1 where all of something is
+    typical."""
     findings: list[Finding] = []
     for path, model in _walk(spec, ""):
         for name, info in type(model).model_fields.items():
-            if not _extra(info).get(s.ABOVE_ONE_KEY):
+            extra = _extra(info)
+            if not extra.get(s.ABOVE_ONE_KEY):
                 continue
             value = getattr(model, name)
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 1:
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                continue
+            if 0 < value < 1 or (value == 1 and extra.get(s.DOUBTFUL_ONE_KEY)):
                 findings.append(_fraction_finding(f"{path}.{name}" if path else name, value))
     return findings
 
