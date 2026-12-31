@@ -130,10 +130,11 @@ class Family(LifeModelAgent):
             unit.settle_month()
 
     def on_year_end(self):
-        # After December's bills: each payment unit settles the year's taxes.
+        # After December's bills: each payment unit settles the year's taxes, those that can still book a gain on another's
+        # return first.
         units = PaymentUnit.build(self)
         PaymentUnit.allocate_floor_budgets(units)
-        for unit in units:
+        for unit in PaymentUnit.in_settlement_order(units):
             unit.settle_year()
 
     def collect_stats(self):

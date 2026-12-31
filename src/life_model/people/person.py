@@ -1550,12 +1550,13 @@ class Person(LifeModelAgent):
         """Total balance across this person's taxable brokerage accounts."""
         return sum(account.balance for account in self.brokerage_accounts)
 
-    def preview_brokerage_gain(self, amount: float) -> tuple[float, float]:
+    def preview_brokerage_gain(self, amount: float, owners: "list[Person] | None" = None) -> tuple[float, float]:
         """Preview the ``(long_term, short_term)`` gains withdrawing ``amount`` would realize.
 
         Mirrors ``withdraw_from_brokerage_accounts``' account order exactly but mutates nothing,
         so the settlement solver can size a brokerage draw (and its capital-gains tax) before
-        committing the sale.
+        committing the sale. With ``owners``, only their share of it: half the gain on an account held jointly with somebody
+        else is the other's.
         """
         remaining = amount
         long_term = 0.0
@@ -1565,6 +1566,10 @@ class Person(LifeModelAgent):
                 break
             take = min(remaining, account.balance)
             lot_long, lot_short = account.preview_gain(take)
+            if owners is not None and account.joint_owner is not None:
+                share = sum(share for owner, share in account.income_owners() if owner in owners)
+                if share != 1.0:
+                    lot_long, lot_short = lot_long * share, lot_short * share
             long_term += lot_long
             short_term += lot_short
             remaining -= take

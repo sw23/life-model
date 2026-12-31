@@ -284,6 +284,8 @@ class PaymentUnit:
         # The year the unit settles: its tax tables are that year's (``config``).
         self._config_year = members[0].model.year
         self._coordinator: TaxCoordinator | None = None
+        #: Whether the year-end adjustments were made (:meth:`_prepare_year_end`).
+        self._prepared = False
         # Each tax system's checks of the grouping (the U.S. warns when spouses declare different states).
         for system in registered_tax_systems():
             system.on_payment_unit(self)
@@ -825,6 +827,11 @@ class PaymentUnit:
         the tax with that netting previewed (:meth:`TaxCoordinator.tax_with
         <life_model.tax_coordinator.TaxCoordinator.tax_with>`).
         """
+        self._raise_for_bills(bills)
+        self.coordinator.realize_gains()
+
+    def _raise_for_bills(self, bills: float) -> None:
+        """The draws of :meth:`_fund_bills`."""
         coordinator = self.coordinator
         for source in self.draw_order:
             if source == "cash":
@@ -854,7 +861,6 @@ class PaymentUnit:
                     # Sub-cent gaps are fixed-point residue from the sized steps, not a real shortfall.
                     if gap < 0.005 or self._raise_cash(source, gap) < 0.005:
                         break
-        coordinator.realize_gains()
 
     @property
     def brokerage_balance(self) -> float:
@@ -913,7 +919,7 @@ class PaymentUnit:
         remaining = gross
         for member in self._members_for("taxable"):
             take = min(max(remaining, 0.0), self._sale_value(member))
-            long_term, short_term = member.preview_brokerage_gain(take) if take > 0 else (0.0, 0.0)
+            long_term, short_term = member.preview_brokerage_gain(take, self.members) if take > 0 else (0.0, 0.0)
             # A system with its own record of basis figures the gain on the accounts sold from it.
             sale = ProspectiveSale(member, self._in_bank_currency(take, member))
             entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, origin=sale)))
@@ -1425,6 +1431,48 @@ class PaymentUnit:
     # Year-end settlement
     # ------------------------------------------------------------------
 
+    def _prepare_year_end(self) -> None:
+        """The year's settlement-time adjustments, once, before anything is sized against the tax (the U.S.:
+        half of self-employment tax, taxable dependent care benefits, the Form 8814 inclusion, the IRA and
+        Roth phase-outs and the student loan interest deduction; countries/us/tax/household.py)."""
+        if not self._prepared:
+            self._prepared = True
+            self.coordinator.prepare_year_end()
+
+    @property
+    def _sells_for_others(self) -> bool:
+        """Whether a December sale of this unit can put a gain on another unit's return: a member holds the title of a
+        brokerage account they own jointly with somebody outside the unit, and the unit settles by a waterfall draw."""
+        shared = any(
+            owner not in self.members
+            for member in self.members
+            for account in member.brokerage_accounts
+            for owner, _ in account.income_owners()
+        )
+        return shared and not self.pays_during_year
+
+    @staticmethod
+    def in_settlement_order(units: "list[PaymentUnit]") -> "list[PaymentUnit]":
+        """``units`` in the order they settle the year: first those whose December sale can put a gain on another's return,
+        so that no return is settled before the gains on it. When several can, each sells what its tax needs, and again what
+        the others' sales add to it, before any settles."""
+        first = [unit for unit in units if unit._sells_for_others] if len(units) > 1 else []
+        if not first:
+            return units
+        if len(first) > 1:
+            for _ in range(20):
+                if not sum(unit._raise_ahead() for unit in first):
+                    break
+        return first + [unit for unit in units if unit not in first]
+
+    def _raise_ahead(self) -> bool:
+        """Raise the cash the year's tax needs so far, ahead of :meth:`settle_year`; whether any was needed."""
+        self._prepare_year_end()
+        before = self.bank_account_balance
+        with self.members[0].model.ledger.caused_by(f"fund {self.members[0].model.year} taxes"):
+            self._raise_for_bills(0.0)
+        return self.bank_account_balance - before >= 0.005
+
     def settle_year(self):
         """Settle the tax year for this unit (in December, after the month's bills): the year's
         taxes, from the year's income ledger, in every tax system taxing a member.
@@ -1440,10 +1488,7 @@ class PaymentUnit:
         year = model.year
         coordinator = self.coordinator
 
-        # The year's settlement-time adjustments, once, before anything is sized against the tax (the U.S.:
-        # half of self-employment tax, taxable dependent care benefits, the Form 8814 inclusion, the IRA and
-        # Roth phase-outs and the student loan interest deduction; countries/us/tax/household.py).
-        coordinator.prepare_year_end()
+        self._prepare_year_end()
 
         if self.pays_during_year:
             self._settle_year_paid_as_you_go()
