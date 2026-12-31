@@ -73,16 +73,38 @@ def year_to_date(extract: Any) -> dict[str, Any]:
         for month, amount, country in profile.acb_pools.gains.get((person.unique_id, year), ())
     ]
     housing = housing_paid((person,), year)
-    found |= {"rent_paid": housing.rent, "property_tax_paid": housing.property_tax}
     found |= _plans(profile, year)
     if person.is_deceased:
         found["child_care_paid"] = {child.name: paid for child, paid in profile.care_paid}
         found["children_left"] = [child.name for child in profile.children_left]
     said = {name: value for name, value in found.items() if value or name == "fhsa_contributed"}
+    follows = _housing_of(person)
+    for name, paid, as_now in (
+        ("rent_paid", housing.rent, follows.rent),
+        ("property_tax_paid", housing.property_tax, follows.property_tax),
+    ):
+        if abs(paid - as_now) > HALF_CENT:
+            said[name] = paid
     earned = CA_CPP.record_for(person).entry(year)
     if abs((0.0 if earned is None else earned.amount) - _pensionable_so_far(person)) > HALF_CENT:
         said["pensionable_earnings"] = 0.0 if earned is None else earned.amount
     return {"canada": said} if said else {}
+
+
+def _housing_of(person: Any) -> HousingPaid:
+    """The rent and the property tax of the months of the year before this one, in CAD, for the rentals and the homes the person
+    has now."""
+    model = person.model
+    months = range(model.first_month_of_year, model.month)
+    rent = sum(
+        one.monthly_rent * sum(_rate(model, one.currency, month) for month in months) for one in person.apartments
+    )
+    share = 1 / len(months) if months else 0.0
+    taxed = sum(
+        home.property_tax_paid_this_year * share * sum(_rate(model, home.currency, month) for month in months)
+        for home in person.homes
+    )
+    return HousingPaid(rent, taxed)
 
 
 def _pensionable_so_far(person: Any) -> float:
@@ -318,6 +340,10 @@ def resume(build: Any) -> None:
         record.add(earned, person.model.year)
     if so_far is not None:
         _resume_year(build, so_far)
+    follows = _housing_of(person)
+    rent, taxed = (getattr(so_far, name, None) for name in ("rent_paid", "property_tax_paid"))
+    paid = HousingPaid(follows.rent if rent is None else rent, follows.property_tax if taxed is None else taxed)
+    person.profile(CA).housing_so_far = (person.model.year, paid)
     contributed, transferred = (getattr(so_far, name, None) for name in ("fhsa_contributed", "fhsa_transferred"))
     if contributed or transferred or "fhsa" in person.profile(CA).rooms:
         fhsa = room_state(person, kind_for(CA, "fhsa"), person.model.year)
@@ -427,8 +453,6 @@ def _resume_year(build: Any, given: Any) -> None:
     gains = [(one.month, one.amount, one.country or CA) for one in given.capital_gains or ()]
     if gains:
         profile.acb_pools.gains[person.unique_id, year] = gains
-    if given.rent_paid or given.property_tax_paid:
-        profile.housing_so_far = (year, HousingPaid(given.rent_paid or 0.0, given.property_tax_paid or 0.0))
     plan = profile.hbp
     if given.rrsp_contributed:
         rrsp = room_state(person, kind_for(CA, "rrsp"), year)

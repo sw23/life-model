@@ -1974,8 +1974,8 @@ What the Canadian return and benefits of a year under way have of its months bef
 | `pensionable_earnings` | number (optional) | CAD | — |  | Earnings of the year so far for the Canada Pension Plan, where a year of earnings_history does not say it: somebody who works while the pension is paid gets a post-retirement benefit for them next January. Unset: the person's wages and business profit of the year so far. |
 | `lump_sums` | map[string → number] (optional) | CAD | — |  | Lump sums paid by a pension so far, by the id of its account: the rate withheld from the next one goes by them together. |
 | `capital_gains` | list[[CanadaGain](#canadagain)] (optional) |  | — |  | Capital gains and losses on holdings outside registered plans. |
-| `rent_paid` | number (optional) | CAD | — |  | Rent paid so far, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
-| `property_tax_paid` | number (optional) | CAD | — |  | Property tax paid so far, the same way. |
+| `rent_paid` | number (optional) | CAD | — |  | Rent paid so far, for the Ontario Trillium Benefit. Unset: that of the rentals the person has, for each month. |
+| `property_tax_paid` | number (optional) | CAD | — |  | Property tax paid so far, for the same benefit. Unset: that of the homes the person has (housing[].year_to_date). |
 | `rrsp_contributed` | map[integer → number] (optional) | CAD | — |  | RRSP contributions of the year by the end of each month that had one: the person's, a spouse's plan included. |
 | `rrsp_contributed_own` | map[integer → number] (optional) | CAD | — |  | The part of them in the person's own plans. Unset: all of it. |
 | `rrsp_deduction_limit` | number (optional) | CAD | — |  | For somebody who died this year (relationships.final_returns): their RRSP deduction limit of the year, from the notice of assessment. A living person's is the opening_room of an RRSP. |

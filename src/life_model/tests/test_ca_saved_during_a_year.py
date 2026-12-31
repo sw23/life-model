@@ -144,7 +144,7 @@ class TestTheYearsReturn(SavedHouseholdCase):
         business = {"kind": "self_employed", "id": "job", "business": "Example Analytics", "net_profit_annual": 60_000}
         pat = resident("Pat", "1970-06", [bank(80_000)], jobs=[business], housing=[flat])
         saved = self.assert_goes_on(in_canada(pat, end=2029), 6, 12, 18, 24)
-        self.assertAlmostEqual(saved[6].people[0].year_to_date.canada.rent_paid, 9_000)
+        self.assertIsNone(saved[6].people[0].year_to_date.canada)  # the rental tells what was paid
         (filed,) = (one for one in saved[12].canada.earlier_returns if one.year == 2026)
         self.assertGreater(filed.net_tax_owing, 5_000)
         self.assertGreater(filed.cpp_payable, 3_000)

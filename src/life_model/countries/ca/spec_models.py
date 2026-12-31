@@ -600,11 +600,15 @@ def models() -> CASpecModels:
         )
         rent_paid: s.NonNegativeMoney | None = s.spec_field(
             None,
-            description="Rent paid so far, for the Ontario Trillium Benefit. A couple gives it on one of the two.",
+            description="Rent paid so far, for the Ontario Trillium Benefit. Unset: that of the rentals the person has, for each "
+            "month.",
             unit="money",
         )
         property_tax_paid: s.NonNegativeMoney | None = s.spec_field(
-            None, description="Property tax paid so far, the same way.", unit="money"
+            None,
+            description="Property tax paid so far, for the same benefit. Unset: that of the homes the person has "
+            "(housing[].year_to_date).",
+            unit="money",
         )
         rrsp_contributed: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] | None = s.spec_field(
             None,
