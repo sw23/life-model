@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compactMoney, niceTicks, yearRanges } from "./format";
+import { compactMoney, money, niceTicks, yearRanges } from "./format";
 
 it("joins neighboring years", () => {
   expect(yearRanges([2030, 2031, 2032, 2040])).toBe("2030–2032, 2040");
@@ -15,4 +15,9 @@ it("covers the data with round ticks that include zero", () => {
   expect(niceTicks(-40, 100)).toEqual([-50, 0, 50, 100]);
   expect(niceTicks(-1, 100)).toEqual([0, 50, 100]);
   expect(niceTicks(0, 0)).toEqual([0, 1]);
+});
+
+it("has no minus sign before an amount that rounds to zero", () => {
+  expect([-0.4, -0, -0.6, 0.4].map((value) => money(value))).toEqual(["$0", "$0", "-$1", "$0"]);
+  expect([-0.4, -1200].map((value) => compactMoney(value))).toEqual(["$0", "-$1.2K"]);
 });
