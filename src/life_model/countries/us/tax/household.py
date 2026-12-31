@@ -826,6 +826,11 @@ def _ira_deduction_range(unit: "USFilingUnit", member: "Person"):
     return None
 
 
+def ira_deduction_can_be_cut(unit: "USFilingUnit", member: "Person") -> bool:
+    """Whether ``member`` has put money in a traditional IRA this year whose deduction the return's income limits."""
+    return _ira_contributions(member, "traditional") > 0 and _ira_deduction_range(unit, member) is not None
+
+
 def _ira_deduction_allowed(
     unit: "USFilingUnit", member: "Person", contributed: float, limit: float, magi: float
 ) -> float:
@@ -876,10 +881,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
     forms = {member.unique_id: Form8606(member) for member in unit.members}
     contributions = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
-    limited = {
-        member.unique_id: contributions[member.unique_id] > 0 and _ira_deduction_range(unit, member) is not None
-        for member in unit.members
-    }
+    limited = {member.unique_id: ira_deduction_can_be_cut(unit, member) for member in unit.members}
     for key, form in forms.items():
         if limited[key]:
             form.figure_before_the_deduction(contributions[key])
@@ -935,6 +937,39 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
         if roth - allowed > 0.005:
             taxed = return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI) or taxed
     return taxed
+
+
+def conversion_income(unit: "USFilingUnit", member: "Person", gross: float) -> float:
+    """What the return's ordinary income is more, at the year end, than the ledgers have now, with a conversion of ``gross``
+    dollars from ``member``'s traditional IRAs: its taxable part, what it takes off the members' IRA deductions, and what
+    the year's Form 8606 makes of the earlier distributions (:func:`_apply_ira_phaseouts`). Nothing is posted."""
+    from ..agents.traditional_ira import ira_contribution_limit
+
+    now = sum(_ira_distribution_income(m) for m in unit.members)
+    people = []
+    counted = 0.0
+    for person in unit.members:
+        form, more = Form8606(person), gross if person is member else 0.0
+        contributed = _ira_contributions(person, "traditional")
+        range_ = _ira_deduction_range(unit, person) if contributed > 0 else None
+        out = form.distributed + more
+        if range_ is None:
+            counted += out - form.untaxed(more=more)
+        else:
+            counted += out - form.untaxed_before_the_deduction(contributed, more)
+        people.append((person, form, more, contributed if range_ is not None else None, out))
+    with unit.capital_losses_netted():
+        magi = sum(_agi_before_ira_deduction(unit)) + counted - now
+    income = -now
+    for person, form, more, contributed, out in people:
+        nondeductible = None
+        if contributed is not None:
+            limit = ira_contribution_limit(person, person.model.year)
+            eligible = min(contributed, ira_compensation_limit(unit, person))
+            nondeductible = contributed - _ira_deduction_allowed(unit, person, eligible, limit, magi)
+            income += nondeductible - form.record.nondeductible
+        income += out - form.untaxed(contributed=contributed, nondeductible=nondeductible, more=more)
+    return income
 
 
 def _ira_distribution_income(member: "Person") -> float:

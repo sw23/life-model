@@ -22,7 +22,7 @@ from ...ledger import FlowKind
 from ...model import Event
 from ...tax.income import preserved_income
 from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
-from .ira_year import IRADistribution, from_dollars, in_dollars
+from .ira_year import Form8606, IRADistribution, from_dollars, in_dollars
 from .profile import us_profile
 
 if TYPE_CHECKING:
@@ -141,6 +141,47 @@ def _conversion_room(person: "Person", rate_pct: float) -> float:
     return low
 
 
+def _has_ira_basis_or_limit(person: "Person") -> bool:
+    """Whether what the return taxes of a conversion depends on more than its amount: the person's IRAs hold basis, or the
+    year has contributions whose deduction the return can cut (:func:`~.tax.household.conversion_income`)."""
+    from ...people.payment_unit import PaymentUnit
+    from .tax.household import ira_deduction_can_be_cut
+
+    unit = PaymentUnit.for_member(person).coordinator.filing_unit("US").state
+    return Form8606(person).basis > 0 or any(ira_deduction_can_be_cut(unit, member) for member in unit.members)
+
+
+def _gross_to_fill(person: "Person", rate_pct: float, available: float) -> float:
+    """The conversion, at most ``available`` dollars, that brings the return's ordinary taxable income at the year end to
+    the top of the ``rate_pct`` bracket. What of it is not taxed and what it takes off the IRA deduction are figured as the
+    return will."""
+    from ...people.payment_unit import PaymentUnit
+    from .tax.household import conversion_income
+
+    unit = PaymentUnit.for_member(person).coordinator.filing_unit("US").state
+    top = bracket_top(person, rate_pct)
+
+    def ordinary(gross: float) -> float:
+        return unit.get_income_taxes_due(conversion_income(unit, person, gross)).taxable_ordinary
+
+    without = ordinary(0.0)
+    if ordinary(available) <= max(top, without) + 0.005:
+        low = available
+    elif without >= top:
+        low = 0.0
+    else:
+        low, high = 0.0, available
+        while high - low >= 0.5:
+            mid = (low + high) / 2
+            if ordinary(mid) > top:
+                high = mid
+            else:
+                low = mid
+    # Re-post the taxable Social Security share for the year's income without the prospective amount.
+    unit.get_income_taxes_due()
+    return low
+
+
 def convert_to_roth(
     person: "Person",
     amount: float | None = None,
@@ -185,7 +226,9 @@ def convert_to_roth(
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
-    if fill_bracket_pct is not None:
+    if fill_bracket_pct is not None and not isinstance(source, Job401kAccount) and _has_ira_basis_or_limit(person):
+        gross = _gross_to_fill(person, fill_bracket_pct, available)
+    elif fill_bracket_pct is not None:
         room = conversion_room(person, fill_bracket_pct, refresh_ledger=True)
         gross = room / taxable_fraction if taxable_fraction > 0 else available
     else:

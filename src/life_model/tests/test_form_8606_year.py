@@ -201,5 +201,27 @@ class TestAContributionDeductibleInPart(_Case):
         self.assertAlmostEqual(self.basis(), 0)
 
 
+class TestFillingABracket(_Case):
+    """A conversion to the top of the 24% bracket, 201,775 of taxable income for a single person in 2026, counts what of it
+    the year's form leaves untaxed and the contributions the return does not let Alex deduct."""
+
+    def filled(self, wages, balance):
+        self.start(wages)
+        ira, self.roth = self.ira(balance=balance), RothIRA(self.alex, growth_pct=0)
+        self.alex.add_contribution_plan(ContributionPlan(ira, amount_annual="max"))
+        self.alex.roth_conversion_policy = RothConversionPolicy(fill_bracket_pct=24)
+        self.finish()
+        return self.filed().taxable_income
+
+    def test_to_the_top(self):
+        self.assertAlmostEqual(self.filled(130_000, 200_000), 201_775, delta=0.5)
+        # 217,875 of AGI less 130,000 is the taxed part of the conversion: 200,000 / 207,500 of it.
+        self.assertAlmostEqual(self.roth.conversion_basis, 87_875 * 207_500 / 200_000, delta=1)
+
+    def test_a_conversion_that_is_not_taxed_needs_no_room(self):
+        self.assertAlmostEqual(self.filled(250_000, 0), 250_000 - 16_100)
+        self.assertAlmostEqual(self.roth.conversion_basis, 7_500)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -315,11 +315,26 @@ class Form8606:
             left = self.record.at_death.basis + self.record.nondeductible
         return left + self.record.recovered
 
-    def _untaxed(self, basis: float) -> float:
-        """The part of :attr:`distributed` that a ``basis`` makes untaxed (lines 10 to 13)."""
+    def _untaxed(self, basis: float, more: float = 0.0) -> float:
+        """The part of :attr:`distributed`, with a conversion of ``more`` still to come, that a ``basis`` makes untaxed
+        (lines 10 to 13)."""
         out = self.distributed
         whole = self.value + out
-        return out * min(1.0, basis / whole) if whole > 0 else 0.0
+        return (out + more) * min(1.0, basis / whole) if whole > 0 else 0.0
+
+    def untaxed(
+        self, *, contributed: float | None = None, nondeductible: float | None = None, more: float = 0.0
+    ) -> float:
+        """The untaxed part of the year's distributions by the form, as :meth:`figure` posts it: also with other
+        ``nondeductible`` contributions than those noted, and with a conversion of ``more`` still to come."""
+        noted = self.record.nondeductible
+        nondeductible = noted if nondeductible is None else nondeductible
+        before = self.basis - noted
+        untaxed = self._untaxed(before + nondeductible, more)
+        if contributed is not None and nondeductible > 0:
+            worksheet = self._untaxed(before + contributed, more)
+            untaxed = worksheet if before + nondeductible >= worksheet else untaxed
+        return untaxed
 
     def figure(self, *, contributed: float | None = None) -> None:
         """Tax the year's distributions by the form, on the income ledger and in the Roth IRAs.
@@ -327,19 +342,17 @@ class Form8606:
         ``contributed``: the year's contributions, deductible or not, when their deduction depends on the income. With some
         of them nondeductible the untaxed part is then that of Pub. 590-B, Worksheet 1-1, which counts them all as basis
         (line 8), unless the form's basis is less: then it is the form's."""
-        if not self.record.distributions:
-            return
-        basis = self.basis
-        untaxed = self._untaxed(basis)
-        if contributed is not None and self.record.nondeductible > 0:
-            worksheet = self._untaxed(basis - self.record.nondeductible + contributed)
-            untaxed = worksheet if basis >= worksheet else untaxed
-        self._tax(untaxed)
+        if self.record.distributions:
+            self._tax(self.untaxed(contributed=contributed))
+
+    def untaxed_before_the_deduction(self, contributed: float, more: float = 0.0) -> float:
+        """The untaxed part of the year's distributions as the income that limits the deduction counts them: with all of the
+        year's contributions, ``contributed``, as basis (Pub. 590-B, Worksheet 1-1)."""
+        return self._untaxed(self.basis - self.record.nondeductible + contributed, more)
 
     def figure_before_the_deduction(self, contributed: float) -> None:
-        """Tax the year's distributions as the income that limits the deduction counts them: with all of the year's
-        contributions, ``contributed``, as basis (Pub. 590-B, Worksheet 1-1)."""
-        self._tax(self._untaxed(self.basis - self.record.nondeductible + contributed))
+        """Tax the year's distributions as :meth:`untaxed_before_the_deduction` has them."""
+        self._tax(self.untaxed_before_the_deduction(contributed))
 
     def _tax(self, untaxed: float) -> None:
         out = self.distributed
