@@ -34,7 +34,7 @@ class Plan529(KindedAccount, Investment):
         *,
         beneficiary: Optional["Child"] = None,
         balance: float = 0,
-        state: str = "NY",
+        state: str | None = None,
         growth_pct: float | None = None,
         contribution_limit_annual: float | None = None,
         lifetime_contribution_limit: float | None = None,
@@ -50,7 +50,7 @@ class Plan529(KindedAccount, Investment):
             owner: The person who owns this 529 plan (typically a parent)
             beneficiary: The child beneficiary of this plan (optional)
             balance: Current balance in the plan
-            state: The state sponsoring the plan
+            state: The state that sponsors the plan (None: not known)
             growth_pct: Expected annual growth rate percentage.
                 Defers to the economy's equity return when None.
             contribution_limit_annual: Annual contribution limit. Uses configured default if None.
@@ -316,7 +316,8 @@ class Plan529(KindedAccount, Investment):
         desc += f"<li>Balance: ${self.balance:,.2f}</li>"
         desc += f"<li>Contributions: ${self.total_contributions:,.2f}</li>"
         desc += f"<li>Earnings: ${self.total_earnings:,.2f}</li>"
-        desc += f"<li>State: {html.escape(self.state)}</li>"
+        if self.state is not None:
+            desc += f"<li>State: {html.escape(self.state)}</li>"
         desc += f"<li>Growth Rate: {self.growth_rate}%</li>"
         desc += f"<li>Annual Contribution Limit: ${self.annual_contribution_limit:,.2f}</li>"
         desc += "</ul>"

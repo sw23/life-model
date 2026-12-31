@@ -1583,7 +1583,11 @@ class Plan529(SpecModel):
         None, description="Id of one of the owner's children.", core="Plan529.beneficiary"
     )
     balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="Plan529.balance")
-    plan_state: str = spec_field("NY", description="Sponsoring state (informational in core).", core="Plan529.state")
+    plan_state: str | None = spec_field(
+        None,
+        description="The state that sponsors the plan (nothing is figured from it). Unset: not known.",
+        core="Plan529.state",
+    )
     growth_pct: GrowthPct = spec_field(
         "economy",
         description="Annual return; 'economy' follows the equity return.",

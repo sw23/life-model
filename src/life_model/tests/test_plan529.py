@@ -45,7 +45,7 @@ class TestPlan529(unittest.TestCase):
         self.assertEqual(plan.person, self.mock_person)
         self.assertIsNone(plan.beneficiary)
         self.assertEqual(plan.balance, 0)
-        self.assertEqual(plan.state, "NY")
+        self.assertIsNone(plan.state)
         self.assertEqual(plan.growth_rate, 7.0)
         self.assertEqual(plan.total_contributions, 0)
         self.assertEqual(plan.total_earnings, 0)

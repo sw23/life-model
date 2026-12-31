@@ -762,7 +762,7 @@ Builds: `Plan529`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `beneficiary` | string (optional) |  | — | `Plan529.beneficiary` | Id of one of the owner's children. |
 | `balance` | number | USD | `0.0` | `Plan529.balance` | Balance. |
-| `plan_state` | string |  | `"NY"` | `Plan529.state` | Sponsoring state (informational in core). |
+| `plan_state` | string (optional) |  | — | `Plan529.state` | The state that sponsors the plan (nothing is figured from it). Unset: not known. |
 | `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `Plan529.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `Plan529.annual_contribution_limit` | Annual limit override. |
 | `lifetime_contribution_limit` | number (optional) | USD | — | `Plan529.lifetime_contribution_limit` | Lifetime limit override. |
