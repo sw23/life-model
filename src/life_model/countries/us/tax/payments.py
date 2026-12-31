@@ -34,9 +34,10 @@
 
 import datetime
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from ....ledger import FlowKind
 from ..calendar import US_TAX_CALENDAR
 from ..profile import us_profile, us_record
 
@@ -522,3 +523,48 @@ def underpayment_penalty(
     for amount, start in queue:
         penalty += _interest(amount, start, end, config.tax.federal.estimated_tax)
     return Form2210(current_year_tax, withholding, required, tuple(underpayments), round(penalty, 2))
+
+
+def end_penalty_at_death(person, died: datetime.date) -> None:
+    """Take off ``person``'s balance due the interest in last year's underpayment penalty for the time after their death,
+    when they die before that return is due and everybody on it has died (IRM 20.1.3.3.1.1.5: the penalty runs to the date
+    of death, the later one of a couple's). December figured it to the due date."""
+    record = us_record(person)
+    if record is None or record.penalty_by_death is None or record.penalty_by_death[0] != died.year - 1:
+        return
+    year, form_2210 = record.penalty_by_death
+    filed = record.tax_returns[year]
+    if died >= US_TAX_CALENDAR.settlement_date(year) or not all(
+        filer.is_deceased for filer in record.return_households[year].filers
+    ):
+        return
+    model = person.model
+    saved = round(filed.estimated_tax_penalty - form_2210(died=died).penalty, 2)
+    if saved <= 0:
+        return
+    settled = replace(
+        filed,
+        estimated_tax_penalty=round(filed.estimated_tax_penalty - saved, 2),
+        amount_owed=max(0.0, filed.amount_owed - filed.overpayment - saved),
+        overpayment=max(0.0, filed.overpayment - filed.amount_owed + saved),
+    )
+    model.tax_returns[(settled.year, settled.unit_id)] = settled
+    for filer in record.return_households[year].filers:
+        us_profile(filer).tax_returns[year] = settled
+    # Off the balance due, and what it does not hold is a refund.
+    from ....people.payment_unit import BillLine
+
+    owed = min(saved, record.taxes_owed)
+    record.taxes_owed -= owed
+    record.tax_refund_due += saved - owed
+    cause = "estimated tax penalty (Form 2210) ends at the death"
+    for prefix, amount in (("TaxDue", owed), ("TaxRefund", saved - owed)):
+        if amount:
+            label = f"{prefix}:{person.unique_id}"
+            if prefix == "TaxRefund":
+                currency = model.ledger.currency_of(f"TaxDue:{person.unique_id}") if model.multi_currency else None
+                model.ledger.name_label(label, f"{person.name}'s tax refund due", currency=currency)
+            line = BillLine(
+                -amount, FlowKind.PENALTY, person, cause, sink="IRS: estimated tax penalty", from_account=label
+            )
+            line.post(model.ledger, None)

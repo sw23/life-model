@@ -28,11 +28,13 @@ from ...people.country_profile import CountryProfile, ElectionTerm
 from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ...housing.home import Home
     from ...people.person import Person
     from ...tax_system import ReturnHousehold
     from .agents.hsa import HealthSavingsAccount
-    from .tax.payments import EstimatedPayments
+    from .tax.payments import EstimatedPayments, Form2210
     from .tax.return_record import TaxReturn
 
 __all__ = ["StudentRecord", "USProfile", "student_record", "us_filing_status", "us_profile", "us_record"]
@@ -100,6 +102,9 @@ class USProfile(CountryProfile):
         #: The fourth estimated-tax installment decided at December's settlement, ``(tax year, amount)``,
         #: paid in January.
         self.estimated_q4: tuple[int, float] | None = None
+        #: The last return's underpayment penalty as a function of the date of death, ``(tax year, function)``: a death
+        #: before the return is due ends its interest (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`).
+        self.penalty_by_death: tuple[int, Callable[..., Form2210]] | None = None
         #: A U.S. person's foreign fund accounts under mark-to-market (IRC §1296), by the account's ``unique_id``: the
         #: unrealized gain already taxed and the net inclusions not yet reversed by a loss (dollars).
         self.pfic_unrealized: dict[int, float] = {}

@@ -91,7 +91,7 @@ from .tax.state import StateHousehold, StateMember, StateSpouse, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from ...people.person import Person
     from .tax.payments import Form2210
@@ -331,6 +331,9 @@ class USFilingUnit:
         #: The last netting that left a loss (:meth:`_apply_capital_loss_netting`): each member's gains, the losses they
         #: carried in, and what the return deducts. None without one.
         self._netted_loss: tuple[dict[int, dict[IncomeType, float]], dict[int, float], float] | None = None
+        #: The settled return's Form 2210 (:func:`~life_model.countries.us.tax.payments.underpayment_penalty`) as a function
+        #: of the date of death (``died``), set by :meth:`_estimated_tax_figures`.
+        self.form_2210: Callable[..., Form2210] | None = None
 
     def filing_unit(self, year: int) -> FilingUnit:
         """This return's :class:`~life_model.tax_system.FilingUnit` record for ``year`` (made once)."""
@@ -1676,6 +1679,9 @@ class USFilingUnit:
             us_profile(member).estimated_q4 = (year, q4)
         records = [payments_of(m, year) for m in self.members]
         taxes.estimated_tax_penalty = form2210.penalty
+        if form2210.penalty > 0:
+            for member in self.members:
+                us_profile(member).penalty_by_death = (year, self.form_2210)
         tax_return = build_tax_return(self, taxes, self._payments_summary(taxes, form2210, estimated_q4))
         model.tax_returns[(tax_return.year, tax_return.unit_id)] = tax_return
         for member in self.members:
@@ -1769,7 +1775,8 @@ class USFilingUnit:
         if estimated_q4:
             estimated.append((3, estimated_q4))
         prior_tax, prior_agi = self._prior_year()
-        form2210 = underpayment_penalty(
+        self.form_2210 = partial(
+            underpayment_penalty,
             year,
             tax_for_estimates(taxes),
             summary["federal_income_tax_withheld"]
@@ -1781,9 +1788,8 @@ class USFilingUnit:
             separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
             config=self.config,
             first_installment=self._first_installment(),
-            died=self._date_of_death(),
         )
-        return installments, estimated_q4, form2210
+        return installments, estimated_q4, self.form_2210(died=self._date_of_death())
 
     def _date_of_death(self) -> "datetime.date | None":
         """The date of death on a return whose members have all died (the later death's: a joint return with a survivor
