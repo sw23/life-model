@@ -26,11 +26,13 @@ small goes by the children born by then. What a later birth adds is paid in its 
 **Who is paid.** The CCB goes to the mother when the couple has one, else to the first of the two; the others to the first of
 the two. When the family changes, :func:`refigure` figures the payments left again from the next month, as the CRA does: at
 a marriage on both incomes, and at a death on the survivor's own. The payment of the month of a death goes to the surviving
-spouse. The children of a person who leaves no spouse go to the heir, whose family has their benefits from the next month.
+spouse, and without one to the estate (:func:`pay_the_estate`): Booklet RC4210, "If the recipient has died", and question 23 of
+the CRA's questions and answers on the Trillium Benefit. For the child benefits the CRA's page "Keep getting your payments" says
+that the entitlement stops "the month after the child is no longer in your care". The children of a person who leaves no spouse
+go to the heir, whose family has their benefits from the next month, whole: what the parent was paid ahead was the parent's.
 The one-time payment of June 2026 is by law a payment for January 2026 (ITA s.122.5(3.004) and (4.4)), so a later change does
 not touch its amount: each recipient keeps theirs after a marriage, and a surviving spouse has the one of the person who died.
-Without a spouse it is paid to nobody (Booklet RC4210: nothing to the estate of a person who died before the month of a
-payment). A run that starts from February to June 2026 takes its family for January's.
+Without a spouse it is the estate's when the death is in June, else nobody's. A run that starts from February to June 2026 takes its family for January's.
 
 **The first months of a run** are paid on returns from before it, which the household enters
 (``canada.earlier_returns``, :meth:`CAProfile.add_earlier_return
@@ -72,6 +74,7 @@ __all__ = [
     "gst_payments",
     "housing_paid",
     "ontario_child_benefit",
+    "pay_the_estate",
     "property_credit",
     "refigure",
     "sales_tax_credit",
@@ -345,13 +348,12 @@ def _pay(
     with an amount) is one payment in that month. What a later birth adds is paid in its own months. When the first month is
     before the run, the one payment was made then. In the run, what an earlier one had for the months left comes off them."""
     key = (kind, base_year)
-    records = [one.profile(CA).paid_at_once for one in (*family.adults, *family.left)]
-    earlier = [one for record in records for one in record.pop(key, [])]
+    record = family.adults[0].profile(CA).paid_at_once
+    if first is None:  # the whole benefit year, before any of it
+        for one in family.adults:
+            one.profile(CA).paid_at_once.pop(key, None)
+    had = record.get(key, [])
     running = bool(payee.model.simulated_years)
-    # One that was still to come is no longer in the schedule.
-    had = [one for one in earlier if running and first is not None and min(one) < first]
-    if had:
-        records[0][key] = had
     left = {when: due for when in months if (first is None or when >= first) and (due := amount(family, when)) > 0}
     # Before the run, the family it starts with is taken to have been the same since July.
     since = left if running else [when for when in months if amount(family, when) > 0]
@@ -363,7 +365,7 @@ def _pay(
     if small(amount(known, begins), sum(amount(known, when) for when in months)):
         at_once = {when: due for when in months if when >= begins and (due := amount(known, when)) > 0}
     if first is not None and begins < first and at_once:
-        records[0][key] = [at_once]
+        record[key] = [at_once]
         left = {when: due - at_once.get(when, 0.0) for when, due in left.items()}
         at_once = {}
     due = sum(left.values())
@@ -372,7 +374,7 @@ def _pay(
         return []
     part = 1 - ahead / due
     if at_once:
-        records[0].setdefault(key, []).append({when: paid * part for when, paid in at_once.items()})
+        record.setdefault(key, []).append({when: paid * part for when, paid in at_once.items()})
         left = {when: due - at_once.get(when, 0.0) for when, due in left.items()}
         left[begins] += sum(at_once.values())
     return [ScheduledPayment(kind, when, due * part, payee.unique_id) for when, due in left.items() if due > 0]
@@ -437,9 +439,26 @@ def refigure(family: Family) -> None:
     index = model.year * _MONTHS + model.month - 1 + (1 if model.simulated_years else 0)
     first = (index // _MONTHS, index % _MONTHS + 1)
     _drop(model, (*family.adults, *family.left), first, family.adults)
+    _keep_what_was_paid_at_once(family, first)
     people = {one.unique_id: one for one in family.adults}
     for payment in _due(family, first):
         model.schedule_benefit(CA_TAX_SYSTEM, payment, people[payment.recipient])
+
+
+def _keep_what_was_paid_at_once(family: Family, first: tuple[int, int]) -> None:
+    """Put the small benefits that ``family``'s members had at once before the month ``first`` together, on the first adult's
+    record, without those that were still to come: they are no longer in the schedule."""
+    paid: dict[tuple[str, int], list] = {}
+    for one in (*family.adults, *family.left):
+        record = one.profile(CA).paid_at_once
+        for key, payments in record.items():
+            paid.setdefault(key, []).extend(payments)
+        record.clear()
+    if not family.adults[0].model.simulated_years:
+        return  # nothing was paid in the run yet
+    for key, payments in paid.items():
+        if had := [months for months in payments if min(months) < first]:
+            family.adults[0].profile(CA).paid_at_once[key] = had
 
 
 def earlier_years(year: int, month: int) -> list[int]:
@@ -484,9 +503,35 @@ def _drop(model: Any, people: "tuple[Any, ...]", first: tuple[int, int], keepers
             del model.scheduled_benefits[when]
 
 
+def pay_the_estate(person: Any) -> None:
+    """Pay the estate of ``person``, who died and leaves no spouse, the benefits of the month that they or a spouse who died
+    before them this month were to have: they were alive when the month began."""
+    if person.spouse is not None and not person.spouse.is_deceased:
+        return
+    model = person.model
+    when = (model.year, model.month)
+    stay = []
+    for system, payment, recipient in model.scheduled_benefits.pop(when, []):
+        theirs = recipient is person or (recipient.is_deceased and recipient.spouse is person)
+        if system.country != CA or not theirs:
+            stay.append((system, payment, recipient))
+        elif person.residence_at(*when).country == CA and payment.amount > 0:
+            person.receive_for_estate(
+                payment.amount,
+                kind=FlowKind.BENEFIT,
+                source=f"{CA}: {payment.kind}",
+                cause=f"{CA} {payment.kind}",
+                currency="CAD",
+            )
+    if stay:
+        model.scheduled_benefits[when] = stay
+
+
 def after_death(person: Any, heir: Any) -> None:
     """Refigure the benefits at ``person``'s death, before anything has passed: for their spouse and the children, else for
     the ``heir`` who takes the children, else nobody's."""
+    if person.spouse is None or person.spouse.is_deceased:
+        person.profile(CA).paid_at_once.clear()  # what they were paid ahead does not come off an heir's own benefit
     children = tuple(person.children)
     spouse = person.spouse if person.spouse is not None and not person.spouse.is_deceased else None
     keeper = spouse if spouse is not None else heir if children else None

@@ -59,7 +59,15 @@ from ...tax_system import (
     YearEndSettlement,
 )
 from .accounts import CA_TREATMENTS, KIND_FEATURES, excess_tax
-from .benefits import after_death, ccb_payments, family_of, gst_payments, housing_paid, trillium_payments
+from .benefits import (
+    after_death,
+    ccb_payments,
+    family_of,
+    gst_payments,
+    housing_paid,
+    pay_the_estate,
+    trillium_payments,
+)
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS
 from .children import leave_children, require_costs
 from .config import CATaxYear
@@ -826,7 +834,8 @@ class CATaxSystem(TaxSystemDefaults):
     def benefit_recipient(self, payment: ScheduledPayment, recipient: Any, when: tuple[int, int]) -> Any:
         """A Canadian benefit is paid for a month only to someone resident in Canada at its start (ITA s.122.6,
         s.122.61(1), s.122.5): nobody once the recipient has left. In the month a recipient dies their surviving spouse is
-        paid (the later months are figured again at the death, :func:`~life_model.countries.ca.benefits.after_death`)."""
+        paid, and without one the estate was, at the death (:func:`~life_model.countries.ca.benefits.pay_the_estate`). The
+        later months are figured again then (:func:`~life_model.countries.ca.benefits.after_death`)."""
         if recipient.is_deceased:
             recipient = recipient.spouse
             if recipient is None or recipient.is_deceased:
@@ -883,7 +892,9 @@ class CATaxSystem(TaxSystemDefaults):
         return shares
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), settle the
+        """Pay the estate the month's benefits when there is no spouse to have them
+        (:func:`~life_model.countries.ca.benefits.pay_the_estate`), value what
+        passes by the will, before anything passes (for the Estate Administration Tax), settle the
         years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
         spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over
         and the homes the two had.
@@ -893,6 +904,7 @@ class CATaxSystem(TaxSystemDefaults):
         :func:`~life_model.countries.ca.estate.pass_tfsa_excess`), the CPP survivor's pension starts and the death
         benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the family's benefits are
         figured again for who is left."""
+        pay_the_estate(person)
         ca_profile(person).probate_value = probate_value(person)
         designate_homes(person)
         settle_at_death(person, month[0])

@@ -1494,8 +1494,8 @@ of both spouses:
   month after the 6th birthday, and is last paid for in the month of the 18th.
 - The child benefits go to the mother, when exactly one of the couple is a woman, else to the first of the couple.
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
-  then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
-  to the heir, who has their benefits from the next month.
+  then. In the month of a death the surviving spouse has the payment, and without a spouse the estate has it. The children of a
+  parent without a spouse go to the heir, who has their benefits from the next month.
 - Without a spouse or a child, the Ontario sales tax credit is for the months that begin after the 19th birthday, and the energy
   and property tax credit for those after the 18th.
 - A small benefit is paid at once: less than $240 a year of the Canada Child Benefit, less than $50 a quarter of the credit, or
@@ -1503,9 +1503,10 @@ of both spouses:
   the family begins to have it later: a first child is born, or somebody turns 19. The CRA says "or at a later date" for the child
   benefit and does not name the month; the model takes the first one that is due. A later birth does not change that payment: what
   the child adds is paid in its own months. When the family changes after the payment, what it had for the months left comes off
-  what the family is due for them.
+  what the family is due for them. An heir who is not the spouse has the children's benefits whole: what the parent was paid was theirs.
 - The one-time payment of June 2026 is twice January 2026's credit, for January's family. After a marriage each of the two has their
-  own, and after a death the surviving spouse has it. That of a person who leaves no spouse is not paid: the CRA pays no credit to the
+  own, and after a death the surviving spouse has it. The estate of a person who leaves no spouse has it when they die in June, and
+  not when they die before: the CRA pays no credit to the
   estate of somebody who died before the month of a payment. Its pages do not say whether this one, which the law dates to January,
   is an exception.
 - The run's first months are paid on returns from before it. Enter them, from the notices of assessment:
@@ -1548,8 +1549,7 @@ of both spouses:
   withholds the rate of the whole, 30%, from each, and so does a RRIF with a standing order above its minimum. The
   return is the same either way: only the month the tax is paid differs.
 - *Benefits.* The child disability benefit, shared custody, the Northern Ontario energy credit and the seniors' homeowners'
-  property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
-  payment due in the month a person without a spouse dies is not paid to the estate.
+  property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
   The monthly tax on an over-contribution goes on until it is withdrawn or new room covers it, and nothing is waived. For
   an RRSP it is on what is over at the month's end, so not in the month of a death, and a withdrawal lowers it whether it
