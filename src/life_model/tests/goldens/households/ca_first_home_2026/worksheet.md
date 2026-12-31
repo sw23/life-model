@@ -36,10 +36,11 @@ ON428 (5006-C), with the 2026 amounts of the CRA's indexation page, T4127 (124th
 | 20805 | FHSA deduction | 5,666.67 | |
 | 22215 | Enhanced CPP | 927.00 | as in `ca_employee_2026` |
 | 23600 | Net income | 62,906.33 | 80,000 - 10,500 - 5,666.67 - 927 |
-| 33500 | Total amounts | 22,595.52 | 16,452 + 3,519.45 + 1,123.07 + 1,501 |
-| 35000 | Non-refundable credits | 3,163.37 | x 14% |
+| 31270 | Home buyers' amount | 10,000.00 | the condo is a first home: Pat never owned another (Income Tax Act, s.118.05) |
+| 33500 | Total amounts | 32,595.52 | 16,452 + 3,519.45 + 1,123.07 + 1,501 + 10,000 |
+| 35000 | Non-refundable credits | 4,563.37 | x 14% |
 | 40400 | Tax on taxable income | 9,091.80 | 8,193.22 + 4,383.33 x 20.5% |
-| 42000 | Net federal tax | 5,928.43 | |
+| 42000 | Net federal tax | 4,528.43 | |
 
 ## ON428: Ontario tax
 
@@ -51,4 +52,4 @@ ON428 (5006-C), with the 2026 amounts of the CRA's indexation page, T4127 (124th
 | | Ontario tax after credits | 2,656.01 | |
 | 89 | Ontario Health Premium | 600.00 | 48,600 to 72,000 |
 | 42800 | Ontario tax | 3,256.01 | |
-| 43500 | Total payable | 9,184.44 | 5,928.4305 + 3,256.0067 |
+| 43500 | Total payable | 7,784.44 | 4,528.4305 + 3,256.0067 |

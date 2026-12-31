@@ -15,7 +15,7 @@ Line numbers are the T1's, Schedule 2's (amounts transferred from a spouse), Sch
 net income; the minimum tax does not add it back (Income Tax Act, s.127.52(1)). Amounts are not rounded: the forms work to the cent.
 
 **Not on the return:** medical expenses (feature ``health``), the income-tested benefits beside the OAS pension (line 14600;
-none is paid), the disability, caregiver, tuition and student-loan amounts, the home buyers' amount (line 31270), the Canada workers benefit, and carrying a net
+none is paid), the disability, caregiver, tuition and student-loan amounts, the Canada workers benefit, and carrying a net
 capital loss back to an earlier year. What a child changes is in :mod:`~life_model.countries.ca.children`. Every dividend from a Canadian source is an eligible one unless its
 entry says otherwise (``attributes={"eligible": False}``); a foreign dividend is taxed like interest.
 """
@@ -108,6 +108,8 @@ class T1Facts:
     cpp_credit_base: float = 0.0
     self_employed_cpp_credit_base: float = 0.0
     ei_credit_base: float = 0.0
+    #: The home buyers' amount this person could claim alone, for a first home bought in the year (line 31270).
+    home_buyers_amount: float = 0.0
     #: Gifts to registered charities that may be claimed this year, unclaimed earlier ones included.
     gifts: float = 0.0
     #: Net capital losses of earlier years, before the inclusion rate.
@@ -155,6 +157,8 @@ class CoupleTerms:
     claims_eligible_dependant: bool = True
     #: Whether this person deducts the household's child care expenses (the lower net income of a couple).
     claims_child_care: bool = True
+    #: What this person claims of the home buyers' amount, which a couple shares; None: all they could.
+    home_buyers_claim: float | None = None
 
 
 #: The terms of a single person.
@@ -317,6 +321,7 @@ def federal_return(
         "31000": facts.self_employed_cpp_credit_base,
         "31200": facts.ei_credit_base,
         "31260": employment_amount,
+        "31270": facts.home_buyers_amount if terms.home_buyers_claim is None else terms.home_buyers_claim,
         "31400": pension_amount,
         "32600": terms.transferred,
     }

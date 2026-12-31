@@ -5,9 +5,9 @@
 
 """What a couple's two Canadian returns settle between them (feature ``federal_tax``, the household pass).
 
-Each spouse files their own return, but five things cross between the two: eligible pension income split by election
+Each spouse files their own return, but six things cross between the two: eligible pension income split by election
 (Form T1032), the spouse amount (line 30300), the unused age and pension amounts (Schedule 2 and Ontario's), who claims the
-children's amounts and care, and the tests on the couple's income. :func:`couple_terms` settles them for one split, and :func:`settle_couple` picks the split:
+children's amounts and care, the home buyers' amount, and the tests on the couple's income. :func:`couple_terms` settles them for one split, and :func:`settle_couple` picks the split:
 the one the couple elected, or, for ``auto``, the whole percent (from either spouse) that gives the lowest combined tax.
 
 In the year one of them dies the pension split, the spouse amount and the transfers are still a couple's, but Ontario's credits
@@ -20,6 +20,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 
 from .config import CATaxYear
+from .home_buyers import share
 from .on428 import ontario_age_amount, ontario_return
 from .t1 import (
     CoupleTerms,
@@ -59,7 +60,9 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
         split[giver] = CoupleTerms(split_out=amount)
         split[receiver] = CoupleTerms(split_in=amount, split_in_eligible=eligible)
     # Neither claims an eligible dependant, and the lower net income before the deduction claims child care expenses.
-    split = [replace(one, claims_eligible_dependant=False, claims_child_care=False) for one in split]
+    split = [
+        replace(one, claims_eligible_dependant=False, claims_child_care=False, home_buyers_claim=0.0) for one in split
+    ]
     first = [federal_return(facts[i], split[i], law.federal, law.pensions) for i in (0, 1)]
     higher = 0 if first[0].net_income >= first[1].net_income else 1
     lower = 1 - higher
@@ -88,6 +91,12 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
         child, spouse = facts[i].eligible_dependant_income, terms[i].spouse_amount_income
         if facts[i].widowed and child is not None and (spouse is None or child < spouse):
             terms[i] = replace(terms[i], spouse_amount_income=None, claims_eligible_dependant=True)
+    amounts = (facts[0].home_buyers_amount, facts[1].home_buyers_amount)
+    if any(amounts):
+        rate = pct(law.federal.lowest_rate_pct)
+        taxes = [federal_return(facts[i], terms[i], law.federal, law.pensions).tax for i in (0, 1)]
+        claims = share(amounts, (taxes[0] / rate, taxes[1] / rate), higher)
+        terms = [replace(terms[i], home_buyers_claim=claims[i]) for i in (0, 1)]
     best = _figured(facts, terms, law)
     if ended and facts[0].dependants:
         survivor = 1 if facts[0].final else 0

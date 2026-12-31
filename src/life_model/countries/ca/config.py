@@ -91,6 +91,10 @@ class CAFederalYear(StrictModel):
     age_amount_reduction_pct: float | None = _field("The reduction, percent of net income above the threshold.")
     pension_income_amount: float | None = _field("The maximum pension income amount.")
     pension_split_max_pct: float | None = _field("The most eligible pension income a couple may split, percent.")
+    home_buyers_amount: float | None = _field("The home buyers' amount, for a first home bought in the year.")
+    home_buyers_years: int | None = _field(
+        "How many calendar years before the purchase, besides its own, a first-time buyer has not lived in an owned home."
+    )
     canada_employment_amount: float | None = _field("The maximum Canada employment amount.")
     medical_expense_threshold: float | None = _field("The dollar cap of the medical-expense threshold.")
     medical_expense_threshold_pct: float | None = _field("The threshold as a percent of net income.")

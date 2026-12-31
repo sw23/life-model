@@ -1518,8 +1518,7 @@ of both spouses:
 
 **What the returns leave out.** These hold for the features marked done:
 
-- *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition, moving expenses and the home
-  buyers' amount (line 31270, 10,000 for a first home, which saves 1,400) are not claimed.
+- *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
   A net capital loss is carried forward, never back. The Canada caregiver amount, the disability amounts and the Canada
   workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
   dependant, and can split the pension of the months they were married in. The 2027 amounts the CRA marks as proposed are used as published.
@@ -1628,6 +1627,9 @@ both can pay for the same one.
   withdrawal gives room back the next January, but does not raise the deduction limit. In a spec, what was above the
   limits before the run is `above_limits`, not `contributed`; the validator warns of a `contributed` that the limits
   since the opening cannot hold (`fhsa_contributed_above_limits`).
+- *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
+  whose spouse, owned none that year before the purchase nor in the four years before. A couple who both qualify divide it so that
+  it saves the most. A home sold before the run counts when it is given as the account's `last_lived_in_own_home`.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to
@@ -1649,7 +1651,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 
 | Feature | Status | What it covers | Needed by |
 |---|---|---|---|
-| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, CPP and EI), the deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
+| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, home buyers, CPP and EI), the deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
 | `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit, the child care tax credit (CARE) and Ontario's part of the minimum tax. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | done | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's withholding on a pension and a lump sum, and instalments (the prior-year option). | A Canadian resident with a job, self-employment or a pension paid in Canada. |
 | `rrsp` (Registered Retirement Savings Plan) | done | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, and the attribution of a spousal plan's withdrawals. | An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment. |

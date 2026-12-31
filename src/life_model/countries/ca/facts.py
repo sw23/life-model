@@ -18,6 +18,7 @@ from .children import child_care_expenses, child_care_limit, dependants, eligibl
 from .config import CATaxYear
 from .features import missing
 from .fhsa import closing_excess, fhsa_deduction, fhsa_state
+from .home_buyers import bought_first_home
 from .payroll import CPP, CPP2, EI, MONTHS, ReturnContributions, pensionable_months, settle_contributions
 from .property import is_flipped
 from .t1 import T1Facts, T1Return
@@ -148,6 +149,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         age=age_on_return(member, year),
         cpp_credit_base=pay.cpp_credit_base,
         ei_credit_base=pay.ei_credit_base,
+        home_buyers_amount=_home_buyers_amount(member, year, law),
         enhanced_cpp_deduction=pay.enhanced_deduction,
         self_employed_cpp_credit_base=pay.self_employed_credit_base,
         self_employed_cpp_deduction=pay.self_employed_deduction,
@@ -182,6 +184,12 @@ def _died_in(member: Any, year: int) -> bool:
 def age_on_return(member: Any, year: int) -> int:
     """``member``'s age at the end of ``year``, or at their death in it."""
     return member.age if _died_in(member, year) else member.age_in(year)
+
+
+def _home_buyers_amount(member: Any, year: int, law: CATaxYear) -> float:
+    """The home buyers' amount ``member`` could claim for ``year`` (:mod:`~life_model.countries.ca.home_buyers`)."""
+    federal = law.federal
+    return federal.home_buyers_amount if bought_first_home(member, year, federal.home_buyers_years) else 0.0
 
 
 def _part_married(member: Any, year: int) -> float:
