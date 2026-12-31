@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { type RefObject, useRef } from "react";
 import { followAccepted } from "../household/accepted";
 import {
   addAccount,
@@ -50,6 +50,7 @@ import {
 } from "../household/countries";
 import type { Catalog } from "../engine/types";
 import type { Account, Household, Housing, Person, PersonLists } from "../household/types";
+import { goOn, type Unfinished } from "../household/unfinished";
 import { COUNTRY_FIELDS } from "./countries";
 import { DebtEntry } from "./DebtEntry";
 import { AddMenu, Entry } from "./Entry";
@@ -93,6 +94,8 @@ interface Props {
   onEditText(): void;
   /** Holds the number that is being typed. */
   draft: DraftRef;
+  /** The number that the last visit left half typed. */
+  unfinished: RefObject<Unfinished | null>;
 }
 
 export interface EditorProps extends Props {
@@ -102,15 +105,19 @@ export interface EditorProps extends Props {
 }
 
 export function HouseholdEditor(props: Props) {
-  const { household, catalog, draft } = props;
+  const { household, catalog, draft, unfinished } = props;
   const edited = useRef(household);
   const restore = (next: Household) => {
     edited.current = next;
     props.onChange(next);
   };
+  const change = (edit: Household) => {
+    const { from, next } = goOn(unfinished.current, household, edit);
+    restore(followAccepted(from, followPay(from, next, catalog.rates)));
+  };
   return (
     <EditingContext value={{ household, edited, restore, draft }}>
-      <Cards {...props} onChange={(next) => restore(followAccepted(household, followPay(household, next, catalog.rates)))} />
+      <Cards {...props} onChange={change} />
     </EditingContext>
   );
 }

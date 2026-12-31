@@ -1,14 +1,48 @@
 import type { Run, RunOutcome } from "../engine/types";
 import { isUnedited } from "./defaults";
 import type { Household } from "./types";
+import type { Unfinished } from "./unfinished";
 
 /** Every GitHub Pages site of an account shares one storage area, so the keys name this app. */
 const KEY = "life-model.household";
 const RESULTS_KEY = "life-model.results";
 const BEFORE_KEY = "life-model.before";
+const ABOUT_KEY = "life-model.saved";
 
-/** The text of the saved household as this page last read or wrote it. Any other is from another tab. */
+/** What a page says of the household that it saves, beside it: other versions of the page do not know of this. */
+interface About {
+  /** The text of that household. Another one was saved by a page that says nothing. */
+  of: string | null;
+  /** The same for as long as each household saved is an edit of the one saved before. */
+  origin: string;
+  unfinished?: Unfinished;
+}
+
+/** The text of the saved household as this page last read or wrote it, and its origin. Any other is from another tab. */
 let known: string | null = null;
+let origin = newOrigin();
+
+function newOrigin(): string {
+  return `${Date.now()}-${Math.random()}`;
+}
+
+/** What is said of the stored household; null when that is nothing. */
+function readAbout(): About | null {
+  try {
+    const about = JSON.parse(localStorage.getItem(ABOUT_KEY) ?? "null");
+    return about && about.of === localStorage.getItem(KEY) ? about : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeAbout(about: About): void {
+  try {
+    localStorage.setItem(ABOUT_KEY, JSON.stringify(about));
+  } catch {
+    // Other tabs then take the household for another one, and say so.
+  }
+}
 
 /** What is stored for a household: nothing for a new one that was never edited, since today's may be better. */
 const textOf = (household: Household) => (isUnedited(household) ? null : JSON.stringify(household));
@@ -20,6 +54,7 @@ const textOf = (household: Household) => (isUnedited(household) ? null : JSON.st
 export function loadSaved(): Household | null {
   try {
     known = localStorage.getItem(KEY);
+    origin = readAbout()?.origin ?? newOrigin();
     const saved = JSON.parse(known ?? "null");
     return saved?.meta && Array.isArray(saved.people) && !isUnedited(saved) ? saved : null;
   } catch {
@@ -31,11 +66,22 @@ export function loadSaved(): Household | null {
  * "elsewhere" when it holds what another tab saved since this page last read or wrote it. */
 export type Saved = "saved" | "refused" | "elsewhere";
 
-/** Save a household, but not over another tab's unless told to. */
-export function save(household: Household, overwrite = false): Saved {
+/** The number that was half typed when the saved household was, if one was. */
+export const loadUnfinished = (): Unfinished | null => readAbout()?.unfinished ?? null;
+
+/** Say that what is saved from now on is no edit of the household saved before, but another one. */
+export function startAnew(): void {
+  origin = newOrigin();
+}
+
+/** Save a household, but not over another tab's unless told to, with the number in it that is half typed. */
+export function save(household: Household, overwrite = false, unfinished?: Unfinished): Saved {
   try {
     if (!overwrite && isChangedElsewhere(household)) return "elsewhere";
     const text = textOf(household);
+    if (overwrite) startAnew();
+    else if (text !== known && text === localStorage.getItem(KEY)) origin = readAbout()?.origin ?? origin;
+    writeAbout({ of: text, origin, unfinished }); // first, since the household is what other tabs hear of
     if (text === null) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, text);
     known = text;
@@ -53,6 +99,20 @@ export function isChangedElsewhere(household: Household): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether the browser has this household, as far as this page knows. */
+export const isSaved = (household: Household): boolean => textOf(household) === known;
+
+/**
+ * What the stored household is to the one that this page last read or wrote: "edited" when it is that one with further edits,
+ * "another" when it is a different one or takes its place, and "gone" when nothing is stored, as after the visitor has cleared the
+ * browser's data.
+ */
+export function whatIsStored(): "edited" | "another" | "gone" {
+  const about = readAbout();
+  if (about) return about.origin === origin ? "edited" : "another";
+  return savedText() === null ? "gone" : "another";
 }
 
 /** Call `check` when another tab may have saved a household; the function returned stops that. */
@@ -133,6 +193,7 @@ export function discardSaved(): void {
     localStorage.removeItem(KEY);
     localStorage.removeItem(RESULTS_KEY);
     localStorage.removeItem(BEFORE_KEY);
+    localStorage.removeItem(ABOUT_KEY);
   } catch {
     // Nothing was saved.
   }

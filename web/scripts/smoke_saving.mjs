@@ -107,6 +107,13 @@ export async function leaveInEveryWay(browser, app) {
   await context.close();
 }
 
+/** What has the focus: a field by its label, a button by its text. */
+const focused = (page) =>
+  page.evaluate(() => {
+    const { activeElement: element } = document;
+    return element.getAttribute("aria-label") ?? element.labels?.[0]?.textContent ?? (element.tagName === "SECTION" ? "a message" : element.textContent);
+  });
+
 /** Neither household is lost, nor a comparison, without a message and a way back. */
 export async function editInTwoTabs(browser, app) {
   const { context, open, stored } = await visitor(browser, app, SHARED);
@@ -121,28 +128,60 @@ export async function editInTwoTabs(browser, app) {
   equal("What a tab without edits of its own shows", await spendings(one), ["45,000"]);
   equal("Its questions, and its steps to undo", [await one.question.count(), await one.page.getByRole("button", { name: "Undo" }).count()], [0, 1]);
 
-  await one.name.fill("Mine"); // the other tab has edits of its own
+  // The other tab has edits of its own, which are in what this one changes.
+  await one.name.fill("Mine");
+  await two.page.locator('input[value="Mine"]').waitFor();
+  equal("The questions of tabs that take turns", [await one.question.count(), await two.question.count()], [0, 0]);
+  await two.press("Undo"); // the last change, though it was made in the other tab
+  await one.page.locator('input[value="Second"]').waitFor();
+  await two.press("Redo");
+  await one.page.locator('input[value="Mine"]').waitFor();
+
+  await type(two.spending, "4");
+  await two.footer("The number you are typing is saved once you leave its field");
+  await two.footer("is saved in this browser"); // after a second, though the field is not left
+  await one.name.fill("Mine again");
+  await two.page.locator('input[value="Mine again"]').waitFor();
+  await two.spending.pressSequentially("7000");
+  equal("A number that goes on in what the other tab saved", [...(await spendings(two)), await two.question.count()], ["47000", 0]);
+  await two.spending.press("Enter");
+  await one.page.waitForFunction(() => [...document.querySelectorAll("input")].some(({ value }) => value === "47,000"));
+  await type(two.spending, "45000");
+  await two.spending.press("Tab");
+
+  await type(two.spending, "4");
+  await one.name.fill("Mine too");
   await two.question.waitFor();
   await two.footer("This page is not saving your household");
-  await two.spending.fill("46000");
-  equal("The household after an edit in the older tab", (await stored()).meta.name, "Mine");
+  await two.spending.pressSequentially("6000");
+  equal("A number that goes on under the question", [...(await spendings(two)), await focused(two.page)], ["46000", "Yearly spending"]);
+  equal("The household meanwhile", [(await stored()).meta.name, await saved()], ["Mine too", 45000]);
+  await two.spending.press("Enter");
+  await two.page.waitForFunction(() => document.activeElement.tagName === "SECTION"); // the question, once the number is there
   await two.press("Load the other one");
-  equal("The household loaded", [await two.name.inputValue(), ...(await spendings(two))], ["Mine", "45,000"]);
+  equal("The household loaded", [await two.name.inputValue(), ...(await spendings(two))], ["Mine too", "45,000"]);
   await two.pressIn("from the other tab", "Undo");
   await two.footer("is saved in this browser");
-  equal("The household after Undo", [await two.name.inputValue(), await saved()], ["Second", 46000]);
+  equal("The household after Undo", [await two.name.inputValue(), await saved()], ["Mine again", 46000]);
 
   await one.question.waitFor();
   await one.press("Keep this one");
   await one.footer("is saved in this browser");
-  equal("The household kept", (await stored()).meta.name, "Mine");
+  equal("The household kept", await saved(), 45000);
   await one.pressIn("in place of the one from the other tab", "Undo");
   await one.footer("is saved in this browser");
-  equal("The household after Undo of that", [await one.name.inputValue(), await saved()], ["Second", 46000]);
+  equal("The household after Undo of that", await saved(), 46000);
   await two.question.waitFor({ state: "detached" }); // that is its own
   await one.press("Undo");
   await one.footer("is saved in this browser");
-  equal("The household after one more Undo", (await stored()).meta.name, "Mine");
+  equal("The household after one more Undo", await saved(), 45000);
+  await two.question.waitFor();
+  await two.press("Keep this one");
+  await two.name.fill("Kept"); // which takes the message away
+  await two.press("Undo");
+  await two.press("Undo");
+  await two.footer("is saved in this browser");
+  equal("The other household after Undo in the page's own buttons", [await two.name.inputValue(), await saved()], ["Mine too", 45000]);
   await two.page.close();
 
   // A comparison starts from a household that is nowhere else.
@@ -158,7 +197,7 @@ export async function editInTwoTabs(browser, app) {
   equal("The comparison after the other household is loaded", await stored(BEFORE), null);
   await one.press("Undo"); // the page's own button, not the message's
   await one.footer("is saved in this browser");
-  equal("The household and its comparison after Undo", [(await stored()).meta.name, (await stored(BEFORE))?.household.meta.name], ["Mine", "The start"]);
+  equal("The household and its comparison after Undo", [(await stored()).meta.name, (await stored(BEFORE))?.household.meta.name], ["Mine too", "The start"]);
   await three.page.close();
 
   // Another tab's change and its Undo, while a number is half typed here.
@@ -177,31 +216,160 @@ export async function editInTwoTabs(browser, app) {
   await context.close();
 }
 
+const named = (household, name) => ({ ...household, meta: { ...household.meta, name } });
+
+/** A comparison stays stored whatever a tab behind the one that made it does. */
+export async function compareInTwoTabs(browser, app) {
+  for (const own of [null, { household: named(SHARED, "Its own start"), outcome: null }]) {
+    const { context, open, stored } = await visitor(browser, app, SHARED);
+    const start = async () => (await stored(BEFORE))?.household.meta.name;
+    const store = (tab, before) => tab.page.evaluate(([key, text]) => localStorage.setItem(key, text), [BEFORE, JSON.stringify(before)]);
+    const behind = await open();
+    if (own) {
+      await store(behind, own);
+      await behind.page.reload();
+    }
+    await store(behind, { household: named(SHARED, "The start"), outcome: null }); // as the next tab does when it compares
+    const front = await open();
+    await type(behind.spending, "4");
+    await front.name.fill("Changed");
+    await behind.question.waitFor();
+    await front.press("Undo"); // or "Go back to before"
+    await behind.question.waitFor({ state: "detached" });
+    await behind.footer("is saved in this browser");
+    equal("The start of the comparison once the other tab has caught up", await start(), "The start");
+    await type(behind.spending, "5");
+    await front.name.fill("Changed again");
+    await behind.question.waitFor();
+    equal("The start of the comparison after another change", await start(), "The start");
+    await behind.press("Keep this one");
+    await behind.footer("is saved in this browser");
+    equal("The start of the comparison after its own household is kept", await start(), own?.household.meta.name);
+    await context.close();
+  }
+}
+
+/** A tab that has changed nothing shows another household that a second tab opens, and has a way back to its own. */
+export async function openAnotherInTwoTabs(browser, app) {
+  const { context, open, stored } = await visitor(browser, app, SHARED);
+  await context.unroute("https://cdn.jsdelivr.net/**");
+  const one = await open();
+  const two = await open();
+  const menu = two.page.locator('select[aria-label="Start from"]:enabled');
+  await menu.waitFor({ timeout: 90_000 });
+  const shows = (tab) => tab.name.inputValue();
+  const openFile = (name) =>
+    two.page.locator("input[type=file]").setInputFiles({ name: "h.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(named(SHARED, name))) });
+  const another = one.page.getByRole("alert").filter({ hasText: "This is the household from the other tab." });
+  // One that the page starts anew is not stored, since it has nothing in it yet.
+  const ways = { "Married homeowners": () => menu.selectOption("married_homeowners"), "From a file": () => openFile("From a file"), "My household": () => menu.selectOption("new") };
+  for (const [name, replace] of Object.entries(ways)) {
+    await replace();
+    await another.waitFor({ timeout: 30_000 });
+    equal("The household from the other tab", await shows(one), name);
+    await two.spending.fill("12345"); // more of the same, which needs no message
+    await one.page.waitForFunction(() => document.querySelector("main").innerText !== "" && [...document.querySelectorAll("input")].some(({ value }) => value === "12,345"));
+    await one.press("Undo");
+    await one.page.locator('input[value="Shared"]').waitFor();
+    await one.footer("is saved in this browser");
+    equal("The household after Undo", (await stored()).meta.name, "Shared");
+    await two.question.waitFor(); // it has changes of its own
+    await two.press("Load the other one");
+    await one.page.reload();
+  }
+  await context.close();
+}
+
+/** "Keep this one" says that the household is not saved when the browser has no room for it. */
+export async function keepWithoutRoom(browser, app) {
+  const { context, open, stored } = await visitor(browser, app, SHARED);
+  const [one, two] = [await open(), await open()];
+  await type(one.spending, "4");
+  await two.name.fill("Theirs");
+  await one.question.waitFor();
+  await one.page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("full");
+    };
+  });
+  await one.press("Keep this one");
+  await one.page.getByText("This browser did not save this household").waitFor();
+  await one.footer("This browser is not saving your household");
+  equal("What says that it is saved", await one.page.getByText("is saved in place").count(), 0);
+  equal("The household stored", (await stored()).meta.name, "Theirs");
+  await context.close();
+}
+
+/** The years in Canada of someone whose age was half typed when the page was left come out as if it had been typed in one go. */
+export async function finishOnNextVisit(browser, app) {
+  const lee = (years) => ({
+    spec_version: 2,
+    meta: { name: "Lee's", start_year: 2026, end_year: 2070, default_country: "CA" },
+    people: [
+      {
+        id: "lee",
+        name: "Lee",
+        age: 45,
+        birth: "1981-01",
+        retirement_age: 65,
+        residency: [{ country: "CA", province: "ON" }],
+        prior_residence: [{ country: "CA", years }],
+        spending: { amount_annual: 30000, growth_pct: "economy" },
+        accounts: [{ kind: "bank", balance: 3000 }],
+      },
+    ],
+  });
+  for (const [years, half, meanwhile, finished] of [[10, "4", 10, 10], [27, "4", 27, 28], [27, "46", 28, 28]]) {
+    const { context, open, stored } = await visitor(browser, app, lee(years));
+    const saved = async () => {
+      const { age, prior_residence } = (await stored()).people[0];
+      return [age, prior_residence[0].years];
+    };
+    const first = await open();
+    await type(first.page.getByLabel(/^Age in/), half);
+    await first.page.close({ runBeforeUnload: true });
+    equal(`${years} years after ${half}`, await saved(), [Number(half), meanwhile]);
+    const next = await open();
+    equal("The same after the page is opened again", await saved(), [Number(half), meanwhile]);
+    const age = next.page.getByLabel(/^Age in/);
+    await type(age, "46");
+    await age.press("Tab");
+    await next.footer("is saved in this browser");
+    equal(`${years} years after 46`, await saved(), [46, finished]);
+    await context.close();
+  }
+}
+
 /** Each message can be reached, answered and closed from the keyboard, and gives the focus back. */
 export async function answerByKeyboard(browser, app) {
   const { context, open } = await visitor(browser, app, SHARED);
   const { page, spending, name, question } = await open();
-  const focused = () =>
-    page.evaluate(() => {
-      const { activeElement: element } = document;
-      return element.getAttribute("aria-label") ?? element.labels?.[0]?.textContent ?? (element.tagName === "SECTION" ? "a message" : element.textContent);
-    });
   const messages = page.locator(".notice");
   const married = page.getByLabel("Alex and Sam are married");
 
   await married.focus();
   await page.keyboard.press("Space");
   await messages.waitFor();
-  equal("The focus when a message appears", await focused(), "Alex and Sam are married");
+  equal("The focus when a message appears", await focused(page), "Alex and Sam are married");
   await page.keyboard.press("Tab");
-  equal("The focus after Tab", await focused(), "Undo");
+  equal("The focus after Tab", await focused(page), "Undo");
   await page.keyboard.press("Enter");
   equal("The marriage after Undo", [await married.isChecked(), await messages.count()], [true, 0]);
-  equal("The focus after Undo", await focused(), "Alex and Sam are married");
+  equal("The focus after Undo", await focused(page), "Alex and Sam are married");
   await page.keyboard.press("Space");
   await messages.waitFor();
   await page.keyboard.press("Escape");
-  equal("The messages after Escape", [await messages.count(), await focused()], [0, "Alex and Sam are married"]);
+  equal("The messages after Escape", [await messages.count(), await focused(page)], [0, "Alex and Sam are married"]);
+
+  const undo = page.getByRole("button", { name: "Undo" }).first();
+  await undo.click();
+  await married.click();
+  await messages.waitFor();
+  await name.click(); // to go on with the form
+  await page.keyboard.press("Tab");
+  equal("The focus after Tab from another field", await focused(page), "First year");
+  await page.keyboard.press("Escape");
+  await undo.click();
 
   await page.getByRole("button", { name: "Remove Brokerage account" }).focus();
   await page.keyboard.press("Enter"); // which removes the button too
@@ -211,27 +379,29 @@ export async function answerByKeyboard(browser, app) {
   await page.keyboard.press("Enter");
   await messages.waitFor();
   await page.keyboard.press("Tab");
-  equal("The focus after Tab, when what had it is gone", await focused(), "Undo");
+  equal("The focus after Tab, when what had it is gone", await focused(page), "Undo");
   await page.keyboard.press("Escape");
   equal("Whether the focus is in the form then", await page.evaluate(() => document.activeElement.matches(".editor")), true);
 
   const other = await open();
-  await spending.click();
+  await type(spending, "4");
   await other.name.fill("Other");
   await question.waitFor();
-  equal("The focus when another tab has changed the household", await focused(), "a message");
+  equal("The focus when another tab has changed the household", await focused(page), "Yearly spending");
+  await name.focus();
+  await page.waitForFunction(() => document.activeElement.tagName === "SECTION"); // the number is finished
   await page.keyboard.press("Escape");
-  equal("The question after Escape", [await question.count(), await focused()], [0, "Yearly spending"]);
+  equal("The question after Escape", [await question.count(), await focused(page)], [0, "Household name"]);
   await page.getByRole("button", { name: "Choose which to go on with" }).click();
-  equal("The focus when it is asked for", [await question.count(), await focused()], [1, "a message"]);
+  equal("The focus when it is asked for", [await question.count(), await focused(page)], [1, "a message"]);
   await page.keyboard.press("Escape");
   await name.fill("Mine");
-  equal("The question after an edit", [await question.count(), await focused()], [1, "Household name"]);
+  equal("The question after an edit", [await question.count(), await focused(page)], [1, "Household name"]);
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   equal("The household loaded", [await name.inputValue(), await question.count()], ["Other", 0]);
-  equal("The focus after it is loaded", await focused(), "Household name");
+  equal("The focus after it is loaded", await focused(page), "Household name");
   await page.keyboard.press("Tab");
-  equal("The focus after Tab, with the way back", await focused(), "Undo");
+  equal("The focus after Tab, with the way back", await focused(page), "Undo");
   await context.close();
 }

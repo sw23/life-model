@@ -34,5 +34,13 @@ export function redo<T>({ past, present, future }: History<T>): History<T> {
   return { past: [...past, present], present: future[0], future: future.slice(1), group: null };
 }
 
+/** The same present after a step from `value`, which `undo` then leads to. */
+export const comeFrom = <T>({ past, present, future }: History<T>, value: T): History<T> => ({
+  past: [...past, value].slice(-LIMIT),
+  present,
+  future,
+  group: null,
+});
+
 /** `next` in the place of the present, as one that the steps before and after lead to and from as well. */
 export const replacePresent = <T>({ past, future }: History<T>, next: T): History<T> => ({ past, present: next, future, group: null });

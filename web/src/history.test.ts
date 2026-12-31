@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { begin, change, type History, redo, replacePresent, undo } from "./history";
+import { begin, change, comeFrom, type History, redo, replacePresent, undo } from "./history";
 
 const after = (...changes: [string, (number | null)?][]) =>
   changes.reduce<History<string>>((history, [next, group = null]) => change(history, next, group), begin("a"));
@@ -52,4 +52,11 @@ it("puts another value in the place of the present, which leaves the steps aroun
   const between = undo(twice);
   expect(replacePresent(between, "x")).toEqual({ past: ["a"], present: "x", future: ["c"], group: null });
   expect(change(replacePresent({ ...twice, group: 7 }, "x"), "y", 7).past).toEqual(["a", "b", "x"]);
+});
+
+it("can come from a value that was elsewhere, which is one more step back", () => {
+  const history = comeFrom(undo(after(["b"], ["c"])), "x");
+  expect(history).toEqual({ past: ["a", "x"], present: "b", future: ["c"], group: null });
+  expect(redo(undo(history))).toEqual(history);
+  expect(comeFrom(after(...Array.from({ length: 150 }, (_, i): [string] => [String(i)])), "x").past).toHaveLength(100);
 });

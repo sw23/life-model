@@ -51,10 +51,20 @@ form offers, with numbers at their limits and events in any order, and several i
 When the form gains a field, add it there too.
 
 `src/useSaved.ts` keeps the household in the browser. A number being typed is saved once its field is left, on Enter, after a second,
-or when the page is hidden or left, and the footer says so until then. A household that another tab has saved since is never
-overwritten: a page that has changed nothing shows that one, and any other asks. `src/components/Message.tsx` is what the page says
-over the form: the question takes the focus, and anything else is a Tab away. `scripts/smoke_saving.mjs`, part of `npm run smoke`,
-checks all of this in Chrome.
+or when the page is hidden or left, and the footer says so until then. If the page ends in the middle of a number on which others
+depend, such as an age, only the digits are saved, and the household from before them is kept beside it: the edit that finishes the
+number on the next visit is again one of that household (`src/household/unfinished.ts`, which lists these numbers).
+
+A household that another tab has saved since is never overwritten. Beside the household, under a key of its own that other versions
+of the page ignore, `src/household/storage.ts` stores its `origin`: each edit saved keeps it, and a household that takes the place of
+the last one gets a new one, as when an example or a file is opened, when "Keep this one" is chosen, and when Undo goes back over
+either. By that, a page whose own changes are all saved goes on silently from another tab's further edits, and shows another
+household with a message and a way back. A page with something that would be lost asks. The comparison is written only by the page on
+which it changed.
+
+`src/components/Message.tsx` is what the page says over the form: the question takes the focus, though not from a number that is being
+typed until that is finished, and anything else is a Tab away until the visitor goes elsewhere. `scripts/smoke_saving.mjs`, part of
+`npm run smoke`, checks all of this in Chrome.
 
 `node scripts/screenshots.mjs` makes the pictures of the guide from the build, and prints the amounts that the guide quotes.
 Run it when the page looks different.

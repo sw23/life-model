@@ -7,7 +7,15 @@
 // household in two tabs and goes through the page's messages with the keyboard, and `crash` has Python stop while the page is in use.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
-import { answerByKeyboard, editInTwoTabs, leaveInEveryWay } from "./smoke_saving.mjs";
+import {
+  answerByKeyboard,
+  compareInTwoTabs,
+  editInTwoTabs,
+  finishOnNextVisit,
+  keepWithoutRoom,
+  leaveInEveryWay,
+  openAnotherInTwoTabs,
+} from "./smoke_saving.mjs";
 
 const APP = "http://localhost:4319/life-model/";
 
@@ -290,6 +298,10 @@ try {
   await replaceWhileTyping();
   await leaveInEveryWay(browser, APP);
   await editInTwoTabs(browser, APP);
+  await compareInTwoTabs(browser, APP);
+  await openAnotherInTwoTabs(browser, APP);
+  await keepWithoutRoom(browser, APP);
+  await finishOnNextVisit(browser, APP);
   await answerByKeyboard(browser, APP);
   await crash();
 } finally {

@@ -136,11 +136,15 @@ The file holds everything you entered, so store it as you would a bank statement
 
 A number is saved when you leave its field or press Enter, a second after the last digit, and when you close or leave the page or
 switch to another tab or app. So if you close the page in the middle of a number, the digits typed so far are what it keeps:
-look at that field on your next visit. The line at the bottom of the page says when something is not saved yet.
+look at that field on your next visit. Once you finish the number there, what depends on it comes out as if you had typed it in
+one go. The line at the bottom of the page says when something is not saved yet.
 
-If you have the page open in two tabs, a change in one shows in the other. If you change the household in both, the older one stops
-saving and asks which to go on with: the one from the other tab, or its own. **Undo** in the message that follows brings back the
-one that you did not choose, with its comparison.
+If you have the page open in two tabs, a change in one shows in the other, so you can go from one to the other. When you open
+another household in one of them, the other shows that one too, and **Undo** in its message brings back the one it had. A tab stops
+saving and asks which household to go on with, the one from the other tab or its own, when the other tab's would take the place of
+something that is only on its page: a number that you are typing, a change that the other tab does not have, or the start of a
+comparison. **Undo**, in the message that follows or at the top of the page, brings back the one that you did not choose, with its
+comparison.
 
 ## Go beyond the form
 
