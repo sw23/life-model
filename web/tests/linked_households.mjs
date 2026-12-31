@@ -77,7 +77,7 @@ const american = {
         { kind: "heloc", id: "alex_heloc", home: "alex_home", credit_limit: 50000, balance: 9000, rate_pct: 8 },
         { kind: "bridge_line", id: "alex_bridge", home: "alex_home", credit_limit: 40000, rate_pct: 7 },
       ],
-      children: [{ id: "casey", name: "Casey", birth_year: 2015 }],
+      children: [{ id: "casey", name: "Casey", birth_year: 2015, other_parent: "dana" }],
       insurance: [{ kind: "life", id: "alex_life", policy: "term", death_benefit: 300000, premium_monthly: 40, term_years: 20, beneficiary: "morgan" }],
       contribution_plans: [{ account: "alex_ira", source: "bank", amount_annual: 2000, until_age: 65 }],
       savings_policy: { cash_floor: 20000, sweep_to: "alex_brokerage", source_bank: "alex_bank" },
