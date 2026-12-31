@@ -136,7 +136,6 @@ class TestFirstHomeHistory(_Checks):
         for of_before in (
             account("fhsa", balance=6000, canada={"opened": 2024, "contributed": 6000}),
             owing(5000, 2024),
-            account("tfsa", canada={"last_lived_in_own_home": 2020}),
         ):
             with self.subTest(of_before["kind"]):
                 opening = {"action": "add_account", "person": "pat", "at": {"year": 2027}, "account": of_before}
@@ -152,12 +151,6 @@ class TestFirstHomeHistory(_Checks):
         spec = saver(owing(50000, 2024))
         spec["people"][0]["accounts"][1]["canada"]["hbp_withdrawn"] = 100
         self.refused(spec, "hbp_withdrawn_below_balance", "people[0].accounts[1].canada.hbp_withdrawn")
-
-    def test_a_home_last_lived_in_after_the_start(self):
-        for last, refused in ((2026, []), (2027, ["last_lived_in_own_home_in_the_future"])):
-            with self.subTest(last=last):
-                found = errors(saver(account("tfsa", canada={"last_lived_in_own_home": last})))
-                self.assertEqual(list(found), refused)
 
     def test_a_balance_taken_over_is_saved(self):
         """Pat and Robin each owe 45,000: Robin, the survivor, owes 90,000."""

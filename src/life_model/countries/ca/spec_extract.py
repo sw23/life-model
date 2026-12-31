@@ -10,8 +10,8 @@ plans' history, the birth year that the minimum of a RRIF taken over from a spou
 base.
 
 A person's FHSA fields are on their first FHSA, or, once the accounts had to close, on an RRSP or a RRIF; those of the Home
-Buyers' Plan are on an RRSP, or on a RRIF for somebody without one; and the last year they lived in a home they sold is on
-any registered account. For a person with no such account they cannot be said: :func:`warn_of_what_is_lost` warns of it.
+Buyers' Plan are on an RRSP, or on a RRIF for somebody without one. For a person with no such account they cannot be said:
+:func:`warn_of_what_is_lost` warns of it.
 
 A save at a year's end loses nothing of them. One part-way through a year, like the rest of the household, starts that year
 again: what was contributed so far is in the block (``contributed`` and ``undeducted``, or a lower ``hbp_balance``), but a
@@ -24,7 +24,7 @@ from typing import Any
 from .accounts import taken_over_birth_year
 from .facts import year_law
 from .fhsa import FHSAState, fhsa_accounts, fhsa_state, last_year, opening_refusal
-from .first_home import HALF_CENT, owned_homes
+from .first_home import HALF_CENT
 from .pensions import CA_CPP, CA_OAS
 
 __all__ = ["account_fields", "public_pensions", "warn_of_what_is_lost"]
@@ -159,10 +159,6 @@ def _parts(extract: Any, person: Any) -> list[tuple[Any, str, dict[str, Any]]]:
         if balance > year_law(person, model.year).accounts.hbp.withdrawal_limit:
             said["hbp_from_spouse"] = min(balance, plan.taken_over_before + sum(plan.taken_over.values()))
         parts.append((first(*_RRSPS) or first("rrif"), "the balance of their Home Buyers' Plan", said))
-    sold = [home.until for home in owned_homes(person) if home.own and home.until is not None]
-    if sold:
-        holder = next((one for one, *_ in parts if one is not None), None) or next(iter(accounts), None)
-        parts.append((holder, "when they last lived in a home they sold", {"last_lived_in_own_home": max(sold) // 12}))
     return parts
 
 

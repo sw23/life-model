@@ -2,6 +2,7 @@ import { addItem, freeId, idsIn, merge, removeAt, replaceAt, updateItem, updateP
 import {
   accountKind,
   type Country,
+  COUNTRY_CODES,
   countryOf,
   DEFAULT_COUNTRY,
   followed,
@@ -183,11 +184,27 @@ export function addPerson(household: Household): Household {
 /** Remove a person, their marriage and the events that depend on them. */
 export function removePerson(household: Household, index: number): Household {
   const person = household.people[index];
-  const next = withoutUsesOf(household, idsIn(person));
+  const next = withoutUsesOf(withoutRecordsOf(household, person.id), idsIn(person));
   return setMarriages(
     { ...next, people: removeAt(next.people, index) },
     (next.relationships?.marriages ?? []).filter(({ spouses }) => !spouses.includes(person.id)),
   );
+}
+
+/** Without what a country's block of the household says of a person, such as a home they sold: `{person: id, ...}` items. */
+function withoutRecordsOf(household: Household, id: string): Household {
+  const change: Partial<Household> = {};
+  for (const field of new Set(COUNTRY_CODES.flatMap((code) => formOf(code)?.fields ?? []))) {
+    const block = household[field];
+    if (typeof block !== "object" || block === null) continue;
+    const kept = Object.entries(block).flatMap(([name, records]) => {
+      if (!Array.isArray(records)) return [[name, records]];
+      const others = records.filter((record) => record?.person !== id);
+      return others.length > 0 || records.length === 0 ? [[name, others]] : [];
+    });
+    change[field] = kept.length > 0 ? Object.fromEntries(kept) : undefined;
+  }
+  return merge(household, change);
 }
 
 /** Add a job, or the reason there cannot be one. */

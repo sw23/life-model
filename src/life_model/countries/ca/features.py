@@ -305,7 +305,7 @@ FEATURES: tuple[Feature, ...] = (
         "CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal "
         "tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence "
         "exemption on a sale.",
-        "A home a Canadian resident owns or buys; housing[].canada.",
+        "A home a Canadian resident owns or buys; a buy_home event's canada.",
         ("tax_years.<year>.housing",),
         (
             "CAPropertyRules.mortgage_insurance",

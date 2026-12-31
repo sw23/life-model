@@ -83,13 +83,13 @@ describe("changing the country", () => {
 
   it("leaves no Canadian fields behind", () => {
     const { people, ...rest } = addAccount(canadian, 0, "tfsa");
-    const housing = [{ kind: "home", id: "h", canada: { municipality: "Toronto" } }];
+    const housing = [{ kind: "home", id: "h" }];
     const household: Household = {
       ...updatePerson({ people, ...rest }, 0, { housing }),
-      canada: { earlier_returns: [] },
+      canada: { last_lived_in_own_home: [{ person: "person_1", year: 2024 }] },
       tax_elections: [{ election: "rrif_spouse_age", person: "person_1" }],
       events: [
-        { action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...housing[0], id: "n" }, canada: { first_time_buyer: true } },
+        { action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...housing[0], id: "n" }, canada: { municipality: "Toronto", first_time_buyer: true } },
       ],
     };
     const text = JSON.stringify(setCountry(household, "US").household);

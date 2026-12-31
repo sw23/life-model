@@ -127,7 +127,7 @@ household in any simulated country already runs there, edited as text.
    chooses a value, a `VALUE_FIELD`), which the builder makes on that profile for its tax years (`profile.elect`; ask
    `profile.election(name, year, default)`). Both connect the country to the person.
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
-   item's field `<block_field>` (`housing[].canada`, `jobs[].canada`, a `buy_home` event's `home.canada`; one on
+   item's field `<block_field>` (`jobs[].canada`, a `buy_home` event's `canada`; one on
    `HouseholdSpec` is the top-level `canada`, which the pack's own builders read), written
    only when set, delivered to the built agent (`agent.country_blocks`, read with `countries.item_block(agent, cc)`)
    and written back by the extractor. A block on `BuyHomeEvent` is a fact about the purchase, such as a first-time
@@ -1458,8 +1458,8 @@ What is real today:
   `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
-  block with the people's returns from before the run (`canada.earlier_returns`) and what the principal residence exemption
-  needs from then (`canada.designated_years`, `canada.home_purchases`). What an owner did with a first-home plan
+  block with the people's returns from before the run (`canada.earlier_returns`) and what the rules on homes need of those sold
+  before it (`canada.designated_years`, `canada.last_lived_in_own_home`). What an owner did with a first-home plan
   before the run is in the account's `canada` block, which a household saved during a run has too. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1609,9 +1609,9 @@ of both spouses:
   That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
   `cost_basis` or the U.S. taxes the buyer too: a home has one cost, and for a U.S. citizen in Canada it is the price, so
   Canada's gain is too large by those costs. Prepaid property tax and the costs of the mortgage are no cost of the home, so
-  leave them out of the closing costs; the mortgage insurance premium is not counted. The years that homes sold before the run used, and the month a
-  home was bought in when that was in the twelve months before it, are in the household's `canada` block
-  (`designated_years`, `home_purchases`). A household saved during a run has them, a home without an `id` left out.
+  leave them out of the closing costs; the mortgage insurance premium is not counted. The years that homes sold before the run used
+  are in the household's `canada` block (`designated_years`), and a home bought in the twelve months before the run needs the month
+  in its `purchase_year` (`2025-11`): a year alone counts from January. A household saved during a run has both.
 - *Deaths.* What passes to a spouse is not taxed until the spouse sells or withdraws it; what passes to anyone else is taxed on
   the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
   from a RRIF they took over is, at any age, but not what they report as the contributor to a spousal plan for the months
@@ -1633,8 +1633,9 @@ both can pay for the same one.
   together still counts, since it was the survivor's too, also when they marry again; one that only the late spouse owned does
   not (the CRA asks about the spouse at the time of the withdrawal or the opening). For the land transfer tax refund: never to have owned a home anywhere, which the
   spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
-  withdrawal, or when the spec contradicts it. A home sold before the run is the account's `last_lived_in_own_home`,
-  on an account of the person who owned it.
+  withdrawal, or when the spec contradicts it. A home sold before the run is an entry of
+  the household's `canada.last_lived_in_own_home`, with or without a registered account: `{person: pat, year: 2023}`, the last year
+  they lived in it, one for each owner of a joint home.
 - *Which home.* It must be in Canada, and the person who withdraws must own a share of it: they buy it, or they are married by
   the purchase and it is `joint`. A couple who buy a joint home can each withdraw from their own plans. The validator refuses
   any other withdrawal, and in a run it is an ordinary, taxed one.
@@ -1666,7 +1667,7 @@ both can pay for the same one.
 - *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
   whose spouse, owned none that year before the purchase nor in the four years before. The spouse is the one at the purchase, so a
   home that only a late spouse owned counts for a purchase before the death, not after it. A couple who both qualify divide it so that
-  it saves the most. A home sold before the run counts when it is given as the account's `last_lived_in_own_home`.
+  it saves the most. A home sold before the run counts when it is given in `canada.last_lived_in_own_home`.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to
@@ -1678,7 +1679,8 @@ both can pay for the same one.
   adjusted cost base in CAD (`adjusted_cost_base`) where that is not the cost of its lots. Saved at a
   year's end and run on, it has the returns of the uninterrupted run. Saved part-way through a year, it starts that
   year again, and a taxable FHSA withdrawal made in it gives no room back the next January. A marriage of the run is
-  taken as one from before it. Somebody without a registered account has nowhere to keep the history, and the save warns.
+  taken as one from before it. The history of a plan whose account is gone has
+  nowhere to be kept, and the save warns.
   An event still to come on an RRSP or an FHSA that is something else by its date (a survivor's conversion of an RRSP they
   hold as a RRIF, a withdrawal from an FHSA that has closed) does nothing, and is left out.
   An RRSP's own contributions are not in the saved household: one above the room that is still to be deducted, and, part-way
@@ -1707,7 +1709,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `ccb` (Canada Child Benefit) | done | The benefit per child by age band, phased out on adjusted family net income by the number of children, and the Ontario Child Benefit paid with it, monthly over the July-to-June benefit year, for the children of each month; figured again when the parents marry or one dies. The child disability benefit and shared custody are left out. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | done | The credit on adjusted family net income, with the single supplement, paid quarterly over the July-to-June benefit year. From July 2026 it is the Canada Groceries and Essentials Benefit, 25% higher to the 2029 return, with a one-time payment in June 2026. | Every Canadian resident household. |
 | `trillium` (Ontario Trillium Benefit) | done | The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out. | Every Ontario resident household. |
-| `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; housing[].canada. |
+| `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; a buy_home event's canada. |
 | `death` (Death and estates) | done | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
 | `cost_levels` (Cost levels) | partial: The long-term care costs and hazards, the funeral cost and the final-year medical multiplier are missing. | What a household in Canada costs unless the spec enters its own, in CAD: the ages of a child's cost bands (their costs are the spec's to enter: no official figure follows the bands), the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
