@@ -11,8 +11,11 @@ less "the amounts already contributed by the decedent", and has a refund as far 
 to "the overpayment" of the return, which is the asset. A person's contributions are what was withheld from their pay and
 payments and their own estimated payments.
 
-Social Security and Medicare tax on wages, which the model settles with the return, is the worker's own and on no joint
-return; the Additional Medicare Tax is on it (Form 8959).
+Some of the tax settled with the return is each spouse's own, whatever the other earns: Social Security and Medicare tax on
+wages, which is on no joint return, and self-employment tax, which is on it (Schedule 2) but is figured on each one's own profit
+(IRC §1401; Schedule SE is one per person). The rule divides the rest. The Additional Medicare Tax goes by the couple's pay
+together (Form 8959), so it is divided with the income tax. State income tax is divided in the same way, by what each would owe
+the state on a separate return.
 """
 
 from typing import TYPE_CHECKING, NamedTuple
@@ -25,27 +28,35 @@ if TYPE_CHECKING:
     from ...people.person import Person
     from ...tax_system import TaxResult
     from .filing_unit import USFilingUnit
+    from .tax.tax import TaxesDue
 
 __all__ = ["SeparateTax", "part_of_joint_balance", "record_separate_taxes"]
 
 
 class SeparateTax(NamedTuple):
-    """What a spouse would owe for a year on a separate return: ``income_tax``, and the ``payroll_tax`` on their wages."""
+    """What a spouse would owe for a year on a separate return: ``federal_tax``, ``state_tax``, and ``own_tax``, the Social
+    Security, Medicare and self-employment tax on their own work."""
 
-    income_tax: float
-    payroll_tax: float
+    federal_tax: float
+    state_tax: float
+    own_tax: float
+
+
+def _taxes(people: "list[Person]", status: FilingStatus) -> "TaxesDue":
+    """The tax on a return of ``people``, on the income of the year so far. Their income ledgers are put back."""
+    from .filing_unit import USFilingUnit, _with_abroad
+
+    unit = USFilingUnit(people, status)
+    _with_abroad(unit, people[0].model.year, people[0].model.multi_country)
+    with unit.capital_losses_netted():
+        return unit.get_income_taxes_due()
 
 
 def _separate_tax(person: "Person") -> SeparateTax:
-    """``person``'s tax on a separate return, on the income of the year so far. Their income ledger is put back."""
-    from .filing_unit import USFilingUnit, _with_abroad
-
-    alone = USFilingUnit([person], FilingStatus.MARRIED_FILING_SEPARATELY)
-    _with_abroad(alone, person.model.year, person.model.multi_country)
-    with alone.capital_losses_netted():
-        taxes = alone.get_income_taxes_due()
-    payroll = taxes.ss + taxes.medicare - taxes.additional_medicare
-    return SeparateTax(max(0.0, taxes.total - payroll), payroll)
+    """``person``'s tax on a separate return, on the income of the year so far."""
+    taxes = _taxes([person], FilingStatus.MARRIED_FILING_SEPARATELY)
+    own = taxes.ss + taxes.medicare - taxes.additional_medicare + taxes.se_tax
+    return SeparateTax(max(0.0, taxes.total - own - taxes.state), max(0.0, taxes.state), own)
 
 
 def record_separate_taxes(unit: "USFilingUnit") -> None:
@@ -63,6 +74,21 @@ def _tax_of(person: "Person", year: int) -> SeparateTax | None:
     return recorded[1] if recorded is not None and recorded[0] == year else None
 
 
+def _joint_state_tax(person: "Person", spouse: "Person", result: "TaxResult") -> float:
+    """The state income tax on the couple's return ``result``; this year's is figured with the gains and losses so far netted,
+    as the balance is."""
+    if result.year != person.model.year:
+        return result.income_tax_regional
+    order = list(result.by_member)  # the head, whose state it is, first
+    couple = sorted((person, spouse), key=lambda one: order.index(one.unique_id))
+    return _taxes(couple, FilingStatus.MARRIED_FILING_JOINTLY).state
+
+
+def _part(mine: float, theirs: float, otherwise: float) -> float:
+    """``mine`` as a part (0 to 1) of the two, ``otherwise`` when neither owes any."""
+    return mine / (mine + theirs) if mine + theirs > 0 else otherwise
+
+
 def part_of_joint_balance(person: "Person", spouse: "Person", result: "TaxResult", balance: float) -> float | None:
     """What ``person`` owes of ``balance``, what is left to pay on the joint return ``result`` with ``spouse``, by the rule
     above; negative when they have paid more than their part, by no more than what the return is overpaid by. None when what
@@ -74,8 +100,10 @@ def part_of_joint_balance(person: "Person", spouse: "Person", result: "TaxResult
     paid = [one.withheld_total + one.estimated_total for one in payments]
     # The balance is after the January installment decided in December, which may not be paid yet.
     to_come = result.instalments_paid - sum(one.estimated_total for one in payments)
-    joint_tax = balance + to_come + sum(paid) - mine.payroll_tax - theirs.payroll_tax
-    separate = mine.income_tax + theirs.income_tax
-    share = mine.income_tax / separate if separate > 0 else 0.5
+    joint_tax = balance + to_come + sum(paid) - mine.own_tax - theirs.own_tax
+    state_tax = _joint_state_tax(person, spouse, result)
+    share = _part(mine.federal_tax, theirs.federal_tax, 0.5)
+    state_share = _part(mine.state_tax, theirs.state_tax, share)
+    part = mine.own_tax + share * (joint_tax - state_tax) + state_share * state_tax
     # What this person paid of the spouse's part is no refund: only what the two overpaid comes back.
-    return max(mine.payroll_tax + share * joint_tax - paid[0], min(0.0, balance + to_come))
+    return max(part - paid[0], min(0.0, balance + to_come))

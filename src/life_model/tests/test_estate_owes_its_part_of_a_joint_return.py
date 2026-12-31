@@ -96,14 +96,21 @@ class TestTheYearOfTheDeath(Household):
                 self.assertAlmostEqual(self.owed(pats, sams), owed, delta=0.05)
 
     def test_unequal_pay_by_the_tax_on_separate_returns(self):
-        """Pay of 350,000 and 58,333.33 by the death. The tax is 96,275 and 8,500 on separate returns and 105,925 on the
-        joint one, Additional Medicare Tax included, of which 1,350 was withheld from the higher pay. Social Security and
-        Medicare tax is each worker's own, all withheld, and on no joint return."""
-        whole, high, low = 105925.0, 96275.0, 8500.0
-        for pays, mine, paid in (((600000, 100000), high, 1350), ((100000, 600000), low, 0)):
+        """Pay of 350,000 and 58,333.33 by the death. The federal tax is 77,250 + 2,025 of Additional Medicare Tax and
+        6,083.33 on separate returns, and 85,083.33 + 1,425 on the joint one; the state's 5% is 17,000, 2,416.67 and 19,416.67.
+        Each is divided by its own ratio: 86,508.33 x 79,275 / 85,358.33 + 17,000 = 97,343.04 of the 105,925 is the higher
+        earner's, and 1,350 was withheld from that pay. Social Security and Medicare tax is each worker's own, all withheld,
+        and on no joint return."""
+        whole, state = 105925.0, (17000.0, 2416 + 2 / 3)
+        high, low = 79275.0, 6083 + 1 / 3
+        for pays, mine, of_state, paid in (
+            ((600000, 100000), high, state[0], 1350),
+            ((100000, 600000), low, state[1], 0),
+        ):
             with self.subTest(pays=pays):
                 owed = self.owed((pays[0], 0), (pays[1], 0))
-                self.assertAlmostEqual(owed, mine / (high + low) * whole - paid, delta=0.05)
+                part = mine / (high + low) * (whole - sum(state)) + of_state
+                self.assertAlmostEqual(owed, part - paid, delta=0.05)
 
     def test_the_survivor_settles_the_whole_balance_in_december(self):
         self.owed((600000, 0), (600000, 40))
