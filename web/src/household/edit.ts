@@ -1,4 +1,4 @@
-import { addItem, freeId, idsIn, merge, removeAt, replaceAt, updateItem, updatePerson } from "./base.ts";
+import { addItem, freeId, idsIn, merge, own, removeAt, replaceAt, updateItem, updatePerson } from "./base.ts";
 import {
   accountKind,
   type Country,
@@ -27,6 +27,7 @@ import type {
   Child,
   Debt,
   Economy,
+  EventTime,
   Household,
   Housing,
   Job,
@@ -423,8 +424,10 @@ export type Rate = keyof typeof RATES;
 
 const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
 
-/** The usual growth rates, in percent a year. */
-export type UsualRates = Partial<Record<Rate, number>>;
+/** The usual growth rates, in percent a year, and what each named scenario sets instead, as a household's `economy` does. */
+export interface UsualRates extends Partial<Record<Rate, number>> {
+  scenarios?: Record<string, Economy>;
+}
 
 const varies = (economy: Economy | undefined) => economy?.mode === "stochastic";
 
@@ -441,13 +444,29 @@ export function ownRate({ economy }: Household, rate: Rate): number | undefined 
 }
 
 /**
- * How many times as high prices are in `year` as at the start; undefined when they do not grow by one rate that the form
- * knows.
+ * The growth rate that the simulator uses in a year, in percent: the household's own, or else its scenario's or the usual one.
+ * Where rates vary at random, their average. Undefined when the form does not know it.
  */
+export function rateIn({ economy = {}, meta }: Household, rate: Rate, year: number, usual: UsualRates): number | undefined {
+  const scenario = typeof meta.scenario === "string" ? own(usual.scenarios ?? {}, meta.scenario) : {};
+  if (scenario === undefined) return undefined;
+  const given = (pick: (from: Economy) => unknown) => [economy, scenario].map(pick).find((value) => value !== undefined && value !== null);
+  const mode = given((from) => from.mode);
+  const listed = mode === "path" ? given((from) => from.paths?.[`${rate}_pct`]?.[year]) : undefined;
+  const field = (from: Economy) => (mode === "stochastic" ? from.stochastic?.[averageOf(rate)] : from[`${rate}_pct`]);
+  const value = listed ?? given(field) ?? usual[rate];
+  return typeof value === "number" ? value : undefined;
+}
+
+/** How many times as high prices are in `year` as at the start; undefined when the form does not know how they grow. */
 export function priceGrowth(household: Household, year: number, usual: UsualRates): number | undefined {
-  const rate = ownRate(household, "inflation") ?? usual.inflation;
-  if (!canEditRates(household) || rate === undefined) return undefined;
-  return (1 + rate / 100) ** Math.max(0, year - household.meta.start_year);
+  let growth = 1;
+  for (let y = household.meta.start_year; y < year; y++) {
+    const rate = rateIn(household, "inflation", y, usual);
+    if (rate === undefined) return undefined;
+    growth *= 1 + rate / 100;
+  }
+  return growth;
 }
 
 /** Set a growth rate, or go back to the usual one. */
@@ -619,6 +638,23 @@ export function eventChoices(household: Household, regions: Regions): Partial<Re
   return form && (regions[country]?.length ?? 0) > 1 ? { ...others, move: `Move to another ${form.region.name}` } : others;
 }
 
+const birthYear = ({ meta }: Household, { birth, age }: Person) => Number(birth?.slice(0, 4) ?? meta.start_year - age);
+
+/** The same year for an event, told by the year or by the age that its person reaches in it. */
+export function timedBy(household: Household, event: LifeEvent, by: "year" | "age"): EventTime {
+  const { meta, people } = household;
+  // A month says when in the year it is. A day needs the date of a year, and another person's age needs an age.
+  const { year: _y, age: _a, person: _p, relative: _r, day, ...month } = event.at;
+  const year = eventYear(household, event) ?? meta.start_year;
+  const person = people.find(({ id }) => id === event.person);
+  if (by === "year" || !person) return { ...month, ...(event.at.year !== undefined && day !== undefined && { day }), year };
+  const age = Math.max(0, year - birthYear(household, person));
+  // Without a month it is the one of the birthday, which can be before the simulation starts.
+  const start = monthOf(meta.start) ?? 1;
+  const early = year === meta.start_year && month.month === undefined && (birthMonth(person) ?? 1) < start;
+  return { ...month, ...(early && { month: start }), age };
+}
+
 /** The year an event happens; undefined when that cannot be told. */
 export function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
   const { year, age, relative } = event.at;
@@ -626,8 +662,7 @@ export function eventYear(household: Household, event: LifeEvent, seen: LifeEven
   if (age !== undefined) {
     const person = household.people.find(({ id }) => id === (event.at.person ?? event.person));
     if (!person) return undefined;
-    const born = Number(person.birth?.slice(0, 4) ?? household.meta.start_year - person.age);
-    return born + Math.ceil(age);
+    return birthYear(household, person) + Math.ceil(age);
   }
   const other = household.events?.find(({ id }) => id !== undefined && id === relative?.after);
   if (!other || seen.includes(other)) return undefined;
@@ -645,19 +680,20 @@ function yearToEnd(household: Household, id: string): number {
 
 /**
  * What the job that `event` changes would pay in that year without it: today's salary, or that of an event in between,
- * with each year's raise. Where the household's growth of pay is not one rate, the raises are the usual ones.
+ * with each year's raise.
  */
 export function salaryAt(household: Household, event: LifeEvent, usual: UsualRates): number {
   const { people, events = [], meta } = household;
   const job = people.flatMap(({ jobs = [] }) => jobs).find(({ id }) => id !== undefined && id === event.job);
-  const yearly = job?.raise_pct === "economy" ? (ownRate(household, "wage_growth") ?? usual.wage_growth) : job?.raise_pct;
+  const raiseAfter = (year: number) =>
+    job?.raise_pct === "economy" ? rateIn(household, "wage_growth", year, usual) : (job?.raise_pct as number | undefined);
   const raises = new Map((job?.raises ?? []) as [number, number][]);
   const changes = events.filter((other) => other !== event && other.job === event.job && other.salary_annual !== undefined);
   const last = eventYear(household, event) ?? meta.start_year;
   let salary = job?.salary_annual ?? 0;
   for (let year = meta.start_year; year < last; year++) {
     salary = changes.find((change) => eventYear(household, change) === year)?.salary_annual ?? salary;
-    salary *= 1 + (raises.get(year + 1) ?? Number(yearly ?? 0)) / 100;
+    salary *= 1 + (raises.get(year + 1) ?? raiseAfter(year) ?? 0) / 100;
   }
   return Math.round(salary);
 }

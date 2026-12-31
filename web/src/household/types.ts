@@ -125,6 +125,8 @@ export interface Economy {
   /** "fixed" rates each year, "stochastic" ones that vary around an average, or "path" with rates by year. */
   mode?: string;
   stochastic?: { [field: string]: unknown };
+  /** By rate, such as "wage_growth_pct", and year. */
+  paths?: Record<string, Record<number, number>>;
   [field: string]: unknown;
 }
 

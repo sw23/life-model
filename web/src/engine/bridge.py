@@ -16,6 +16,7 @@ import yaml
 import life_model
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
+from life_model.config.scenarios import get_scenario, list_scenarios
 from life_model.countries import Country, known_countries
 from life_model.countries.us.config import DEFAULT_STATE_KEY
 from life_model.model import LifeModel
@@ -121,8 +122,18 @@ def _simulated_regions(country: Country, model: LifeModel) -> list[str]:
     return sorted(filter(accepted, country.regions))
 
 
+def _scenario_economy(name: str) -> dict[str, Any]:
+    """The growth rates that a named scenario sets, as a household's ``economy`` block has them."""
+    block = get_scenario(name).get("economy", {})
+    rates = {f"{rate}_pct": block[rate] for rate in _RATES if rate in block}
+    paths = {f"{rate}_pct": years for rate, years in block.get("paths", {}).items()}
+    stochastic = {f"{field}_pct": value for field, value in block.get("stochastic", {}).items()}
+    return {"mode": block.get("mode"), **rates, "paths": paths, "stochastic": stochastic}
+
+
 def catalog() -> dict[str, Any]:
-    """What the editor offers: the example households, the regions of each country and the usual growth rates."""
+    """What the editor offers: the example households, the regions of each country, and the usual growth rates with those of
+    each named scenario."""
     config = FinancialConfig()
     model = LifeModel(start_year=2026, end_year=2026)  # what a pack's check of a region takes
     regions = {country.code: _simulated_regions(country, model) for country in known_countries() if country.simulated}
@@ -131,7 +142,8 @@ def catalog() -> dict[str, Any]:
     ]
     # By country, the rate for a person whose region has no data, where the country has one.
     flat_rates = {"US": config.tax.state.packs[DEFAULT_STATE_KEY].flat_rate}
-    rates = {name: getattr(config.economy, name) for name in _RATES}
+    rates: dict[str, Any] = {name: getattr(config.economy, name) for name in _RATES}
+    rates["scenarios"] = {name: _scenario_economy(name) for name in list_scenarios()}
     return {"examples": examples, "regions": regions, "flatRates": flat_rates, "rates": rates}
 
 

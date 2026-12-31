@@ -10,6 +10,7 @@ import {
   priceGrowth,
   removeEvent,
   salaryAt,
+  timedBy,
   updateEvent,
 } from "../household/edit";
 import { countryOf, formOf, placeOf } from "../household/countries";
@@ -99,9 +100,8 @@ function EventFields({ household, catalog, event, onChange, onEditText }: Fields
 }
 
 function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household" | "event" | "onChange">) {
-  const { people, meta } = household;
+  const { people } = household;
   const { at } = event;
-  const age = people.find(({ id }) => id === event.person)?.age ?? 0;
   const { relative: _r, year, age: atAge, ...rest } = at; // a month, say, stays as it is
   const byAge = atAge !== undefined;
   return (
@@ -125,10 +125,7 @@ function TimeFields({ household, event, onChange }: Pick<FieldsProps, "household
               { value: "year", label: "In the year" },
               { value: "age", label: "At the age of" },
             ]}
-            onChange={(kind) => {
-              const inYear = year ?? meta.start_year + (atAge ?? age) - age;
-              onChange({ at: kind === "age" ? { ...rest, age: age + inYear - meta.start_year } : { ...rest, year: inYear } });
-            }}
+            onChange={(kind) => onChange({ at: timedBy(household, event, kind === "age" ? "age" : "year") })}
           />
           {byAge ? (
             <NumberField label="Age" whole value={atAge} onChange={(age) => onChange({ at: { ...rest, age } })} />

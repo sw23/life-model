@@ -207,4 +207,34 @@ for (const [name, start] of Object.entries({
       if (event.action !== "change_job" && Object.hasOwn(edit.EVENT_ACTIONS, event.action)) add(`event ${i} is ${name}'s`, edit.updateEvent(start, i, { person: id }));
   });
 }
+
+// A new salary goes by the household's own growth of pay: that of each scenario, or one that it sets itself.
+const paths = { wage_growth_pct: { 2027: 9, 2029: -1 }, inflation_pct: { 2028: 6 } };
+const economies = Object.keys(rates.scenarios).map((scenario) => [scenario, { scenario }]);
+for (const [name, more, economy] of [
+  ...economies,
+  ["rates by year", {}, { mode: "path", wage_growth_pct: 1, paths }],
+  ["high_inflation, and rates by year", { scenario: "high_inflation" }, { mode: "path", paths }],
+  ["recession, at its own rates", { scenario: "recession" }, { mode: "fixed", wage_growth_pct: 5 }],
+]) {
+  const fresh = edit.newHousehold(2026);
+  const start = { ...fresh, meta: { ...fresh.meta, end_year: 2040, ...more }, ...(economy && { economy }) };
+  const raised = edit.addEvent(start, "change_job", regions, rates);
+  const growth = edit.priceGrowth(start, 2034, rates);
+  results[`paid with ${name}`] = { household: raised, growth };
+}
+
+// An event told by the age of its person, or by the year, is in the same year.
+for (const [birth, start] of [[1, 1], [6, 1], [12, 1], [3, 6], [6, 6], [9, 6]]) {
+  const fresh = edit.newHousehold(2026);
+  const begun = { ...fresh, meta: { ...fresh.meta, end_year: 2035, start: `2026-${String(start).padStart(2, "0")}` } };
+  const born = edit.setBirthMonth(begun, 0, birth);
+  const event = { ...edit.addEvent(born, "one_time_expense", regions, rates).events[0] };
+  for (const year of [2026, 2031]) {
+    const timed = (at) => ({ ...born, events: [{ ...event, at }] });
+    const byAge = timed(edit.timedBy(timed({ year }), { ...event, at: { year } }, "age"));
+    const back = timed(edit.timedBy(byAge, byAge.events[0], "year"));
+    results[`timed in ${year}: born in ${birth}, from ${start}`] = { byAge, back, year };
+  }
+}
 console.log(JSON.stringify(results));
