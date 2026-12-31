@@ -253,15 +253,24 @@ def _book_fhsa(receiver: Any, account: Any, amount: float) -> None:
     )
 
 
-def _end_plan(person: Any, account: Any, amount: float) -> None:
-    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income (an RRSP's on line 12900, a RRIF's on
-    line 13000, which is not pension income), unless it is a TFSA's or an FHSA's."""
+def _end_plan(person: Any, account: Any, amount: float, basis: float) -> None:
+    """Book the ``amount`` in ``person``'s registered ``account`` at their death, ``basis`` of it contributions: income (an RRSP's
+    on line 12900, a RRIF's on line 13000, which is not pension income), unless it is a TFSA's or an FHSA's. It is a withdrawal
+    to a system that taxes the kind by a treatment of its own (``RegisteredAccount.distributions``)."""
+    from ...account.registered import Distribution
+
+    if amount <= 0:
+        return
     code = account.kind.code
-    if amount > 0 and code not in ("tfsa", "fhsa"):
+    source = _FUND_AT_DEATH if code == _FUND else code
+    account.distributions.append(
+        Distribution(account.model.month, amount, min(basis, amount), False, account.kind, source)
+    )
+    if code not in ("tfsa", "fhsa"):
         person.income.add(
             IncomeType.PRETAX_DISTRIBUTION,
             amount,
-            source=_FUND_AT_DEATH if code == _FUND else code,
+            source=source,
             origin=account,
             attributes={"payment": "lump_sum"},
         )
@@ -273,7 +282,7 @@ def leave_plans(person: Any, accounts: list) -> None:
     for account in accounts:
         if account.kind.code == "fhsa":
             ca_profile(person).estate_income += account.balance
-        _end_plan(person, account, account.balance)
+        _end_plan(person, account, account.balance, account.contribution_basis)
 
 
 def estate_income_tax(income: float, law: CATaxYear) -> float:
@@ -289,8 +298,9 @@ def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
     and that of an RRSP or a RRIF is income on the final return, with nothing withheld. An FHSA's is the heir's income, less the
     tax withheld from a lump sum."""
     for account in accounts:
+        basis = account.contribution_basis
         amount = account.withdraw(account.balance)
-        _end_plan(person, account, amount)
+        _end_plan(person, account, amount, basis)
         if amount > 0:
             cause = f"estate of {person.name}"
             if account.kind.code == "fhsa":
@@ -298,6 +308,7 @@ def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
             heir.receive_cash(amount, kind=FlowKind.INHERITANCE, from_account=account, cause=cause)
         account.model.registries.accounts_by_kind.unregister(account)
         account.model.registries.registered_accounts.unregister(person, account)
+        account.model.registries.ended_registered_accounts.register(person, account)
         account.remove()
 
 

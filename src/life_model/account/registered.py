@@ -61,7 +61,8 @@ class Distribution:
     """One withdrawal from a registered account this year, in the account's currency: the month, the amount, the
     part of it that came out of contributions (``basis``; the rest is earnings), whether it was the year's
     required minimum, and the account's kind when it was made (``kind``, an
-    :class:`~life_model.account.rules.AccountKind`; None: the account's kind). A system that taxes the kind
+    :class:`~life_model.account.rules.AccountKind`; None: the account's kind), and the source of the income entries its
+    country booked where that is not the kind's code (``source``: a payment at a death). A system that taxes the kind
     differently from the kind's own country books its income from these
     (:func:`~life_model.cross_border.withdrawal_entries`)."""
 
@@ -70,6 +71,7 @@ class Distribution:
     basis: float
     required: bool = False
     kind: Any = None
+    source: str | None = None
 
     @property
     def earnings(self) -> float:

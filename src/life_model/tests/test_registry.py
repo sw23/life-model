@@ -168,11 +168,11 @@ class TestRegistry(unittest.TestCase):
 
     def test_every_registry_is_a_line_of_the_table(self):
         """What passes with an estate is every registry of the table but the trusts, the policies, gifts,
-        donor-advised funds and healthcare that a death settles one by one, and the accounts by kind."""
+        donor-advised funds, healthcare and ended accounts that a death settles one by one, and the accounts by kind."""
         registries = self.model.registries
         by_owner = {name: r for name, r in vars(registries).items() if isinstance(r, PersonRegistry)}
         settled = {"trusts", "general_insurance_policies", "donations", "donor_advised_funds"}
-        settled |= {"medical_costs", "medicare", "long_term_care"}
+        settled |= {"medical_costs", "medicare", "long_term_care", "ended_registered_accounts"}
         self.assertEqual([r for name, r in by_owner.items() if name not in settled], registries.iter_registries())
         for registry in by_owner.values():
             registry.register(self.person, object())

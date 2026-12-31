@@ -38,6 +38,7 @@ __all__ = [
     "TREATY_DEFERRED",
     "ForeignAccountDefault",
     "ProspectiveWithdrawal",
+    "accounts_of_the_year",
     "annual_growth",
     "foreign_treatment",
     "prospective_entries_for",
@@ -106,6 +107,15 @@ def _elected(person: Any, system: str, recognition: Any) -> bool:
     profiles = getattr(person, "profiles", None)
     profile = profiles.get(system) if profiles is not None else None
     return bool(profile is not None and profile.election(recognition.requires_election, person.model.year))
+
+
+def accounts_of_the_year(person: Any) -> list:
+    """``person``'s registered accounts, with those that ended at their death this year."""
+    registries = person.model.registries
+    return [
+        *registries.registered_accounts.get_items(person),
+        *registries.ended_registered_accounts.get_items(person),
+    ]
 
 
 def annual_growth(account: Any) -> float:
@@ -269,34 +279,32 @@ def prospective_entries_for(system: Any, entries: Any) -> Any:
 
 def withdrawal_entries(system: Any, person: Any, year: int) -> "tuple[frozenset[str], list[IncomeEntry]]":
     """How ``system`` (a tax system) books ``person``'s withdrawals this year (``year``) from accounts of another
-    country's kinds that it taxes differently from the kind's own country: the codes of those kinds, whose booked
-    entries (``IncomeEntry.source``) the system sets aside, and the entries its own treatment books in their place,
+    country's kinds that it taxes differently from the kind's own country: the sources of the booked entries that the system
+    sets aside (``IncomeEntry.source``: the codes of those kinds, and what their country calls a payment at a death), and the entries its own treatment books in their place,
     one per taxed part and withdrawal, in the account's currency, sourced in the account's country and dated in the
     withdrawal's month. Each withdrawal is judged by the kind it was made under (``Distribution.kind``), the kind its
     entries were booked under, so an account that changes kind during the year is counted once. A kind the system has
-    no view of keeps the entries its country booked."""
-    from ..countries import get_country
-
+    no view of keeps the entries its country booked. So does what ``person`` was booked of an account that is somebody else's by
+    now (a spouse's who took it over, or whose plan they paid into; a decedent's who left it to them), unless the
+    system leaves the kind's withdrawals free."""
     codes: set[str] = set()
     entries: list[IncomeEntry] = []
-    differs: dict[str, bool] = {}
-    for account in getattr(person, "registered_accounts", ()):
+    found: dict[str, tuple[str, str] | None] = {}
+
+    def own_taxes(kind: Any) -> "tuple[str, str] | None":
+        if kind.code not in found:
+            found[kind.code] = _own_withdrawal_taxes(system, kind, person, year)
+        return found[kind.code]
+
+    mine = accounts_of_the_year(person)
+    for account in mine:
         place = account.jurisdiction.country
         for withdrawal in account.distributions:
             kind = withdrawal.kind if withdrawal.kind is not None else account.kind
-            if kind.country == system.country:
+            taxes = own_taxes(kind)
+            if taxes is None:
                 continue
-            own = system.treatment(kind, person, year)
-            if own is None:
-                continue
-            taxes = _withdrawal_taxes(own, person, year)
-            if kind.code not in differs:
-                home = get_country(kind.country).tax_system
-                theirs = None if home is None else home.treatment(kind, person, year)
-                differs[kind.code] = taxes != _withdrawal_taxes(theirs, person, year)
-            if not differs[kind.code]:
-                continue
-            codes.add(kind.code)
+            codes.add(withdrawal.source or kind.code)
             parts: dict[str, float] = {}
             for tax, part in zip(taxes, (withdrawal.basis, withdrawal.earnings), strict=True):
                 if part > 0 and tax in _INCOME_TYPES:
@@ -314,4 +322,27 @@ def withdrawal_entries(system: Any, person: Any, year: int) -> "tuple[frozenset[
                         attributes=_PERIODIC if withdrawal.required else _LUMP_SUM,
                     )
                 )
+    for entry in person.income.entries:
+        account = entry.origin
+        if entry.source in codes or not hasattr(account, "distributions") or any(one is account for one in mine):
+            continue
+        taxes = own_taxes(account.kind)
+        if taxes is not None and not any(tax in _INCOME_TYPES for tax in taxes):
+            codes.add(entry.source)
     return frozenset(codes), entries
+
+
+def _own_withdrawal_taxes(system: Any, kind: Any, person: Any, year: int) -> "tuple[str, str] | None":
+    """How ``system`` taxes a withdrawal from another country's ``kind`` (its contributions, its earnings) where that is not how
+    the kind's own country does; None when it is, or the system has no view of the kind."""
+    from ..countries import get_country
+
+    if kind.country == system.country:
+        return None
+    own = system.treatment(kind, person, year)
+    if own is None:
+        return None
+    home = get_country(kind.country).tax_system
+    taxes = _withdrawal_taxes(own, person, year)
+    theirs = _withdrawal_taxes(None if home is None else home.treatment(kind, person, year), person, year)
+    return None if taxes == theirs else taxes

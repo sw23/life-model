@@ -183,6 +183,10 @@ class ModelRegistries:
     fixed_income: PersonRegistry[FixedIncomeHolding] = field(default_factory=PersonRegistry)
     #: The generic accounts of a country's registered kinds.
     registered_accounts: PersonRegistry[RegisteredAccount] = field(default_factory=PersonRegistry)
+    #: Those that ended at their owner's death, paid to an heir: the owner's still, for the returns of the year.
+    ended_registered_accounts: PersonRegistry[RegisteredAccount] = field(
+        default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE
+    )
     #: Trusts, by their grantor. They do not pass with the rest of an estate: a revocable trust pays out and an
     #: irrevocable one survives its grantor (``Person.die``).
     trusts: PersonRegistry[Trust] = field(default_factory=PersonRegistry, metadata=_NOT_IN_ESTATE)

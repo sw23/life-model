@@ -27,7 +27,14 @@ cross-border code.
 ``docs/moving-between-countries.md`` describes what happens at a move, in order, and lists every simplification.
 """
 
-from .accounts import TREATY_DEFERRED, ForeignAccountDefault, annual_growth, foreign_treatment, withdrawal_entries
+from .accounts import (
+    TREATY_DEFERRED,
+    ForeignAccountDefault,
+    accounts_of_the_year,
+    annual_growth,
+    foreign_treatment,
+    withdrawal_entries,
+)
 from .fx_rules import ANNUAL_AVERAGE, SPOT_MONTH, FxConversion, FxGainRule, asset_fx_gain, liability_fx_gain
 from .income import SeenEntry, entries_seen, income_category, kind_by_month, months_by_kind, residence_inclusion
 from .moves import (
@@ -60,6 +67,7 @@ __all__ = [
     "NonresidentWithholding",
     "PoolBasis",
     "SeenEntry",
+    "accounts_of_the_year",
     "annual_growth",
     "asset_fx_gain",
     "brokerage_accounts",

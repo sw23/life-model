@@ -476,11 +476,12 @@ class USIncomeView:
     def foreign_accounts(self) -> "list[tuple[Any, str]]":
         """The person's registered accounts of another country's kinds, each with the source of its U.S.
         treatment (``"treaty"`` or ``"default"``; accounts with no U.S. view are left out)."""
+        from ...cross_border import accounts_of_the_year
         from . import tax_system
 
         year = self.person.model.year
         found = []
-        for account in self.person.registered_accounts:
+        for account in accounts_of_the_year(self.person):
             if account.kind.country == US:
                 continue
             source = tax_system.US_TAX_SYSTEM.treatment_source(account.kind, self.person, year)
