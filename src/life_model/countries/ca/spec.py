@@ -160,7 +160,7 @@ def fragment() -> Any:
     from .spec_extract import account_fields, public_pensions
     from .spec_models import models
     from .validate import check_spec
-    from .validate_accounts import check_accounts
+    from .validate_accounts import check_accounts, spent_events
     from .validate_first_home import check_first_home
 
     def check_run(checker: Any) -> None:
@@ -181,7 +181,12 @@ def fragment() -> Any:
             "BrokerageAccount": m.CanadaBrokerage,
         },
         person_builders={**PERSON_BUILDERS, "policies": _build_policies},
-        extractors={"account": account_fields, "public_pensions": public_pensions, "household": household_block},
+        extractors={
+            "account": account_fields,
+            "public_pensions": public_pensions,
+            "household": household_block,
+            "events": spent_events,
+        },
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,

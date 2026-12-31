@@ -50,8 +50,13 @@ def convert_to_rrif(context: Any) -> None:
     ``spousal_rrsp`` account of the person. The minimum withdrawals start the next year. An account already converted
     (at the conversion age) stays as it is."""
     named = context.event.account
-    accounts = context.model.registries.registered_accounts.get_items(context.person)
-    for account in [context.item(named)] if named is not None else list(accounts):
+    if named is None:
+        accounts = list(context.model.registries.registered_accounts.get_items(context.person))
+    else:
+        accounts = [context.item(named)] if named in context.model.household.items else []
+        if not accounts:
+            _log(context, f"{context.event.action} skipped: {context.person.name} has not opened {named} yet")
+    for account in accounts:
         if account.kind.country == "CA" and account.kind.code in _RRSP_KINDS:
             convert(account, "rrif")
 

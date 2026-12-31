@@ -18,7 +18,7 @@ reports each one that is not filled in:
   without a tax pack;
 * ``country_year_not_published`` (an error) for a run that starts before the first year of the ``tax_years`` table;
 * ``unknown_reference`` (an error) for a Canadian event whose account is not one of the event's person of the right kind
-  (:data:`_EVENT_ACCOUNTS`);
+  (:data:`EVENT_ACCOUNTS`);
 * ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
 * ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
@@ -55,7 +55,7 @@ from .features import DONE, GUIDE, MISSING, PARTIAL, feature
 from .property import is_toronto, minimum_down_payment
 from .provinces import PROVINCES
 
-__all__ = ["check_spec", "first_law", "needed_features"]
+__all__ = ["EVENT_ACCOUNTS", "check_spec", "first_law", "needed_features"]
 
 CA = "CA"
 US = "US"
@@ -75,7 +75,7 @@ _US_ACCOUNT_MODELS = (
 _CHILD_COSTS = "a child's cost bands"
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
 #: The accounts each Canadian event names: its fields, and the kinds each may be.
-_EVENT_ACCOUNTS = {
+EVENT_ACCOUNTS = {
     "convert_rrsp_to_rrif": {"account": _RRSP_KINDS},
     "hbp_withdrawal": {"account": _RRSP_KINDS},
     "fhsa_withdrawal": {"account": ("fhsa",)},
@@ -928,9 +928,9 @@ def _not_claimed(person, path: str, name: str, age: int, program: str):
 
 
 def _event_account_findings(spec) -> Iterator:
-    """A Canadian event's accounts must be the event's person's, of a kind it takes (:data:`_EVENT_ACCOUNTS`): one of their
+    """A Canadian event's accounts must be the event's person's, of a kind it takes (:data:`EVENT_ACCOUNTS`): one of their
     accounts, or one an ``add_account`` event of theirs opens."""
-    if not any(event.action in _EVENT_ACCOUNTS for event in spec.events):
+    if not any(event.action in EVENT_ACCOUNTS for event in spec.events):
         return
     from ...spec import schema as s
     from ...spec.validate import ERROR, Finding
@@ -941,7 +941,7 @@ def _event_account_findings(spec) -> Iterator:
         if isinstance(account, s.RegisteredAccount) and account.country == CA and account.id is not None:
             held.setdefault(account.id, (owner, account.kind))
     for i, event in enumerate(spec.events):
-        fields = _EVENT_ACCOUNTS.get(event.action, {})
+        fields = EVENT_ACCOUNTS.get(event.action, {})
         for name, kinds in fields.items():
             key = getattr(event, name)
             if key is None:

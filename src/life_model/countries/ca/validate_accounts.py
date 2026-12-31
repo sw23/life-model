@@ -21,7 +21,7 @@ from typing import Any
 
 from .accounts import conversion_age
 
-__all__ = ["check_accounts"]
+__all__ = ["check_accounts", "late_events", "spent_events"]
 
 CA = "CA"
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
@@ -137,34 +137,78 @@ def _events(checker: Any, held: list) -> Iterator:
     """The events on an RRSP that is a RRIF by then."""
     from ...spec.validate import ERROR, Finding
 
+    last_age = conversion_age()
+    for i, event, by_age, since in late_events(checker, held):
+        what = "the person's RRSPs have been RRIFs" if event.account is None else f"{event.account!r} has been a RRIF"
+        how = f"since the end of {by_age}, the year {checker.people[event.person].name} turned {last_age}"
+        yield Finding(
+            ERROR,
+            f"events[{i}]",
+            f"the {event.action} comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
+            "remove the event, or date it before the account becomes a RRIF.",
+            "event_after_rrsp_became_rrif",
+        )
+
+
+def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int, Any, int, int]]:
+    """``(index, event, by_age, since)`` of each event on an RRSP that is a RRIF by then: the year its owner reaches the
+    conversion age, and the year it became one in (that, or that of an earlier event). ``held``: :func:`_registered`'s."""
+    from ...spec import schema as s
+
+    held = list(_registered(checker)) if held is None else held
     rrsps = {
-        account.id: owner for _, owner, account, _ in held if account.kind in _RRSP_KINDS and account.id is not None
+        account.id: owner.id for _, owner, account, _ in held if account.kind in _RRSP_KINDS and account.id is not None
     }
+    #: The RRSPs there are at the date reached.
+    there = {account.id for path, _, account, _ in held if path.startswith("people[") and account.id in rrsps}
     by_id = _by_id(checker)
     dated = []
     for i, event in enumerate(checker.spec.events):
-        if event.action in _RRSP_EVENTS and event.person in checker.people:
+        opens = isinstance(event, s.AddAccountEvent) and getattr(event.account, "id", None) in rrsps
+        if (opens or event.action in _RRSP_EVENTS) and event.person in checker.people:
             order = checker.firing_order(event, by_id, i)
             if order is not None:
                 dated.append((order, i, event))
     #: The year each RRSP was converted in by an event.
     converted: dict[str, int] = {}
     for order, i, event in sorted(dated, key=lambda one: one[0]):
+        if isinstance(event, s.AddAccountEvent):
+            there.add(event.account.id)
+            continue
         year, key = order[0], event.account
-        if key is not None and (key not in rrsps or rrsps[key].id != event.person):
+        if key is not None and rrsps.get(key) != event.person:
             continue  # an fhsa, or an account that is not the person's (``unknown_reference``)
         by_age = _birth_year(checker, checker.people[event.person]) + conversion_age()
-        since = min(by_age, converted.get(key, by_age))
         if year > by_age or key in converted:
-            what = "the person's RRSPs have been RRIFs" if key is None else f"{key!r} has been a RRIF"
-            how = f"since the end of {by_age}, the year {checker.people[event.person].name} turned {conversion_age()}"
-            yield Finding(
-                ERROR,
-                f"events[{i}]",
-                f"the {event.action} comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
-                "remove the event, or date it before the account becomes a RRIF.",
-                "event_after_rrsp_became_rrif",
-            )
+            yield i, event, by_age, min(by_age, converted.get(key, by_age))
         elif event.action == _CONVERT:
-            mine = [key] if key is not None else [one for one, owner in rrsps.items() if owner.id == event.person]
-            converted.update(dict.fromkeys(mine, year))
+            mine = [one for one, owner in rrsps.items() if owner == event.person] if key is None else [key]
+            converted.update(dict.fromkeys(there.intersection(mine), year))
+
+
+def spent_events(extract: Any) -> list:
+    """The events of a household being saved that do nothing by now (the CA fragment's ``events`` extractor): on an account of the
+    person's that is no longer of a kind the event takes (an RRSP that became a RRIF, an FHSA that closed), or that will be a RRIF
+    by its date."""
+    from ...spec.validate import _SpecChecker
+    from .validate import EVENT_ACCOUNTS
+
+    spec = extract.household
+    if not any(event.action in EVENT_ACCOUNTS for event in spec.events):
+        return []
+    checker = _SpecChecker(spec, extract.extractor.config)
+    held = list(_registered(checker))
+    kinds = {(owner.id, account.id): account.kind for _, owner, account, _ in held}
+
+    def changed(event: Any) -> bool:
+        fields = EVENT_ACCOUNTS.get(event.action, {}).items()
+        named = [(kinds.get((event.person, getattr(event, name))), taken) for name, taken in fields]
+        if any(kind is not None and kind not in taken for kind, taken in named):
+            return True
+        # A transfer that had an FHSA at one end.
+        return (
+            event.action == "fhsa_transfer" and None not in (ends := [kind for kind, _ in named]) and "fhsa" not in ends
+        )
+
+    late = [event for _, event, _, _ in late_events(checker, held)]
+    return late + [event for event in spec.events if changed(event)]
