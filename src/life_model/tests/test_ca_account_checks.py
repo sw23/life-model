@@ -124,12 +124,24 @@ class TestFirstHomeHistory(_Checks):
         self.assertEqual(errors(spec), {})
 
     def test_more_left_by_a_spouse_than_is_owed(self):
-        """The part a spouse left is not held to the limit, so it cannot be more than the whole."""
-        for left, refused in ((160000, []), (160001, ["hbp_from_spouse_above_balance"])):
+        for left, refused in ((50000, []), (50001, ["hbp_from_spouse_above_balance"])):
             with self.subTest(left=left):
-                spec = saver(owing(160000, 2024))
+                spec = saver(owing(50000, 2024))
                 spec["people"][0]["accounts"][1]["canada"]["hbp_from_spouse"] = left
                 self.assertEqual(list(errors(spec)), refused)
+
+    def test_more_left_by_a_spouse_than_they_could_withdraw(self):
+        """ "You cannot withdraw more than $60,000 in total from your RRSPs under the HBP" (CRA, How to participate in the Home Buyers'
+        Plan): a spouse leaves no more."""
+        path = "people[0].accounts[1].canada.hbp_from_spouse"
+        for left in (60001, 500000):
+            with self.subTest(left=left):
+                spec = saver(owing(left, 2024))
+                spec["people"][0]["accounts"][1]["canada"]["hbp_from_spouse"] = left
+                self.refused(spec, "hbp_from_spouse_above_limit", path, "60,000")
+        spec = saver(owing(120000, 2024))
+        spec["people"][0]["accounts"][1]["canada"]["hbp_from_spouse"] = 60000
+        self.assertEqual(errors(spec), {})
 
     def test_a_history_on_an_account_opened_in_the_run(self):
         """What somebody had before the run cannot be in an account that is opened later."""

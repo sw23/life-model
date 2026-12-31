@@ -163,6 +163,22 @@ def _residences(spec, person) -> list[tuple[str, tuple[str, str | None]]]:
     ]
 
 
+def _moves(spec) -> list[tuple[str, Any, tuple[str, str | None]]]:
+    """``(path, event, (country, province))`` of each ``move`` event that says where to."""
+    from ...spec import schema as s
+    from ...spec.fragments import region_values
+    from ...spec.residence import household_default, residence_country
+
+    found = []
+    for i, event in enumerate(spec.events):
+        regions = region_values(event) if isinstance(event, s.MoveEvent) else None
+        if regions is None or (event.country is None and not regions):
+            continue
+        country = residence_country(event.country, regions, household_default(spec.meta))
+        found.append((f"events[{i}]", event, (country, regions.get("province") if country == CA else None)))
+    return found
+
+
 def _citizenships(person) -> list[tuple[int, str]]:
     """``(index, country)`` of each of ``person``'s ``citizenship`` entries (a code, or a ``Citizenship``)."""
     return [(k, entry if isinstance(entry, str) else entry.country) for k, entry in enumerate(person.citizenship or ())]
@@ -213,7 +229,8 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
 
     _, last = _run_months(spec)
     residents = set()
-    movers = {event.person for event in spec.events if isinstance(event, s.MoveEvent)}
+    moves = _moves(spec)
+    movers = {event.person for _, event, (country, _) in moves if country != CA}
     spouses = {}
     for marriage in spec.relationships.marriages:
         a, b = marriage.spouses
@@ -227,10 +244,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         places = _residences(spec, person)
         countries = {country for _, (country, _) in places}
         in_canada = CA in countries
-        moves = person.id in movers or spouses.get(person.id) in movers
+        leaves = person.id in movers or spouses.get(person.id) in movers
         if in_canada:
             residents.add(person.id)
-        if in_canada and (countries != {CA} or moves):
+        if in_canada and (countries != {CA} or leaves):
             need("cross_border", path, "a Canadian residence for part of the run")
         if not in_canada:
             for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
@@ -312,6 +329,9 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         home.id: person.id for person in spec.people for home in person.housing if getattr(home, "joint", False)
     }
     joint_homes |= {e.home.id: e.person for e in spec.events if isinstance(e, s.BuyHomeEvent) and e.home.joint}
+    for path, event, (country, _) in moves:
+        if country == CA and event.person not in residents:
+            need("cross_border", path, "a move to Canada")
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
         program = _claimed_program(event)
@@ -322,8 +342,6 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             elif event.person in residents and where not in (None, CA) and name != "account":
                 need("cross_border", f"{path}.{name}", f"an item in {where}")
         if event.person not in residents:
-            if isinstance(event, s.MoveEvent) and event.country == CA:
-                need("cross_border", path, "a move to Canada")
             for item, where in (
                 (event, path),
                 *((item, f"{path}.{name}") for name, item in _items_by_field(event, _event_items(event))),
@@ -1020,28 +1038,31 @@ def _event_account_findings(spec) -> Iterator:
 
 
 def _region_findings(spec) -> Iterator:
-    """A Canadian residence must name a province, and one the pack can tax."""
+    """A Canadian residence, that of a ``move`` event too, must name a province, and one the pack can tax."""
     from ...spec.validate import ERROR, Finding
 
-    for person in spec.people:
-        for path, (country, province) in _residences(spec, person):
-            if country != CA:
-                continue
-            packed = ", ".join(f"{p.name} ({p.code})" for p in PROVINCES.values() if p.tax_feature)
-            if province is None:
-                yield Finding(
-                    ERROR,
-                    path,
-                    "a Canadian residence needs a province: the province's tax applies to the return.",
-                    f"give province: one of {packed}.",
-                    "missing_region",
-                )
-            elif province in PROVINCES and PROVINCES[province].tax_feature is None:
-                yield Finding(
-                    ERROR,
-                    f"{path}.province",
-                    f"Canada has no tax pack for {PROVINCES[province].name} ({province}) yet, only for {packed}: a "
-                    "resident there cannot be simulated.",
-                    f"model the household in a province with a pack, or add the province's pack (see {GUIDE}).",
-                    "unknown_region",
-                )
+    lived = {person.id: _residences(spec, person) for person in spec.people}
+    # (A move from another country is refused for that, whatever the province.)
+    residents = {who for who, places in lived.items() if any(country == CA for _, (country, _) in places)}
+    moved = [(path, where) for path, event, where in _moves(spec) if event.person in residents]
+    for path, (country, province) in (*(place for places in lived.values() for place in places), *moved):
+        if country != CA:
+            continue
+        packed = ", ".join(f"{p.name} ({p.code})" for p in PROVINCES.values() if p.tax_feature)
+        if province is None:
+            yield Finding(
+                ERROR,
+                path,
+                "a Canadian residence needs a province: the province's tax applies to the return.",
+                f"give province: one of {packed}.",
+                "missing_region",
+            )
+        elif province in PROVINCES and PROVINCES[province].tax_feature is None:
+            yield Finding(
+                ERROR,
+                f"{path}.province",
+                f"Canada has no tax pack for {PROVINCES[province].name} ({province}) yet, only for {packed}: a "
+                "resident there cannot be simulated.",
+                f"model the household in a province with a pack, or add the province's pack (see {GUIDE}).",
+                "unknown_region",
+            )

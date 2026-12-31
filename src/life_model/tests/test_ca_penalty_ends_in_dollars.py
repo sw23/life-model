@@ -42,7 +42,11 @@ class TestThePenaltyThatEnds(unittest.TestCase):
                 saved = -ended.amount
                 self.assertGreater(saved, 50)
                 # Off the balance due, or, when that is the survivor's, a refund paid beside it.
-                due = [e.amount for e in entries if e.cause == "2027 balance due" and e.currency == "USD"]
+                due = [
+                    e.amount
+                    for e in entries
+                    if e.cause == "2027 balance due" and (e.to_account or "").startswith("TaxDue")
+                ]
                 refund = [e.amount for e in entries if e.cause == "2027 tax refund"]
                 if saved in refund:
                     self.assertTrue(any(abs(amount - saved * RATE) < 0.005 for amount in refund), refund)
