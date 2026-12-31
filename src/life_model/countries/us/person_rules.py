@@ -40,6 +40,7 @@ from .income_rules import (
     ledger_ordinary_taxable,
     ledger_preferential_income,
 )
+from .ira_year import contributed_iras, own_iras
 from .profile import us_profile, us_record
 from .tax.deductions import (
     booked_in_dollars,
@@ -72,8 +73,12 @@ def charitable_deductions(person: "Person") -> float:
     - Direct donations (deductible at time of donation)
     - DAF contributions (deductible at time of contribution, not distribution)
 
+    - What of the gifts straight from an IRA the return does not leave out of the income
+
     Each is converted from the currency it was given in at the year's average rate.
     """
+    from .ira_year import gifts_to_deduct
+
     model = person.model
     # Sum deductions from direct donations
     donation_deductions = sum(
@@ -87,7 +92,9 @@ def charitable_deductions(person: "Person") -> float:
         for daf in person.donor_advised_funds
     )
 
-    return donation_deductions + daf_contribution_deductions
+    total = donation_deductions + daf_contribution_deductions
+    from_iras = gifts_to_deduct(person)
+    return total + from_iras if from_iras else total
 
 
 def unreimbursed_medical_expenses(
@@ -430,7 +437,8 @@ def ira_contributions_ytd(person: "Person") -> float:
 
     Used to enforce the single IRA contribution limit shared across account types.
     """
-    return sum(a.contributions_ytd for a in (*person.roth_iras, *person.traditional_iras))
+    iras = (*contributed_iras(person, "roth"), *contributed_iras(person, "traditional"))
+    return sum(ira.contributions_of(person) for ira in iras)
 
 
 def taxable_income(person: "Person") -> float:
@@ -1112,7 +1120,7 @@ def divide_ira_basis(decedent: "Person") -> None:
     are one contract with one Form 8606 (IRC §408(d)(2); the form's lines 2 and 6), and the basis remains with the IRA that a
     beneficiary inherits (Pub. 590-B, "IRA with basis"). So each heir has the basis of their part of the money, and one that is
     empty passes none. With no money in any, the basis stays where it is."""
-    iras = decedent.traditional_iras
+    iras = own_iras(decedent)  # not those they had from somebody else, whose form is another
     basis, value = sum(ira.nondeductible_basis for ira in iras), sum(ira.balance for ira in iras)
     if len(iras) < 2 or basis <= 0 or value <= 0:
         return
@@ -1140,6 +1148,7 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
 
+    us_profile(decedent).note_death()
     divide_ira_basis(decedent)
     pretax: list[Bequest] = []
     roth: list[Bequest] = []
@@ -1152,7 +1161,9 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
             roth.append(Bequest(account, account.deduct_roth(account.roth_balance)))
         elif isinstance(account, TraditionalIRA):
             pretax.append(Bequest(account, account.balance, account.nondeductible_basis))
-            account.balance = account.nondeductible_basis = 0.0
+            if account.balance > 0:  # the basis goes with the money
+                account.balance = account.nondeductible_basis = 0.0
+            account.left_to_heir = True
         elif isinstance(account, RothIRA):
             roth.append(Bequest(account, account.empty()))
         elif isinstance(account, HealthSavingsAccount):
@@ -1162,6 +1173,7 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     for account, amount, *_ in roth:
         if amount > 0:
             inherited = InheritedRothAccount.pass_on(account, beneficiary, decedent, amount)
+            account.passed_to = inherited
             _post_bequest(decedent, account, amount, inherited, beneficiary)
 
 
@@ -1225,6 +1237,7 @@ def distribute_inherited_pretax(
     minimums = []
     for account, taken, basis, minimum in bequests:
         inherited = InheritedPretaxAccount.pass_on(account, beneficiary, decedent, taken, basis=basis)
+        account.passed_to = inherited
         _post_bequest(decedent, account, taken, inherited, beneficiary)
         minimums.append((inherited, minimum))
     # Once every account is there, since their after-tax money comes back over all of them.
@@ -1242,12 +1255,15 @@ def _pay_lump_sum(decedent: "Person", beneficiary: "Person", bequests: "list[Beq
         beneficiary.income.add(
             IncomeType.PRETAX_DISTRIBUTION, total * taxable, source="inherited", currency=decedent.currency
         )
+        for bequest in bequests:
+            bequest.account.paid_out = (beneficiary, beneficiary.income.entries[-1])
     beneficiary.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, total * (1.0 - taxable))
     destination = beneficiary.cash_destination
     arrived = 0.0
     for account, amount, *_ in bequests:
         if decedent.model.multi_currency:
             beneficiary.income.add(IncomeType.PRETAX_DISTRIBUTION, amount * taxable, source="inherited", origin=account)
+            account.paid_out = (beneficiary, beneficiary.income.entries[-1])
         arrived += _post_bequest(decedent, account, amount, destination, beneficiary)
     beneficiary.receive_cash(arrived, source=f"inherited retirement from {decedent.name}", post=False)
 

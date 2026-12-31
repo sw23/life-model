@@ -16,17 +16,22 @@
 """
 
 import math
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
+from ...currency import format_money
 from ...ledger import FlowKind
 from ...model import Event
+from ...policies import PolicyRunner
 from ...tax.income import preserved_income
+from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
+from .ira_year import IRADistribution, from_dollars, in_dollars
 from .profile import us_profile
 
 if TYPE_CHECKING:
     from ...people.person import Person
 
-__all__ = ["RothConversionPolicy", "bracket_top", "conversion_room", "convert_to_roth"]
+__all__ = ["RothConversionPolicy", "bracket_top", "conversion_room", "convert_to_roth", "us_return_of"]
 
 
 class RothConversionPolicy:
@@ -90,13 +95,9 @@ class RothConversionPolicy:
 def bracket_top(person: "Person", rate_pct: float) -> float:
     """The top of the ordinary bracket taxed at ``rate_pct`` for ``person``'s return this year (taxable
     income dollars). The highest bracket has none (``ValueError``)."""
-    from ...people.payment_unit import PaymentUnit
     from .tax.federal import get_federal_tax_brackets
 
-    unit = PaymentUnit.for_member(person)
-    for low, high, rate in get_federal_tax_brackets(
-        unit.coordinator.filing_unit("US").state.filing_status, unit.config
-    ):
+    for low, high, rate in get_federal_tax_brackets(us_return_of(person).filing_status, person.model.year_config):
         if abs(rate - rate_pct) < 1e-9:
             if math.isinf(high):
                 raise ValueError(f"the {rate_pct:g}% bracket is the top one, which has no top to fill to")
@@ -108,9 +109,9 @@ def conversion_room(person: "Person", rate_pct: float, *, refresh_ledger: bool =
     """Taxable conversion income that brings the return's ordinary taxable income to the top of the
     ``rate_pct`` bracket (0 when it is already there). Uses the year's income booked so far.
 
-    A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` (the conversion's
-    own path, :func:`convert_to_roth`) leaves them as its last computation, without the prospective amount,
-    recorded them."""
+    A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` leaves them as its last
+    computation, without the prospective amount, recorded them. A conversion by ``fill_bracket_pct``
+    (:func:`convert_to_roth`) counts what the year end still changes as well."""
     from ...people.payment_unit import PaymentUnit
 
     if not refresh_ledger:
@@ -120,11 +121,17 @@ def conversion_room(person: "Person", rate_pct: float, *, refresh_ledger: bool =
     return _conversion_room(person, rate_pct)
 
 
-def _conversion_room(person: "Person", rate_pct: float) -> float:
+def us_return_of(person: "Person"):
+    """The U.S. return (``USFilingUnit``) that ``person`` is on this year. Somebody who settles the last return of a person who
+    died has another one in their payment unit."""
     from ...people.payment_unit import PaymentUnit
 
-    unit = PaymentUnit.for_member(person)
-    filing_unit = unit.coordinator.filing_unit("US").state
+    units = PaymentUnit.for_member(person).coordinator.filing_units("US")
+    return next(unit.state for unit in units if person in unit.members)
+
+
+def _conversion_room(person: "Person", rate_pct: float) -> float:
+    filing_unit = us_return_of(person)
     top = bracket_top(person, rate_pct)
 
     def ordinary(extra: float) -> float:
@@ -146,6 +153,38 @@ def _conversion_room(person: "Person", rate_pct: float) -> float:
     return low
 
 
+def _gross_to_fill(person: "Person", rate_pct: float, available: float, plan=None, target=None) -> float:
+    """The conversion from the person's traditional IRAs to the Roth IRA ``target`` (None: a new one), or in a 401(k)
+    ``plan``, at most ``available`` dollars, that brings the return's ordinary taxable income at the year end to the top of
+    the ``rate_pct`` bracket. What of it is not taxed, and every deduction and other income that the year end figures, are as
+    the return will have them (:func:`~.tax.household.return_with_conversion`)."""
+    from .tax.household import return_with_conversion
+
+    unit = us_return_of(person)
+    top = bracket_top(person, rate_pct)
+
+    def ordinary(gross: float) -> float:
+        return return_with_conversion(unit, person, gross, plan, target).taxable_ordinary
+
+    # Post the taxable Social Security share for the year's income without the prospective amount.
+    unit.get_income_taxes_due()
+    without = ordinary(0.0)
+    if ordinary(available) <= max(top, without) + 0.005:
+        return available
+    if without >= top:
+        return 0.0
+    low, high = 0.0, max(top, 1.0) * 2 + unit.agi()
+    if high < available and ordinary(high) <= top:
+        high = available  # most of the conversion is not taxed
+    while high - low >= 0.5:
+        mid = (low + high) / 2
+        if ordinary(mid) > top:
+            high = mid
+        else:
+            low = mid
+    return low
+
+
 def convert_to_roth(
     person: "Person",
     amount: float | None = None,
@@ -164,23 +203,32 @@ def convert_to_roth(
     :class:`~life_model.countries.us.agents.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money,
     after the plan's own remaining required distribution of the year (IRC §402(c)(4)(B)).
     Give ``amount`` (dollars) or ``fill_bracket_pct`` (convert enough to fill the return's ordinary income to
-    the top of that bracket, from the year's income so far: call it in December for the whole year).
+    the top of that bracket, from the year's income so far). Called with ``fill_bracket_pct`` during a December, by a
+    life event say, the conversion waits for the year end, when the whole year's income is known, and comes just before the
+    standing policy's: it returns 0, and somebody who has died by then converts nothing.
     """
     from .agents.job401k import Job401kAccount
-    from .agents.roth_ira import RothIRA
-    from .agents.traditional_ira import _reduce_ira_basis, ira_basis_ratio
-    from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS
+    from .agents.traditional_ira import ira_basis_ratio
+    from .tax.household import post_year_end_adjustments
 
     if (amount is None) == (fill_bracket_pct is None):
         raise ValueError("give exactly one of amount or fill_bracket_pct")
     model = person.model
-    if isinstance(source, Job401kAccount):
+    if fill_bracket_pct is not None and model.month == 12 and model.current_stage not in (None, "on_year_end"):
+        # The bracket is filled with the income of the whole year, December's included.
+        fill = partial(_convert_at_year_end, person, fill_bracket_pct=fill_bracket_pct, source=source, target=target)
+        PolicyRunner.for_model(model).at_year_end(fill)
+        return 0.0
+    if fill_bracket_pct is not None and model.current_stage == "on_year_end":
+        post_year_end_adjustments(us_return_of(person))
+    plan = source if isinstance(source, Job401kAccount) else None
+    if plan is not None:
         # The plan's required distribution of the year is not an eligible rollover distribution either (IRC
         # §402(c)(4)(B)), and the year's first distributions are its required one (Treas. Reg. §1.402(c)-2 Q&A-7):
         # what it still lacks goes first.
-        source.minimum.pay_rest()
+        plan.minimum.pay_rest()
         taxable_fraction = 1.0
-        available = source.pretax_balance
+        available = plan.pretax_balance
     else:
         sources = [source] if source is not None else list(person.traditional_iras)
         for ira in person.traditional_iras:
@@ -188,47 +236,80 @@ def convert_to_roth(
             # what it still lacks is distributed first.
             ira.minimum.pay_rest()
         sources = [ira for ira in sources if ira.balance > 0]
-        available = sum(ira.balance for ira in sources)
+        available = sum(in_dollars(model, ira.balance, ira.currency) for ira in sources)
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
+    if plan is None and target is None:
+        target = model.registries.roth_iras.first(person)
     if fill_bracket_pct is not None:
-        room = conversion_room(person, fill_bracket_pct, refresh_ledger=True)
-        gross = room / taxable_fraction if taxable_fraction > 0 else available
+        gross = _gross_to_fill(person, fill_bracket_pct, available, plan, target)
     else:
         gross = float(amount or 0.0)
     gross = min(gross, available)
     if gross < 0.005:
         return 0.0
     cause = f"{model.year} Roth conversion"
-    if isinstance(source, Job401kAccount):
+    if plan is not None:
         # Pre-tax to Roth inside the same account: no ledger entry (no money moves between accounts).
-        converted = source.convert_pretax_to_roth(gross)
+        converted = plan.convert_pretax_to_roth(gross)
     else:
         if target is None:
-            target = model.registries.roth_iras.first(person) or RothIRA(person)
-        converted = 0.0
-        received = 0.0
-        for ira in sources:
-            if converted >= gross:
-                break
-            taken = ira.withdraw(gross - converted)
-            if taken > 0:
-                # What reaches the Roth, in its currency (the amount itself unless the currencies differ).
-                received += model.ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
-            converted += taken
-        nontaxable = converted * (1 - taxable_fraction)
-        if nontaxable > 0:
-            _reduce_ira_basis(person, nontaxable)
-            person.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, nontaxable)
-        taxable = converted - nontaxable
-        if taxable > 0:
-            from ...tax.income import IncomeType
-
-            person.income.add(
-                IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_conversion", currency=person.currency
-            )
-        target.receive_conversion(received, taxable)
+            target = _open_roth_ira(person, sources[0])
+        converted = _convert_iras(person, sources, target, gross, taxable_fraction, cause)
     us_profile(person).roth_conversions_ytd += converted
-    model.event_log.add(Event(f"{person.name} converted {model.format_money(converted)} to Roth"))
+    money = format_money(converted, US_TAX_CURRENCY) if model.multi_currency else model.format_money(converted)
+    model.event_log.add(Event(f"{person.name} converted {money} to Roth"))
+    return converted
+
+
+def _convert_at_year_end(person: "Person", **conversion: Any) -> None:
+    """Carry out a ``conversion`` (:func:`convert_to_roth`) that waited for the year end, or log that ``person`` has died."""
+    if person.is_deceased:
+        # An IRA it names may be the heir's by now: converting it is up to them.
+        person.model.event_log.add(Event(f"Roth conversion skipped: {person.name} has died"))
+        return
+    convert_to_roth(person, **conversion)
+
+
+def _open_roth_ira(person: "Person", source):
+    """A Roth IRA for a conversion from ``source``: in its country and currency, also when its owner lives in another."""
+    from .agents.roth_ira import RothIRA
+
+    if not person.model.multi_currency:
+        return RothIRA(person)
+    return RothIRA(person, jurisdiction=source.jurisdiction, currency=source.currency)
+
+
+def _convert_iras(person: "Person", sources: list, target, gross: float, taxable_fraction: float, cause: str) -> float:
+    """Move ``gross`` dollars from the traditional IRAs ``sources``, in order, to the Roth IRA ``target``, and book the
+    income of each currency's part in that currency. Returns what was converted, in dollars."""
+    model = person.model
+    ledger = model.ledger
+    converted = 0.0
+    parts: dict[str, list] = {}  # by currency: what came out, what reached the Roth IRA (in its currency), the entries
+    for ira in sources:
+        if converted >= gross:
+            break
+        taken = ira.withdraw(from_dollars(model, gross - converted, ira.currency))
+        if taken > 0:
+            since = len(ledger.entries)
+            received = ledger.post_transfer(taken, ira, target, FlowKind.TRANSFER, cause=cause, agent=person)
+            part = parts.setdefault(ira.currency, [0.0, 0.0, set()])
+            part[0] += taken
+            part[1] += received
+            part[2] |= {entry.seq for entry in ledger.entries[since:]}
+        converted += in_dollars(model, taken, ira.currency)
+    for currency, (taken, received, transfers) in parts.items():
+        untaxed = taken * (1 - taxable_fraction)
+        conversion = IRADistribution(
+            person,
+            taken,
+            currency,
+            source="roth_conversion",
+            memo=OTHER_UNTAXED_DISTRIBUTIONS,
+            transfers=transfers,
+        )
+        conversion.book(untaxed)
+        conversion.lot = target.receive_conversion(received, received * (taken - untaxed) / taken)
     return converted

@@ -1444,6 +1444,7 @@ class _Builder:
                     cost_annual=child.cost_override_annual,
                     college_cost_annual=child.college_cost_annual,
                     birth_month=child.birth_month,
+                    other_parent=None if child.other_parent is None else self.person(child.other_parent),
                 ),
             )
         for p, i, dependent in each("dependents"):

@@ -205,10 +205,21 @@ class USSocialSecurity(PublicPensionDefaults):
     def grant_survivor(self, claim: Any, deceased: Any) -> None:
         """Start the widow(er)'s benefit on the deceased's record, figured each month from then on
         (:class:`~life_model.countries.us.agents.social_security.SurvivorBenefit`), after the deceased's last earnings test.
-        A deceased with no benefit but a widow(er)'s leaves none."""
+        A deceased with no benefit but a widow(er)'s leaves none, and so does one married for less than nine months
+        (``SocialSecurity.is_widowed_of``)."""
         deceased.settle_at_death()
-        if not deceased.is_survivor_only:
+        if deceased.is_survivor_only:
+            return
+        if claim.is_widowed_of(deceased):
             claim.add_survivor_benefit(deceased)
+        else:
+            from ...model import Event
+
+            who, late = claim.person.name, deceased.person.name
+            message = (
+                f"{who} was married to {late} for less than nine months: no widow(er)'s benefit from Social Security"
+            )
+            claim.model.event_log.add(Event(message))
 
     def survivor_claim(self, survivor: Any, deceased: Any) -> Any:
         """The claim of a widow(er) who had none: to the benefit on the deceased's record only, which takes no record of

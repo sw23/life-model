@@ -37,6 +37,7 @@ from .income_rules import (
     CAPITAL_LOSS_CARRYFORWARD_SOURCE,
     CAPITAL_LOSS_DEDUCTION_SOURCE,
     CAPITAL_LOSS_NETTING_SOURCE,
+    CHARITABLE_DISTRIBUTION_SOURCE,
     US_TAX_CURRENCY,
     add_deduction,
     capital_gains_by_month,
@@ -146,13 +147,14 @@ _CONTRIBUTION_DEDUCTIONS = {"ira_deduction": "traditional_iras", "hsa_deduction"
 _CAPITAL_GAIN_TYPES = (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN)
 
 #: The ``source`` of what a projected year has once: the deductions above, whose months to come are figured apart, a net
-#: capital loss after the year's limit, and what losses of earlier years take off.
+#: capital loss after the year's limit, what losses of earlier years take off, and a gift straight from an IRA.
 _YEARLY_SOURCES = frozenset(
     {
         *_CONTRIBUTION_DEDUCTIONS,
         CAPITAL_LOSS_DEDUCTION_SOURCE,
         CAPITAL_LOSS_CARRYFORWARD_SOURCE,
         NET_OPERATING_LOSS_SOURCE,
+        CHARITABLE_DISTRIBUTION_SOURCE,
     }
 )
 
@@ -191,7 +193,7 @@ def _deductions_to_come(member: "Person", source: str) -> float:
         return 0.0
     to_come = monthly * (12 - month) + max(0.0, monthly - by_month.get(month, 0.0))
     room = max(
-        (a.remaining_contribution_room() for a in getattr(member, _CONTRIBUTION_DEDUCTIONS[source])), default=0.0
+        (a.projected_contribution_room() for a in getattr(member, _CONTRIBUTION_DEDUCTIONS[source])), default=0.0
     )
     return min(to_come, room)
 

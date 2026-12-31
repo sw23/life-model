@@ -15,7 +15,9 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
-from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
+from ..compensation import hopes_for_compensation
+from ..income_rules import CHARITABLE_DISTRIBUTION_SOURCE, UNTAXED_DISTRIBUTIONS, add_deduction
+from ..ira_year import QCD_AGE, Form8606, IRADistribution, in_dollars, own_iras
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
 from .base import TaxAdvantagedAccount
@@ -31,6 +33,8 @@ class Form8606Basis:
     def __init__(self, amount: float):
         #: Nondeductible contributions not yet recovered (line 14).
         self.amount = amount
+        #: Those the account was opened with.
+        self.opened_with = amount
         #: The basis at the start of each year (line 2) and what distributions and conversions recovered (line 13).
         self.at_year_start: dict[int, float] = {}
         self.recovered: dict[int, float] = {}
@@ -139,8 +143,13 @@ class TraditionalIRA(TaxAdvantagedAccount):
         At settlement the tax unit phases the deduction out for an owner (or spouse) covered by a
         workplace plan (IRC §219(g)); the nondeductible part becomes ``nondeductible_basis``.
         """
+        before = self.contributions_ytd
         actual = super().contribute(amount, **kwargs)
-        add_deduction(self.person.income, actual, source="ira_deduction")
+        deducted = actual
+        if self.model.multi_currency:
+            # What came from an account in another currency arrived converted.
+            deducted = in_dollars(self.model, self.contributions_ytd - before, self.currency)
+        add_deduction(self.person.income, deducted, source="ira_deduction")
         return actual
 
     def on_year_start(self):
@@ -169,12 +178,13 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.minimum.close_year()
 
     #: Exact age from which a distribution may be a qualified charitable distribution (IRC §408(d)(8)(B)(ii)).
-    QCD_MIN_AGE = 70.5
+    QCD_MIN_AGE = QCD_AGE
 
     def _make_qualified_charitable_distributions(self) -> float:
         """Pay this year's QCD donations of the owner from this IRA (up to the year's per-person limit
         across their IRAs), in the year's first month. The owner must be 70½ at the distribution (exact
-        age that month); a donor not yet 70½ gives in cash. Returns the amount distributed to charity."""
+        age that month); a donor not yet 70½ gives in cash, and what goes to somebody who is no charity
+        is cash too (§408(d)(8)(B)(i)). Returns the amount distributed to charity."""
         if self.person.is_deceased or self.person.age_years_fractional < self.QCD_MIN_AGE or self.balance <= 0:
             return 0.0
         limit = self.model.year_config.tax.federal.qcd_limit
@@ -183,7 +193,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         record = us_profile(self.person)
         total = 0.0
         for donation in self.person.donations:
-            if donation.donation_type != DonationType.QCD:
+            if donation.donation_type != DonationType.QCD or not donation.qualified_charity:
                 continue
             taken = donation.give_from(
                 self, limit - record.charitable_distributions_ytd, cause="qualified charitable distribution"
@@ -191,48 +201,57 @@ class TraditionalIRA(TaxAdvantagedAccount):
             if taken <= 0:
                 continue
             record.charitable_distributions_ytd += taken
-            # On Form 1040 line 4a (gross) but not 4b (taxable): a zero-amount entry carrying the gross.
-            self.person.income.append(
-                IncomeEntry(
-                    IncomeType.PRETAX_DISTRIBUTION,
-                    0.0,
-                    gross=taken,
-                    source="qcd",
-                    month=self.model.month,
-                    currency=self.currency,
-                    source_country=self.jurisdiction.country,
-                    year=self.model.year,
-                )
+            # On Form 1040 line 4a (gross); what of it is on 4b (taxable), if anything, is the entry's amount.
+            entry = IncomeEntry(
+                IncomeType.PRETAX_DISTRIBUTION,
+                0.0,
+                gross=taken,
+                source=CHARITABLE_DISTRIBUTION_SOURCE,
+                month=self.model.month,
+                currency=self.currency,
+                source_country=self.jurisdiction.country,
+                year=self.model.year,
             )
+            self.person.income.append(entry)
+            record.ira_year.gifts.append(entry)
             total += taken
+        if total > 0:
+            # As things stand now, until the year end.
+            form = Form8606(self.person)
+            form.finish()
+            form.tax_gifts()
         return total
 
     def basis_ratio(self) -> float:
-        """The pro-rata share of a distribution that returns basis now: the owner's basis over the value
-        of all their traditional IRAs (Form 8606 lines 6-10, read at the distribution rather than at the
-        year end, a simplification)."""
+        """The pro-rata share of a distribution that returns basis as things stand now: the owner's basis over the value
+        of all their traditional IRAs. The year's return figures it again at the year end
+        (:class:`~life_model.countries.us.ira_year.Form8606`)."""
         return ira_basis_ratio(self.person)
 
     def distribute(self, amount: float, *, source: str = "ira", penalize: bool = True) -> float:
         """Withdraw up to ``amount`` as a distribution: the pro-rata basis share is tax-free (it reduces
         the owner's basis across their IRAs); the rest is ordinary income on the owner's ledger, plus the
-        U.S. treatment's additional tax (10% before 59.5) when ``penalize``. Returns the amount withdrawn (the
-        caller moves and posts the cash)."""
+        U.S. treatment's additional tax (10% before 59.5) when ``penalize``. The share is this moment's
+        (:meth:`basis_ratio`) until the year end. Returns the amount withdrawn (the caller moves and posts the cash)."""
         ratio = self.basis_ratio()
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
             return 0.0
         if source != "rmd":
             self.minimum.count(withdrawn)
-        nontaxable = withdrawn * ratio
-        if nontaxable > 0:
-            _reduce_ira_basis(self.person, nontaxable)
-            self.person.income.add_memo(UNTAXED_DISTRIBUTIONS, nontaxable)
-        taxable = withdrawn - nontaxable
-        if taxable > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source=source, origin=self)
-            if penalize:
-                self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))
+        untaxed = withdrawn * ratio
+        treatment, year = self.treatment(), self.model.year
+        IRADistribution(
+            self.person,
+            withdrawn,
+            self.currency,
+            source=source,
+            memo=UNTAXED_DISTRIBUTIONS,
+            origin=self,
+            penalty_rate=treatment.penalty(1.0, self.person, year) if penalize else 0.0,
+        ).book(untaxed)
+        if penalize and withdrawn > untaxed:
+            self.person.income.add_penalty(treatment.penalty(withdrawn - untaxed, self.person, year))
         return withdrawn
 
     def _repr_html_(self):
@@ -247,9 +266,19 @@ class TraditionalIRA(TaxAdvantagedAccount):
     @classmethod
     def waterfall_draws(cls, person: Person, accounts: list, treatment_class: str) -> list:
         """The household waterfall's step in ``tax_deferred`` for ``person``'s traditional IRAs (``accounts``): taxable
-        pro rata to the Form 8606 basis."""
+        pro rata to the Form 8606 basis.
+
+        In ``tax_free_basis`` it takes the year's contributions back, while there is no pay for them and only an event that
+        does not say what it does may bring some (:func:`~life_model.countries.us.compensation.hopes_for_compensation`).
+        What the IRAs hold counts in ``tax_deferred`` alone."""
         from ....account.classes import ClassDraw, DrawSource, draw_rank, kind_penalty_rate
 
+        if treatment_class == "tax_free_basis":
+            if not any(ira.contributions_ytd > 0 for ira in accounts) or not hopes_for_compensation(person):
+                return []
+            from ..tax.returned_contributions import take_back_traditional
+
+            return [ClassDraw((draw_rank(cls.kind), 0), partial(take_back_traditional, person), list, list)]
         if treatment_class != "tax_deferred":
             return []
         year = person.model.year
@@ -272,23 +301,12 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
 def ira_basis_ratio(person: Person) -> float:
     """The owner's Form 8606 basis over the value of all their traditional IRAs (0 without basis)."""
-    iras = person.traditional_iras
-    basis = sum(ira.nondeductible_basis for ira in iras)
+    iras, model = own_iras(person), person.model
+    basis = sum(in_dollars(model, ira.nondeductible_basis, ira.currency) for ira in iras)
     if basis <= 0:
         return 0.0
-    value = sum(ira.balance for ira in iras)
+    value = sum(in_dollars(model, ira.balance, ira.currency) for ira in iras)
     return min(1.0, basis / value) if value > 0 else 1.0
-
-
-def _reduce_ira_basis(person: Person, amount: float) -> None:
-    """Recover ``amount`` of basis across the owner's IRAs, in proportion to each one's basis."""
-    iras = [ira for ira in person.traditional_iras if ira.nondeductible_basis > 0]
-    total = sum(ira.nondeductible_basis for ira in iras)
-    if total <= 0:
-        return
-    year = person.model.year
-    for ira in iras:
-        ira.form_8606.recover(amount * ira.nondeductible_basis / total, year)
 
 
 def ira_taxable_capacity(person: Person) -> float:

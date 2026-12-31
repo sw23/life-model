@@ -485,6 +485,11 @@ class TestTheSpec(unittest.TestCase):
         self.assertEqual(loads(dumps(spec)), spec)
 
     def test_a_household_saved_part_way_goes_on_the_same(self):
+        # Each year's slice, a tenth, a ninth, an eighth of the balance, returns the basis by the value at the year end: 3%
+        # more than what is left of it, with the slice added back.
+        basis = 20_000.0
+        for left in (10, 9, 8):
+            basis *= 1 - (1 / left) / ((1 - 1 / left) * 1.03 + 1 / left)
         accounts = (
             {**PRETAX, "basis": 20_000, "growth_pct": 3},
             {**ROTH, "expense_ratio_pct": 0.4, "allocation_pct": {"equity": 100}},
@@ -500,7 +505,8 @@ class TestTheSpec(unittest.TestCase):
                 pretax, roth = (a for a in saved.people[0].accounts if a.kind.startswith("inherited"))
                 self.assertEqual(roth.years, 7)
                 self.assertEqual((pretax.first_year, pretax.years), (None, 7) if months == 36 else (2030, 6))
-                self.assertAlmostEqual(pretax.basis, 20_000 * (0.7 if months == 36 else 0.6), delta=1.5)
+                # The fourth year's slice, a seventh, counts by the value on its day until December.
+                self.assertAlmostEqual(pretax.basis, basis * (1 if months == 36 else 6 / 7), delta=1.5)
                 after = build_model(saved, check=False)
                 expected, got = _frame(whole), _frame(after)
                 for column in ("Inherited IRA Balance", "Bank Balance"):

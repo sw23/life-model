@@ -159,13 +159,14 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 | `no_income_after_job_end` | No wages, bonus or vests from an employer after the job ended. |
 | `payroll_maximums` | Each payroll item is its rate on the wages up to its yearly maximum, per worker, as each country's tax system sets it; no payroll tax without wages. The U.S.: Social Security tax = 6.2% of wages up to the wage base and Medicare at least 1.45%, reported as `fica_wage_base` (the old name, which `check_model(only=[...])` still accepts). |
 | `rmd_minimum` | From the start age, each pre-tax IRA/401(k) pays out at least the prior year-end pre-tax balance over the Uniform Lifetime Table period (the joint life expectancy when the account passes to a spouse more than ten years younger); an owner's traditional IRAs are counted together. |
+| `ira_basis` | Each Form 8606 of the year (a person's own IRAs, what they inherited from each owner, those of somebody who died) recovers what the ledger's distributions, the values at the year end or the death and the basis at the start make of it, and the nondeductible contributions left in traditional IRAs and inherited pre-tax accounts are last year's with the year's, less what the year's Forms 8606 left untaxed, for each person's own IRAs and for what they inherited from each owner. Of the gifts straight from IRAs to charities, what the contributions deducted since the age of 70½ offset is taxed, and the rest of those contributions is left for later years. Needs a run with checks on, and one currency. |
 | `taxes_non_negative` | No tax line negative; federal tax negative only by refundable credits. |
 | `deduction_choice` | Every return deducts the larger of the standard and the itemized deduction (plus the senior deduction), or the smaller one with the total tax that it saves (`TaxReturn.deduction_choice_saving`). Spouses filing separately must take the same kind, so there the smaller one needs no saving of its own. |
 | `return_identities` | The Form 1040 identities of each `TaxReturn`. |
 | `currency_consistency` | With more than one currency: no ledger entry joins accounts in two currencies (a movement between currencies goes through `ledger.post_transfer`), and every income entry has a currency. With more than one currency, the three conservation rules also hold in each currency on its own, and in the reporting currency with the `fx_revaluation` entries. |
 
-`contribution_limits`, `rmd_minimum`, `taxes_non_negative`, `deduction_choice` and `return_identities` are the U.S.
-pack's (`countries/us/invariants.py`): they run, in the order above, for a model that involves the U.S. Any country
+`contribution_limits`, `rmd_minimum`, `ira_basis`, `taxes_non_negative`, `deduction_choice` and `return_identities` are
+the U.S. pack's (`countries/us/invariants.py`): they run, in the order above, for a model that involves the U.S. Any country
 pack adds its own rules the same way, with `Country.invariants` (see [Countries](countries.md#outputs)).
 
 Run them every year with `LifeModel(checks="strict" | "warn" | "off")` (library default `off`;

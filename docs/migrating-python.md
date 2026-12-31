@@ -320,6 +320,12 @@ The registries have the names of those lists, except `hsa_accounts`, `job_401k_a
 a bank account (`person.cash`, of somebody without one). It has a `balance`, a `currency` and `withdraw`, but it is not a
 `BankAccount`.
 
+`convert_to_roth(person, fill_bracket_pct=...)` called during a December month (from a life event, say) returns 0 and
+converts at the year end, just before the standing policy and the year's taxes, when the whole year's income is known.
+Somebody who has died by then converts nothing. Do not go by the amount it returns there: the ledger has what was
+converted, under the cause `"2026 Roth conversion"` (with the year). In another month, or between two months, it still
+converts at once and returns the amount, as `convert_to_roth(person, amount)` does in every month.
+
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.
 
