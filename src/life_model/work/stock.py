@@ -495,8 +495,8 @@ class StockPlan(LifeModelAgent):
             value = option.value * self.price.now
             spread = max(0.0, value - option.exercise_cost)
             account = self.brokerage_account
-            if account is None and owner.brokerage_accounts:
-                account = owner.brokerage_accounts[0]
+            if account is None:
+                account = self.model.registries.brokerage_accounts.first(owner)
             cashless = option.sell_at_exercise or account is None
             taxes = None
             if option.kind == "nso":
@@ -607,8 +607,7 @@ class StockPlan(LifeModelAgent):
 
         account = self.brokerage_account
         if account is None:
-            accounts = self.owner.brokerage_accounts
-            account = accounts[0] if accounts else None
+            account = self.model.registries.brokerage_accounts.first(self.owner)
         if account is None:
             # Nowhere to hold the shares; fall back to cash rather than losing the value.
             self.owner.receive_cash(vested, source=company, kind=FlowKind.VEST, cause="RSU vest (no brokerage)")
@@ -787,8 +786,8 @@ class ESPP(LifeModelAgent):
         self.discount_total += discount
         self.stat_gross_income += discount
         account = self.brokerage_account
-        if account is None and owner.brokerage_accounts:
-            account = owner.brokerage_accounts[0]
+        if account is None:
+            account = self.model.registries.brokerage_accounts.first(owner)
         if self.disposition == "sell" or account is None:
             owner.receive_cash(discount, source=company, kind=FlowKind.VEST, cause="ESPP purchase and sale (discount)")
             return

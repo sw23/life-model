@@ -94,6 +94,11 @@ class FinancialAccount(LifeModelAgent, ABC):
     def owner(self, value: "Person") -> None:
         self.person = value
 
+    @property
+    def stated_rate_pct(self) -> float | None:
+        """The yearly return the account was given, percent; None when it has none or follows the economy."""
+        return None
+
     def income_owners(self) -> "list[tuple[Person, float]]":
         """Who reports this account's income, with their shares: the owner, or both owners half and half
         for a joint account while both are alive (it matters on separate returns)."""
@@ -634,6 +639,11 @@ class Investment(FinancialAccount, ABC):
     def allocation_pct(self) -> "dict[str, float] | None":
         """The target allocation in percent (None without one)."""
         return None if self.allocation is None else {k: v * 100 for k, v in self.allocation.items()}
+
+    @property
+    def stated_rate_pct(self) -> float | None:
+        """The yearly return the account was given, net of the expense ratio; None when it follows the economy."""
+        return None if self._growth_rate_override is None else self._growth_rate_override - self.expense_ratio_pct
 
     @property
     def growth_rate(self) -> float:

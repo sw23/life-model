@@ -358,6 +358,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `capital_gain` | A system's own deemed disposition. | Required. |
 | `record_basis` | Each involved system with `keeps_basis` (`basis_keepers`) connected that year to the account's owner or joint owner (`keepers_taxing`). | Nothing recorded. |
 | `prospective_gain` | Each system taxing the payment unit that has `keeps_basis`, while the waterfall sizes the December sale that pays the year's tax: for each brokerage account the sale would draw. `amount` is in the account's currency, the answer in the system's; the caller gives each of a joint account's owners half. | None: the engine's gain on its first lots. |
+| `part_of_joint_balance` | The system of a joint return that a decedent is on with a surviving spouse, when the estate is valued: this year's return on the income by the death, and last year's while its balance or refund is not settled. | None: in proportion to `TaxResult.by_member`. |
 | `on_payment_unit`, `pays_separately` | Every registered system: when a payment unit is built, and when a family decides whether a married member shares its waterfall (`Family.shares_waterfall`). Each answers only for people it taxes. | Nothing; False. |
 | `payroll_checks` | Each involved country's system (the `payroll_maximums` invariant). | None. |
 | `explain_section` | Each return's system, in `explain()`. | The neutral paragraph (`neutral_explain_section`). |
@@ -537,6 +538,7 @@ the optional methods.
 | `adjusted_income(person, year)` | The income the person's income-tested programs measure, in the system's currency: that of the last year before `year` with a filed return, else an estimate from `year`'s income so far (the U.S.: adjusted gross income, a full year's where the return covers part of one, and estimated as a year's at the month's rate, also when the last return was a joint one with a spouse who has died since, `countries/us/earlier_income.py`; read by a student loan's Repayment Assistance Plan). Default: None. |
 | `return_household(person, year)` | Who is on the return `adjusted_income` reads, `ReturnHousehold(filers, dependents)` (the U.S.: both spouses of a joint return, and the number of its section 152 dependents, with a child born since; this year's when no return is on record). Default: the person alone, no dependents. |
 | `on_payment_unit(unit)` | A check when a payment unit is built (the U.S. warns when spouses declare different states). |
+| `part_of_joint_balance(person, spouse, result, balance)` | What `person` owes of `balance`, what is left to pay on their joint return `result` with `spouse`, as between the two (negative: they have paid more than their part), in the system's currency: a debt of the decedent's estate, or its property (the U.S.: the joint federal and state tax divided each by what the two would owe of it on separate returns, with each one's own payroll and self-employment tax, less what each has paid; a refund is at most what the return is overpaid by, Treas. Reg. §20.2053-6(f), `countries/us/joint_return.py`). Default: None, `balance` in proportion to each one's share of the tax (`TaxResult.by_member`). |
 | `pays_separately(person, year)` | Whether an election in the system keeps a married person's money apart from their spouse's (the U.S. married-filing-separately election); see [Paying and filing](#paying-and-filing). |
 | `explain_section(result, names)` | `explain()`'s section for one of the system's returns (see **`explain()`** under [Outputs](#outputs)). |
 | `load_return(data)` | One of the system's returns rebuilt from a saved result's `meta.json`, for the system whose pack sets `legacy_return_keys`. |
@@ -1494,7 +1496,10 @@ of both spouses:
 
 - Each month counts the children of that month: a child is paid for from the month after the birth, changes age band the
   month after the 6th birthday, and is last paid for in the month of the 18th.
-- The child benefits go to the mother, when exactly one of the couple is a woman, else to the first of the couple.
+- The child benefits go to the mother, when exactly one of the couple is a woman, else to the first of the couple; the others go
+  to the first of the couple. Of spouses who pay separately (`Family(shared_waterfall=False)`) all of them go to the one whose
+  return is figured last, when both incomes are known. One who settles the tax in December comes before one who has paid during
+  the year, then whoever holds the title of a joint brokerage account comes first, then it goes by name.
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
   then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
   to the heir, who has their benefits from the next month.

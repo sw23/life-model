@@ -1107,7 +1107,8 @@ class BankAccount(SpecModel):
         description="Owned jointly with this person's spouse (a marriage in relationships in effect at the start). "
         "List the account once, under either spouse. Either spouse's income can be paid in: the spouse's lands "
         "here when they have no bank account of their own, or always when this account is primary (primary for "
-        "both). Either spouse can pay from it (a spouse needs no bank account of their own), its interest is split "
+        "both). Either spouse can pay from it (a spouse needs no bank account of their own; a couple who pay "
+        "separately share what cannot cover both by what each still needs), its interest is split "
         "half and half between their returns (it matters filing separately), and it passes to the survivor at a "
         "death, outside the estate.",
         core="BankAccount.joint_owner",
@@ -1291,9 +1292,10 @@ class BrokerageAccount(SpecModel):
     joint: bool = spec_field(
         False,
         description="Owned jointly with this person's spouse (a marriage in relationships in effect at the start); "
-        "list it once, under either spouse (that spouse's waterfall sells it). Dividends and realized gains are "
-        "split half and half between the spouses' returns, and at a death it passes to the survivor outside the "
-        "estate with the decedent's half of the basis moved to its value, or all of it when it is community_property. "
+        "list it once, under either spouse. The household's waterfall sells it; a couple who pay separately can both "
+        "sell it, each after the accounts titled to them, and share what it cannot cover for both by what each still "
+        "needs. Dividends and realized gains are split half and half between the spouses' returns, and at a death it "
+        "passes to the survivor outside the estate with the decedent's half of the basis moved to its value, or all of it when it is community_property. "
         "An account that is not joint is taken as its owner's separate property, in every state.",
         core="BrokerageAccount.joint_owner",
     )

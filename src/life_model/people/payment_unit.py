@@ -19,9 +19,11 @@ unit (:mod:`life_model.people.country_profile`'s alias tables).
 
 import math
 from collections import deque
-from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ..account.cash import Cash
 from ..account.classes import (
     FLOOR_ALIASES,
     FLOOR_CLASSES,
@@ -41,10 +43,10 @@ from ..account.classes import (
     steps_balance,
     withdraw_from_class,
 )
-from ..ledger import FlowKind, debt_label
+from ..ledger import FlowKind, cash_label, debt_label
 from ..model import Event, EventKind, round_money, snap_money
 from ..tax.income import IncomeEntry, IncomeType, preserved_income
-from ..tax_coordinator import TaxCoordinator, registered_tax_systems
+from ..tax_coordinator import TaxCoordinator, involved_tax_systems, registered_tax_systems
 from ..tax_returns import legacy_return_system
 from ..tax_system import TREATMENT_CLASSES
 from .country_profile import accepts_aliases
@@ -120,6 +122,20 @@ def _smallest_covering_draw(need, iterates: "list[tuple[float, float]]") -> "tup
         else:
             low = middle
     return high, max(0.0, high - high_need)
+
+
+class Draw(NamedTuple):
+    """A step a payment is about to take: the waterfall ``source`` (``cash``: the banks) it draws, its place in the
+    payment's sequence, and the amount still to pay, in the payment currency. Units that can use the same account take
+    their steps together (:mod:`~life_model.people.shared_settlement`)."""
+
+    source: str
+    place: tuple[int, int]
+    needed: float
+
+
+#: A member who sells brokerage holdings, with ``(account, the most to take)`` in order (:meth:`PaymentUnit._sellers`).
+Seller = tuple["Person", "list[tuple[Any, float]] | None"]
 
 
 def validate_withdrawal_order(order: "tuple[str, ...] | list[str] | None") -> tuple[str, ...]:
@@ -287,8 +303,13 @@ class PaymentUnit:
         self._coordinator: TaxCoordinator | None = None
         #: Whether the year-end adjustments were made (:meth:`_prepare_year_end`).
         self._prepared = False
-        #: Whether the unit's own banks pay before one it shares with another unit (:meth:`_raise_ahead`).
-        self._own_banks_first = False
+        #: While units that can use the same account settle together (:mod:`~life_model.people.shared_settlement`), how
+        #: much of each such account is this unit's to use, in the account's currency.
+        self._shares: dict[Any, float] = {}
+        #: Entries the other units' planned sales would book for this unit's members, while they are sized together.
+        self._expected_gains: list[tuple[Person, IncomeEntry]] = []
+        #: Whether the year's tax is funded already, together with the other units' (:meth:`settle_year`).
+        self._funded = False
         # Each tax system's checks of the grouping (the U.S. warns when spouses declare different states).
         for system in registered_tax_systems():
             system.on_payment_unit(self)
@@ -398,18 +419,16 @@ class PaymentUnit:
     @property
     def bank_account_balance(self) -> float:
         """Cash the unit's bills and taxes are paid from: every member's bank accounts except
-        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account). In the payment
+        emergency reserves (which the waterfall's ``reserve`` step moves into a spending account), and the cash they
+        hold outside any (:attr:`Person.cash`). In the payment
         currency: a bank in another currency counts at this month's rate."""
         model = self.members[0].model
+        accounts = [a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)] + self._cash_held()
         if not model.multi_currency:
-            return sum(a.balance for a in self._unit_bank_accounts() if not getattr(a, "reserve", False))
+            return sum(self._usable(a) for a in accounts)
         target = self.currency
         fx = model.fx
-        return sum(
-            fx.convert(a.balance, _currency_of(a, target), target)
-            for a in self._unit_bank_accounts()
-            if not getattr(a, "reserve", False)
-        )
+        return sum(fx.convert(self._usable(a), _currency_of(a, target), target) for a in accounts)
 
     def _to_unit(self, amount: float, currency: str | None) -> float:
         """``amount`` of ``currency`` in the payment currency at this month's rate."""
@@ -425,23 +444,69 @@ class PaymentUnit:
         landing = _currency_of(member.cash_destination, self.currency)
         return amount if landing == self.currency else member.model.fx.convert(amount, self.currency, landing)
 
+    def _out_of_bank_currency(self, amount: float, member: "Person") -> float:
+        """The inverse of :meth:`_in_bank_currency`."""
+        if not member.model.multi_currency:
+            return amount
+        return self._to_unit(amount, _currency_of(member.cash_destination, self.currency))
+
     def _unit_bank_accounts(self) -> list:
         """Every member's bank accounts, with the joint accounts members hold with a spouse (on separate
         returns the spouse's unit can pay from a joint account too), each once."""
         seen: dict[int, object] = {}
         for member in self.members:
-            for account in member.usable_bank_accounts:
+            for account in (*member.bank_accounts, *member.joint_bank_accounts):
                 seen.setdefault(id(account), account)
         return list(seen.values())
 
+    def _usable(self, account) -> float:
+        """What the unit can take from ``account``: its balance, or the unit's share of it while units that can use the
+        same account settle together."""
+        share = self._shares.get(account)
+        return account.balance if share is None else min(account.balance, share)
+
+    def _withdraw(self, account, amount: float) -> float:
+        """Withdraw up to ``amount`` of what the unit can take from the bank ``account``."""
+        share = self._shares.get(account)
+        if share is None:
+            return account.withdraw(amount)
+        taken = account.withdraw(min(amount, share))
+        self._shares[account] = share - taken
+        return taken
+
+    @contextmanager
+    def _keeping_arrivals(self) -> "Iterator[None]":
+        """What this unit's draws bring into an account it shares is this unit's."""
+        before = [(account, account.balance) for account in self._shares]
+        yield
+        for account, balance in before:
+            if account.balance > balance:
+                self._shares[account] += account.balance - balance
+
+    def _cash_held(self) -> list[Cash]:
+        """The cash members hold outside any bank account, as accounts the unit pays from (none without any), by owner
+        name, as bank accounts of one yield go."""
+        return [Cash(member) for member in self._by_name() if member.cash > 0]
+
+    def _by_name(self) -> "list[Person]":
+        return sorted(self.members, key=lambda member: member.name)
+
+    def _pocket(self) -> "Person":
+        """Who gets as cash what the unit is paid when it has no bank account: the last living member by name, who is the
+        last of them to pay (:meth:`_cash_held`), whichever of them heads the unit."""
+        living = [member for member in self._by_name() if not member.is_deceased]
+        return living[-1] if living else self.members[0]
+
     def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
-        """Withdraw ``amount`` from the members' money in ``treatment_class``, turn by turn (:meth:`_turns`),
+        """Withdraw ``amount`` (what should reach the banks, in the payment currency) from the members' money in
+        ``treatment_class``, turn by turn (:meth:`_turns`),
         each member's accounts by rank (:func:`~life_model.account.classes.withdraw_from_class`). Returns the amount
         not withdrawn. This order is what the sizing of a tax-deferred draw predicts."""
         for member, steps in self._turns(treatment_class):
             if amount <= 0:
                 break
-            amount -= withdraw_from_class(member, treatment_class, amount, steps=steps)
+            got = withdraw_from_class(member, treatment_class, self._in_bank_currency(amount, member), steps=steps)
+            amount -= self._out_of_bank_currency(got, member)
         return amount
 
     def pay_bills(
@@ -479,7 +544,7 @@ class PaymentUnit:
             for source in self.draw_order[1:]:
                 if remaining <= 0:
                     break
-                self._raise_cash(source, self._to_unit(remaining, currency))
+                self._raise_cash(source, self._to_unit(remaining, currency), paying=currency)
                 remaining = self.pay_from_banks(remaining, **post)
         return max(0.0, remaining)
 
@@ -488,21 +553,38 @@ class PaymentUnit:
         first, so the cash left over earns the most. Ties go by owner name, institution, account type
         and then the larger balance first, none of which depend on construction order or on which
         spouse heads the unit."""
+        return self.in_draw_order(a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False))
+
+    @staticmethod
+    def in_draw_order(accounts) -> list:
+        """Bank ``accounts`` in the order of :meth:`_bank_accounts_in_draw_order`."""
 
         def key(account):
             return (account.annual_yield, account.person.name, account.company, account.type, -account.balance)
 
-        return sorted((a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)), key=key)
+        return sorted(accounts, key=key)
 
     def _paying_accounts(self) -> list:
-        """The bank accounts in the order a payment draws them: :meth:`_bank_accounts_in_draw_order`, those shared with
-        another unit last in a unit that raised its cash ahead of the others' (:meth:`_raise_ahead`)."""
-        accounts = self._bank_accounts_in_draw_order()
-        return sorted(accounts, key=self._is_shared) if self._own_banks_first else accounts
+        """What a payment draws, in order: cash held outside a bank, then :meth:`_bank_accounts_in_draw_order`."""
+        return [*self._cash_held(), *self._bank_accounts_in_draw_order()]
 
-    def _is_shared(self, account) -> bool:
-        """Whether somebody outside the unit can pay from the bank ``account`` too."""
-        return any(owner is not None and owner not in self.members for owner in (account.person, account.joint_owner))
+    def _reachable(self, member: "Person", accounts: str) -> list:
+        """The joint accounts of ``member`` that are titled to a spouse outside the unit, of the person property
+        ``accounts``: the member can use them too. (Titled to a spouse inside it, they are that member's.)"""
+        spouse = getattr(member, "spouse", None)
+        if spouse is None or any(spouse is one for one in self.members):
+            return []
+        return [account for account in getattr(spouse, accounts) if account.joint_owner is member]
+
+    def _brokerage_of(self, member: "Person") -> list:
+        """The brokerage accounts ``member``'s sales take, in order: those titled to them, then :meth:`_reachable`."""
+        return [*member.brokerage_accounts, *self._reachable(member, "brokerage_accounts")]
+
+    def _reserves_of(self, member: "Person") -> list:
+        """The emergency-reserve bank accounts ``member`` draws, in order: those titled to them, then the joint ones
+        titled to a spouse outside the unit."""
+        accounts = [*member.bank_accounts, *self._reachable(member, "bank_accounts")]
+        return [account for account in accounts if getattr(account, "reserve", False)]
 
     def _members_for(self, source: str) -> "list[Person]":
         """The order members are drawn in by a non-bank waterfall step (:func:`members_in_draw_order`)."""
@@ -538,14 +620,15 @@ class PaymentUnit:
         for account in self._paying_accounts():
             if amount <= 0:
                 return 0.0
-            taken = account.withdraw(amount)
+            taken = self._withdraw(account, amount)
             amount -= taken
+            holder = _holder(account)
             if paid_from is not None and taken > 0:
-                paid_from[account] = paid_from.get(account, 0.0) + taken
+                paid_from[holder] = paid_from.get(holder, 0.0) + taken
             if kind is not None and taken > 0:
-                account.model.ledger.post_transfer(
+                model.ledger.post_transfer(
                     taken,
-                    account,
+                    holder,
                     to_account,
                     kind,
                     sink=None if to_account is not None else (sink or cause),
@@ -559,30 +642,28 @@ class PaymentUnit:
         fx = model.fx
         spread = 1 - fx.cost_pct / 100
         # The banks in the bill's currency pay first, each group in its draw order (lowest yield first); a bank in
-        # another currency is converted for what is still due. In a unit that raised its cash ahead of the others', its
-        # own banks still come before a shared one (:meth:`_paying_accounts`).
-        accounts = sorted(self._bank_accounts_in_draw_order(), key=lambda a: _currency_of(a, currency) != currency)
-        if self._own_banks_first:
-            accounts.sort(key=self._is_shared)
+        # another currency is converted for what is still due.
+        accounts = sorted(self._paying_accounts(), key=lambda a: _currency_of(a, currency) != currency)
         for account in accounts:
             if amount <= 0:
                 return 0.0
             own = _currency_of(account, currency)
             if own == currency:
-                taken = account.withdraw(amount)
+                taken = self._withdraw(account, amount)
                 covered = taken
             else:
                 need = fx.convert(amount, currency, own) / spread
-                taken = account.withdraw(need)
+                taken = self._withdraw(account, need)
                 covered = amount if taken >= need else fx.convert(taken * spread, own, currency)
             amount -= covered
+            holder = _holder(account)
             if paid_from is not None and taken > 0:
-                so_far = paid_from.get(account, (0.0, 0.0))
-                paid_from[account] = (so_far[0] + covered, so_far[1] + taken)
+                so_far = paid_from.get(holder, (0.0, 0.0))
+                paid_from[holder] = (so_far[0] + covered, so_far[1] + taken)
             if kind is not None and taken > 0:
                 model.ledger.post_transfer(
                     taken,
-                    account,
+                    holder,
                     to_account,
                     kind,
                     sink=None if to_account is not None else (sink or cause),
@@ -601,11 +682,19 @@ class PaymentUnit:
         return self._payer_account()
 
     def _pay_lines_converting(self, lines: "list[BillLine]", cause: str, debt_cause: str, *, raise_cash: bool) -> None:
+        """:meth:`_paying_lines_converting`, from start to end."""
+        for _ in self._paying_lines_converting(lines, cause, debt_cause, raise_cash=raise_cash):
+            pass
+
+    def _paying_lines_converting(
+        self, lines: "list[BillLine]", cause: str, debt_cause: str, *, raise_cash: bool
+    ) -> "Iterator[Draw]":
         """Pay ``lines`` in a multi-currency model, currency by currency: each currency's total from the
         banks in draw order, a bank in another currency converted; when ``raise_cash``, each later source of the
         waterfall raises what is still unpaid (in the payment currency). A currency whose lines net to a refund is
         deposited in a bank in that currency (the highest-yield one; else the highest-yield bank, converted). Each
-        line is posted from the accounts that funded it; a shortfall becomes debt on the head."""
+        line is posted from the accounts that funded it; a shortfall becomes debt on the head. Yields before each draw
+        (:class:`Draw`)."""
         model = self.members[0].model
         ledger = model.ledger
         totals: dict[str, float] = {}
@@ -616,43 +705,43 @@ class PaymentUnit:
         funding: dict[str, deque] = {}
         payers: dict[str, object] = {}
         shortfalls: dict[str, float] = {}
-        with ledger.caused_by(cause):
-            for code, total in totals.items():
-                if total < 0:
-                    accounts = self._bank_accounts_in_draw_order()
-                    mine = [a for a in accounts if _currency_of(a, code) == code]
-                    target = mine[-1] if mine else (accounts[-1] if accounts else None)
-                    if target is None:
-                        payers[code] = self._payer_account()
-                        self.members[0].receive_cash(-total, source="refundable tax credits", post=False)
-                        continue
-                    payers[code] = target
-                    # What the currency's lines post from the bank: a refund line arriving in another currency is
-                    # converted net of the spread (an inflow), a charge grossed up for it.
-                    target.balance -= sum(
-                        _received_for(model, target, line.amount, code)
-                        if line.amount < 0
-                        else _source_for(model, target, line.amount, code)
-                        for line in lines
-                        if line.from_account is None
-                        and line.source is None
-                        and (line.currency or self.currency) == code
-                    )
+        for order, (code, total) in enumerate(totals.items()):
+            if total < 0:
+                accounts = self._bank_accounts_in_draw_order()
+                mine = [a for a in accounts if _currency_of(a, code) == code]
+                target = mine[-1] if mine else (accounts[-1] if accounts else None)
+                if target is None:
+                    payers[code] = self._payer_account()
+                    self._pocket().receive_cash(-total, source="refundable tax credits", post=False)
                     continue
-                paid_from: dict = {}
-                remaining = self.pay_from_banks(total, currency=code, paid_from=paid_from)
-                if raise_cash:
-                    for source in self.draw_order[1:]:
-                        if remaining < 0.005:
-                            break
-                        self._raise_cash(source, self._to_unit(remaining, code))
-                        remaining = self.pay_from_banks(remaining, currency=code, paid_from=paid_from)
-                funding[code] = deque(
-                    (account, covered, taken / covered if covered else 1.0)
-                    for account, (covered, taken) in paid_from.items()
+                payers[code] = target
+                # What the currency's lines post from the bank: a refund line arriving in another currency is
+                # converted net of the spread (an inflow), a charge grossed up for it.
+                target.balance -= sum(
+                    _received_for(model, target, line.amount, code)
+                    if line.amount < 0
+                    else _source_for(model, target, line.amount, code)
+                    for line in lines
+                    if line.from_account is None and line.source is None and (line.currency or self.currency) == code
                 )
-                payers[code] = self._payer_in(code)
-                shortfalls[code] = round_money(max(0.0, remaining))
+                continue
+            paid_from: dict = {}
+            with ledger.caused_by(cause):
+                remaining = self.pay_from_banks(total, currency=code, paid_from=paid_from)
+            if raise_cash:
+                for step, source in enumerate(self.draw_order[1:], 1):
+                    if remaining < 0.005:
+                        break
+                    yield Draw(source, (order, step), self._to_unit(remaining, code))
+                    with ledger.caused_by(cause):
+                        self._raise_cash(source, self._to_unit(remaining, code), paying=code)
+                        remaining = self.pay_from_banks(remaining, currency=code, paid_from=paid_from)
+            funding[code] = deque(
+                (account, covered, taken / covered if covered else 1.0)
+                for account, (covered, taken) in paid_from.items()
+            )
+            payers[code] = self._payer_in(code)
+            shortfalls[code] = round_money(max(0.0, remaining))
         for line in lines:
             code = line.currency or self.currency
             line.post_converted(ledger, payers.get(code) or self._payer_in(code), funding.get(code), code)
@@ -670,7 +759,7 @@ class PaymentUnit:
         accounts = self._bank_accounts_in_draw_order()
         if accounts:
             return accounts[0]
-        return self.members[0].cash_destination
+        return self._pocket().cash_destination
 
     @classmethod
     def allocate_floor_budgets(cls, units: "list[PaymentUnit]") -> None:
@@ -705,16 +794,56 @@ class PaymentUnit:
         spare = math.fsum(self._source_value(member, source) for member in members) - floor
         return 0.0 if spare < 0.005 else self._from_reporting(spare)
 
+    def drawable(self) -> float:
+        """What the waterfall can draw to pay a bill, in the payment currency: the banks and cash, and each later source
+        above its floor, less what redeeming fixed income early forfeits, with the joint accounts titled to a spouse
+        outside the unit. The tax a draw brings is not taken off."""
+        total = self.bank_account_balance
+        # The two tax-free steps draw one balance, under one floor.
+        for source in dict.fromkeys(_floor_key(source) for source in self.draw_order[1:]):
+            held = self._from_reporting(math.fsum(self._held_by(member, source) for member in self.members))
+            if source in ("fixed_income", "reserve"):
+                with preserved_income(self.members):
+                    total += self._preview_redemption(source, held)
+                continue
+            most = self._available_for(source)
+            total += held if most is None else min(held, most)
+        return total
+
+    @classmethod
+    def drawable_by(cls, person: "Person", currency: str | None = None) -> float:
+        """:meth:`drawable` for ``person``'s unit of this month, under its part of the household's floors
+        (:meth:`allocate_floor_budgets`), in ``currency`` (the person's by default)."""
+        units = cls.build(person.family)
+        cls.allocate_floor_budgets(units)
+        unit = next(unit for unit in units if person in unit.members)
+        amount = unit.drawable()
+        if not person.model.multi_currency:
+            return amount
+        return person.model.fx.convert(amount, unit.currency, currency or person.currency)
+
     def _from_reporting(self, amount: float) -> float:
         """``amount`` of the reporting currency in the payment currency at this month's rate."""
         model = self.members[0].model
         return self._to_unit(amount, model.reporting_currency) if model.multi_currency else amount
 
-    def _raise_cash(self, source: str, amount: float, *, surplus: float = 0.0) -> float:
+    def _kept(self, landing: str | None, paying: str | None) -> float:
+        """What is left of money in a bank in ``landing`` once it has paid a bill in ``paying``, as a fraction: less the FX
+        spread when the two differ (1.0 when either is None)."""
+        if landing is None or paying is None or landing == paying:
+            return 1.0
+        return 1 - self.members[0].model.fx.cost_pct / 100
+
+    def _raise_cash(self, source: str, amount: float, *, surplus: float = 0.0, paying: str | None = None) -> float:
         """Move up to ``amount`` from ``source`` (a non-bank waterfall step) into members' banks,
         posting whatever the draw makes taxable. Unsized: the caller accounts for any tax (and says what
-        ``surplus`` a sized draw leaves). Returns the amount raised."""
+        ``surplus`` a sized draw leaves). ``paying``: the currency of the bill it is to pay; what lands in a bank in
+        another one is raised with the FX spread that paying from it costs. Returns the amount raised, without that."""
+        if source == "taxable":
+            return self._raise_by_sale(amount, surplus=surplus, paying=paying)
         available = self._available_for(source)
+        if source == "reserve":
+            available = self._available_reserves(available)
         if available is not None:
             amount = min(amount, available)
             if amount < 0.005:
@@ -725,35 +854,75 @@ class PaymentUnit:
         model = self.members[0].model
         multi = model.multi_currency
         kinded = source in ("tax_deferred", "tax_free_basis", "tax_free_earnings")
-        for member, steps in self._turns(source) if kinded else [(m, None) for m in self._members_for(source)]:
-            if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
-                break
-            want = amount - raised
-            # A member's draws land in their own bank: in a multi-currency model, ask (and cap) in its currency.
-            landing = _currency_of(member.cash_destination, self.currency) if multi else None
-            most = remaining_reduction
-            if landing is not None and landing != self.currency:
-                want = model.fx.convert(want, self.currency, landing)
-                most = None if most is None else model.fx.convert(most, self.currency, landing)
-            got = 0.0
-            if source == "taxable":
-                got = member.withdraw_from_brokerage_accounts(want)
-            elif kinded:
-                got = withdraw_from_class(member, source, want, steps=steps)
-            elif source in ("fixed_income", "reserve"):
-                member_before = self._source_value(member, source)
-                if source == "fixed_income":
-                    got = member.redeem_fixed_income(want, reserve=False, max_reduction=most)
-                else:
-                    got = member.draw_reserves(want, max_reduction=most)
-                if remaining_reduction is not None:
-                    taken = self._from_reporting(member_before - self._source_value(member, source))
-                    remaining_reduction = max(0.0, remaining_reduction - taken)
-            else:  # pragma: no cover - validated in __init__
-                raise ValueError(f"Unknown withdrawal source {source!r}")
-            raised += got if landing is None else self._to_unit(got, landing)
+        with self._keeping_arrivals():
+            for member, steps in self._turns(source) if kinded else [(m, None) for m in self._members_for(source)]:
+                if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
+                    break
+                want = amount - raised
+                # A member's draws land in their own bank: in a multi-currency model, ask (and cap) in its currency.
+                landing = _currency_of(member.cash_destination, self.currency) if multi else None
+                most = remaining_reduction
+                kept = self._kept(landing, paying)
+                if kept != 1.0:
+                    want = want / kept if most is None else min(want / kept, most)
+                if landing is not None and landing != self.currency:
+                    want = model.fx.convert(want, self.currency, landing)
+                    most = None if most is None else model.fx.convert(most, self.currency, landing)
+                got = 0.0
+                if kinded:
+                    if most is not None and multi:  # what arrives of the most that may leave the accounts
+                        want = min(want, most * self._kept_of_draw(member, steps))
+                    got = withdraw_from_class(member, source, want, steps=steps)
+                elif source in ("fixed_income", "reserve"):
+                    member_before = self._held_by(member, source)
+                    if source == "fixed_income":
+                        got = member.redeem_fixed_income(want, reserve=False, max_reduction=most)
+                    else:
+                        got = self._draw_reserves(member, want, most)
+                    if remaining_reduction is not None:
+                        taken = self._from_reporting(member_before - self._held_by(member, source))
+                        remaining_reduction = max(0.0, remaining_reduction - taken)
+                else:  # pragma: no cover - validated in __init__
+                    raise ValueError(f"Unknown withdrawal source {source!r}")
+                raised += got if landing is None else self._to_unit(got, landing) * kept
         self._log_draws(source, before, surplus=surplus)
         return raised
+
+    def _raise_by_sale(self, amount: float, *, surplus: float = 0.0, paying: str | None = None) -> float:
+        """:meth:`_raise_cash` from the members' brokerage accounts."""
+        sellers = self._sellers()
+        spare = self._available_for("taxable")
+        if spare is not None:
+            amount = min(amount, spare if sellers[0][1] is None else self._sale_value(sellers))
+            if amount < 0.005:
+                return 0.0
+        before = self._source_balances("taxable")
+        unsold = self._sell(amount, sellers, paying=paying)
+        self._log_draws("taxable", before, surplus=surplus)
+        return amount - unsold
+
+    def _available_reserves(self, spare: float | None) -> float | None:
+        """:meth:`_available_for` the ``reserve`` step (``spare``), with the unit's share of the reserves it can use beside
+        another unit: the floors were taken into account when those were shared out."""
+        if spare is None or not self._shares:
+            return spare
+        return spare + sum(
+            self._to_unit(self._usable(account), account.currency)
+            for member in self.members
+            for account in self._reachable(member, "bank_accounts")
+            if getattr(account, "reserve", False)
+        )
+
+    def _draw_reserves(self, member: "Person", amount: float, most: float | None) -> float:
+        """:meth:`Person.draw_reserves` with the reserves ``member`` can use beside the unit's own, each up to the unit's
+        share of it."""
+        accounts = self._reserves_of(member)
+        before = {account: account.balance for account in accounts if account in self._shares}
+        limits = [(account, self._usable(account)) for account in accounts]
+        got = member.draw_reserves(amount, max_reduction=most, accounts=limits)
+        for account, balance in before.items():
+            self._shares[account] -= balance - account.balance
+        return got
 
     @staticmethod
     def _source_balance(member: "Person", source: str) -> float:
@@ -788,9 +957,19 @@ class PaymentUnit:
             return sum(value(balance, currency) for balance, currency in held)
         return class_value(member, "tax_free", value)
 
+    def _held_by(self, member: "Person", source: str) -> float:
+        """:meth:`_source_value`, with the joint accounts titled to a spouse outside the unit that ``member``'s draws
+        reach."""
+        held = self._source_value(member, source)
+        if source in ("taxable", "reserve"):
+            for account in self._reachable(member, "brokerage_accounts" if source == "taxable" else "bank_accounts"):
+                if source == "taxable" or getattr(account, "reserve", False):
+                    held += member.in_reporting(account.balance, account.currency)
+        return held
+
     def _source_balances(self, source: str) -> dict[int, float]:
-        """Each member's :meth:`_source_value` in ``source`` (the "before" a step's draw events compare against)."""
-        return {m.unique_id: self._source_value(m, source) for m in self.members}
+        """Each member's :meth:`_held_by` in ``source`` (the "before" a step's draw events compare against)."""
+        return {m.unique_id: self._held_by(m, source) for m in self.members}
 
     def _log_draws(
         self, source: str, before: dict[int, float], *, target: float | None = None, surplus: float = 0.0
@@ -802,7 +981,7 @@ class PaymentUnit:
         model = self.members[0].model
         cause = model.ledger.current_cause or "pay bills"
         for member in self.members:
-            drawn = before[member.unique_id] - self._source_value(member, source)
+            drawn = before[member.unique_id] - self._held_by(member, source)
             if drawn < 0.005:
                 continue
             details = {"target": target} if target is not None else {}
@@ -810,7 +989,7 @@ class PaymentUnit:
                 details["surplus"] = surplus
                 surplus = 0.0
             if source == "taxable":
-                kind, accounts = EventKind.FORCED_SALE, member.brokerage_accounts
+                kind, accounts = EventKind.FORCED_SALE, self._brokerage_of(member)
             elif source == "tax_deferred":
                 kind, accounts = EventKind.PRETAX_WITHDRAWAL, class_accounts(member, "tax_deferred")
             elif source in ("fixed_income", "reserve"):
@@ -852,35 +1031,38 @@ class PaymentUnit:
 
     def _raise_for_bills(self, bills: float) -> None:
         """The draws of :meth:`_fund_bills`."""
-        coordinator = self.coordinator
-        for source in self.draw_order:
-            if source == "cash":
-                continue
-            if source == "taxable":
-                before = self._source_balances("taxable")
-                surplus = self._draw_from_brokerage(bills)
-                self._log_draws("taxable", before, surplus=surplus)
-            elif source == "tax_deferred":
-                # Size and perform any tax-deferred withdrawal against the tax and penalty it triggers.
-                available = self._available_for("tax_deferred")
-                if available is None or available > 0:
-                    gross, surplus = self._size_tax_deferred_draw(bills, max_withdrawal=available)
-                    if gross > 0:
-                        before = self._source_balances("tax_deferred")
+        for source in self.draw_order[1:]:
+            self._raise_from(source, bills)
+
+    def _raise_from(self, source: str, bills: float) -> None:
+        """The draw of :meth:`_fund_bills` from ``source``."""
+        if source == "taxable":
+            self._sell_sized(*self._size_sale(bills))
+            return
+        if source == "tax_deferred":
+            # Size and perform any tax-deferred withdrawal against the tax and penalty it triggers.
+            available = self._available_for("tax_deferred")
+            if available is not None and self.members[0].model.multi_currency:  # what arrives of it
+                available *= min(self._kept_of_draw(member, steps) for member, steps in self._turns("tax_deferred"))
+            if available is None or available > 0:
+                gross, surplus = self._size_tax_deferred_draw(bills, max_withdrawal=available)
+                if gross > 0:
+                    before = self._source_balances("tax_deferred")
+                    with self._keeping_arrivals():
                         self.withdraw_from_class("tax_deferred", gross)
-                        self._log_draws("tax_deferred", before, target=gross, surplus=surplus)
-            else:
-                if source in ("fixed_income", "reserve"):
-                    amount, surplus = self._size_redemption(source, bills)
-                    if amount >= 0.005:
-                        self._raise_cash(source, amount, surplus=surplus)
-                # What is still missing: a tax-free draw moves the gap; one that is itself taxable (non-qualified
-                # Roth 401(k) earnings) raises the tax, so repeat until the gap closes or the source is exhausted.
-                for _ in range(20):
-                    gap = bills + coordinator.tax_with() - self.bank_account_balance
-                    # Sub-cent gaps are fixed-point residue from the sized steps, not a real shortfall.
-                    if gap < 0.005 or self._raise_cash(source, gap) < 0.005:
-                        break
+                    self._log_draws("tax_deferred", before, target=gross, surplus=surplus)
+            return
+        if source in ("fixed_income", "reserve"):
+            amount, surplus = self._size_redemption(source, bills)
+            if amount >= 0.005:
+                self._raise_cash(source, amount, surplus=surplus)
+        # What is still missing: a tax-free draw moves the gap; one that is itself taxable (non-qualified
+        # Roth 401(k) earnings) raises the tax, so repeat until the gap closes or the source is exhausted.
+        for _ in range(20):
+            gap = self._required(source, bills)
+            # Sub-cent gaps are fixed-point residue from the sized steps, not a real shortfall.
+            if gap < 0.005 or self._raise_cash(source, gap) < 0.005:
+                break
 
     @property
     def brokerage_balance(self) -> float:
@@ -891,40 +1073,152 @@ class PaymentUnit:
         """Sell ``amount`` from members' brokerage accounts (into the bank). Returns the unfilled
         remainder. Members are drained in canonical order (:meth:`_members_for`). ``amount`` is what should reach the
         banks, in the payment currency."""
+        return self._sell(amount, self._sellers())
+
+    def _sellers(self) -> "list[Seller]":
+        """The members in the order they sell brokerage holdings, each with the accounts their sale takes and the most it
+        may take from each, in the account's currency (:meth:`_brokerage_of`): None for all of those titled to them, whose
+        total a floor caps."""
+        members = self._members_for("taxable")
+        spare = self._available_for("taxable")
+        # A floor caps what is sold, and a sale can bring more than what it is to pay by the exchange's cost.
+        capped = spare is not None and members[0].model.multi_currency and members[0].model.fx.cost_pct > 0
+        if not capped and not any(
+            account in self._shares or account.person is not member
+            for member in members
+            for account in self._brokerage_of(member)
+        ):
+            return [(member, None) for member in members]
+        sellers: list[Seller] = []
+        for member in members:
+            parts = []
+            for account in self._brokerage_of(member):
+                most = self._usable(account)
+                # The floors were taken into account when an account another unit holds the title of was shared out.
+                if spare is not None and (account.person is member or account not in self._shares):
+                    value = self._to_unit(most, account.currency)
+                    if value > spare:
+                        most *= spare / value
+                    spare -= min(value, spare)
+                if most > 0:
+                    parts.append((account, most))
+            sellers.append((member, parts))
+        return sellers
+
+    def _sell(self, amount: float, sellers: "list[Seller]", *, paying: str | None = None) -> float:
+        """:meth:`withdraw_from_brokerage_accounts` by ``sellers``."""
         multi = self.members[0].model.multi_currency
-        for member in self._members_for("taxable"):
-            if amount <= 0:
-                break
-            sold = member.withdraw_from_brokerage_accounts(self._in_bank_currency(amount, member))
-            amount -= self._to_unit(sold, _currency_of(member.cash_destination, self.currency)) if multi else sold
+        with self._keeping_arrivals():
+            for member, parts in sellers:
+                if amount <= 0:
+                    break
+                landing = _currency_of(member.cash_destination, self.currency) if multi else None
+                kept = self._kept(landing, paying)
+                wanted = self._in_bank_currency(amount if kept == 1.0 else amount / kept, member)
+                if parts is None:
+                    sold = member.withdraw_from_brokerage_accounts(wanted)
+                else:
+                    before = {account: account.balance for account, _ in parts if account in self._shares}
+                    sold = member.withdraw_from_brokerage_accounts(wanted, accounts=parts)
+                    for account, balance in before.items():
+                        self._shares[account] -= balance - account.balance
+                amount -= sold if landing is None else self._to_unit(sold, landing) * kept
         return amount
 
-    def _sale_value(self, member: "Person") -> float:
-        """What selling every brokerage account of ``member`` would bring into their bank, in the payment currency."""
+    def _value_to(self, member: "Person", parts: "list[tuple[Any, float]] | None") -> float:
+        """What selling ``parts`` (``(account, amount)``; None: every brokerage account titled to ``member``) would bring
+        into ``member``'s bank, in the payment currency."""
         model = member.model
         if not model.multi_currency:
-            return member.brokerage_balance
+            return member.brokerage_balance if parts is None else sum(most for _, most in parts)
+        if parts is None:
+            parts = [(account, account.balance) for account in member.brokerage_accounts]
         bank = member.cash_destination
-        received = sum(model.ledger.received_for(a.balance, a, bank) for a in member.brokerage_accounts)
+        received = sum(model.ledger.received_for(most, account, bank) for account, most in parts)
         return self._to_unit(received, _currency_of(bank, self.currency))
 
-    def _preview_brokerage_gain(self, amount: float) -> "tuple[float, float]":
-        """Preview the ``(long_term, short_term)`` gains selling ``amount`` across the unit would
-        realize, mirroring ``withdraw_from_brokerage_accounts``' member order without mutating."""
-        remaining = amount
-        long_term = 0.0
-        short_term = 0.0
-        for member in self._members_for("taxable"):
-            if remaining <= 0:
-                break
-            take = min(remaining, member.brokerage_balance)
-            member_long, member_short = member.preview_brokerage_gain(take)
-            long_term += member_long
-            short_term += member_short
-            remaining -= take
-        return long_term, short_term
+    def _sale_value(self, sellers: "list[Seller]") -> float:
+        """What everything ``sellers`` can sell would bring into their banks, in the payment currency."""
+        return sum(self._value_to(member, parts) for member, parts in sellers)
 
-    def _taxes_with_sale(self, gross: float) -> float:
+    def _prospective_sales(
+        self, gross: float, sellers: "list[Seller]"
+    ) -> "list[tuple[Person, float, ProspectiveSale]]":
+        """How a sale of ``gross`` divides among ``sellers``: each one's part, in the payment currency, and the sale."""
+        from ..cross_border.accounts import ProspectiveSale
+
+        sales = []
+        remaining = gross
+        for member, parts in sellers:
+            take = min(max(remaining, 0.0), self._value_to(member, parts))
+            sales.append((member, take, ProspectiveSale(member, self._in_bank_currency(take, member), parts)))
+            remaining -= take
+        return sales
+
+    def _required(
+        self,
+        source: str,
+        bills: float,
+        entries=(),
+        *,
+        gross: float = 0.0,
+        withheld: float = 0.0,
+        bank: float | None = None,
+    ) -> float:
+        """What a draw from ``source`` has to bring into the banks so that they cover ``bills`` and the year's tax with the
+        ``entries`` it books (less the tax ``withheld`` from it): negative when they hold more. ``bank``: what they hold now,
+        when it is known.
+
+        When the exchange costs something, paying from a bank in another currency than the tax's does too, so the answer
+        depends on where the money is: it is figured by paying each system's tax from the banks, with the ``gross`` of the
+        draw being sized in the bank it would land in."""
+        model = self.members[0].model
+        if not model.multi_currency or model.fx.cost_pct == 0:
+            bank = self.bank_account_balance if bank is None else bank
+            return bills + self.coordinator.tax_with(entries) - withheld - bank
+        taxes: dict[str, float] = {}
+        self.coordinator.tax_with(entries, by_currency=taxes)
+        taxes[self.currency] = taxes.get(self.currency, 0.0) + bills - withheld
+        fx, kept = model.fx, 1 - model.fx.cost_pct / 100
+        held: dict[str, float] = {}
+        for account in self._paying_accounts():
+            currency = _currency_of(account, self.currency)
+            held[currency] = held.get(currency, 0.0) + self._usable(account)
+        landing = _currency_of(self._members_for(source)[0].cash_destination, self.currency)
+        held[landing] = held.get(landing, 0.0) + fx.convert(gross, self.currency, landing)
+        lacking = 0.0
+        for code, due in taxes.items():
+            if due <= 0:
+                held[code] = held.get(code, 0.0) - due  # a refund
+                continue
+            paid = min(due, held.get(code, 0.0))
+            if paid > 0:
+                held[code] -= paid
+            due -= paid
+            for currency, amount in list(held.items()):
+                if due > 0 and currency != code and amount > 0:
+                    taken = min(amount, fx.convert(due, code, currency) / kept)
+                    held[currency] -= taken
+                    due = max(0.0, due - fx.convert(taken * kept, currency, code))
+            if due >= _SIZING_TOLERANCE:  # less is float residue
+                lacking += self._to_unit(due, code) / self._kept(landing, code)
+        return gross + (lacking or -sum(self._to_unit(amount, currency) for currency, amount in held.items()))
+
+    def _sale_entries(self, gross: float, sellers: "list[Seller]") -> list:
+        """The hypothetical entries of a sale of ``gross`` (:meth:`_taxes_with_sale`)."""
+        multi = self.members[0].model.multi_currency
+        currency = self.currency if multi else None
+        entries = []
+        for member, take, sale in self._prospective_sales(gross, sellers):
+            # A system with its own record of basis figures the gain on the accounts sold from it (the entry's origin).
+            if multi or sale.accounts is not None:
+                long_term, short_term = self._gains_of(sale)
+            else:
+                long_term, short_term = member.preview_brokerage_gain(take, self.members) if take > 0 else (0.0, 0.0)
+            entries += _gain_entries(member, long_term, short_term, currency, sale)
+        return entries + self._expected_gains
+
+    def _taxes_with_sale(self, gross: float, sellers: "list[Seller] | None" = None) -> float:
         """Total taxes due if ``gross`` of brokerage were sold now, after the year's capital-gain netting.
 
         Each member's share of the sale (in :meth:`withdraw_from_brokerage_accounts`' member order) is previewed
@@ -934,33 +1228,30 @@ class PaymentUnit:
         (``USFilingUnit.taxes_with_sale``). In a multi-currency model the gains are those of the parts the sale takes
         (:meth:`_gains_of`), in the payment currency.
         """
-        from ..cross_border.accounts import ProspectiveSale
+        return self.coordinator.tax_with(self._sale_entries(gross, self._sellers() if sellers is None else sellers))
 
-        multi = self.members[0].model.multi_currency
-        currency = self.currency if multi else None
-        entries = []
-        remaining = gross
-        for member in self._members_for("taxable"):
-            take = min(max(remaining, 0.0), self._sale_value(member))
-            # A system with its own record of basis figures the gain on the accounts sold from it.
-            sale = ProspectiveSale(member, self._in_bank_currency(take, member))
-            if multi:
-                long_term, short_term = self._gains_of(sale)
-            else:
-                long_term, short_term = member.preview_brokerage_gain(take, self.members) if take > 0 else (0.0, 0.0)
-            long_entry = IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, currency=currency, origin=sale)
-            entries.append((member, long_entry))
-            entries.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term, currency=currency)))
-            remaining -= take
-        return self.coordinator.tax_with(entries)
+    def expect_gains_of(self, others: "list[tuple[PaymentUnit, float, list[Seller]]]") -> None:
+        """Size this unit's sale with what the sales the ``others`` plan (each unit with the gross and its sellers) would
+        book for this unit's members: their part of the gain on a joint account."""
+        currency = self.currency if self.members[0].model.multi_currency else None
+        self._expected_gains = []
+        for other, gross, sellers in others:
+            for _, _, sale in other._prospective_sales(gross, sellers):
+                for account, amount in sale.parts():
+                    for owner, _ in account.income_owners():
+                        if owner in self.members and owner not in other.members:
+                            one = type(sale)(account.person, amount, [(account, amount)], exact=True)
+                            self._expected_gains += _gain_entries(owner, *self._gains_of(one, of=owner), currency, one)
 
-    def _gains_of(self, sale: "ProspectiveSale") -> "tuple[float, float]":
-        """The members' ``(long_term, short_term)`` gains on ``sale``, in the payment currency: on each account's part, by
-        its own lots, converted from its currency (half of a joint account's when its other owner is not in the unit)."""
+    def _gains_of(self, sale: "ProspectiveSale", of: "Person | None" = None) -> "tuple[float, float]":
+        """The members' (or only ``of``'s) ``(long_term, short_term)`` gains on ``sale``, in the payment currency: on each
+        account's part, by its own lots, converted from its currency (half of a joint account's when its other owner is not
+        in the unit)."""
+        owners = self.members if of is None else [of]
         long_term = short_term = 0.0
         for account, amount in sale.parts():
             lot_long, lot_short = account.preview_gain(amount)
-            share = sum(part for owner, part in account.income_owners() if owner in self.members)
+            share = sum(part for owner, part in account.income_owners() if owner in owners)
             long_term += self._to_unit(lot_long * share, account.currency)
             short_term += self._to_unit(lot_short * share, account.currency)
         return long_term, short_term
@@ -982,10 +1273,10 @@ class PaymentUnit:
             if country.code in involved:
                 shortfall -= health_system_for(country.code).reimburse_medical(self, shortfall)
 
-    def _draw_from_brokerage(self, bills: float) -> float:
-        """Sell taxable brokerage to cover ``bills`` + the tax the sale triggers, before any
-        retirement account is touched. Returns the sale's surplus (see :func:`_smallest_covering_draw`; 0 when the
-        fixed point converges).
+    def _size_sale(self, bills: float, sellers: "list[Seller] | None" = None) -> "tuple[float, float]":
+        """The taxable brokerage to sell to cover ``bills`` + the tax the sale triggers, before any
+        retirement account is touched, with its surplus (see :func:`_smallest_covering_draw`; 0 when the
+        fixed point converges). Nothing is sold.
 
         The gross to sell is fixed-point sized against a *preview* of the capital gains the sale
         would realize, so the account is sold exactly once: ``gross = bills +
@@ -999,16 +1290,18 @@ class PaymentUnit:
         previews that netting (:meth:`_taxes_with_sale`); settled taxes are always computed from
         the real post-sale ledger.
         """
+        sellers = self._sellers() if sellers is None else sellers
         spare = self._available_for("taxable")
-        available = sum(self._sale_value(member) for member in self.members)
-        if spare is not None:
+        available = self._sale_value(sellers)
+        if spare is not None and sellers[0][1] is None:
             available = min(spare, available)
         if available <= 0:
-            return 0.0
+            return 0.0, 0.0
         bank = self.bank_account_balance
 
         def need(gross: float) -> float:
-            return min(available, max(0.0, bills + self._taxes_with_sale(gross) - bank))
+            entries = self._sale_entries(gross, sellers)
+            return min(available, max(0.0, self._required("taxable", bills, entries, gross=gross, bank=bank)))
 
         gross, surplus = _covering_draw(need)
         if gross > 0:
@@ -1016,8 +1309,14 @@ class PaymentUnit:
             # the tax fixed point can't leak a sub-cent shortfall into the 401k when the brokerage
             # alone can cover the year. The at-most-one-cent over-draw simply stays in the bank.
             gross = min(available, math.ceil(gross * 100) / 100)
+        return gross, surplus
+
+    def _sell_sized(self, gross: float, surplus: float) -> None:
+        """Make the sale :meth:`_size_sale` sized."""
+        before = self._source_balances("taxable")
+        if gross > 0:
             self.withdraw_from_brokerage_accounts(gross)
-        return surplus
+        self._log_draws("taxable", before, surplus=surplus)
 
     def _size_redemption(self, source: str, bills: float) -> "tuple[float, float]":
         """The cash to ask of the fixed-income holdings of ``source`` (after a reserve's bank accounts) so that the
@@ -1027,6 +1326,8 @@ class PaymentUnit:
         No money moves."""
         reserve = source == "reserve"
         spare = self._available_for(source)
+        if reserve:
+            spare = self._available_reserves(spare)
         available = sum(
             self._to_unit(h.redeemable, h.currency)
             for m in self.members
@@ -1037,10 +1338,7 @@ class PaymentUnit:
             return 0.0, 0.0
         if reserve:
             available += sum(
-                self._to_unit(a.balance, a.currency)
-                for m in self.members
-                for a in m.bank_accounts
-                if getattr(a, "reserve", False)
+                self._to_unit(self._usable(a), a.currency) for m in self.members for a in self._reserves_of(m)
             )
         if spare is not None:
             available = min(available, spare)
@@ -1049,9 +1347,9 @@ class PaymentUnit:
         def need(gross: float) -> float:
             with preserved_income(self.members):
                 raised = self._preview_redemption(source, gross) if gross > 0 else 0.0
-                taxes = self.coordinator.tax_with()
+                required = self._required(source, bills, gross=raised, bank=bank)
             # Holdings that run out raise less than they are asked for: then everything they have is needed.
-            return min(available, max(0.0, bills + taxes - bank + (gross - raised)))
+            return min(available, max(0.0, required + (gross - raised)))
 
         return _covering_draw(need)
 
@@ -1060,6 +1358,8 @@ class PaymentUnit:
         ledgers (:meth:`Person.preview_redemption <life_model.people.person.Person.preview_redemption>`)."""
         reserve = source == "reserve"
         room = self._available_for(source)
+        if reserve:
+            room = self._available_reserves(room)
         raised = 0.0
         for member in self._members_for(source):
             if raised >= amount or (room is not None and room < 0.005):
@@ -1072,9 +1372,9 @@ class PaymentUnit:
             if reserve:
                 primary = member.primary_bank_account
                 held = sum(
-                    self.members[0].model.ledger.received_for(a.balance, a, member.cash_destination)
-                    for a in member.bank_accounts
-                    if getattr(a, "reserve", False) and a is not primary
+                    self.members[0].model.ledger.received_for(self._usable(a), a, member.cash_destination)
+                    for a in self._reserves_of(member)
+                    if a is not primary
                 )
                 got = min(want, held) if most is None else min(want, held, most)
                 most = None if most is None else most - got
@@ -1221,7 +1521,12 @@ class PaymentUnit:
             total += housing + debt_paid
         return lines, total
 
-    def settle_month(self):
+    def settle_month(self) -> None:
+        """Pay this month's bills (:meth:`paying_month`, from start to end)."""
+        for _ in self.paying_month():
+            pass
+
+    def paying_month(self) -> "Iterator[Draw]":
         """Pay this month's bills (living spending, one-time expenses, housing, debt payments and
         repaying carried debt) through the household waterfall.
 
@@ -1230,6 +1535,9 @@ class PaymentUnit:
         gains, distributions and penalties a draw creates are on the members' ledgers and are taxed
         when the year settles). Bill postings use the accounts that funded them. A shortfall
         becomes debt on the head, repaid (with interest) with next month's bills.
+
+        Yields before the banks pay and before each later draw (:class:`Draw`), with nothing in between that reads or
+        moves what another unit can use.
         """
         model = self.members[0].model
         spending_by_member: dict[int, float] = {}
@@ -1245,19 +1553,26 @@ class PaymentUnit:
         bill_lines = tax_lines + debt_lines + spending_lines + housing_lines
         bills = tax_payments + carried + spending + housing
         when = f"{model.year}-{model.month:02d}"
-        if bills > 0 and model.multi_currency:
-            self._reimburse_medical(
-                sum(self._to_unit(line.amount, line.currency) for line in bill_lines if line.from_account is None)
-            )
-            self._pay_lines_converting(bill_lines, f"pay {when} bills", f"unpaid {when} bills", raise_cash=True)
+        multi, owed = model.multi_currency, bills > 0
+        if multi and owed:
+            bills = sum(self._to_unit(line.amount, line.currency) for line in bill_lines if line.from_account is None)
+        yield Draw("cash", (-1, 0), max(0.0, bills))
+        if owed:
+            with self._keeping_arrivals():
+                self._reimburse_medical(bills)
+        cause, debt_cause = f"pay {when} bills", f"unpaid {when} bills"
+        if multi:
+            if owed:
+                yield from self._paying_lines_converting(bill_lines, cause, debt_cause, raise_cash=True)
         elif bills > 0:
-            self._reimburse_medical(bills)
-            paid_from = {}
-            with model.ledger.caused_by(f"pay {when} bills"):
+            paid_from: dict = {}
+            with model.ledger.caused_by(cause):
                 remaining = self.pay_from_banks(bills, paid_from=paid_from)
-                for source in self.draw_order[1:]:
-                    if remaining < 0.005:
-                        break
+            for step, source in enumerate(self.draw_order[1:], 1):
+                if remaining < 0.005:
+                    break
+                yield Draw(source, (0, step), remaining)
+                with model.ledger.caused_by(cause):
                     self._raise_cash(source, remaining)
                     remaining = self.pay_from_banks(remaining, paid_from=paid_from)
             shortfall = round_money(max(0.0, remaining))
@@ -1266,7 +1581,7 @@ class PaymentUnit:
             funding = deque(paid_from.items()) if any(account is not payer for account in paid_from) else None
             for line in bill_lines:
                 line.post(model.ledger, payer, funding=funding)
-            self.members[0].add_debt(shortfall, to_account=payer, cause=f"unpaid {when} bills")
+            self.members[0].add_debt(shortfall, to_account=payer, cause=debt_cause)
         for member in self.members:
             uid = member.unique_id
             member.stat_money_spent = snap_money(member.stat_money_spent + spending_by_member.get(uid, 0.0))
@@ -1290,7 +1605,7 @@ class PaymentUnit:
         bank (converted when the bank is in another currency)."""
         model = self.members[0].model
         month = model.month
-        for system in registered_tax_systems():
+        for system in involved_tax_systems(model):
             if system.calendar.settlement_month != month:
                 continue
             for member in self.living_members:
@@ -1299,7 +1614,8 @@ class PaymentUnit:
                 if refund <= 0:
                     continue
                 accounts = self._bank_accounts_in_draw_order()
-                target = accounts[-1] if accounts else member.cash_destination
+                holder = self._pocket()
+                target = accounts[-1] if accounts else holder.cash_destination
                 arrived = model.ledger.post_transfer(
                     refund,
                     label,
@@ -1309,7 +1625,7 @@ class PaymentUnit:
                     agent=member,
                 )
                 if isinstance(target, str):
-                    member.cash += arrived
+                    holder.cash += arrived
                 else:
                     target.balance += arrived
                 set_tax_balance(member, label, 0.0)
@@ -1357,7 +1673,7 @@ class PaymentUnit:
         year, month = model.year, model.month
         lines: list[BillLine] = []
         total = 0.0
-        systems = registered_tax_systems()
+        systems = involved_tax_systems(model)
         for system in systems:
             if system.calendar.settlement_month != month:
                 continue
@@ -1488,58 +1804,21 @@ class PaymentUnit:
             self._prepared = True
             self.coordinator.prepare_year_end()
 
-    @property
-    def _sells_for_others(self) -> bool:
-        """Whether a December sale of this unit can put a gain on another unit's return: a member holds the title of a
-        brokerage account they own jointly with somebody outside the unit, and the unit settles by a waterfall draw."""
-        shared = any(
-            owner not in self.members
-            for member in self.members
-            for account in member.brokerage_accounts
-            for owner, _ in account.income_owners()
-        )
-        return shared and not self.pays_during_year
-
-    @staticmethod
-    def in_settlement_order(units: "list[PaymentUnit]") -> "list[PaymentUnit]":
-        """``units`` in the order they settle the year: first those whose December sale can put a gain on another's return,
-        so that no return is settled before the gains on it. When several can, each sells what its tax needs, and again what
-        the others' sales add to it, before any settles."""
-        first = [unit for unit in units if unit._sells_for_others] if len(units) > 1 else []
-        if not first:
-            return units
-        if len(first) > 1:
-            for unit in first:
-                unit._prepare_year_end()
-            for _ in range(20):
-                if not sum(unit._raise_ahead(first) for unit in first):
-                    break
-        return first + [unit for unit in units if unit not in first]
-
-    def _raise_ahead(self, units: "list[PaymentUnit]") -> bool:
-        """Raise the cash the year's tax needs so far, ahead of :meth:`settle_year`, besides what the others of ``units``
-        need of a bank account they share with this one; whether any was needed. The unit then pays from its own banks
-        before a shared one, so that what the others count on stays there."""
-        self._own_banks_first = True
+    def raise_for_tax(self, source: str) -> float:
+        """Raise what the year's tax still needs from the waterfall ``source``, ahead of :meth:`settle_year`; what reached
+        the unit's banks."""
         before = self.bank_account_balance
-        with self.members[0].model.ledger.caused_by(f"fund {self.members[0].model.year} taxes"):
-            self._raise_for_bills(sum(self._claimed_by(unit) for unit in units if unit is not self))
-        return self.bank_account_balance - before >= 0.005
+        with self._funding():
+            self._raise_from(source, 0.0)
+        return self.bank_account_balance - before
 
-    def _claimed_by(self, other: "PaymentUnit") -> float:
-        """What ``other`` needs for its year's tax of the cash in the bank accounts it shares with this unit: the tax beyond
-        the cash in its own, at most what the shared ones hold (0 when they share none). The rest it raises itself."""
-        mine = {id(account) for account in self._unit_bank_accounts()}
-        accounts = [account for account in other._unit_bank_accounts() if not getattr(account, "reserve", False)]
-        own = [account for account in accounts if id(account) not in mine]
-        if len(own) == len(accounts):
-            return 0.0
+    def sell_for_tax(self, gross: float, surplus: float) -> None:
+        """Make the brokerage sale sized for the year's tax (:meth:`_size_sale`), ahead of :meth:`settle_year`."""
+        with self._funding():
+            self._sell_sized(gross, surplus)
 
-        def cash(held: list) -> float:
-            return sum(self._to_unit(account.balance, _currency_of(account, self.currency)) for account in held)
-
-        needed = max(0.0, self._to_unit(other.coordinator.tax_with(), other.currency) - cash(own))
-        return min(needed, cash([account for account in accounts if id(account) in mine]))
+    def _funding(self):
+        return self.members[0].model.ledger.caused_by(f"fund {self.members[0].model.year} taxes")
 
     def settle_year(self):
         """Settle the tax year for this unit (in December, after the month's bills): the year's
@@ -1552,6 +1831,12 @@ class PaymentUnit:
         postings use the accounts that funded them, falling back to :meth:`_payer_account` for unfunded
         amounts; a shortfall becomes debt.
         """
+        for _ in self.settling_year():
+            pass
+
+    def settling_year(self) -> "Iterator[None]":
+        """:meth:`settle_year`, stopping once when the year's returns are figured and recorded and before anything is paid or
+        accrued for them, so that units that settle together can do each part in its own order."""
         model = self.members[0].model
         year = model.year
         coordinator = self.coordinator
@@ -1559,15 +1844,21 @@ class PaymentUnit:
         self._prepare_year_end()
 
         if self.pays_during_year:
-            self._settle_year_paid_as_you_go()
+            settlements = coordinator.settle(paid_as_you_go=True)
+            yield
+            self._accrue_returns(settlements, paid_as_you_go=True)
             return
 
         bills = 0.0
-        with model.ledger.caused_by(f"fund {year} taxes"):
-            self._fund_bills(bills)
+        if self._funded:
+            coordinator.realize_gains()
+        else:
+            with self._funding():
+                self._fund_bills(bills)
 
         # The year's returns, from exactly the taxes about to be paid and the ledger they came from.
         settlements = coordinator.settle(paid_as_you_go=False)
+        yield
         bill_lines = [line for settlement in settlements for line in settlement.lines]
         if model.multi_currency:
             # Each system's lines are in its currency; pay them currency by currency.
@@ -1594,14 +1885,14 @@ class PaymentUnit:
             # With one funding account, each tax line stays one entry.
             funding = deque(paid_from.items()) if any(account is not payer for account in paid_from) else None
         else:
-            # The refund lands in the highest-yield bank (or the head's cash pocket without one).
+            # The refund lands in the highest-yield bank (or, without one, in :meth:`_pocket`).
             accounts = self._bank_accounts_in_draw_order()
             if accounts:
                 post_payer = accounts[-1]
                 post_payer.balance += -net_due
             else:
                 post_payer = payer
-                self.members[0].receive_cash(-net_due, source="refundable tax credits", post=False)
+                self._pocket().receive_cash(-net_due, source="refundable tax credits", post=False)
             shortfall = 0.0
             funding = None
         for line in bill_lines:
@@ -1617,22 +1908,17 @@ class PaymentUnit:
         paid_as_you_go = self.pays_during_year
         if not paid_as_you_go:
             self.coordinator.realize_gains()
-        self._accrue_returns(paid_as_you_go=paid_as_you_go)
+        self._accrue_returns(self.coordinator.settle(paid_as_you_go=paid_as_you_go), paid_as_you_go=paid_as_you_go)
 
-    def _settle_year_paid_as_you_go(self) -> None:
-        """December settlement of a unit that pays as it goes (:meth:`_accrue_returns`)."""
-        self._accrue_returns(paid_as_you_go=True)
-
-    def _accrue_returns(self, *, paid_as_you_go: bool) -> None:
-        """Accrue the year's returns: each system figures its return without a waterfall
-        draw (nothing is paid now) and hands back what is still owed on each of its lines, net of what was paid
+    def _accrue_returns(self, settlements: list, *, paid_as_you_go: bool) -> None:
+        """Accrue the year's returns (``settlements``): each system has figured its return without a waterfall
+        draw (nothing is paid now) and handed back what is still owed on each of its lines, net of what was paid
         during the year. Each system's balance due (or refund) is accrued to the head's balance on that system's
         return (:meth:`TaxSystem.balance_labels <life_model.tax_system.TaxSystem.balance_labels>`, in its
         currency) and paid (received) in its settlement month of the next year."""
         from ..countries import get_country
 
         head = self.members[0]
-        settlements = self.coordinator.settle(paid_as_you_go=paid_as_you_go)
         by_system: dict = {}
         for settlement in settlements:
             by_system.setdefault(settlement.system, []).extend(settlement.lines)
@@ -1720,13 +2006,15 @@ class PaymentUnit:
         def need(gross: float) -> float:
             if one_return:
                 draw = IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, self._prospective_taxable(gross), currency=currency)
-                taxes = coordinator.tax_with(((head, draw),))
+                required = self._required("tax_deferred", bills, ((head, draw),), gross=gross, bank=bank)
             else:
                 entries = self._prospective_entries(gross)
                 # Tax withheld from the draw is paid out of the draw itself (a registered account pays out what is
                 # left after it), so the banks need not cover it.
-                taxes = coordinator.tax_with(entries) - self._withheld_from(entries)
-            needed = max(0.0, bills + taxes - bank)
+                required = self._required(
+                    "tax_deferred", bills, entries, gross=gross, withheld=self._withheld_from(entries), bank=bank
+                )
+            needed = max(0.0, required)
             if max_withdrawal is not None:
                 needed = min(needed, max_withdrawal)
             return needed
@@ -1757,12 +2045,23 @@ class PaymentUnit:
         for member, steps in self._turns("tax_deferred"):
             if remaining <= 0:
                 break
-            take = min(remaining, steps_balance(steps))
-            entries.extend(prospective_entries(member, take, currency=currency, steps=steps))
+            kept = self._kept_of_draw(member, steps)
+            take = min(remaining, steps_balance(steps) * kept)
+            entries.extend(prospective_entries(member, take / kept, currency=currency, steps=steps))
             remaining -= take
         if remaining > 0:
             entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, remaining, currency=currency)))
         return entries
+
+    def _kept_of_draw(self, member: "Person", steps: list) -> float:
+        """What of a draw by ``steps`` reaches ``member``'s bank, as a fraction: less the FX spread when the bank is in
+        another currency than the accounts."""
+        if not member.model.multi_currency:
+            return 1.0
+        account = next((account for step in steps for account in step.accounts()), None)
+        if account is None:
+            return 1.0
+        return self._kept(_currency_of(member.cash_destination, self.currency), account.currency)
 
     def _withheld_from(self, entries) -> float:
         """The tax withheld at payment from the prospective withdrawals ``entries`` would book, in the payment
@@ -1780,8 +2079,9 @@ class PaymentUnit:
         for member, steps in self._turns("tax_deferred"):
             if remaining <= 0:
                 break
-            take = min(remaining, steps_balance(steps))
-            taxable += prospective_taxable(member, take, steps=steps)
+            kept = self._kept_of_draw(member, steps)
+            take = min(remaining, steps_balance(steps) * kept)
+            taxable += prospective_taxable(member, take / kept, steps=steps)
             remaining -= take
         return taxable + max(0.0, remaining)
 
@@ -1983,14 +2283,34 @@ def _loan_lines(
     return lines
 
 
+def _gain_entries(owner, long_term: float, short_term: float, currency: str | None, sale) -> list:
+    """The hypothetical entries of a previewed ``sale``'s gains for ``owner``."""
+    return [
+        (owner, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, currency=currency, origin=sale)),
+        (owner, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term, currency=currency)),
+    ]
+
+
+def _holder(account):
+    """What the ledger posts for ``account``: the account, or the label of cash held outside one."""
+    return cash_label(account.person) if isinstance(account, Cash) else account
+
+
 def _currency_of(account, default: str) -> str:
     """An account agent's currency (``default`` for a label or an agent without one)."""
     return getattr(account, "currency", None) or default
 
 
+def _payer_currency(model, account, default: str) -> str:
+    """The currency of the account or cash label a bill is posted from (``default`` when it has none)."""
+    return (
+        model.ledger.currency_of(account) if isinstance(account, str) else _currency_of(account, default)
+    ) or default
+
+
 def _source_for(model, account, amount: float, currency: str) -> float:
     """The amount of ``account``'s currency that converts (net of the FX spread) into ``amount`` of ``currency``."""
-    own = _currency_of(account, currency)
+    own = _payer_currency(model, account, currency)
     if own == currency:
         return amount
     fx = model.fx
@@ -1999,7 +2319,7 @@ def _source_for(model, account, amount: float, currency: str) -> float:
 
 def _received_for(model, account, amount: float, currency: str) -> float:
     """``amount`` of ``currency`` arriving in ``account``, in its currency, net of the FX spread."""
-    own = _currency_of(account, currency)
+    own = _payer_currency(model, account, currency)
     if own == currency:
         return amount
     fx = model.fx

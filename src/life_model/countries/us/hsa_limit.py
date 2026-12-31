@@ -171,6 +171,7 @@ def planned_contributions(person: Any, year: int, most: float, *, overridden: bo
     if not hsas:
         return planned
     model = person.model
+    paid_into = model.registries.hsa_accounts.first(person)
     simulated = range(model.first_month_in(year), 13)
     by_account = {id(account): [0.0] * 13 for account in hsas}
     #: Plans up to a limit: the account, the months they spread it over, and those in which they pay.
@@ -183,10 +184,10 @@ def planned_contributions(person: Any, year: int, most: float, *, overridden: bo
         for job in jobs:
             if isinstance(job.payroll, PayrollDeductions):
                 a_year = job.payroll.hsa_employee_annual + job.payroll.hsa_employer_annual
-                by_account[id(hsas[0])][month] += a_year / 12
+                by_account[id(paid_into)][month] += a_year / 12
     for plan in person.contribution_plans:
         payroll = plan.source == "payroll"
-        if id(plan.account) not in by_account or (payroll and plan.account is not hsas[0]):
+        if id(plan.account) not in by_account or (payroll and plan.account is not paid_into):
             continue
         active = [month for month in plan.months if month in simulated and plan.active(year, month)]
         paying = [month for month in active if payers[month]] if payroll else active

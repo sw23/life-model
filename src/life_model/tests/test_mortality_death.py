@@ -389,7 +389,9 @@ class TestPerAccountBeneficiary(unittest.TestCase):
             tax, _ = self._estate_with(balance=3000000)
             self.assertAlmostEqual(tax, 0.4 * 2000000, places=2)
         paying = {"in_payout": True, "payout_monthly": 25000}
-        own = 25000  # the owner's payment of the month of the death, in the bank
+        # The owner's payment of the month of the death, in the bank, less the tax the estate owes on it: 25,000 less the
+        # deductions of 16,100, 2,050 and 6,000 is 850, at 10% and the default state's 6%.
+        own = 25000 - 0.16 * 850
         with self.subTest("the rest of a guarantee"):
             certain = AnnuityPayoutType.LIFE_WITH_PERIOD_CERTAIN
             tax, _ = self._estate_with(payout_type=certain, payments_left=100, **paying)

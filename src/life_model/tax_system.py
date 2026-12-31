@@ -1048,6 +1048,15 @@ class TaxSystem(Protocol):
         says so. Default False."""
         ...
 
+    def part_of_joint_balance(self, person: Any, spouse: Any, result: TaxResult, balance: float) -> float | None:
+        """What ``person`` owes of ``balance``, what is left to pay on their joint return ``result`` with ``spouse``
+        (negative: a refund), as between the two, when one of them has died: the decedent's part is a debt of the estate,
+        or its property. This year's return is the one on the income so far, and it is asked with the members' income
+        ledgers as they stand; last year's, one whose balance is not settled yet. In the system's currency; negative when
+        ``person`` has paid more than their part. Default None: ``balance`` in proportion to each one's share of the
+        tax (``TaxResult.by_member``)."""
+        ...
+
     def on_death(self, person: Any, month: YearMonth) -> None:
         """``person``'s death rules in ``month`` (a deemed disposition, the final return), run first at a death
         (:mod:`life_model.death`)."""
@@ -1339,6 +1348,9 @@ class TaxSystemDefaults:
         return None
 
     # Death, estate and housing: no death rules, a carried-over basis, no estate tax, nothing allowed.
+
+    def part_of_joint_balance(self, person: Any, spouse: Any, result: TaxResult, balance: float) -> float | None:
+        return None
 
     def on_death(self, person: Any, month: YearMonth) -> None:
         return None

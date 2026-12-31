@@ -301,6 +301,25 @@ of a `StockPlan`. A job with both grants and a purchase plan has a row for each.
 A required minimum distribution's event is in the reporting currency (a U.S. account's used to be in dollars whatever the
 model reported in), and an account that changes hands during the year has one event for each person who was paid.
 
+In a model built with constructors, the lists of a person's like things are put in the order they are drawn or charged in
+when the first month begins: lowest rate first (an investment that follows the economy has none, and comes last), then by
+name, then the larger balance first. So `person.traditional_iras[0]` is the first one built until the model runs, and the
+one drawn first afterwards. The same goes for `roth_iras`, `hsas`, `all_retirement_accounts`, `brokerage_accounts`,
+`fixed_income_holdings`, `registered_accounts`, `car_loans`, `credit_cards`, `student_loans`, `home_equity_lines` and
+`bank_accounts`, where the account that income is paid into stays first. What was opened later comes after those. Keep a
+reference to the account you built, or ask the registry for the first one built:
+
+```python
+ira = person.model.registries.traditional_iras.first(person)  # None without one
+```
+
+The registries have the names of those lists, except `hsa_accounts`, `job_401k_accounts` (`all_retirement_accounts`) and
+`fixed_income`. A model built from a household spec keeps the spec's order.
+
+`person.usable_bank_accounts` starts with the person's cash (`life_model.account.cash.Cash`) when they hold money outside
+a bank account (`person.cash`, of somebody without one). It has a `balance`, a `currency` and `withdraw`, but it is not a
+`BankAccount`.
+
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.
 

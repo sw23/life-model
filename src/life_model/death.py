@@ -5,25 +5,27 @@
 
 """The death and estate hooks: the neutral records and the fixed order they run in.
 
-At a death with an inheritor, ``Person._transfer_estate`` values the estate (:class:`Estate`, with its parts by the
-country of each asset's situs) and runs, in this order:
+At a death with an inheritor, ``Person._transfer_estate`` runs, in this order:
 
 1. **each tax system's death rules** (``Person._step_up_taxable_basis``): every system that taxes the decedent in the
    death month (:func:`death_tax_systems`: residence systems first, then citizenship-only ones) gets
    :meth:`~life_model.tax_system.TaxSystem.on_death` (a deemed disposition, the final return), then each asset's
-   basis is set by :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S. §1014 step-up);
+   basis is set by :meth:`~life_model.tax_system.TaxSystem.basis_at_death` (the U.S. §1014 step-up).
+   The estate is valued next (:class:`Estate`, with its parts by the country of each asset's situs), before anything
+   passes, so what the rules made it repay (an overpaid benefit) is gone from it, or is a debt of it;
 2. the transfers (designated accounts, inherited pre-tax accounts, the residual estate);
 3. **estate taxes** (``Person._apply_estate_tax``): each system's
    :meth:`~life_model.tax_system.TaxSystem.estate_tax`, in the same order, then each system that taxes a
-   non-resident's estate situated in its country (:func:`situs_estate_systems`);
+   non-resident's estate situated in its country (:func:`situs_estate_systems`), on the estate less the tax still owed on
+   the income of the year by the death (``Person._tax_of_death_year``), the deemed dispositions of step 1 among it;
 4. **probate per property country**: each country the estate holds assets in, in the order first found, charges
    :meth:`~life_model.property_rules.PropertyRules.probate` on its :class:`EstateInCountry`.
 
 Each charge is a :class:`Charge` in its own currency, paid by the inheritor's payment unit (converted to its
 currency) with any shortfall carried as debt.
 
-At a death with no one to inherit, step 1's ``on_death`` runs and the accounts that name a surviving beneficiary pass to
-them (their basis by step 1, the transfer by step 2), then
+At a death with no one to inherit, step 1's ``on_death`` runs, the estate is valued, and the accounts that name a
+surviving beneficiary pass to them (their basis by step 1, the transfer by step 2), then
 :meth:`~life_model.tax_system.TaxSystem.end_deferred` and the last return (``Person._settle_last_returns``). Before it is
 dissolved, the estate itself pays step 4's probate, on the same :class:`Estate` (its ``inheritor`` is None), and then the
 last return's tax (``Person._dissolve_estate``): probate is a cost of settling the estate, which comes ahead of its debts.
@@ -73,7 +75,8 @@ class Estate:
       converted into ``currency`` at the death month's rate before it is summed. A pension's survivor benefit is left
       out;
     * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
-      the decedent's debts (the tax due on returns already filed among them), in ``currency``: what an estate tax
+      the decedent's debts (the tax due on returns already filed, and on the year's income by the death, among them), in
+      ``currency``: what an estate tax
       applies to (:meth:`taxable_base_in` gives it in a tax system's currency);
     * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
       order first found. Cash held outside a bank, a tax refund due and life insurance paid to somebody have none;

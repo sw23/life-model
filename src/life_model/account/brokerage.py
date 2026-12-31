@@ -175,7 +175,9 @@ class BrokerageAccount(Investment):
             joint_owner: The spouse who owns the account jointly with ``owner``: dividends and realized gains
                 are split half and half between their returns, and at a death the account passes to the
                 survivor outside the estate with the decedent's half of the basis stepped up (IRC §1014(b)(9),
-                §2040(b)), or all of it when it is community property. The titled ``owner``'s waterfall sells it.
+                §2040(b)), or all of it when it is community property. Spouses who pay separately
+                can both sell it (:mod:`~life_model.people.shared_settlement`); a sale books half of the gain on each
+                one's return, whoever makes it.
             security: The security the account holds (a fund's ticker), carried by each of its lots, so a tax
                 system that pools identical property can pool it across the owner's accounts (None: the account
                 is its own fund).

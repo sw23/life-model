@@ -8,7 +8,8 @@
 A payroll maximum or threshold goes by what an employer has paid the person so far in the year, whichever job it was paid
 for: a yearly maximum starts again with another employer, not with another job at the same one. So a person's jobs
 with the same company name in the same country are one employer and share one record (:attr:`Job.employer_pay
-<life_model.work.job.Job.employer_pay>`). A business of the person's own is no employer and shares with nobody.
+<life_model.work.job.Job.employer_pay>`). A business of the person's own is no employer and shares with nobody. Nor
+does a job they inherited: its pay was another worker's.
 
 The payments stay in the order they were first made, and a paycheck trued up later in its month keeps its place. What was
 paid *before* a payment is therefore the same however often it is figured: never the payment itself, nor anything paid
@@ -53,10 +54,12 @@ class MonthBefore(NamedTuple):
 
 
 class EmployerPay:
-    """An employer's payments to one person in the current year, in the order they were made."""
+    """An employer's payments to one person, ``worker``, in the current year, in the order they were made."""
 
-    def __init__(self, model: Any):
+    def __init__(self, model: Any, worker: Any = None):
         self.model = model
+        #: Who is paid. A job that passes to an heir with the rest of an estate keeps the record of the one who worked.
+        self.worker = worker
         self._year: int | None = None
         self._payments: list[EmployerPayment] = []
 
@@ -111,14 +114,15 @@ class EmployerPay:
 
 
 def employer_pay_for(job: "Job") -> EmployerPay:
-    """The record ``job`` shares with its owner's other jobs at the same employer, or a new one."""
+    """The record ``job`` shares with the other jobs its owner has worked at the same employer, or a new one."""
     if not job.self_employed:
         for other in job.owner.jobs:
             if (
                 other is not job
+                and other.employer_pay.worker is job.owner
                 and not other.self_employed
                 and other.company == job.company
                 and other.jurisdiction.country == job.jurisdiction.country
             ):
                 return other.employer_pay
-    return EmployerPay(job.model)
+    return EmployerPay(job.model, job.owner)

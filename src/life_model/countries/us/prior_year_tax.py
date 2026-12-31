@@ -20,8 +20,9 @@ It is the tax on the return for the year before when the same people file this y
 
 The part is figured when the joint return is settled (:func:`parts_of_joint_tax`), while the year's income is at hand,
 if next year's returns will be separate by a death or an election already made and somebody on it pays during the year. A
-couple who part ways otherwise have the part that the estate rules use (``Person._part_of_return``), and a widow(er) of a
-couple who paid nothing during the year all of the tax.
+couple who part ways otherwise each have their share of the joint tax by each one's income (``Person._part_of_return``), and a
+widow(er) of a couple who paid nothing during the year all of the tax. (An estate goes by separate taxes and by what each has
+paid: :mod:`~life_model.countries.us.joint_return`.)
 """
 
 from collections.abc import Sequence
