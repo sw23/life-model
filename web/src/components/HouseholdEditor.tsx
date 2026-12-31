@@ -8,6 +8,7 @@ import {
   birthMonth,
   canRemoveAccount,
   contributionTo,
+  followPay,
   freeId,
   homeRegion,
   isEditableDebt,
@@ -99,15 +100,15 @@ export interface EditorProps extends Props {
 }
 
 export function HouseholdEditor(props: Props) {
-  const { household } = props;
+  const { household, catalog } = props;
   const edited = useRef(household);
-  const onChange = (next: Household) => {
+  const restore = (next: Household) => {
     edited.current = next;
     props.onChange(next);
   };
   return (
-    <EditingContext value={{ household, edited, onChange }}>
-      <Cards {...props} onChange={onChange} />
+    <EditingContext value={{ household, edited, restore }}>
+      <Cards {...props} onChange={(next) => restore(followPay(household, next, catalog.rates))} />
     </EditingContext>
   );
 }

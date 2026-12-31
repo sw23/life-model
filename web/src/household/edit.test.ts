@@ -35,6 +35,7 @@ import {
   EVENT_ACTIONS,
   eventChoices,
   eventYear,
+  followPay,
   type EventAction,
   freeId,
   homeRegion,
@@ -69,6 +70,7 @@ import {
   updateItem,
   updatePerson,
 } from "./edit";
+import { setCountry } from "./country";
 import type { Household, LifeEvent, Residence } from "./types";
 
 const REGIONS = { US: ["CA", "NY"], CA: ["ON"] };
@@ -315,6 +317,13 @@ describe("household edits", () => {
     const start = newHousehold(2026);
     const add = (household: Household) => addEvent(household, "change_job", REGIONS, rates) as Household;
     const salaries = (household: Household) => household.events?.map(({ salary_annual }) => salary_annual);
+    /** `household` after an edit, as the form makes it. */
+    const edited = (household: Household, edit: (household: Household) => Household) =>
+      followPay(household, edit(household), rates);
+    const change = (household: Household, position: number, fields: Partial<LifeEvent>) =>
+      edited(household, (h) => updateEvent(h, position, fields));
+    const pay = (household: Household, salary_annual: number) =>
+      edited(household, (h) => updateItem(h, 0, "jobs", 0, { salary_annual }));
 
     it("starts from what the job pays by then, with its raises", () => {
       expect(salaries(add(start))).toEqual([81149]); // 70,000 with five raises of 3%
@@ -324,21 +333,75 @@ describe("household edits", () => {
     });
 
     it("follows the event to another year until it is changed", () => {
-      const later = updateEvent(add(start), 0, { at: { year: 2045 } }, rates);
+      const later = change(add(start), 0, { at: { year: 2045 } });
       expect(salaries(later)).toEqual([122745]);
-      expect(salaries(updateEvent(later, 0, { at: { age: 36 } }, rates))).toEqual([72100]);
-      const own = updateEvent(later, 0, { salary_annual: 90000 }, rates);
-      expect(salaries(updateEvent(own, 0, { at: { year: 2031 } }, rates))).toEqual([90000]);
+      expect(salaries(change(later, 0, { at: { age: 36 } }))).toEqual([72100]);
+      const own = change(later, 0, { salary_annual: 90000 });
+      expect(salaries(change(own, 0, { at: { year: 2031 } }))).toEqual([90000]);
+    });
+
+    it("follows whatever else changes what the job pays by then", () => {
+      const added = add(start);
+      expect(salaries(pay(added, 120000))).toEqual([139113]);
+      expect(salaries(edited(added, (h) => updateItem(h, 0, "jobs", 0, { raise_pct: 1 })))).toEqual([73571]);
+      expect(salaries(edited(added, (h) => setRate(h, "wage_growth", 5)))).toEqual([89340]);
+      expect(salaries(edited(added, (h) => setYears(h, { start_year: 2027 })))).toEqual([78786]);
+      const byAge = change(added, 0, { at: { age: 40 } });
+      expect(salaries(byAge)).toEqual([81149]);
+      expect(salaries(edited(byAge, (h) => setAge(h, 0, 38)))).toEqual([74263]);
+      expect(salaries(change(pay(added, 120000), 0, { at: { year: 2040 } }))).toEqual([181511]);
+    });
+
+    it("follows the event to another job, and goes with its job", () => {
+      const two = addItem(start, 0, "jobs", { id: "second", company: "B", salary_annual: 20000 });
+      const moved = change(add(two), 0, { job: "second" });
+      expect(salaries(moved)).toEqual([20000]);
+      expect(salaries(edited(moved, (h) => updateItem(h, 0, "jobs", 1, { salary_annual: 30000 })))).toEqual([30000]);
+      expect(edited(moved, (h) => removeItem(h, 0, "jobs", 1)).events).toBeUndefined();
+      expect(salaries(edited(moved, (h) => removeItem(h, 0, "jobs", 0)))).toEqual([20000]);
+    });
+
+    it("keeps its number, as the job does, in another country", () => {
+      const { household } = setCountry(add(start), "CA");
+      expect(salaries(followPay(add(start), household, rates))).toEqual([81149]);
     });
 
     it("starts from an earlier event's salary", () => {
-      const promoted = updateEvent(add(start), 0, { salary_annual: 100000 }, rates);
-      expect(salaries(updateEvent(add(promoted), 1, { at: { year: 2033 } }, rates))).toEqual([100000, 106090]);
+      const promoted = change(add(start), 0, { salary_annual: 100000 });
+      const both = change(add(promoted), 1, { at: { year: 2033 } });
+      expect(salaries(both)).toEqual([100000, 106090]);
+      expect(salaries(change(both, 0, { salary_annual: 110000 }))).toEqual([110000, 116699]);
+      expect(salaries(pay(both, 120000))).toEqual([100000, 106090]);
+    });
+
+    it("follows an earlier event that follows the job, in whatever order they are listed", () => {
+      const both = change(add(add(start)), 0, { at: { year: 2036 } });
+      expect(salaries(both)).toEqual([94074, 81149]);
+      expect(salaries(pay(both, 140000))).toEqual([188148, 162298]);
+    });
+
+    it("stays when it was entered", () => {
+      const own = change(add(start), 0, { salary_annual: 90000 });
+      expect(salaries(pay(own, 120000))).toEqual([90000]);
+      expect(salaries(edited(own, (h) => setRate(h, "wage_growth", 5)))).toEqual([90000]);
+      expect(salaries(followPay(add(start), pay(own, 120000), rates))).toEqual([90000]);
+    });
+
+    it("stays when an edit says so, though it is what the job would pay", () => {
+      const next = updateItem(add(start), 0, "jobs", 0, { salary_annual: 120000 });
+      expect(salaries(followPay(add(start), next, rates, () => true))).toEqual([81149]);
+    });
+
+    it("is found by its place without an id", () => {
+      const added = add(start);
+      const nameless = { ...added, events: added.events?.map(({ id: _, ...event }) => event) };
+      expect(salaries(pay(nameless, 120000))).toEqual([139113]);
     });
 
     it("comes back when the job no longer ends", () => {
-      const ends = updateEvent(add(start), 0, { stop: true, salary_annual: undefined }, rates);
+      const ends = change(add(start), 0, { stop: true, salary_annual: undefined });
       expect(salaryAt(ends, ends.events?.[0] as LifeEvent, rates)).toBe(81149);
+      expect(salaries(pay(ends, 120000))).toEqual([undefined]);
     });
   });
 

@@ -48,7 +48,8 @@ and a note says what $10,000 of today comes to. Two kinds need care:
 
 - **Yearly expense** stays the same every year, so it buys less as prices rise.
 - **Salary changes** starts from what the job would pay in that year with its usual raises. Until you enter another amount, it
-  follows the event to another year and changes nothing.
+  changes nothing: it follows the job's salary, the growth of **Pay**, and the event to another year. An amount that is exactly
+  what the job would pay counts as not entered, also in a file that you open. Only **Edit as text** leaves every amount as it is.
 
 (if-you-live-outside-the-us)=
 

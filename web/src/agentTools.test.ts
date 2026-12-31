@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type AgentHost, agentTools } from "./agentTools";
 import type { Engine, Finding, RunOutcome, Summary } from "./engine/types";
-import { newHousehold, updatePerson } from "./household/edit";
+import { addEvent, newHousehold, updateItem, updatePerson } from "./household/edit";
 import type { Household } from "./household/types";
 
 const summary = (household: Household): Summary => ({
@@ -40,6 +40,7 @@ function page() {
   } as Partial<Engine> as Engine;
   const host: AgentHost = {
     engine: () => engine,
+    rates: () => ({ wage_growth: 3 }),
     household: () => household,
     replace: (next, isAnother) => {
       household = next;
@@ -121,6 +122,19 @@ describe("the tools for AI agents", () => {
     };
     expect(await call("change_household", { patch: { retirement_age: 60 } })).toMatchObject({ changed: false });
     expect(shown).toEqual([]);
+  });
+
+  it("keep a new salary that nobody entered at what the job would pay", async () => {
+    const { call, shown, edit, engine } = page();
+    const added = addEvent(newHousehold(2026), "change_job", {}, { wage_growth: 3 }) as Household;
+    engine.change = async (before) => ({ household: updateItem(before, 0, "jobs", 0, { salary_annual: 120000 }), findings: [] });
+    const salaryAfter = async (events: object) => {
+      edit(added);
+      await call("change_household", { patch: { people: {}, events } });
+      return shown.at(-1)?.events?.[0].salary_annual;
+    };
+    expect(await salaryAfter({})).toBe(139113);
+    expect(await salaryAfter({ event_1: { salary_annual: 81149 } })).toBe(81149); // what the agent says it is
   });
 
   it("change nothing once they are called off", async () => {

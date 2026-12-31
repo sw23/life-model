@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { type AgentTool, agentTools } from "./agentTools";
 import type { Engine, RunOutcome } from "./engine/types";
+import type { UsualRates } from "./household/edit";
 import type { Household } from "./household/types";
 import type { Simulation } from "./useSimulation";
 
@@ -20,6 +21,7 @@ interface Page {
   household: Household;
   /** Null until the household is known to be in today's format. */
   simulation: Simulation | null;
+  rates: UsualRates;
   /** `isAnother` tells a household that takes the place of the one on the page from that one with a change. */
   onReplace(household: Household, isAnother: boolean): void;
 }
@@ -56,6 +58,7 @@ export function useAgentTools(page: Page) {
         return engine;
       },
       household: () => latest.current.household,
+      rates: () => latest.current.rates,
       replace: (household, isAnother) => {
         latest.current.onReplace(household, isAnother);
         latest.current = { ...latest.current, household }; // so that outcome() waits for this one

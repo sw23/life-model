@@ -117,6 +117,7 @@ export function App() {
     failure: status.state === "failed" ? status.message : null,
     household,
     simulation: upgraded ? simulation : null,
+    rates: catalog.rates,
     onReplace: (next, isAnother) => {
       setNotice((last) => ({
         message: "An AI agent in your browser changed this household.",

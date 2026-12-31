@@ -143,17 +143,39 @@ for (const [name, start] of Object.entries({
   const raised = edit.addEvent(start, "change_job", regions, rates);
   if (typeof raised !== "string") {
     const last = raised.events.length - 1;
-    add("change_job added, two years later", edit.updateEvent(raised, last, { at: { year: start.meta.start_year + 7 } }, rates));
-    const ended = edit.updateEvent(raised, last, { stop: true, salary_annual: undefined }, rates);
-    add("change_job added, the job ends", ended);
-    const salary_annual = edit.salaryAt(ended, ended.events[last], rates);
-    add("change_job added, the job goes on", edit.updateEvent(ended, last, { stop: undefined, salary_annual }, rates));
+    const { job, person } = raised.events[last];
+    const p = start.people.findIndex(({ id }) => id === person);
+    const j = raised.people[p].jobs.findIndex(({ id }) => id === job);
+    /** Another edit, as `HouseholdEditor` makes each. */
+    const then = (label, before, make) => {
+      const next = edit.followPay(before, make(before), rates);
+      add(`change_job added, ${label}`, next);
+      return next;
+    };
+    const changed = (change) => (household) => edit.updateEvent(household, last, change);
+    then("two years later", raised, changed({ at: { year: start.meta.start_year + 7 } }));
+    const ended = then("the job ends", raised, changed({ stop: true, salary_annual: undefined }));
+    then("the job goes on", ended, changed({ stop: undefined, salary_annual: edit.salaryAt(ended, ended.events[last], rates) }));
+    const paid = then("then the salary", raised, (h) => edit.updateItem(h, p, "jobs", j, { salary_annual: 120000 }));
+    then("then the salary, two years later", paid, changed({ at: { year: start.meta.start_year + 7 } }));
+    then("then the raise", raised, (h) => edit.updateItem(h, p, "jobs", j, { raise_pct: 1 }));
+    if (edit.canEditRates(start)) then("then growth of pay", raised, (h) => edit.setRate(h, "wage_growth", 5));
+    then("then the first year", raised, (h) => edit.setYears(h, { start_year: start.meta.start_year + 1 }));
+    const atAge = then("at an age", raised, changed({ at: { age: raised.people[p].age + 5 } }));
+    then("at an age, then the age", atAge, (h) => edit.setAge(h, p, h.people[p].age - 2));
+    const another = edit.addItem(raised, p, "jobs", { ...edit.newJob("another_job"), salary_annual: 30000 });
+    then("for another job", another, changed({ job: "another_job" }));
+    const again = edit.addEvent(raised, "change_job", regions, rates);
+    const twice = edit.updateEvent(again, last + 1, { at: { year: start.meta.start_year + 8 } });
+    then("twice, then the salary", edit.followPay(again, twice, rates), (h) => edit.updateItem(h, p, "jobs", j, { salary_annual: 120000 }));
+    then("then no job", raised, (h) => edit.removeItem(h, p, "jobs", j));
+    for (const other of COUNTRY_CODES.filter((code) => code !== country)) then(`then ${other}`, raised, (h) => setCountry(h, other).household);
   }
 
   (start.events ?? []).forEach((event, i) => {
     add(`remove event ${i}`, edit.removeEvent(start, i));
     for (const { id, name } of start.people)
-      if (event.action !== "change_job") add(`event ${i} is ${name}'s`, edit.updateEvent(start, i, { person: id }, rates));
+      if (event.action !== "change_job") add(`event ${i} is ${name}'s`, edit.updateEvent(start, i, { person: id }));
   });
 }
 console.log(JSON.stringify(results));

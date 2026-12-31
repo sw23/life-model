@@ -32,7 +32,8 @@ export interface Editing {
   household: Household;
   /** The household that the last edit made: `household`, unless something other than a field has changed it since. */
   edited: RefObject<Household>;
-  onChange(household: Household): void;
+  /** Go back to a household, just as it was. */
+  restore(household: Household): void;
 }
 export const EditingContext = createContext<Editing | null>(null);
 
@@ -102,7 +103,7 @@ export function NumberField(props: NumberFieldProps) {
     if (isEmptied(text, field)) return field.onClear?.();
     const number = numberFor(text, field);
     if (number !== null && number !== field.value) field.onChange(number);
-    else if (household && household !== editing?.household) editing?.onChange(household);
+    else if (household && household !== editing?.household) editing?.restore(household);
   };
   return (
     <Labeled label={label} id={id}>

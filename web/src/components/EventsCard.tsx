@@ -41,7 +41,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
           >
             <EventFields
               {...{ household, catalog, event, onEditText }}
-              onChange={(change) => onChange(updateEvent(household, position, change, catalog.rates))}
+              onChange={(change) => onChange(updateEvent(household, position, change))}
             />
           </Entry>
         );

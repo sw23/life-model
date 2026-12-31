@@ -37,6 +37,11 @@ An edit can depend on what it changes: a new age moves the years someone has liv
 text typed in it an edit of the household as it was before the first one, and typing 46 over 45 never goes through an age
 of 4. `typeInForm` in `scripts/smoke.mjs` types a digit at a time to check it.
 
+`HouseholdEditor` keeps each new salary that nobody has entered at what the job would pay, after every edit (`followPay`).
+
+A warning that the simulator gives while it runs is for its developers. `bridge.py` gives each a code, and `Findings.tsx` a text
+for visitors. A test fails when `src/life_model` gains a warning without a code.
+
 ## AI agents
 
 The page offers tools to an AI agent in the browser through [WebMCP](https://developer.chrome.com/docs/ai/webmcp):

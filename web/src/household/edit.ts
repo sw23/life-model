@@ -669,24 +669,43 @@ export function addEvent(
   return { ...household, events: [...(household.events ?? []), event] };
 }
 
-/** Change an event. A new salary that is still what the job would pay anyway stays so when the year or the job changes. */
-export function updateEvent(
-  household: Household,
-  position: number,
-  change: Partial<LifeEvent>,
-  usual: UsualRates = {},
-): Household {
+export function updateEvent(household: Household, position: number, change: Partial<LifeEvent>): Household {
   const events = household.events ?? [];
-  const before = events[position];
-  const after = merge(before, change);
-  const next = { ...household, events: replaceAt(events, position, after) };
-  const unset =
-    before.action === "change_job" &&
-    before.salary_annual !== undefined &&
-    !("salary_annual" in change) &&
-    before.salary_annual === salaryAt(household, before, usual);
-  if (unset) after.salary_annual = salaryAt(next, after, usual);
-  return next;
+  return { ...household, events: replaceAt(events, position, merge(events[position], change)) };
+}
+
+/**
+ * `next`, an edit of `before`, with each new salary that nobody has entered kept at what the job would pay: one that was
+ * that before the edit, and that the edit leaves alone. `isSet` tells an event whose salary the edit gives, though it is
+ * the same as before.
+ */
+export function followPay(
+  before: Household,
+  next: Household,
+  usual: UsualRates,
+  isSet: (event: LifeEvent) => boolean = () => false,
+): Household {
+  const [earlier = [], events = []] = [before.events, next.events];
+  const sameEvent = (event: LifeEvent, position: number) =>
+    event.id !== undefined
+      ? earlier.find(({ id }) => id === event.id)
+      : earlier.length === events.length
+        ? earlier[position]
+        : undefined;
+  const follows = events.flatMap((event, position) => {
+    const was = sameEvent(event, position);
+    const unchanged = event.salary_annual !== undefined && was?.salary_annual === event.salary_annual && !isSet(event);
+    return unchanged && event.action === "change_job" && was.salary_annual === salaryAt(before, was, usual) ? [position] : [];
+  });
+  const yearOf = (position: number) => eventYear(next, events[position]) ?? Infinity;
+  let household = next;
+  // What a job pays depends on the events before.
+  for (const position of follows.sort((one, other) => yearOf(one) - yearOf(other))) {
+    const event = household.events?.[position] as LifeEvent;
+    const salary_annual = salaryAt(household, event, usual);
+    if (salary_annual !== event.salary_annual) household = updateEvent(household, position, { salary_annual });
+  }
+  return household;
 }
 
 /** Remove an event and the events that depend on it: timed after it, or about a home it buys. */

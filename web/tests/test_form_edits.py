@@ -86,6 +86,17 @@ class TestFormEdits(unittest.TestCase):
                 ]
                 self.assertEqual(*pay)
 
+    def test_a_new_salary_that_nobody_entered_never_changes_what_a_job_pays(self):
+        added = "change_job added, "
+        labels = {name.partition(added)[2] for name in self.households if added in name}
+        self.assertGreaterEqual(labels, {"then the salary", "then growth of pay", "at an age, then the age", "then CA"})
+        for name, _, household in self.new_households(*(added + label for label in labels - {"the job ends"})):
+            with self.subTest(name):
+                runs = [api.run(each) for each in (household, {**household, "events": []})]
+                pay, usual = ([row["Income"] for row in api.summarize(run)["yearly"]] for run in runs)
+                for year, (is_paid, would_be) in enumerate(zip(pay, usual, strict=True)):
+                    self.assertAlmostEqual(is_paid, would_be, delta=5, msg=f"year {year}")  # it is a whole number
+
     def test_a_household_that_changes_country_runs(self):
         for name, household in self.households.items():
             _, _, country = name.partition(": move to ")

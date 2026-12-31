@@ -1,8 +1,8 @@
 import type { Engine, Finding, RunOutcome } from "./engine/types";
 import { yearRanges } from "./format";
 import { COUNTRIES, COUNTRY_CODES, householdCountry, isCountry } from "./household/countries";
-import { newHousehold } from "./household/edit";
-import type { Household } from "./household/types";
+import { followPay, newHousehold, type UsualRates } from "./household/edit";
+import type { Household, LifeEvent } from "./household/types";
 import { ruinYear } from "./outlook";
 
 /** What the tools need from the page. */
@@ -10,6 +10,8 @@ export interface AgentHost {
   engine(): Engine;
   /** The household on the page. */
   household(): Household;
+  /** The usual growth rates. */
+  rates(): UsualRates;
   /** Show `household` on the page: the one there with a change, or another one. */
   replace(household: Household, isAnother: boolean): void;
   /** What the household on the page comes to, once that has been simulated. */
@@ -34,6 +36,12 @@ const describe = ({ path, message, fix }: Finding) => `${path ? `${path}: ` : ""
 const CAN_UNDO = "The user can undo it until the page is closed or reloaded.";
 
 const errorsIn = (findings: Finding[]) => findings.filter(({ level }) => level === "error").map(describe);
+
+/** Which events, by their ids in a merge patch, it gives a new salary. */
+function setsPayOf({ events }: { events?: unknown }): (event: LifeEvent) => boolean {
+  const changes = (events ?? {}) as Record<string, { salary_annual?: unknown } | null | undefined>;
+  return ({ id }) => id !== undefined && Object.hasOwn(changes, id) && changes[id]?.salary_annual !== undefined;
+}
 
 /** What an agent needs from a run, in the first year's money. */
 function report({ real, findings, deaths }: RunOutcome): object {
@@ -147,7 +155,8 @@ export function agentTools(host: AgentHost): AgentTool[] {
         await host.outcome().catch(() => {});
         const before = host.household();
         const { household, findings } = await host.engine().change(before, patch);
-        return household ? show(before, household, false, signal) : { changed: false, errors: errorsIn(findings) };
+        if (!household) return { changed: false, errors: errorsIn(findings) };
+        return show(before, followPay(before, household, host.rates(), setsPayOf(patch)), false, signal);
       },
     },
     {
