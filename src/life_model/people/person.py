@@ -2732,8 +2732,8 @@ class Person(LifeModelAgent):
         # make one for the survivor.
         for program, claim in self.public_pension_claims.items():
             survivor = spouse.public_pension_claims.get(program)
-            if survivor is None:
-                survivor = claim.pension.survivor_claim(spouse, claim)
+            if survivor is None and (make_claim := getattr(claim.pension, "survivor_claim", None)) is not None:
+                survivor = make_claim(spouse, claim)
             if survivor is not None:
                 claim.pension.grant_survivor(survivor, claim)
 

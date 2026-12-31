@@ -12,10 +12,16 @@ Prices and wages are constant. Alex's primary insurance amount is $3,000, claime
 import unittest
 import warnings
 
+from life_model.account.bank import BankAccount
+from life_model.insurance.public_pension import PublicPensionClaim
+from life_model.model import LifeModel
+from life_model.people.family import Family
+from life_model.people.person import MortalityMode, Person, Spending
 from life_model.public_pension import PublicPensionDefaults
 from life_model.spec import build_model
 from life_model.spec.extract import spec_from_model
 from life_model.spec.validate import validate_spec
+from life_model.tests.stub_countries import ZY_PENSION, register_stub_countries, stub_fx_config
 from life_model.tests.test_social_security_marriage import FRA_1957, _built, _paid, _wedding
 from life_model.tests.test_survivor_benefits import _death, _person
 
@@ -103,9 +109,62 @@ class TestSurvivorWithoutAnEntry(unittest.TestCase):
         build_model(spec)
 
 
+class _PlainPension:
+    """A program that inherits nothing: the :class:`~life_model.public_pension.PublicPension` methods a claim uses."""
+
+    program, country, currency, name = "plain_pension", "ZY", "ZYD", "Plain pension"
+
+    def claim_range(self, person):
+        return 0.0, 100.0
+
+    def eligible(self, person, year):
+        return True
+
+    def benefit(self, claim):
+        return 100.0
+
+    def spousal(self, claim):
+        return 0.0
+
+
 class TestOtherPrograms(unittest.TestCase):
+    """``survivor_claim`` of other programs. The ZY pension (``stub_countries``) gives a surviving spouse without a claim
+    half of the deceased's from 65: Ann, with 40 years of ZY residence, has 1,000 ZYD a month, so 500."""
+
+    def setUp(self):
+        register_stub_countries(self)
+
+    def _widowed(self, program=ZY_PENSION, age=68, end_year=2027):
+        model = LifeModel(start_year=2026, end_year=end_year, config=stub_fx_config(), checks="strict")
+        family = Family(model)
+        zy = {"country": "ZY", "retirement_age": 60}
+        ann = Person(family, "Ann", age=70, spending=Spending(model, 0, currency="ZYD"), **zy)
+        ben = Person(family, "Ben", age=age, spending=Spending(model, 0, currency="ZYD"), **zy)
+        for person in (ann, ben):
+            BankAccount(person, company="Bank", balance=10_000, interest_pct=0, currency="ZYD")
+        ann.get_married(ben)
+        ZY_PENSION.record_for(ann).prior_years = 40.0
+        PublicPensionClaim(ann, program, claim_age=70)
+        ann.mortality_mode, ann.death_age, ann.death_month = MortalityMode.FIXED_AGE, 70, 6
+        model.run()
+        paid = [e for e in model.ledger.entries if e.kind == "benefit" and e.agent_id == ben.unique_id]
+        return ben, {(e.year, e.month): round(e.amount, 2) for e in paid}
+
     def test_a_program_makes_no_claim_for_the_survivor_by_default(self):
         self.assertIsNone(PublicPensionDefaults().survivor_claim(object(), object()))
+
+    def test_a_program_can_make_the_survivors_claim(self):
+        ben, paid = self._widowed()
+        self.assertIn("zy_pension", ben.public_pension_claims)
+        self.assertEqual((min(paid), max(paid), set(paid.values())), ((2026, 7), (2027, 12), {500}))
+
+    def test_the_survivors_claim_waits_for_the_programs_age(self):
+        _, paid = self._widowed(age=64)
+        self.assertEqual((min(paid), set(paid.values())), ((2027, 1), {500}))
+
+    def test_a_program_without_the_hook_leaves_the_survivor_nothing(self):
+        ben, paid = self._widowed(program=_PlainPension())
+        self.assertEqual((ben.public_pension_claims, paid), ({}, {}))
 
 
 class TestSpousalWarning(unittest.TestCase):

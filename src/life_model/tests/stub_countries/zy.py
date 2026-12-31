@@ -73,7 +73,8 @@ has no instalments.
 **The ZY pension**, :data:`ZY_PENSION` (``"zy_pension"``), is a residence pension like OAS: from age 65, with
 :attr:`ZYResidencePension.minimum_years` (10) of residence after age 18, it pays 1/40 of
 :data:`ZY_PENSION_FULL_ANNUAL` (12,000 ZYD a year) for each whole year of ZY residence after 18 counted through the
-claim month (at most 40), monthly, in ZYD. The record is a :class:`~life_model.public_pension.ResidenceRecord` from
+claim month (at most 40), monthly, in ZYD. At a death the surviving spouse has at least :data:`ZY_SURVIVOR_PCT` (50%) of the
+deceased's from 65; a spouse without a claim is given one (``survivor_claim``). The record is a :class:`~life_model.public_pension.ResidenceRecord` from
 the residence timeline (``prior_years`` holds residence before the run).
 
 **Country hooks**: ZY has no public health model and no mortality table (the validator warns
@@ -125,6 +126,7 @@ from ...cross_border import (
 from ...currency import Currency
 from ...death import Charge
 from ...frame_columns import FrameColumn
+from ...insurance.public_pension import PublicPensionClaim
 from ...ledger import FlowKind
 from ...people.country_profile import Alias, AliasTable, CountryProfile
 from ...people.payment_unit import BillLine
@@ -220,6 +222,8 @@ ZY_PERSONAL_CREDIT = 1_000.0
 ZY_PENSION_RECOVERY = (40_000.0, 15.0)
 ZY_CHILD_BENEFIT = (2_400.0, 30_000.0, 10.0)
 ZY_DEPARTURE_TAX_PCT = 30.0
+#: The share of the deceased's ZY pension a surviving spouse has at least.
+ZY_SURVIVOR_PCT = 50.0
 #: The kinds ZY withholds from.
 _WITHHELD_KINDS = frozenset({"zy_rrsp"})
 #: The engine's capital gain types, which ZY's own pool replaces under ``average_cost``.
@@ -240,7 +244,20 @@ class ZYResidencePension(PublicPensionDefaults):
     def new_record(self, person) -> ResidenceRecord:
         return ResidenceRecord(self.program, self.country, person, from_age=18)
 
+    def eligible(self, person, year) -> bool:
+        claim = person.public_pension_claims.get(self.program)
+        return super().eligible(person, year) or (claim is not None and claim.survivor_floor > 0)
+
+    def survivor(self, deceased) -> float:
+        return ZY_SURVIVOR_PCT / 100 * self.benefit(deceased)
+
+    def survivor_claim(self, survivor, deceased) -> PublicPensionClaim:
+        age = max(self.earliest_claim_age, min(survivor.age_years_fractional, self.latest_claim_age))
+        return PublicPensionClaim(survivor, self, claim_age=age)
+
     def benefit(self, claim) -> float:
+        if not super().eligible(claim.person, claim.model.year):
+            return 0.0
         years = min(ZY_PENSION_FULL_YEARS, math.floor(self.record_for(claim.person).years(claim.claim_period)))
         return ZY_PENSION_FULL_ANNUAL * years / ZY_PENSION_FULL_YEARS / 12
 
