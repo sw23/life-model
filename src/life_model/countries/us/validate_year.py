@@ -102,6 +102,11 @@ def _check_taxes_paid(checker: Any, path: str, person: Any) -> None:
             )
 
 
+def _is_heir_of_the_year(checker: Any, person: Any) -> bool:
+    """Whether the person has what somebody who died this year had."""
+    return any(final.settled_by == person.id for final in checker.spec.relationships.final_returns or ())
+
+
 def _check_limits(checker: Any, path: str, person: Any) -> None:
     """What went into plans, IRAs and HSAs is within the year's limits, and the deferrals are at least the pay stubs'."""
     from ...spec.year_to_date import total_of
@@ -126,6 +131,8 @@ def _check_limits(checker: Any, path: str, person: Any) -> None:
         if group is not None and block is not None:
             into[group] = into.get(group, 0.0) + total_of(block.contributed)
         family = family or (account.kind == "hsa" and account.coverage == "family")
+    if _is_heir_of_the_year(checker, person):
+        into = {}  # (some of it is what somebody who died this year had put in)
     deferrals = max(on_stubs, given or 0.0)
     published = checker.config.model.published_years()
     if (not deferrals and not any(into.values())) or checker.start > published[-1]:
@@ -157,7 +164,7 @@ def _check_withdrawals(checker: Any, path: str, person: Any) -> None:
     """A withdrawal that met a required minimum is income of the year."""
     income = (None if person.year_to_date is None else person.year_to_date.income) or ()
     named = {entry.item for entry in income}
-    if any(final.settled_by == person.id for final in checker.spec.relationships.final_returns or ()):
+    if _is_heir_of_the_year(checker, person):
         return  # (somebody who died this year had it, and the income)
     for k, account in enumerate(person.accounts):
         if account.kind not in ("traditional_ira", "401k"):

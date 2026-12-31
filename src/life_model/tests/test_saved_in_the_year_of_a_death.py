@@ -103,6 +103,20 @@ class TestALastReturn(SavedHouseholdCase):
         (taken_over,) = (one for one in saved[7].people[0].accounts if one.kind == "hsa")
         self.assertIsNone(taken_over.year_to_date)
 
+    def test_iras_that_a_survivor_takes_over(self):
+        """What the two put in their IRAs is over the limit of one: no warning, since a part of it was John's."""
+        people = [
+            person(name, birth, [bank(50_000), {"kind": "traditional_ira", "id": f"ira_{k}", "balance": 50_000}])
+            | {"jobs": [job(150_000, id=f"job_{k}", company=company)]}
+            | {"contribution_plans": [{"account": f"ira_{k}", "amount_annual": 6_000}]}
+            for k, (name, birth, company) in enumerate(
+                (("John", "1980-03", "Example Analytics"), ("Jane", "1981-05", "Bargain Ben"))
+            )
+        ]
+        spec = household(*people, married=True, end=2027, events=[event("die", "john", 2026, 10)])
+        saved = self.assert_goes_on(spec, 11)
+        self.assertNotIn("contributed_over_limit", [found.code for found in validate_spec(saved[11])])
+
     def test_two_deaths_in_one_year(self):
         john = person("John", "1950-03", [bank(50_000)], jobs=[job(90_000)], retire=80)
         jane = person("Jane", "1951-05", jobs=[job(60_000, id="other", company="Bargain Ben")], retire=80)
