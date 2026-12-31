@@ -1431,16 +1431,31 @@ class SocialSecurity(LifeModelAgent):
         self._self_employed_months = set()
 
     def year_so_far(self) -> dict:
-        """The year's benefits by month, before any withholding, and the spousal part of them."""
+        """The year's benefits by month, before any withholding, where the earnings test can still go by them and they are not
+        what was received, and the spousal part of them."""
+        year = self.model.year
         benefits = {
-            "benefits": {month: amount for month, amount in self._benefits_by_month.items() if amount},
-            "spousal_benefits": {month: amount for month, amount in self._spousal_by_month.items() if amount},
+            month: amount
+            for month, amount in self._benefits_by_month.items()
+            if amount and self.earnings_test and (year, month) < self._fra_period()
         }
-        return {name: months for name, months in benefits.items() if months}
+        received = self._received_by_month()
+        if all(abs(amount - received.get(month, 0.0)) < 0.005 for month, amount in benefits.items()):
+            benefits = {}
+        spousal = {month: amount for month, amount in self._spousal_by_month.items() if amount}
+        return {**({"benefits": benefits} if benefits else {}), **({"spousal_benefits": spousal} if spousal else {})}
+
+    def _received_by_month(self) -> dict[int, float]:
+        """What the person's income has of Social Security benefits this year, by month."""
+        received: dict[int, float] = {}
+        for entry in self.person.income.entries:
+            if entry.income_type is IncomeType.SS_BENEFIT and entry.source == "social_security" and entry.month:
+                received[entry.month] = received.get(entry.month, 0.0) + entry.gross
+        return received
 
     def resume_year(self, figures) -> None:
         """Take over the year's benefits; its earnings by month are those of the person's income."""
-        self._benefits_by_month = dict(figures.get("benefits", {}))
+        self._benefits_by_month = dict(figures.get("benefits", self._received_by_month()))
         self._spousal_by_month = dict(figures.get("spousal_benefits", {}))
         income = self.person.income
         if self.earnings_test and income.entries:

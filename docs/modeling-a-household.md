@@ -31,7 +31,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Statement | Spec |
 |---|---|
 | Statement date | `meta.as_of: 2026-01`; `meta.start_year` is the first simulated year |
-| Statements of a month in the middle of a year | `meta.start: 2026-07`, and what the year has had so far in `year_to_date` blocks: `people[].year_to_date` (`income` by month, `withheld` by employer, `estimated_payments`; `{}` for somebody with none), `jobs[].year_to_date` (the pay stub's year-to-date column), and those of accounts (`contributed`), loans (`interest_paid`), homes, policies and contribution plans. Without any, the first year's return is that of the months simulated |
+| Statements of a month in the middle of a year | `meta.start: 2026-07`, and what the year has had so far in `year_to_date` blocks: see "Starting in the middle of a year" below. Without any, the first year's return is that of the months simulated |
 | Ages, state, retirement plans | `people[].age` (age during `start_year`), `residency: [{state: CA}]` (a packed state, or `DEFAULT` deliberately), with a planned move as another item (`{from: YYYY-MM, state: NY}`), `retirement_age`, `gender`, `mortality`; `relationships.widowed[]` (`person`, `year`, `month`) for a spouse who died recently; `prior_residence[]` (`country`, `years`) for earlier years in another country |
 | Pay stub / offer letter | `jobs[]`: `company`, `salary_annual`, `bonus_pct`, `raise_pct`; `payroll.withholding` (`w4_default`, or the W-4's entries) when taxes are withheld |
 | Estimated tax vouchers (1040-ES) | `estimated_payments[]`: `person`, then `quarterly` amounts, or `policy: safe_harbor` with last year's tax |
@@ -262,6 +262,120 @@ retirement and Medicare (and no Medicare premiums), surplus cash left in a low-y
 `savings_policy`, and an SSA estimate without its earnings record. Fix each one, or keep it on purpose
 by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`) and report it
 as an assumption.
+
+### Starting in the middle of a year
+
+A household can start in any month (`meta.start`). Its first year is a whole one when it says what the months before had: the
+year-to-date column of a pay stub, a W-2 of a job that has ended, what went into an IRA or came out of it. These are in
+`year_to_date` blocks on the person, their jobs and their accounts. The year's return, the limits, the required minimum
+distributions and the balance settled in April then come out as if the run had begun in January. This couple starts in July
+2026:
+
+```yaml
+# A household that starts in July
+meta:
+  name: From a pay stub and statements
+  start_year: 2026
+  start: 2026-07
+  end_year: 2028
+  default_state: CA
+people:
+  - id: john
+    name: John
+    birth: 1963-06
+    age: 63
+    retirement_age: 67
+    spending: {amount_annual: 60000}
+    jobs:
+      - id: job
+        company: Example Analytics
+        salary_annual: 120000
+        raise_pct: 3
+        payroll: {withholding: w4_default, health_premium_monthly: 200}
+        year_to_date:                 # the pay stub's year-to-date column
+          gross_pay: 60000
+          items: {pretax: 6000, match: 1800, premiums: 1200}
+    accounts:
+      - {kind: bank, id: checking, balance: 33291, interest_pct: 2, primary: true}
+      - kind: 401k
+        id: plan
+        job: job
+        pretax_balance: 417790
+        pretax_contrib_pct: 10
+        match_tiers: [{match_pct: 50, up_to_pay_pct: 6}]
+        growth_pct: 5
+      - kind: traditional_ira
+        id: ira
+        balance: 64512
+        growth_pct: 5
+        year_to_date: {contributed: 3000}
+    contribution_plans:
+      - {account: ira, amount_annual: 6000}
+    housing:
+      - kind: home
+        id: house
+        purchase_price: 500000
+        purchase_year: 2016
+        current_value: 800000
+        value_growth_pct: 3
+        mortgage: {original_amount: 400000, rate_pct: 4, term_years: 30, origination: 2016-03}
+        expenses: {property_tax_annual: 9000, insurance_annual: 2400}
+    year_to_date:
+      income:
+        - {type: interest, amount: 444, item: checking}
+      us:
+        withheld:                     # from the same pay stub
+          - employer: Example Analytics
+            federal: 4156
+            social_security: 3645.60
+            medicare: 852.60
+            state: 1141.08
+  - id: jane
+    name: Jane
+    birth: 1951-03
+    age: 75
+    retirement_age: 65
+    accounts:
+      - {kind: bank, id: savings, balance: 100079, interest_pct: 3}
+      - kind: traditional_ira
+        id: jane_ira
+        balance: 301579
+        growth_pct: 5
+        year_to_date: {opening_balance: 300000}   # the statement of December 31
+    public_pensions:
+      - {program: social_security, claim_age: 67, pia_override_monthly: 2000, fra_from_birth_year: true}
+    year_to_date:
+      income:
+        - {type: interest, amount: 1372, item: savings}
+        - {type: ss_benefit, received: 12960}
+        - {type: pretax_distribution, source: rmd, amount: 5747, item: jane_ira}
+relationships:
+  marriages:
+    - spouses: [john, jane]
+```
+
+What follows from these need not be given. John's wages come from the pay stub (the gross pay less `pretax` and the
+`premiums`), and so do his deferrals toward the 402(g) limit. The $3,000 in his IRA is deducted, counts toward the limit, and
+leaves $3,000 of the plan's $6,000 for the rest of the year. The mortgage interest and property tax of January to June come
+from the loan's schedule and the year's tax. Jane's required minimum is figured from the opening balance, and what she has
+withdrawn so far is the entry that names the IRA. The rest is paid by December.
+
+Give more when it matters:
+
+- Somebody without any income so far has `year_to_date: {}`. The validator warns of a person without a block
+  (`year_to_date_missing`).
+- A job that has ended is not in `jobs[]`. Its wages are an entry of `income` (`type: wages`, `amount` box 1, `payroll_wages` box 5),
+  its taxes one of `us.withheld`, and its deferrals are added to `us.elective_deferrals`.
+- An income entry without a `month` was paid evenly over the months before the start. Give the month (before the start's) for
+  what was paid at once, when somebody moved this year or the earnings test of Social Security applies.
+- Estimated tax paid so far is in `us.estimated_payments` by installment; the household's `estimated_payments` has those to come.
+- A loan that was not paid on schedule, or a line of credit, says its `interest_paid` (and `balances` by month for a home loan
+  above the debt limit). A home sold this year is an item of the person's `year_to_date.homes_sold`.
+- A yearly premium, a gift, medical costs and college costs of the months before are on the policy, the gift,
+  `healthcare` and the child.
+
+The validator refuses blocks that contradict each other: taxes withheld from no pay or by a misspelled employer, more
+deferred than was paid, an estimate or income of a month that the run simulates.
 
 ### Residence, citizenship and moves
 

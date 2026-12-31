@@ -1570,7 +1570,7 @@ The Social Security benefits of the year before the start, which its earnings te
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `benefits` | map[integer → number] (optional) | USD | — | `SocialSecurity.monthly_benefit` | The benefit of each month, before any withholding for earnings. |
+| `benefits` | map[integer → number] (optional) | USD | — | `SocialSecurity.monthly_benefit` | The benefit of each month, before any withholding for earnings. Unset: what was received (an entry of type ss_benefit in the person's income), which is less in a month with withholding. |
 | `spousal_benefits` | map[integer → number] (optional) | USD | — | `SocialSecurity.spousal_amount` | The part of them that was a spousal benefit. |
 
 ## CanadaCPP

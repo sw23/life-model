@@ -649,7 +649,8 @@ class PensionBenefitYearToDate(YearToDate):
 
     benefits: dict[Month, NonNegativeMoney] | None = spec_field(
         None,
-        description="The benefit of each month, before any withholding for earnings.",
+        description="The benefit of each month, before any withholding for earnings. Unset: what was received (an entry of type "
+        "ss_benefit in the person's income), which is less in a month with withholding.",
         unit="money",
         core="SocialSecurity.monthly_benefit",
     )
