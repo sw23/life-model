@@ -163,7 +163,8 @@ def models() -> CASpecModels:
         election: Literal["pension_split"]
         share: PensionSplit = s.spec_field(
             description="auto (the split, in whole percent, that gives the couple the lowest tax), none, or the "
-            "percent of eligible pension income to split (0 to 50)."
+            "percent of eligible pension income to split (0 to 50).",
+            fraction_up_to=1,
         )
 
     class RrifSpouseAgeElection(s.ElectionBase):

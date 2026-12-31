@@ -11,7 +11,8 @@ the U.S. config only when the spec gives it something to check:
 * ``run:countries``: every state named (``meta.default_state``, a residency entry or a move in the
   U.S.) needs a state tax pack (``unknown_state``);
 * ``person:retirement_age``: the Social Security claim age is not below the earliest (``ss_claim_too_early``);
-* ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person; an
+* ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person, and a
+  bracket there is; an
   IRA's plan, sweep or dated contribution has a year with compensation;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
   to it;
@@ -155,6 +156,26 @@ def check_conversion_refs(checker: Any, accounts: dict, source: Any, target: Any
             checker.error(f"{path}.target", f"{target!r} is not a roth_ira of the person", code="unknown_reference")
 
 
+def check_bracket(checker: Any, rate_pct: float | None, path: str) -> None:
+    """A conversion fills one of the federal brackets of the run's first or last year (``unknown_bracket``)."""
+    if rate_pct is None:
+        return
+    from .tax.federal import FilingStatus
+
+    rates = {
+        float(rate)
+        for year in (checker.start, checker.end)
+        for _, _, rate in checker.config.for_year(year).get_federal_tax_brackets(FilingStatus.SINGLE)
+    }
+    if not any(abs(rate - rate_pct) < 1e-9 for rate in rates):
+        checker.error(
+            f"{path}.fill_bracket_pct",
+            f"there is no {rate_pct:g}% bracket: the federal ones are {', '.join(f'{rate:g}' for rate in sorted(rates))}.",
+            "name the bracket to fill by its rate.",
+            "unknown_bracket",
+        )
+
+
 def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
     """The standing Roth conversion's accounts, IRA contributions without compensation (:func:`check_ira_compensation`),
     then the payroll checks (:func:`check_payroll`)."""
@@ -162,6 +183,7 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
     if rc is not None:
         accounts = checker._person_accounts(p)
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
+        check_bracket(checker, rc.fill_bracket_pct, f"{path}.roth_conversion")
     check_business_plan(checker, p, path)
     check_ira_compensation(checker, p, path)
     check_payroll(checker, p, path)
@@ -448,13 +470,14 @@ def _spouse_ids(checker: Any, p: Any) -> set[str]:
 
 
 def check_event(checker: Any, index: int, event: Any, path: str, year: int | None) -> None:
-    """A ``convert_to_roth`` event: a bracket fill with a day is in December, and its accounts are the person's. A
+    """A ``convert_to_roth`` event: a bracket fill with a day is in December, its bracket exists, and its accounts are the person's. A
     Social Security claim: the person has an entry for it in ``public_pensions``, and the claim age is not below the earliest."""
     from ...spec import schema as s
 
     if isinstance(event, s.ConvertToRothEvent):
         if event.at.day is not None and event.fill_bracket_pct is not None and event.at.month != 12:
             checker.error(f"{path}.at.day", "A bracket-fill conversion with a day must be scheduled in December.")
+        check_bracket(checker, event.fill_bracket_pct, path)
         if event.person in checker.people:
             check_conversion_refs(
                 checker, checker._person_accounts(checker.people[event.person]), event.source, event.target, path

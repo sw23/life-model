@@ -34,8 +34,9 @@ reads one back; `python -m life_model.spec schema` prints the JSON Schema and
 in `life_model/spec/examples/` (`life_model.spec.load_example(name)`). Real household files belong
 in `my-models/`, which git ignores.
 
-**Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value in (0, 1) on
-a field marked *typically > 1* warns "did you mean 4.5?". Every flow states its period
+**Conventions.** Every rate ends in `_pct` and is a percentage (4.5 = 4.5%); a value between
+-1 and 1 on a field marked *typically > 1* warns "did you mean 4.5?", and so does one up to the limit of a field
+marked *warns up to*. Every flow states its period
 (`_annual` or `_monthly`); balances and prices are amounts at the as-of date and never negative
 (debts are positive balances). A `money` unit is an amount in its holder's currency (the reporting
 currency unless the item names another); a field of a model a country owns (see Countries) shows that
@@ -444,6 +445,8 @@ def render_markdown() -> str:
             unit = _unit_label(str(extra.get(s.UNIT_KEY, "")), field_currencies.get((model, name), currency))
             if extra.get(s.ABOVE_ONE_KEY):
                 unit = f"{unit} (typically > 1)"
+            elif (limit := extra.get(s.FRACTION_LIMIT_KEY)) is not None:
+                unit = f"{unit or 'percent'} (warns up to {limit:g})"
             core_arg = str(extra.get(s.CORE_KEY, ""))
             description = info.description or ""
             row = [

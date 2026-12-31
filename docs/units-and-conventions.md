@@ -15,8 +15,12 @@ a spec, and say so when you present the assumptions.
 | Stock vesting schedules in the spec (`vesting_schedule_pct`) | Percent per year (the builder divides by 100 for the core `VestingSchedule`, which takes fractions) | `[25, 25, 25, 25]` |
 
 The spec validator warns ("did you mean 4.5?") when a field whose real-world values are normally
-above 1 (growth, contribution and interest rates) gets a value between 0 and 1. A genuinely small
-rate (a 0.5% savings account) is fine: those fields are not flagged.
+above 1 (growth, contribution and interest rates) gets a value between -1 and 1, in a list too (`raises`, a
+year-by-year path when every year looks like a fraction). A share (`benefit_pct`, `coinsurance_pct`,
+`survivor_pct`) warns at 1 too, a multiple (a spending `schedule`, an employer's `match_pct`) up to 2, and a
+percent that can be small in earnest only well below its real values (`property_tax_pct` up to 0.05, a CD's
+`rate_pct` up to 0.09). Rates that are often tiny are not flagged: a bank's interest, fund and management fees.
+A small percent that is meant is kept with `meta.accepted_warnings: [fraction_percent]`.
 
 ## Periods: annual vs monthly
 

@@ -277,20 +277,41 @@ def not_yet_supported_findings(spec: s.HouseholdSpec) -> list[Finding]:
     return findings
 
 
+def _percents(value: Any, path: str) -> list[tuple[str, float]]:
+    """The percents in the value of a percent field, each with its path: a number, a range, or the second of each pair of a
+    list of them (``raises``, a spending ``schedule``)."""
+    if isinstance(value, (list, tuple)):
+        pairs = isinstance(value, list)
+        items = [(f"{path}[{k}][1]" if pairs else f"{path}[{k}]", x[1] if pairs else x) for k, x in enumerate(value)]
+    else:
+        items = [(path, value)]
+    return [(at, x) for at, x in items if isinstance(x, (int, float)) and not isinstance(x, bool)]
+
+
 def fraction_percent_findings(spec: s.HouseholdSpec) -> list[Finding]:
-    """Warn for ``_pct`` fields holding a fraction where the typical value is above 1, or 1 where all of something is
-    typical."""
+    """Warn for percents that look like fractions: a value within the limit of its field (``typical_above_one``, below 1;
+    ``fraction_up_to``), and a yearly path of an economic rate that never leaves the limit of the rate."""
     findings: list[Finding] = []
+
+    def looks(value: float, extra: dict) -> bool:
+        limit = extra.get(s.FRACTION_LIMIT_KEY)
+        if limit is not None:
+            return 0 < abs(value) <= limit
+        return bool(extra.get(s.ABOVE_ONE_KEY)) and 0 < abs(value) < 1
+
     for path, model in _walk(spec, ""):
-        for name, info in type(model).model_fields.items():
+        fields = type(model).model_fields
+        for name, info in fields.items():
             extra = _extra(info)
-            if not extra.get(s.ABOVE_ONE_KEY):
-                continue
-            value = getattr(model, name)
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if 0 < value < 1 or (value == 1 and extra.get(s.DOUBTFUL_ONE_KEY)):
-                findings.append(_fraction_finding(f"{path}.{name}" if path else name, value))
+            if extra.get(s.ABOVE_ONE_KEY) or s.FRACTION_LIMIT_KEY in extra:
+                for at, value in _percents(getattr(model, name), f"{path}.{name}" if path else name):
+                    if looks(value, extra):
+                        findings.append(_fraction_finding(at, value))
+        if isinstance(model, s.Economy | s.CurrencyEconomy):
+            for rate, years in (model.paths or {}).items():
+                values = [value for value in years.values() if value]
+                if values and all(looks(value, _extra(fields[rate])) for value in values):
+                    findings.append(_fraction_finding(f"{path}.paths.{rate}", max(values, key=abs)))
     return findings
 
 
@@ -298,7 +319,8 @@ def _fraction_finding(path: str, value: float) -> Finding:
     return Finding(
         WARNING,
         path,
-        f"{value:g} looks like a fraction; percent fields take 4.5 for 4.5%, so this is {value:g}%.",
+        f"{value:g} looks like a {'fraction' if abs(value) <= 1 else 'multiple'}; percent fields take 4.5 for 4.5%, so this is "
+        f"{value:g}%.",
         f"did you mean {value * 100:g}?",
         "fraction_percent",
     )
