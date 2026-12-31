@@ -95,6 +95,25 @@ class TestFindingDetails(unittest.TestCase):
             self.assertIsNone(unfit_words(text), text)
             self.assertIn("“Employer adds”", text["message"])
 
+    def test_a_warning_accepted_where_there_is_none(self):
+        """Only a file or “Edit as text” has an entry of one place, which the page quotes."""
+        household = copy.deepcopy(self.edited["new in US: unchanged"])
+        household["people"][0]["jobs"][0]["raise_pct"] = 0.2
+        for place in ("people[nobody].accounts[7].growth_pct", "people[0].jobs[0]", "economy.fx.pairs['USDCAD'].x"):
+            with self.subTest(place):
+                accepted = f"fraction_percent@{place}"
+                household["meta"]["accepted_warnings"] = [accepted]
+                (found,) = [f for f in self.bridge.validate(household) if f["path"] == "meta.accepted_warnings"]
+                self.assertEqual((found["level"], found["code"]), ("warning", "unmatched_accepted_warning"))
+                (text,) = page_texts([found])
+                self.assertEqual(
+                    text["message"],
+                    f"The household accepts a warning, “{accepted}”, at a place that has no such warning.",
+                )
+                self.assertEqual(
+                    text["advice"], "With “Edit as text”, correct the place or remove it, under “accepted_warnings”."
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

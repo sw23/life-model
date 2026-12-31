@@ -47,6 +47,7 @@ _CODES = {
     "retirement_before_age": r"retirement_age (?P<retires>\S+) is below age (?P<age>\d+); .*",
     "ss_claim_too_early": r"Social Security claim age (?P<age>.+) is below (?P<earliest>\d+) \(core raises\)\.",
     "loan_never_paid": r"(?P<payment>\S+) never pays the loan off \(below the interest\)",
+    "unmatched_accepted_warning": r"['\"](?P<entry>.*)['\"] accepts no warning: it names .*",
     "no_mortgage": r"(?:home '.*'|the home) has no mortgage to (?:refinance|renew|prepay|pay off)",
     "no_bank_account": r"(?P<name>.*) has no bank account.*; income would go to an untracked cash bucket\.",
     "only_reserve_banks": r"(?P<name>.*)'s only bank accounts are emergency reserves; .*",
