@@ -211,6 +211,9 @@ class CARRSPYear(StrictModel):
 
     earned_income_pct: float | None = _field("The percent of the previous year's earned income that becomes room.")
     dollar_limit: float | None = _field("The year's RRSP dollar limit.")
+    next_dollar_limit: float | None = _field(
+        "The next year's RRSP dollar limit, where it is published before the rest of that year's values."
+    )
     over_contribution_allowance: float | None = _field("The over-contribution tolerated before the monthly tax.")
     over_contribution_allowance_age: int | None = _field(
         "The age the person must have reached in an earlier year for the allowance."
@@ -234,6 +237,9 @@ class CATFSAYear(StrictModel):
     """TFSA room (feature ``tfsa``). Source: the CRA's limits page."""
 
     annual_limit: float | None = _field("The year's TFSA dollar limit.")
+    annual_limit_before_rounding: float | None = _field(
+        "The amount the limit is rounded from: what a later year's limit is indexed from."
+    )
     eligibility_age: int | None = _field("The age from which room accrues.")
     over_contribution_tax_pct_per_month: float | None = _field("The tax on an excess, percent a month.")
 
@@ -561,17 +567,26 @@ class CAIndexation(StrictModel):
     )
 
 
+def _rounded(amount: float, multiple: float) -> float:
+    """``amount`` to the nearest ``multiple``, halves up."""
+    return math.floor(amount / multiple + _HALF) * multiple
+
+
 def _indexed(section: StrictModel, rounding: "dict[str, float]", fixed: "list[float]", factor: float) -> StrictModel:
-    """``section`` with each field of ``rounding`` grown by ``factor`` and rounded to its multiple."""
+    """``section`` with each field of ``rounding`` grown by ``factor`` and rounded to its multiple: from the amount before its
+    own rounding where the section has it (``<field>_before_rounding``) and a scenario has not changed the field."""
 
     def grow(amount: float | None, multiple: float) -> float | None:
         if amount is None or amount in fixed:
             return amount
-        return math.floor(amount * factor / multiple + _HALF) * multiple
+        return _rounded(amount * factor, multiple)
 
-    changes = {}
+    changes: dict[str, Any] = {}
     for name, multiple in rounding.items():
         value = getattr(section, name)
+        exact = getattr(section, f"{name}_before_rounding", None)
+        if exact is not None and _rounded(exact, multiple) == value:
+            value, changes[f"{name}_before_rounding"] = exact, exact * factor
         if name == "brackets":
             value = [(grow(low, multiple), grow(high, multiple), rate) for low, high, rate in value]
         elif name == "surtax_tiers":
@@ -679,11 +694,15 @@ class CAConfigModel(CountryConfigModel):
         (the growth of the CAD consumer price index since the last published year) and rounded.
 
         The statutes index each amount from the year before; growing the last published amount by the whole factor
-        differs from that by the rounding only. One price index is used for the federal and the Ontario amounts."""
+        differs from that by the rounding only. A limit published ahead of its year (:meth:`_published_ahead`) replaces the
+        projected one. One price index is used for the federal and the Ontario amounts."""
         published = self.published_years()
         entry = self.tax_years.get(year)
         if published and year > published[-1]:
-            entry = self._projected(self.tax_years[published[-1]], inflation_factor)
+            last = self.tax_years[published[-1]]
+            entry = self._published_ahead(
+                self._projected(last, inflation_factor), last, year - published[-1], inflation_factor
+            )
         return self.model_copy(update={"year": year, "this_year": entry})
 
     def _projected(self, last: CATaxYear, factor: float) -> CATaxYear:
@@ -701,3 +720,15 @@ class CAConfigModel(CountryConfigModel):
                 section = parent.model_copy(update={name: section})
             projected = section
         return projected
+
+    def _published_ahead(self, entry: CATaxYear, last: CATaxYear, past: int, factor: float) -> CATaxYear:
+        """``entry``, projected ``past`` years after the ``last`` published one by ``factor``, with the RRSP dollar limit that
+        is published ahead of the others: as it is in the first year, and in later ones grown from there at the yearly
+        average of ``factor``."""
+        ahead = None if last.accounts is None or last.accounts.rrsp is None else last.accounts.rrsp.next_dollar_limit
+        if ahead is None or entry.accounts is None or entry.accounts.rrsp is None:
+            return entry
+        multiple = self.indexation.rounding.get("accounts.rrsp", {}).get("dollar_limit")
+        limit = ahead if past == 1 or multiple is None else _rounded(ahead * factor ** ((past - 1) / past), multiple)
+        rrsp = entry.accounts.rrsp.model_copy(update={"dollar_limit": limit, "next_dollar_limit": None})
+        return entry.model_copy(update={"accounts": entry.accounts.model_copy(update={"rrsp": rrsp})})

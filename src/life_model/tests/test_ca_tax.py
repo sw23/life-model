@@ -57,7 +57,12 @@ class TestTheYearTable(unittest.TestCase):
         self.assertEqual(last.federal.basic_personal_amount, 16879)  # the published entry is untouched
 
     def test_no_inflation_leaves_the_amounts_unchanged(self):
-        self.assertEqual(CONFIG.for_year(2030, 1.0).this_year, CONFIG.for_year(2027).this_year)
+        """All but the RRSP dollar limit, which is published a year ahead (``test_ca_projected_limits.py``)."""
+        later, last = (CONFIG.for_year(year, 1.0).this_year.model_dump() for year in (2030, 2027))
+        for entry in (later, last):
+            for name in ("dollar_limit", "next_dollar_limit"):
+                del entry["accounts"]["rrsp"][name]
+        self.assertEqual(later, last)
 
     def test_a_year_before_the_table_has_no_entry(self):
         self.assertIsNone(CONFIG.for_year(2025).this_year)
