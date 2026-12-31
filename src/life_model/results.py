@@ -683,6 +683,10 @@ class RunResult:
             "tax_returns": self.tax_returns_frame(),
         }
 
+    def file_names(self, suffix: str) -> list[str]:
+        """The names of the files :meth:`to_csv` (``suffix="csv"``) or :meth:`to_parquet` (``"parquet"``) writes."""
+        return [*(f"{name}.{suffix}" for name, frame in self._tables().items() if frame is not None), "meta.json"]
+
     def to_csv(self, directory: "str | os.PathLike") -> Path:
         """Write one CSV per table (``model.csv``, ``agents.csv``, ``ledger.csv``, ``events.csv``,
         ``balance_sheets.csv``, ``monthly_balance_sheets.csv``, ``tax_returns.csv``, and ``monthly.csv``
