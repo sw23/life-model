@@ -197,7 +197,7 @@ class PoolBasis(_BasisRecord):
     (whose pool is with the one it is titled to).
 
     With ``by_security``, an account that names its ``security`` shares one pool with the owner's other accounts of
-    the same security (identical property pooled across accounts): ``V`` is the value of all of them and a pool
+    the same security (identical property pooled across accounts): ``V`` is the value of all of them, in one currency, and a pool
     starts at the engine's basis of all of them when the first is seen. An account without a security is its own
     pool."""
 
@@ -232,11 +232,11 @@ class PoolBasis(_BasisRecord):
             pool = self.pools[key] = [account, cost]
         return pool
 
-    def _value(self, account: Any, value: float) -> float:
-        """The value a sale from ``account`` is a fraction of: ``value`` (the account's, before the change) plus the
-        other accounts sharing its pool."""
+    def _value(self, account: Any, value: float, month: "YearMonth | None" = None) -> float:
+        """The value a sale from ``account`` is a fraction of, in its currency: ``value`` (the account's, before the
+        change) plus the other accounts sharing its pool (at ``month``'s rate)."""
         others = [member for member in self._members(account) if member is not account]
-        return value + sum(other.balance for other in others)
+        return value + sum(_convert(other, other.balance, account.currency, month) for other in others)
 
     def _seed(self, account: Any, basis: float, month: "YearMonth | None") -> float:
         """The account's engine basis in the system's currency: its lots' at the rate of each one's acquisition month
@@ -265,7 +265,7 @@ class PoolBasis(_BasisRecord):
         """The account's share of its pool's cost (the engine's basis when first seen): all of it for an account with
         its own pool, else the part its value is of the pool's."""
         cost = self._pool(account, account.cost_basis, month)[1]
-        total = self._value(account, account.balance)
+        total = self._value(account, account.balance, month)
         return cost if total <= 0 or total == account.balance else cost * account.balance / total
 
     def prospective_gain(self, account: Any, amount: float) -> float:
@@ -287,7 +287,7 @@ class PoolBasis(_BasisRecord):
             share = self.cost(account, change.month)
             pool[1] += (value - share) * change.fraction
         elif change.value_before > 0:
-            used = pool[1] * change.amount / self._value(account, change.value_before)
+            used = pool[1] * change.amount / self._value(account, change.value_before, change.month)
             pool[1] -= used
             if change.kind == "disposed":
                 gain = _convert(account, change.amount, self.currency, change.month) - used

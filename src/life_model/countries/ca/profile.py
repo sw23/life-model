@@ -126,7 +126,7 @@ class ACBPools(PoolBasis):
         open_loss = _Loss(month, sold, loss / sold, account, account.income_owners())
         for pools, key, holder in self._affiliated(account):
             if pools is self:
-                held = self._value(account, change.value_before - change.amount) * cad
+                held = self._value(account, change.value_before - change.amount, change.month) * cad
             else:
                 held = _convert(holder, holder.balance, "CAD", change.month)
             for purchase in pools._bought.get(key, ()):
