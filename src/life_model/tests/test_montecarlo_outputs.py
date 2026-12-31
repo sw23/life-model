@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 import warnings
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -104,6 +105,10 @@ class _StopsItself:
         return _build_trial(seed)
 
 
+class _StudyPool(ProcessPoolExecutor):
+    """A study's pool, whose ``submit`` a test replaces."""
+
+
 class TestStop(unittest.TestCase):
     def test_a_study_in_this_process_stops_after_the_trial(self):
         event = threading.Event()
@@ -112,17 +117,56 @@ class TestStop(unittest.TestCase):
             MonteCarlo(factory, n=50, seed=1, workers=1, stop=event).run()
         self.assertEqual(factory.built, 2)
 
-    def test_a_pool_stops_and_leaves_no_workers(self):
-        event = threading.Event()
+    def _run_in_a_pool(self, stop, submit) -> tuple[int, int]:
+        """Run a study of 1000 trials in two workers whose trials ``submit(executor, ...)`` submits, until it stops. The
+        number of trials submitted, and of those that ran."""
+        futures = []
+
+        def kept(executor, *args):
+            futures.append(submit(executor, *args))
+            return futures[-1]
+
         before = set(multiprocessing.active_children())
-        threading.Timer(1.5, event.set).start()
-        started = time.monotonic()
-        with warnings.catch_warnings():
+        with (
+            mock.patch.object(_StudyPool, "submit", kept),
+            mock.patch("life_model.montecarlo.ProcessPoolExecutor", _StudyPool),
+            warnings.catch_warnings(),
+        ):
             warnings.simplefilter("error")  # a stopped study does not run its trials again in this process
             with self.assertRaises(StudyStopped):
-                MonteCarlo(_build_trial, n=5000, seed=1, workers=2, stop=event).run()
-        self.assertLess(time.monotonic() - started, 30)
+                MonteCarlo(_build_trial, n=1000, seed=1, workers=2, stop=stop).run()
         self.assertEqual(set(multiprocessing.active_children()) - before, set())
+        return len(futures), sum(not future.cancelled() for future in futures)
+
+    def test_a_pool_stops_and_leaves_no_workers(self):
+        event = threading.Event()
+
+        def submit(executor, *args):
+            future = ProcessPoolExecutor.submit(executor, *args)
+            future.add_done_callback(lambda _: event.set())  # when the first trial ends
+            return future
+
+        submitted, ran = self._run_in_a_pool(event, submit)
+        self.assertEqual(submitted, 1000)
+        self.assertGreater(ran, 0)
+        self.assertLess(ran, 500)
+
+    def test_a_pool_stopped_while_its_trials_are_submitted_runs_no_more(self):
+        # A client that disconnects then ends the server, and the interpreter that shuts down refuses the next trial.
+        event = threading.Event()
+        submitted = 0
+
+        def submit(executor, *args):
+            nonlocal submitted
+            submitted += 1
+            if submitted == 300:
+                event.set()
+                raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+            return ProcessPoolExecutor.submit(executor, *args)
+
+        accepted, ran = self._run_in_a_pool(event, submit)
+        self.assertEqual(accepted, 299)
+        self.assertLess(ran, 150)
 
     def test_a_pool_of_short_trials_stops_too(self):
         # Each trial is done before the study would wait for it, so it must look at the signal between them.
@@ -158,31 +202,48 @@ class TestStop(unittest.TestCase):
             env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])}
             study = subprocess.Popen([sys.executable, str(script)], stdout=subprocess.PIPE, env=env)
             study.stdout.readline()
-            workers = wait_for(lambda: pool_workers(study.pid), lambda found: len(found) >= 2)
+            workers = wait_for(lambda: pool_workers(study.pid), lambda found: len(found) >= 2, 60)
+            family = descendants(study.pid)
             study.kill()
             study.wait()
             study.stdout.close()
-        self.assertGreaterEqual(len(workers), 2)
-        left = wait_for(lambda: still_running(workers), lambda found: not found)
+        self.assertEqual(len(workers), 2)
+        left = wait_for(lambda: still_running(family), lambda found: not found, 60)
         self.assertEqual(left, [])
 
 
 def _processes() -> dict[int, tuple[int, str]]:
-    """The parent and the command of every process that has not ended, by its id."""
-    found = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,stat=,command="], capture_output=True, text=True, check=True)
+    """The parent and the command of every process that has not ended, by its id. (``-ww``: Linux's ``ps`` otherwise cuts
+    the command at 80 columns.)"""
+    listing = ["ps", "-A", "-ww", "-o", "pid=,ppid=,stat=,command="]
+    found = subprocess.run(listing, capture_output=True, text=True, check=True)
     rows = (line.split(None, 3) for line in found.stdout.splitlines())
     return {int(row[0]): (int(row[1]), row[-1]) for row in rows if not row[2].startswith("Z")}
 
 
-def pool_workers(pid: int) -> list[int]:
-    """The worker processes of the study process ``pid`` runs: its descendants, but for the helpers multiprocessing
-    keeps as long as that process lives (the resource tracker, and the fork server the workers may be children of)."""
-    processes = _processes()
+def _descendants(pid: int, processes: dict[int, tuple[int, str]]) -> set[int]:
     family = {pid}
     while more := {p for p, (parent, _) in processes.items() if parent in family} - family:
         family |= more
-    parents = {parent for parent, _ in processes.values()}
-    return [p for p in family - parents - {pid} if "resource_tracker" not in processes[p][1]]
+    return family - {pid}
+
+
+def descendants(pid: int) -> list[int]:
+    """Every process that process ``pid`` started, or that one of those did."""
+    return sorted(_descendants(pid, _processes()))
+
+
+def pool_workers(pid: int) -> list[int]:
+    """The worker processes of the study process ``pid`` runs: its descendants, but for the two helpers multiprocessing
+    keeps as long as that process lives, the resource tracker and the fork server (whose children the workers then are,
+    with its command)."""
+    processes = _processes()
+
+    def is_helper(p: int) -> bool:
+        parent, command = processes[p]
+        return "resource_tracker" in command or (parent == pid and "multiprocessing.forkserver" in command)
+
+    return sorted(p for p in _descendants(pid, processes) if not is_helper(p))
 
 
 def still_running(pids: list[int]) -> list[int]:

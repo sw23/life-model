@@ -383,6 +383,7 @@ class MonteCarlo:
             except StudyStopped:
                 raise
             except Exception as error:  # noqa: BLE001
+                self._check_stop()
                 # The pool could not run the trials (an object deep in the model is not picklable, or a worker's
                 # interpreter lacks something registered here): every trial runs again in this process.
                 warnings.warn(
@@ -413,8 +414,9 @@ class MonteCarlo:
 
     def _run_in_pool(self, args: list[tuple]) -> list[dict]:
         with ProcessPoolExecutor(max_workers=self.workers, initializer=_end_with_parent) as executor:
-            futures = [executor.submit(_run_trial, trial) for trial in args]
             try:
+                # (``submit`` itself fails once the interpreter is shutting down.)
+                futures = [executor.submit(_run_trial, trial) for trial in args]
                 for future in futures:
                     self._check_stop()
                     while not wait([future], timeout=_STOP_POLL).done:
