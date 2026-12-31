@@ -4,14 +4,21 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """The ``ira_basis`` invariant: what the year's Forms 8606 left untaxed is off the basis in the IRAs they are for (line 14 is
-line 3 less line 13)."""
+line 3 less line 13), and the forms are what the year's records make of them."""
 
 import unittest
+import warnings
+from unittest import mock
 
 from ..countries.us.agents.inherited import InheritedPretaxAccount
+from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
+from ..countries.us.ira_year import Form8606, InheritedIRAYear
 from ..countries.us.person_rules import withdraw_from_traditional_iras
+from ..countries.us.policies import convert_to_roth
+from ..countries.us.tax import household
 from ..invariants import check_model
+from ..lifeevents import LifeEvents
 from .test_inherited_ira_basis import _Case
 
 
@@ -80,6 +87,72 @@ class TestTheCheck(_Case):
         self.assertEqual(self.found(), [])
         self.finish()
         self.assertAlmostEqual(self.agi("Bo", 2027), 5_000)
+
+
+class TestTheForms(_Case):
+    """A form that is divided wrongly is found, though the basis in the IRAs is what it leaves."""
+
+    def household(self):
+        """Alex, who converts and dies in May, leaves an IRA to Bo, the spouse, and one to Cy; each draws."""
+        self.start()
+        alex, bo, cy = self.person("Alex"), self.person("Bo", age=62), self.person("Cy", age=40)
+        alex.get_married(bo)
+        for basis in (30_000, 10_000):
+            TraditionalIRA(alex, balance=100_000, nondeductible_basis=basis, growth_pct=12)
+        TraditionalIRA(bo, balance=100_000, nondeductible_basis=5_000, growth_pct=12)
+        alex.traditional_iras[1].beneficiary = cy
+        RothIRA(alex, growth_pct=0)
+        self.at(2, lambda: convert_to_roth(alex, 30_000))
+        self.at(5, alex.die)
+        self.at(8, lambda: withdraw_from_traditional_iras(bo, 20_000))
+        self.at(8, lambda: InheritedPretaxAccount.withdraw_for(cy, 20_000))
+
+    def found(self) -> set:
+        """Whose forms the check finds wrong."""
+        self.model.checks = "warn"
+        LifeEvents(self.model, self.events)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self.model.run()
+        people = {person.unique_id: person.name for person in [*self.family.members, *self.model.deceased_people]}
+        return {people[v.person_id] for v in check_model(self.model, only=["ira_basis"]) if "Form 8606" in v.message}
+
+    def test_right(self):
+        self.household()
+        self.assertEqual(self.found(), set())
+
+    def test_the_share_of_the_day(self):
+        self.household()
+        with (
+            mock.patch.object(Form8606, "figure", lambda self, contributed=None: None),
+            mock.patch.object(InheritedIRAYear, "figure", lambda self: None),
+        ):
+            self.assertEqual(self.found(), {"Alex", "Bo", "Cy"})
+
+    def test_an_inherited_ira_taxed_in_full(self):
+        def in_full(form):
+            for distribution in form.distributions:
+                distribution.tax(0.0)
+
+        self.household()
+        with mock.patch.object(InheritedIRAYear, "figure", in_full):
+            self.assertEqual(self.found(), {"Cy"})
+
+    def test_a_value_without_the_year_s_distributions(self):
+        def untaxed(form, basis, more=0.0, to_come=0.0):
+            return (form.distributed + more) * min(1.0, basis / (form.value + to_come))
+
+        self.household()
+        with mock.patch.object(Form8606, "_untaxed", untaxed):
+            self.assertLessEqual({"Alex", "Bo"}, self.found())
+
+    def test_a_survivor_s_form_before_the_late_spouse_s(self):
+        def living_first(members):
+            return sorted(members, key=lambda member: member.is_deceased)
+
+        self.household()
+        with mock.patch.object(household, "_by_death", living_first):
+            self.assertEqual(self.found(), {"Bo"})
 
 
 if __name__ == "__main__":
