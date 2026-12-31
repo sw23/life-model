@@ -902,11 +902,10 @@ class EmployeeStockPurchasePlan(SpecModel):
 
     CORE_CLASS = "ESPP"
 
-    contribution_pct: Annotated[Percent, Field(gt=0)] = spec_field(
+    contribution_pct: Annotated[float, Field(gt=0, le=100)] = spec_field(
         description="Contribution, percent of gross pay (after tax).",
         unit="percent",
         core="ESPP.contribution_pct",
-        le=100,
         typical_above_one=True,
     )
     discount_pct: Annotated[float, Field(ge=0, lt=100)] = spec_field(
@@ -1755,7 +1754,7 @@ class Pension(SpecModel):
         core="Pension.cola_percent",
         fraction_up_to=0.1,
     )
-    survivor_pct: NonNegativePercent = spec_field(
+    survivor_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         0.0,
         description="Share continued to a surviving spouse (50 = joint-and-50%).",
         unit="percent",
@@ -1953,12 +1952,11 @@ class Annuity(SpecModel):
     joint_annuitant: Identifier | None = spec_field(
         None, description="Person id of the second life (joint_and_survivor).", core="Annuity.joint_annuitant"
     )
-    survivor_pct: NonNegativePercent = spec_field(
+    survivor_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         100.0,
         description="Share continued to the joint annuitant.",
         unit="percent",
         core="Annuity.survivor_percent",
-        le=100,
         fraction_up_to=1,
     )
     basis: NonNegativeMoney | None = spec_field(
@@ -2349,13 +2347,12 @@ class CreditCard(SpecModel):
         unit="money/month",
         core="CreditCard.fixed_payment",
     )
-    spending_charged_pct: NonNegativePercent = spec_field(
+    spending_charged_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         0.0,
         description="Percent of the owner's monthly living spending charged to the card (up to the available "
         "credit) instead of paid from the bank; 'full_balance' then pays it each month with no interest.",
         unit="percent",
         core="CreditCard.spending_charge_pct",
-        le=100,
         fraction_up_to=1,
     )
 
@@ -2528,10 +2525,9 @@ class MortgagePrepaymentPrivilege(SpecModel):
     """Annual cap on lump-sum principal payments."""
 
     anniversary: date = spec_field(description="First eligible date and annual reset anniversary.")
-    annual_limit_pct: NonNegativePercent = spec_field(
+    annual_limit_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         description="Percentage of the fixed contract basis allowed per contract year.",
         unit="percent",
-        le=100,
         typical_above_one=True,
     )
     basis_amount: NonNegativeMoney | None = spec_field(
