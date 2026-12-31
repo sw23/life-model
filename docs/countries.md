@@ -802,7 +802,8 @@ Every system then sizes its own tax and penalty on these entries: ZZ's penalty o
 - **The coordinator** gives each system the entries as it would book them
   (`cross_border.accounts.prospective_entries_for`). A withdrawal of another country's kind that the system taxes
   differently from that country is booked by its own treatment, `withdrawal_entries`' rule, through the entries'
-  `ProspectiveWithdrawal` origin.
+  `ProspectiveWithdrawal` origin. When a sale is from an account held jointly by people on two returns, each return has its
+  owner's share of the gain (`prospective_entries_of`), whoever the account is titled to.
 - **A source-only system** that is connected joins the question when an entry is sourced in its country, so its
   non-resident tax is sized before anything is booked there.
 - **Withholding.** Tax withheld from the prospective withdrawal at payment is subtracted: the withdrawal pays it

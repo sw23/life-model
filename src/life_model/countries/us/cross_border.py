@@ -547,16 +547,25 @@ class USIncomeView:
             profile.foreign_pension_basis[key] = share
         return profile.foreign_pension_basis[key]
 
-    def foreign_brokerage(self) -> list:
-        """The person's taxable brokerage accounts outside the U.S. (funds: PFICs for a U.S. person)."""
-        return [a for a in self.person.brokerage_accounts if a.jurisdiction.country != US]
+    def foreign_brokerage(self) -> "list[tuple[Any, float]]":
+        """The taxable brokerage accounts outside the U.S. the person owns, each with their share of it (funds: PFICs for a
+        U.S. person): their own, and half of one held jointly, whichever owner it is titled to."""
+        person = self.person
+        titled = person.brokerage_accounts
+        accounts = person.model.registries.brokerage_accounts.get_all_items()
+        joint = [a for a in accounts if a.joint_owner is person and not any(a is mine for mine in titled)]
+        return [
+            (account, sum(share for owner, share in account.income_owners() if owner is person))
+            for account in (*titled, *joint)
+            if account.jurisdiction.country != US
+        ]
 
-    def pfic_inclusion(self, account: Any) -> float:
-        """The year's mark-to-market inclusion of a foreign fund account (IRC §1296), in dollars: the change in its
-        unrealized gain since the last year's end (its value at this month's rate less its dollar basis: each lot's
-        cost at the rate of the month it was bought, the run's first month for a lot bought before the run), a loss
-        only up to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary income too,
-        so the year's total is the fund's return."""
+    def pfic_inclusion(self, account: Any, share: float = 1.0) -> float:
+        """The year's mark-to-market inclusion of the person's ``share`` of a foreign fund account (IRC §1296), in dollars:
+        the change in its unrealized gain since the last year's end (its value at this month's rate less its dollar
+        basis: each lot's cost at the rate of the month it was bought, the run's first month for a lot bought before the
+        run), a loss only up to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary
+        income too, so the year's total is the fund's return."""
         from ...cross_border import LotBasis
 
         profile = us_profile(self.person)
@@ -565,7 +574,7 @@ class USIncomeView:
         if account.currency != US_TAX_CURRENCY:
             value = model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
             unrealized = value - LotBasis(US_TAX_CURRENCY).cost(account)
-        change = unrealized - profile.pfic_unrealized.get(account.unique_id, 0.0)
+        change = unrealized * share - profile.pfic_unrealized.get(account.unique_id, 0.0)
         if change < 0:
             change = max(change, -profile.pfic_inclusions.get(account.unique_id, 0.0))
         return change
@@ -605,8 +614,8 @@ class USIncomeView:
 
         model = self.person.model
         added = []
-        for account in self.foreign_brokerage():
-            inclusion = self.pfic_inclusion(account)
+        for account, share in self.foreign_brokerage():
+            inclusion = self.pfic_inclusion(account, share)
             if inclusion:
                 added.append(_december(inclusion, PFIC_SOURCE, account.jurisdiction.country))
         for account, source in self.foreign_accounts():
@@ -628,8 +637,8 @@ class USIncomeView:
         if not self.us_person:
             return
         profile = us_profile(self.person)
-        for account in self.foreign_brokerage():
-            inclusion = self.pfic_inclusion(account)
+        for account, share in self.foreign_brokerage():
+            inclusion = self.pfic_inclusion(account, share)
             key = account.unique_id
             profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion
             profile.pfic_inclusions[key] = profile.pfic_inclusions.get(key, 0.0) + inclusion
@@ -757,29 +766,41 @@ class USReturnAbroad:
         """The previewed ``sale`` (long- and short-term gain entries, in dollars) with what it takes from the members'
         foreign funds booked while the context lasts, as settlement will find it: the gain on each lot sold on its owners'
         ledgers, and the fund's lots and balance without what is sold, whose gain its mark-to-market inclusion then no
-        longer has. Gives the entries for the rest of the sale. A return without a foreign fund in the sale gets
-        ``sale`` itself."""
+        longer has. Gives the entries for the rest of the sale: each member's share of the gains the return sees
+        (:meth:`USIncomeView.keeps`). A return that sees all of a sale without a foreign fund gets ``sale`` itself."""
         from ...cross_border.accounts import ProspectiveSale
         from ...tax.income import preserved_income
 
-        sales = [(member, entry.origin) for member, entry in sale if isinstance(entry.origin, ProspectiveSale)]
-        parts = [(member, account, amount) for member, one in sales for account, amount in one.parts()]
-        funds = {id(account) for view in self.views() if view.us_person for account in view.foreign_brokerage()}
-        if not any(id(account) in funds for _, account, _ in parts):
+        sales = {id(entry.origin): entry.origin for _, entry in sale if isinstance(entry.origin, ProspectiveSale)}
+        parts = [part for one in sales.values() for part in one.parts()]
+        views = {id(view.person): view for view in self.views()}
+        funds = {id(a) for view in views.values() if view.us_person for a, _ in view.foreign_brokerage()}
+
+        def sees(owner: Any, account: Any) -> bool:
+            view, country = views.get(id(owner)), account.jurisdiction.country
+            return view is None or view.keeps(
+                IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, 0.0, source_country=country)
+            )
+
+        mine = [
+            [(owner, share) for owner, share in account.income_owners() if owner in self.unit.members]
+            for account, _ in parts
+        ]
+        if not any(
+            id(account) in funds or not all(sees(owner, account) for owner, _ in owners)
+            for (account, _), owners in zip(parts, mine, strict=True)
+        ):
             yield sale
             return
         fx = self.unit.members[0].model.fx
         rest: list[tuple[Any, IncomeEntry]] = []
         held = []
-        owners = {id(who): who for _, account, _ in parts for who, _ in account.income_owners()}
+        owners = {id(who): who for account, _ in parts for who, _ in account.income_owners()}
         with preserved_income([*self.unit.members, *(o for o in owners.values() if o not in self.unit.members)]):
             try:
-                for member, account, amount in parts:
-                    gains = zip(
-                        (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN),
-                        account.preview_gain(amount),
-                        strict=True,
-                    )
+                for (account, amount), ours in zip(parts, mine, strict=True):
+                    kinds = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
+                    gains = list(zip(kinds, account.preview_gain(amount), strict=True))
                     if id(account) in funds:
                         for kind, gain in gains:
                             if gain:
@@ -788,10 +809,12 @@ class USReturnAbroad:
                         account.lots = account.lots_after(amount)
                         account.balance -= amount
                         continue
-                    share = sum(part for owner, part in account.income_owners() if owner in self.unit.members)
-                    for kind, gain in gains:
-                        ours = fx.convert(gain * share, account.currency, US_TAX_CURRENCY)
-                        rest.append((member, IncomeEntry(kind, ours, currency=US_TAX_CURRENCY)))
+                    for owner, share in ours:
+                        if not sees(owner, account):
+                            continue
+                        for kind, gain in gains:
+                            dollars = fx.convert(gain * share, account.currency, US_TAX_CURRENCY)
+                            rest.append((owner, IncomeEntry(kind, dollars, currency=US_TAX_CURRENCY)))
                 yield rest
             finally:
                 for account, lots, balance in reversed(held):

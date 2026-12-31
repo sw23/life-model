@@ -28,7 +28,8 @@ still sizing is booked the same way: its hypothetical entries carry the :class:`
 ``origin``, and :func:`prospective_entries_for` gives a system those entries as it would book them.
 """
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 from ..tax.income import IncomeEntry, IncomeType
@@ -42,6 +43,7 @@ __all__ = [
     "annual_growth",
     "foreign_treatment",
     "prospective_entries_for",
+    "prospective_entries_of",
     "withdrawal_entries",
 ]
 
@@ -275,6 +277,53 @@ def prospective_entries_for(system: Any, entries: Any) -> Any:
                 )
             )
     return tuple(out) if changed else entries
+
+
+def prospective_entries_of(members: "Sequence[Any]", entries: Any) -> tuple:
+    """The hypothetical ``(person, IncomeEntry)`` pairs ``entries`` that are on the return of ``members``. A sale from an
+    account that one of them owns jointly with somebody on another return is on both: each has their share of the gain,
+    whoever the account is titled to."""
+    out: list = []
+    split: set[int] = set()
+
+    def ours(person: Any) -> bool:
+        return any(person is member for member in members)
+
+    for person, entry in entries:
+        if isinstance(entry.origin, ProspectiveSale):
+            parts = entry.origin.parts()
+            sides = [{ours(owner) for owner, _ in account.income_owners()} for account, _ in parts]
+            if any(len(side) == 2 for side in sides):
+                split.add(id(person))
+                out += _gains_by_owner(members, entry, parts)
+                continue
+        elif id(person) in split and entry.income_type is IncomeType.SHORT_TERM_CAPITAL_GAIN:
+            continue
+        if ours(person):
+            out.append((person, entry))
+    return tuple(out)
+
+
+def _gains_by_owner(members: "Sequence[Any]", entry: IncomeEntry, parts: "list[tuple[Any, float]]") -> list:
+    """The long- and short-term gains of the prospective sale of ``entry``, by its ``parts``, as entries of each of ``members``
+    who owns some of what is sold."""
+    out = []
+    for member in members:
+        gains = [0.0, 0.0]
+        owns = False
+        for account, amount in parts:
+            share = sum(part for owner, part in account.income_owners() if owner is member)
+            if not share:
+                continue
+            owns = True
+            for i, gain in enumerate(account.preview_gain(amount)):
+                currency = entry.currency or account.currency
+                gains[i] += member.model.fx.convert(gain * share, account.currency, currency)
+        if owns:
+            long_term, short_term = gains
+            out.append((member, replace(entry, amount=long_term)))
+            out.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term, currency=entry.currency)))
+    return out
 
 
 def withdrawal_entries(system: Any, person: Any, year: int) -> "tuple[frozenset[str], list[IncomeEntry]]":

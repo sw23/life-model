@@ -546,7 +546,7 @@ class TaxCoordinator:
             found = found if found is not None else _Passed()
             seen = _as_booked(other, entries)
             for unit in units:
-                hypothetical = tuple((m, e) for m, e in seen if any(m is u for u in unit.members))
+                hypothetical = _on_return(unit, seen)
                 inputs = TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
                 _collect_foreign_tax(found, other.country, other.compute(unit, self._year, inputs), unit, relief=False)
         return found
@@ -572,7 +572,7 @@ class TaxCoordinator:
             capped = self._capped_categories(system.country, other.country)
             seen = _as_booked(other, entries)
             for unit in units:
-                hypothetical = tuple((m, e) for m, e in seen if any(m is u for u in unit.members))
+                hypothetical = _on_return(unit, seen)
                 inputs = TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
                 result = other.compute(unit, self._year, inputs)
                 own = {
@@ -594,7 +594,7 @@ class TaxCoordinator:
         income, with the income a treaty re-sources; for a residence system, the treaty caps of a citizenship system
         computed later, and that system's tax on its own source income where no treaty caps it."""
         currency = system.currency
-        hypothetical = tuple((member, entry) for member, entry in entries if any(member is m for m in unit.members))
+        hypothetical = _on_return(unit, entries)
         caps = self._source_caps(system, unit, plan)
         if not foreign and later is None and citizenship is None and not caps:
             return TaxInputs(hypothetical=hypothetical) if hypothetical else _NO_INPUTS
@@ -722,6 +722,16 @@ def _as_booked(system, entries):
     from .cross_border.accounts import prospective_entries_for
 
     return prospective_entries_for(system, entries)
+
+
+def _on_return(unit: FilingUnit, entries) -> tuple:
+    """The hypothetical ``entries`` that are on ``unit``'s return
+    (:func:`~life_model.cross_border.accounts.prospective_entries_of`)."""
+    if not entries:
+        return ()
+    from .cross_border.accounts import prospective_entries_of
+
+    return prospective_entries_of(unit.members, entries)
 
 
 def registered_tax_systems() -> "list[TaxSystem]":
