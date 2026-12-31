@@ -23,10 +23,12 @@ class TestOpeningBasis(unittest.TestCase):
         self.assertEqual(opening_basis(500, None), 500.0)
         self.assertEqual(opening_basis(500, 200), 200.0)
 
-    def test_it_must_fit_the_balance(self):
-        for basis in (-1, 501):
-            with self.subTest(basis), self.assertRaisesRegex(ValueError, "roth_basis .* must be between 0 and"):
-                opening_basis(500, basis, "roth_basis")
+    def test_it_is_not_negative(self):
+        with self.assertRaisesRegex(ValueError, "roth_basis -1.00 must not be negative"):
+            opening_basis(500, -1, "roth_basis")
+
+    def test_it_is_more_than_the_balance_after_a_loss(self):
+        self.assertEqual(opening_basis(500, 501), 501.0)
 
 
 class TestContributionsFirst(unittest.TestCase):

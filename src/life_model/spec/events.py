@@ -25,7 +25,8 @@ and before its bills are paid, so an event's cash, salary, state and marriage ef
 the month it is dated (and to that year's return). Events in the same month fire by day (default
 day 1), then anchors before their dependents, then in canonical order, except that one which names an
 account or a job that another event of the day adds fires after it
-(:class:`~life_model.spec.firing.FiringOrder`; not the events a country fragment declares).
+(:class:`~life_model.spec.firing.FiringOrder`; a country's own events too, by the fields that their fragment declares in
+``SpecFragment.event_accounts``).
 The builder never creates a past-dated ``LifeEvent`` (see
 :mod:`life_model.spec.builder`).
 
@@ -57,7 +58,7 @@ from ..lifeevents import LifeEvent
 from ..model import Event
 from . import fragments
 from . import schema as s
-from .firing import FiringOrder
+from .firing import FiringOrder, along
 from .loans import down_payment
 from .residence import household_default, residence_country, residences
 
@@ -99,72 +100,75 @@ class EventTiming:
     def __init__(self, builder: "_Builder"):
         self.builder = builder
         self.by_id: dict[str, Any] = {e.id: e for e in builder.spec.events if e.id is not None}
+        #: What the dates resolve to, by the event's ``id()`` (:func:`~life_model.spec.firing.along`).
         self._years: dict[int, int] = {}
+        self._months: dict[int, int | None] = {}
+        self._days: dict[int, int | None] = {}
+        self._depths: dict[int, int] = {}
 
-    def depth(self, event, stack: tuple = ()) -> int:
+    def depth(self, event) -> int:
         """How many relative anchors precede ``event`` (anchors fire first within a year)."""
-        rel = event.at.relative
-        if rel is None or id(event) in stack:
-            return 0
-        anchor = self.by_id.get(rel.after)
-        return 0 if anchor is None else 1 + self.depth(anchor, (*stack, id(event)))
+        return along(event, self.by_id, self._depths, lambda _, before: 0 if before is None else before + 1)
 
-    def year_of(self, event, stack: tuple = ()) -> int:
+    def year_of(self, event) -> int:
         """The resolved year of a spec event."""
-        key = id(event)
-        if key not in self._years:
-            if key in stack:
-                raise ValueError(f"relative event timing has a cycle through {event.id!r}")
-            self._years[key] = self.resolve(event.at, event.person, (*stack, key))
-        return self._years[key]
 
-    def resolve(self, at: s.At, default_person: str | None, stack: tuple = ()) -> int:
+        def year_after(each, anchors_year: int | None) -> int:
+            relative = each.at.relative
+            if relative is None:
+                return self.resolve(each.at, each.person)
+            if relative.after not in self.by_id:
+                raise ValueError(f"relative event anchor {relative.after!r} does not exist")
+            if anchors_year is None:
+                raise ValueError(f"relative event timing has a cycle through {relative.after!r}")
+            return anchors_year + relative.years
+
+        return along(event, self.by_id, self._years, year_after)
+
+    def resolve(self, at: s.At, default_person: str | None) -> int:
         """The calendar year of ``at`` (see the module docstring for the age semantics)."""
+        if at.relative is not None:
+            anchor = self.by_id.get(at.relative.after)
+            if anchor is None:
+                raise ValueError(f"relative event anchor {at.relative.after!r} does not exist")
+            return self.year_of(anchor) + at.relative.years
         if at.year is not None:
             return at.year
-        if at.age is not None:
-            person = self.builder.person(cast(str, at.person or default_person))
-            return person.get_year_at_age(at.age)
-        relative = cast(s.Relative, at.relative)
-        anchor = self.by_id.get(relative.after)
-        if anchor is None:
-            raise ValueError(f"relative event anchor {relative.after!r} does not exist")
-        return self.year_of(anchor, stack) + relative.years
+        person = self.builder.person(cast(str, at.person or default_person))
+        return person.get_year_at_age(at.age)
 
-    def month_of(self, event, stack: tuple = ()) -> int | None:
-        """The month a spec event fires in (None: the first simulated month of its year). A claim and ``die`` without
-        one happen in the person's birth month, and an event timed relative to them follows."""
-        month = self.resolve_month(event.at, event.person, stack)
-        if month is None and is_build_time(event):
-            person = self.builder.person(event.person)
-            model = self.builder.model
-            if (self.year_of(event), person.birth_month) > (model.start_year, model.start_month):
-                return person.birth_month
-        return month
+    def month_of(self, event) -> int | None:
+        """The month a spec event fires in (None: the first simulated month of its year): ``at.month``, else the birth month
+        for ``age`` timing, else the anchor's month. A claim and ``die`` without one happen in the person's birth month, and
+        an event timed relative to them follows."""
+
+        def month_after(each, anchors_month: int | None) -> int | None:
+            month = each.at.month if each.at.month is not None else anchors_month
+            if month is None and each.at.relative is None and each.at.age is not None:
+                month = self._birth_month(each)
+            if month is None and is_build_time(each):
+                model, birth = self.builder.model, self.builder.person(each.person).birth_month
+                if (self.year_of(each), birth) > (model.start_year, model.start_month):
+                    return birth
+            return month
+
+        return along(event, self.by_id, self._months, month_after)
+
+    def _birth_month(self, event) -> int | None:
+        """The month in which the person of an event at an ``age`` reaches it (None when it is only assumed)."""
+        person = self.builder.person(cast(str, event.at.person or event.person))
+        return None if getattr(person, "birth_month_assumed", True) else person.birth_month
 
     def day_of(self, event) -> int | None:
         """An explicit day or the day of a relative anchor in the same year and month."""
-        at = event.at
-        if at.day is not None:
-            return at.day
-        if at.relative is not None and at.relative.years == 0:
-            anchor = self.by_id[at.relative.after]
-            if self.month_of(anchor) == self.month_of(event):
-                return self.day_of(anchor)
-        return None
 
-    def resolve_month(self, at: s.At, default_person: str | None, stack: tuple = ()) -> int | None:
-        """``at.month``, else the birth month for ``age`` timing, else the anchor's month."""
-        if at.month is not None:
-            return at.month
-        if at.age is not None:
-            person = self.builder.person(cast(str, at.person or default_person))
-            return None if getattr(person, "birth_month_assumed", True) else person.birth_month
-        if at.relative is not None:
-            anchor = self.by_id.get(at.relative.after)
-            if anchor is not None and id(anchor) not in stack:
-                return self.month_of(anchor, (*stack, id(anchor)))
-        return None
+        def day_after(each, anchors_day: int | None) -> int | None:
+            if each.at.relative is None or each.at.day is not None or anchors_day is None:
+                return each.at.day
+            same = self.month_of(self.by_id[each.at.relative.after]) == self.month_of(each)
+            return anchors_day if same and each.at.relative.years == 0 else None
+
+        return along(event, self.by_id, self._days, day_after)
 
     def age_of(self, at: s.At, person_id: str) -> int:
         """The age the person reaches in the year of ``at``: ``at.age`` itself, or the inverse of
@@ -464,10 +468,14 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
 
 
 def _marry(builder: "_Builder", head, spouse, marriage: Any) -> None:
-    """Marry two people, unless one has died before the date."""
+    """Marry two people, unless one has died before the date or still has a living spouse."""
     for person in (head, spouse):
-        if person.is_deceased:
-            builder.model.event_log.add(Event(f"marriage of {head.name} and {spouse.name} skipped: {person.name} died"))
+        married = person.spouse is not None and not person.spouse.is_deceased
+        if person.is_deceased or married:
+            why = "died" if person.is_deceased else f"is married to {person.spouse.name}"
+            builder.model.event_log.add(
+                Event(f"marriage of {head.name} and {spouse.name} skipped: {person.name} {why}")
+            )
             return
     builder.marry(head, spouse, marriage)
 
@@ -757,21 +765,26 @@ def _reserve_cash(builder: "_Builder", person, event: s.ReserveCashEvent, name: 
 
 def _contribute(builder: "_Builder", person, account_id: str, amount: float) -> None:
     from ..charity.daf import DonorAdvisedFund
-    from ..policies import move_from_bank
+    from ..policies import contribute_once
 
     account = builder.built.items.get(account_id)
     if account is None:  # an account of somebody who died before opening it
         builder.model.event_log.add(Event(f"contribution skipped: {account_id} was never opened"))
         return
     if isinstance(account, DonorAdvisedFund):
-        available = min(amount, sum(a.balance for a in person.usable_bank_accounts))
+        model, banks = builder.model, person.usable_bank_accounts
+        if model.multi_currency:  # the amount is in the fund's currency, and the fund takes the donor's
+            cash = sum(model.fx.convert(bank.balance, bank.currency, account.currency) for bank in banks)
+            available = model.fx.convert(min(amount, cash), account.currency, person.currency)
+        else:
+            available = min(amount, sum(bank.balance for bank in banks))
         if available > 0:
             account.contribute(available)  # debits the bank itself
         return
     # Every other target goes through the policies' move: a contribution within a tax-advantaged
     # account's or 529's room, a brokerage lot, a fixed-income purchase or a bank transfer, each part
     # posted as a move between the household's own accounts rather than new money from outside.
-    move_from_bank(person, account, amount, cause=f"contribution to {account_id}")
+    contribute_once(person, account, amount, cause=f"contribution to {account_id}")
 
 
 def _elective_payroll(account) -> Any:

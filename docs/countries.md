@@ -268,6 +268,7 @@ is empty by default.
 | `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. |
 | `account_builders` | `{kind: (AccountBuild) -> account}` for each of `accounts`; an account of a kind without one is refused when the household is built. |
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
+| `event_accounts` | `{action: field names}`: the fields of `events` that name accounts by id (`{"fhsa_transfer": ("account", "to")}`). Such an event fires after the `add_account` event of its day that opens the account, and one dated before it is the validator error `event_order`. |
 | `public_pensions` | Public pension entry models with a `program` literal, items of `people[].public_pensions`. |
 | `elections` | Tax election models with an `election` literal (`schema.ElectionBase`), items of `tax_elections`. |
 | `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
@@ -277,6 +278,7 @@ is empty by default.
 | `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
+| `warning_codes` | The codes of the warnings that `checks` and `check_points` give. `meta.accepted_warnings` can name these beside the validator's own; a code nobody has is the error `unknown_warning_code`. |
 
 ### Which systems are asked, and in what currency
 

@@ -58,11 +58,34 @@ from .features import DONE, GUIDE, MISSING, PARTIAL, feature
 from .property import is_toronto, minimum_down_payment
 from .provinces import PROVINCES
 
-__all__ = ["EVENT_ACCOUNTS", "check_spec", "first_law", "needed_features"]
+__all__ = ["EVENT_ACCOUNTS", "WARNING_CODES", "check_spec", "first_law", "needed_features"]
 
 CA = "CA"
 US = "US"
 MONTHS = 12
+
+#: The codes of the Canadian warnings, of this module and of the other ``validate_*`` ones (``SpecFragment.warning_codes``).
+WARNING_CODES = (
+    "country_data_partial",
+    "cpp_child_credit_not_modeled",
+    "cpp_record_counted_twice",
+    "cpp_record_not_given",
+    "cpp_statement_above_maximum",
+    "down_payment_below_minimum",
+    "earlier_returns_not_given",
+    "fhsa_contributed_above_limits",
+    "first_home_money_after_closing",
+    "first_time_buyer_contradicted",
+    "first_time_buyer_not_given",
+    "hbp_limit_exceeded",
+    "municipal_tax_not_in_closing_cash",
+    "oas_residence_not_given",
+    "oas_residence_too_short",
+    "opening_room_not_given",
+    "public_pension_not_claimed",
+    "spousal_contributor_not_modeled",
+    "us_tax_without_credit",
+)
 
 #: Spec account models of U.S. kinds (a Canadian resident holding one needs ``cross_border``).
 _US_ACCOUNT_MODELS = (

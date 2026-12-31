@@ -4,6 +4,7 @@ tax:
     standard_deduction:
       single: 10000  # Lower deductions
       married_filing_jointly: 20000
+      head_of_household: 15000
     tax_brackets:
       single:
         - [0, 10000, 15]
@@ -21,6 +22,15 @@ tax:
         - [320001, 400000, 40]
         - [400001, 600000, 45]
         - [600001, .inf, 50]
+      # The single thresholds times the published ratio of the two statuses, in round thousands
+      head_of_household:
+        - [0, 14000, 15]
+        - [14001, 54000, 25]
+        - [54001, 85000, 30]
+        - [85001, 160000, 35]
+        - [160001, 200000, 40]
+        - [200001, 500000, 45]
+        - [500001, .inf, 50]
   state:
     tax_rate: 10.0  # Higher state tax
   fica:
