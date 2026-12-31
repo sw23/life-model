@@ -16,6 +16,7 @@ import mesa
 import pandas as pd
 from pandas.io.formats.style import Styler
 
+from . import interrupts
 from .config.config_set import ConfigSet
 from .config.financial_config import FinancialConfig
 from .config.models import CostLevels, MissingCostLevelsError
@@ -1334,6 +1335,7 @@ class LifeModel(mesa.Model):
             from the model only when read. ``spec`` (keyword-only) is recorded on the result.
         """
         while not self.is_finished:
+            interrupts.check()
             self.step()
         self.running = False
         return self.result(spec=spec)

@@ -241,6 +241,10 @@ Failure:
 
 Ctrl-C ends a command this way once it has started. In the first second or two, while Python is still importing the
 package, it ends the process with a traceback and no JSON object, as the interrupt it is (a shell shows 130 there too).
+One Ctrl-C is enough, also when it lands in a place where Python drops exceptions (a finalizer or the garbage collector):
+a run, or a study in the command's own process, then stops before the next simulated month or, after the last one,
+before it writes anything, and a study with worker processes stops within a fraction of a second. A command started with
+interrupts ignored (a background job of a shell script) goes on ignoring them.
 
 Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_year`,
 `final_net_worth`, `final_balances`, `totals`, `shortfall_years`, `conservation_failures`,
