@@ -22,26 +22,25 @@ from life_model.tests.test_survivor_benefits import START, _death, _person, _pin
 FRA_1957 = 66.5
 
 
+def _spec(people, end_year, *events, marriages=()):
+    return {
+        "spec_version": 2,
+        "meta": {
+            "name": "wedding",
+            "as_of": f"{START}-01",
+            "start_year": START,
+            "end_year": end_year,
+            "default_state": "FL",
+        },
+        "economy": {"mode": "fixed", "inflation_pct": 0, "wage_growth_pct": 0},
+        "people": people,
+        "relationships": {"marriages": list(marriages)},
+        "events": list(events),
+    }
+
+
 def _built(people, end_year, *events, marriages=()):
-    return _pin_tables(
-        api.build(
-            {
-                "spec_version": 2,
-                "meta": {
-                    "name": "wedding",
-                    "as_of": f"{START}-01",
-                    "start_year": START,
-                    "end_year": end_year,
-                    "default_state": "FL",
-                },
-                "economy": {"mode": "fixed", "inflation_pct": 0, "wage_growth_pct": 0},
-                "people": people,
-                "relationships": {"marriages": list(marriages)},
-                "events": list(events),
-            },
-            collect="month",
-        )
-    )
+    return _pin_tables(api.build(_spec(people, end_year, *events, marriages=marriages), collect="month"))
 
 
 def _checks(result):
@@ -170,6 +169,67 @@ class TestWeddingInTheRun(unittest.TestCase):
         again = _pin_tables(build_model(spec))
         checks = _checks(again.run())
         self.assertEqual(checks["b", 2031, 6], 1352)
+
+
+class TestSavedAroundAWedding(unittest.TestCase):
+    """``relationships.marriages[].month`` keeps the month of a wedding in a saved household, so what is left to wait and
+    the reduction are the same after loading it."""
+
+    def _saved_at(self, period, wedding, end_year=2030):
+        """``(checks of the whole run from period on, those of the household saved at period, its spec, its events)``."""
+        people = TestWeddingInTheRun()._people
+        whole = _checks(_built(people(), end_year, wedding).run())
+        model = _built(people(), end_year, wedding)
+        while (model.year, model.month) < period:
+            model.step()
+        spec = spec_from_model(model)
+        again = _pin_tables(build_model(spec))
+        result = again.run()
+        left = {key: amount for key, amount in whole.items() if key[1:] >= period}
+        return left, _checks(result), spec, [str(e.message) for e in again.event_log.list]
+
+    def test_the_benefit_starts_and_is_reduced_as_in_the_whole_run(self):
+        # December 2028: paid from December 2029. November 2026: from November 2027, reduced for the 7 months to FRA.
+        for wedding, saves in {
+            (2028, 12): [(2029, 1), (2029, 6)],
+            (2026, 11): [(2026, 12), (2027, 1), (2027, 12), (2028, 2)],
+        }.items():
+            for period in saves:
+                with self.subTest(wedding=wedding, saved=period):
+                    left, again, spec, events = self._saved_at(period, _wedding(*wedding))
+                    marriage = spec.relationships.marriages[0]
+                    self.assertEqual((marriage.year, marriage.month), wedding)
+                    self.assertEqual(again, left)
+                    self.assertFalse([message for message in events if "married" in message])
+
+    def test_a_household_saved_twice_keeps_the_month(self):
+        _, _, spec, _ = self._saved_at((2029, 3), _wedding(2028, 12))
+        self.assertEqual(spec_from_model(build_model(spec)).relationships.marriages[0].month, 12)
+
+    def test_a_marriage_with_only_a_year_is_saved_with_only_a_year(self):
+        model = _built(TestWeddingInTheRun()._people(), 2027, marriages=[{"spouses": ["b", "c"], "year": 2025}])
+        marriage = spec_from_model(model).relationships.marriages[0]
+        self.assertEqual((marriage.year, marriage.month), (2025, None))
+        self.assertNotIn("month", marriage.model_dump(exclude_none=True))
+
+    def test_a_marriage_in_the_first_year_is_logged_only_from_its_first_month(self):
+        for month, logged in ((1, 1), (None, 1)):
+            with self.subTest(month=month):
+                marriage = {"spouses": ["b", "c"], "year": START, "month": month}
+                model = _built(TestWeddingInTheRun()._people(), START, marriages=[marriage])
+                married = [e for e in model.event_log.list if "married" in str(e.message)]
+                self.assertEqual(len(married), logged)
+
+    def test_the_month_is_for_a_wedding_before_the_run(self):
+        for year, month in ((START, 2), (START + 1, 3), (None, 3)):
+            with self.subTest(year=year, month=month):
+                spec = _spec(TestWeddingInTheRun()._people(), 2030, marriages=[_marriage(year, month)])
+                found = [f for f in api.validate(spec) if f.path == "relationships.marriages[0].month"]
+                self.assertEqual([f.code for f in found], ["marriage_month_after_start" if year else "marriage_month"])
+
+
+def _marriage(year, month):
+    return {"spouses": ["b", "c"], "year": year, "month": month}
 
 
 if __name__ == "__main__":

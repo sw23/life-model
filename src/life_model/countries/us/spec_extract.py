@@ -16,7 +16,7 @@
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
 * ``person``: the standing Roth conversion (``roth_conversion``);
-* ``marriage``: the year of a marriage a Social Security spousal benefit depends on;
+* ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
 * ``household``: the ``estimated_payments`` entries.
 """
 
@@ -372,9 +372,17 @@ def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, f
 
 
 def marriage_fields(context: Any) -> dict[str, Any]:
-    """The year of the marriage, when it is known and a spousal benefit of either spouse depends on it."""
+    """The year of the marriage, and the month of a wedding in the run or of one given with it, when they are known: to a
+    spouse's U.S. record, or without a month to a Social Security claim."""
+    from .profile import us_record
+
+    records = [us_record(person) for person in (context.person, context.item)]
+    for record in records:
+        if record is not None and record.marriages and record.marriages[-1][1] is not None:
+            year, month = record.marriages[-1][1]
+            return {"year": year, "month": month}
     claims = [person.social_security for person in (context.person, context.item)]
-    years = [claim.married_in[0] for claim in claims if claim and claim.spousal_benefit and claim.married_in]
+    years = [claim.married_in[0] for claim in claims if claim is not None and claim.married_in is not None]
     return {"year": years[0]} if years else {}
 
 

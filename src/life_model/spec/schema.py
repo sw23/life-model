@@ -3757,12 +3757,20 @@ class Person(SpecModel):
 class Marriage(SpecModel):
     """A marriage. The first spouse listed is the head of the joint tax unit."""
 
+    _OMIT_WHEN_NONE = ("month",)
+
     spouses: tuple[Identifier, Identifier] = spec_field(description="The two person ids; the first is the head.")
     year: Year | None = spec_field(
         None,
         description="Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. "
-        "In the U.S. a Social Security spousal_benefit starts no sooner than a year after January of it.",
+        "In the U.S. a Social Security spousal_benefit starts no sooner than a year after the wedding.",
         unit="year",
+    )
+    month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
+        None,
+        description="The month of the wedding in year (1-12), for one from before the run or in its first month; a later "
+        "wedding with a month is a 'marry' event. Unset: January.",
+        unit="month",
     )
 
 

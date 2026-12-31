@@ -109,7 +109,7 @@ class USProfile(CountryProfile):
         #: Whether the person's estate owed federal estate tax (set at the death).
         self.estate_tax_due: bool = False
         #: The person's marriages in the run, in order: each spouse, and the ``(year, month)`` of the wedding, None for a
-        #: marriage from the start.
+        #: marriage from before the run that gives no month.
         self.marriages: list[tuple[Person, tuple[int, int] | None]] = []
         #: The HSAs opened for the person, whoever has them now: they state the person's HDHP coverage.
         self.hsas_opened: list[HealthSavingsAccount] = []

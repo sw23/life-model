@@ -1474,9 +1474,10 @@ class _Builder:
         for marriage in spec.relationships.marriages:
             if marriage.year is None or marriage.year <= self.model.start_year:
                 head, spouse = (self.person(pid) for pid in marriage.spouses)
-                # A marriage before the first simulated year (or undated) is starting state, not an event of
-                # the run; one dated in the start year is logged as that year's event.
-                self.marry(head, spouse, marriage, log_event=marriage.year == self.model.start_year)
+                # A marriage before the first simulated year (or undated), or in an earlier month of it, is starting
+                # state, not an event of the run; another one of the start year is logged as that year's event.
+                now = marriage.year == self.model.start_year and marriage.month in (None, self.model.start_month)
+                self.marry(head, spouse, marriage, log_event=now)
 
         life_events = ev.compile_events(self, timing)
         if life_events:

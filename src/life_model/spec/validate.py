@@ -2418,6 +2418,7 @@ class _SpecChecker:
                 self.check_person_ref(pid, f"{path}.spouses[{k}]")
             if a == b:
                 self.error(path, "a person cannot marry themselves")
+            self.check_marriage_month(marriage, f"{path}.month")
             for pid in (a, b):
                 if pid in married:
                     self.error(path, f"{pid!r} is already married at {married[pid]}", code="married_twice")
@@ -2427,6 +2428,20 @@ class _SpecChecker:
             self.check_person_ref(widowed.person, f"{path}.person")
             if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
                 self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
+
+    def check_marriage_month(self, marriage: Any, path: str) -> None:
+        """Error on the ``month`` of a marriage without a year, or after the run's first month."""
+        if marriage.month is None:
+            return
+        if marriage.year is None:
+            self.error(path, "the month of a wedding without its year", "give the year too.", "marriage_month")
+        elif (marriage.year, marriage.month) > (self.start, self.start_month):
+            self.error(
+                path,
+                f"the wedding ({marriage.year}-{marriage.month:02d}) is after the start of the run",
+                "write it as a marry event with at: {year, month}.",
+                "marriage_month_after_start",
+            )
 
     def check_estimated_payments(self) -> None:
         """Each ``estimated_payments`` entry is a person's of the household, and a person has at most one."""

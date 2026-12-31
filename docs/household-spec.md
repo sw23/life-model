@@ -1472,7 +1472,8 @@ A marriage. The first spouse listed is the head of the joint tax unit.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `spouses` | list[string, string] |  | **required** |  | The two person ids; the first is the head. |
-| `year` | integer (optional) | year | — |  | Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. In the U.S. a Social Security spousal_benefit starts no sooner than a year after January of it. |
+| `year` | integer (optional) | year | — |  | Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. In the U.S. a Social Security spousal_benefit starts no sooner than a year after the wedding. |
+| `month` | integer (optional) | month | — |  | The month of the wedding in year (1-12), for one from before the run or in its first month; a later wedding with a month is a 'marry' event. Unset: January. |
 
 ## Widowed
 
