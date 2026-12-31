@@ -236,6 +236,24 @@ class TestASavedHousehold(unittest.TestCase):
         *_, mortgage = self._saved(255_375, 24)
         self.assertIsNone(mortgage.upfront_insurance)
 
+    def test_a_mortgage_without_it_does_not_name_it(self):
+        """The output-shape rule: a household that does not use the fields has neither in its saved spec."""
+        for months in (0, 12):
+            built = build_household(spec_of(_with_home(origination="2025-06")))
+            for _ in range(months):
+                built.model.step()
+            text = spec_from_model(built.model).model_dump_json()
+            self.assertIn('"mortgage"', text)
+            self.assertNotIn("upfront_insurance", text)
+
+
+def _with_home(start="2026-03", **mortgage) -> dict:
+    """A household that has a home of 300,000 when the run starts."""
+    data = _household({**LOAN, "original_amount": 250_000, "pmi": False, **mortgage}, down_payment=50_000)
+    data["people"][0]["housing"] = [data["events"].pop()["home"]]
+    data["meta"]["start"] = start
+    return data
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2431,6 +2431,7 @@ class Mortgage(_LoanTerms):
     )
 
     CORE_CLASS = "Mortgage"
+    _OMIT_WHEN_NONE = ("upfront_insurance",)
 
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly",
