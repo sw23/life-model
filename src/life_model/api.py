@@ -144,8 +144,11 @@ def unreadable(error: Exception) -> str:
 
 
 def _read_data(source: "str | Path", what: str) -> Any:
-    """The data of a YAML or JSON file, or of YAML or JSON text (``source`` a ``str``); ``what`` names it in errors."""
+    """The data of a YAML or JSON file, or of YAML or JSON text (``source`` a ``str``); ``what`` names it in errors. A key
+    given twice in one place is one."""
     import yaml
+
+    from .spec.text import read_text
 
     name = what
     try:
@@ -153,8 +156,11 @@ def _read_data(source: "str | Path", what: str) -> Any:
             name = str(source)
             if not source.is_file():
                 raise FileNotFoundError(f"No such {what} file: {source}")
-            source = source.read_text(encoding="utf-8")
-        return yaml.safe_load(source)
+            return read_text(source.read_text(encoding="utf-8"), "json" if source.suffix.lower() == ".json" else "yaml")
+        if source.lstrip().startswith("{"):
+            with contextlib.suppress(json.JSONDecodeError):  # else it is a YAML mapping in braces
+                return read_text(source, "json")
+        return read_text(source, "yaml")
     except (yaml.YAMLError, ValueError) as error:
         raise InputError(f"{name}: {unreadable(error)}") from None
 
@@ -759,12 +765,14 @@ def parse_assignment(text: str) -> tuple[str, Any]:
     and flow collections such as ``{action: retire, ...}``)."""
     import yaml
 
+    from .spec.text import DuplicateKeyError, read_text
+
     if "=" not in text:
         raise InputError(f"Expected PATH=VALUE, got {text!r}")
     path, raw = text.split("=", 1)
     try:
-        value = yaml.safe_load(raw) if raw.strip() else ""
-    except yaml.YAMLError as error:
+        value = read_text(raw, "yaml") if raw.strip() else ""
+    except (yaml.YAMLError, DuplicateKeyError) as error:
         raise InputError(f"Cannot read the value of {path!r}: {unreadable(error)}") from None
     return path.strip(), value
 

@@ -44,8 +44,8 @@ U.S. dollar (`meta.reporting_currency: CAD`) also gets a `currency` key in its `
 formats its money in that currency (`CA$1,234`); a U.S. summary has no `currency` key.
 
 Seeds are 0 or more, `--workers` is at least 1, and the last year may not be before the first: anything else is
-invalid input (exit code 2), like a spec, change or records file that is not valid YAML or JSON. The message for such
-a file gives the line and column.
+invalid input (exit code 2), like a spec, change or records file that is not valid YAML or JSON, or that gives a key
+twice in one place (only the last would count). The message for such a file gives the line.
 
 ### `run`
 
