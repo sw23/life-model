@@ -601,7 +601,9 @@ Contribution limits are enforced per person per year and reset at year end:
 - `retirement.ira.contribution_limit` — one limit shared by a person's Roth and Traditional
   IRAs, plus the year's `limit_ira_catch_up` from age 50.
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus
-  `catch_up_amount` from `catch_up_age`. Employer contributions count against the same limit. Both are
+  `catch_up_amount` from `catch_up_age`. Employer contributions count against the same limit. It is
+  one limit for all of a person's HSAs, and spouses of whom either has family coverage share one family limit
+  (IRC §223(b)(5)): half each, or what the other does not plan to use. Both are
   prorated by the months of HDHP coverage an HSA states (`hdhp_start` / `hdhp_end`): a twelfth for each
   month covered (IRC §223(b)(2); Form 8889, lines 3 and 7). The last-month rule is not modelled (the
   engine has no testing period); an HSA without a coverage window is covered every month. A month the

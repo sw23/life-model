@@ -1451,7 +1451,10 @@ class HealthSavingsAccount(SpecModel):
     kind: Literal["hsa"]
     id: Identifier | None = _id_field("account")
     coverage: Literal["individual", "family"] = spec_field(
-        "individual", description="HDHP coverage tier (sets the limit).", core="HealthSavingsAccount.hsa_type"
+        "individual",
+        description="HDHP coverage tier (sets the limit). The limit is one for all of a person's HSAs, and spouses of whom "
+        "either has family coverage share one family limit: half each, or what the other does not plan to use.",
+        core="HealthSavingsAccount.hsa_type",
     )
     balance: NonNegativeMoney = spec_field(
         0.0, description="Balance.", unit="money", core="HealthSavingsAccount.balance"
@@ -1474,7 +1477,8 @@ class HealthSavingsAccount(SpecModel):
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Override of the annual contribution limit.",
+        description="Override of this account's annual contribution limit, whatever the person's other HSAs and their "
+        "spouse's take.",
         unit="money/year",
         core="HealthSavingsAccount.contribution_limit",
     )

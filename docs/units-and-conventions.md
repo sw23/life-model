@@ -164,7 +164,7 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   reached. Social Security claiming (`claim_age`, 62-70) defaults to the retirement age, and a claim before the
   40th credit waits for the quarter of that credit. A widow(er)'s
   benefit does not wait for that claim: it starts the month after the death, or at 60 (`survivor_claim_age` puts it
-  off), if both spouses have a `social_security` entry.
+  off), if the spouse who died had a `social_security` entry; the survivor needs none.
 - Years are inclusive: a run covers `start_year` (from `meta.start`'s month, default January)
   through `end_year`'s December, `end_year - start_year + 1` reporting years. Output rows describe
   the year's flows and its year-end balances.

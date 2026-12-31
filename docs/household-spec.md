@@ -666,11 +666,11 @@ Builds: `HealthSavingsAccount`.
 |---|---|---|---|---|---|
 | `kind` | `"hsa"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `coverage` | `"individual"` \\| `"family"` |  | `"individual"` | `HealthSavingsAccount.hsa_type` | HDHP coverage tier (sets the limit). |
+| `coverage` | `"individual"` \\| `"family"` |  | `"individual"` | `HealthSavingsAccount.hsa_type` | HDHP coverage tier (sets the limit). The limit is one for all of a person's HSAs, and spouses of whom either has family coverage share one family limit: half each, or what the other does not plan to use. |
 | `balance` | number | USD | `0.0` | `HealthSavingsAccount.balance` | Balance. |
 | `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `HealthSavingsAccount.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `employer_contribution_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.employer_contribution` | Employer contribution per year, deposited at each year start while the person has an active job. Prefer the job's payroll.hsa_employer_annual (paid per paycheck, as on the pay stub) and leave this unset: unset adds only the configured accounts.hsa.default_employer_contribution, which is 0 in the packaged defaults, so nothing is counted twice. Giving both is a validation error (hsa_employer_twice). |
-| `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of the annual contribution limit. |
+| `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of this account's annual contribution limit, whatever the person's other HSAs and their spouse's take. |
 | `hdhp_start` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_start` | First month of HDHP coverage (YYYY-MM). The year's limit and catch-up are a twelfth for each month covered (the last-month rule is not modelled). Unset: covered from before the run. |
 | `hdhp_end` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_end` | Last month of HDHP coverage, inclusive (YYYY-MM). Unset: covered from then on. |
 | `basis` | number (optional) | USD | — | `HealthSavingsAccount.basis` | Contribution basis (informational: HSA distributions are tax-free for medical costs). |

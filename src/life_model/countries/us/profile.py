@@ -107,6 +107,8 @@ class USProfile(CountryProfile):
         self.estate_exemption_used: float = 0.0
         #: Whether the person's estate owed federal estate tax (set at the death).
         self.estate_tax_due: bool = False
+        #: The month of a wedding in the run, ``(year, month)``; None for a marriage from the start.
+        self.married_in: tuple[int, int] | None = None
         #: The month of the last home sale whose gain, or part of it, was excluded (IRC §121(b)(3)).
         self.last_excluded_home_sale: tuple[int, int] | None = None
         #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
@@ -170,11 +172,14 @@ class USProfile(CountryProfile):
         """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`), and
         a wedding in the run is when a Social Security claim on the spouse's record can begin."""
         self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
-        claim = self.person.public_pension_claims.get("social_security") if self.person is not None else None
+        if self.person is None:
+            return
+        model = self.person.model
+        under_way = model.period > 0 or model.current_stage is not None
+        self.married_in = (model.year, model.month) if under_way else None
+        claim = self.person.public_pension_claims.get("social_security")
         if claim is not None:
-            model = claim.model
-            under_way = model.period > 0 or model.current_stage is not None
-            claim.note_marriage((model.year, model.month) if under_way else None)
+            claim.note_marriage(self.married_in)
 
     def on_widowhood_over(self) -> None:
         """A surviving spouse files jointly for the year of the death, then single (or, through the unit's grouping,

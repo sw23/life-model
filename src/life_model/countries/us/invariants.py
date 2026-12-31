@@ -58,10 +58,10 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
     catch-up) across a person's 401(k)s, 415(c) annual additions per employer (the dollar limit, without the
     catch-up), the shared IRA limit (plus the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
-    month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
+    month of HDHP coverage, over a person's HSAs and, for the family limit, over a couple's (:func:`_hsa_excess`). What somebody who died had contributed is held to their own limits, whoever has the
     account now."""
     from .accounts import job_401k_catch_up_limit, regular_401k_deferrals
-    from .agents.hsa import HealthSavingsAccount, HSAType
+    from .agents.hsa import HealthSavingsAccount
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
@@ -72,7 +72,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     people: dict[int | None, Any] = dict(ctx.people().items())
     deferrals: dict[int | None, float] = {}
     ira: dict[int | None, float] = {}
-    hsa: dict[int | None, tuple[float, list[tuple[float, int]]]] = {}
+    hsa: dict[int | None, tuple[float, list[Any]]] = {}
     # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions,
     # and whose they are.
     additions: dict[int | str, tuple[list[str], float, float, int | None]] = {}
@@ -93,12 +93,8 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
             elif isinstance(account, (TraditionalIRA, RothIRA)):
                 ira[person_id] = ira.get(person_id, 0.0) + amount
             elif isinstance(account, HealthSavingsAccount):
-                base = config.accounts.hsa.contribution_limit_family
-                if account.hsa_type != HSAType.FAMILY:
-                    base = config.accounts.hsa.contribution_limit
-                paid, coverages = hsa.get(person_id, (0.0, []))
-                months = account.eligible_months(ctx.year, people.get(person_id))
-                hsa[person_id] = (paid + amount, [*coverages, (base, months)])
+                paid, accounts = hsa.get(person_id, (0.0, []))
+                hsa[person_id] = (paid + amount, [*accounts, account])
     from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
     for entry in ctx.entries:
@@ -150,13 +146,49 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         age = age_of(person_id)
         limit = config.retirement.ira.contribution_limit + (params.limit_ira_catch_up if age and age >= 50 else 0)
         over(person_id, paid, limit, "IRA contributions")
-    hsa_config = config.accounts.hsa
-    for person_id, (paid, coverages) in hsa.items():
-        age = age_of(person_id)
-        catch_up = hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0
-        limit = max((base + catch_up) * (1.0 if months == 12 else months / 12) for base, months in coverages)
-        over(person_id, paid, limit, "HSA contributions")
+    for person_id, paid, limit, what in _hsa_excess(ctx.year, config.accounts.hsa, people, hsa):
+        over(person_id, paid, limit, what)
     return violations
+
+
+def _hsa_excess(
+    year: int, law: Any, people: "dict[int | None, Any]", paid_in: "dict[int | None, tuple[float, list[Any]]]"
+) -> "list[tuple[int | None, float, float, str]]":
+    """What ``paid_in`` (by person: the year's HSA contributions and the accounts they went to) has over a limit of the
+    ``law``, as ``(person, contributed, limit, what)``: a person's own (IRC §223(b)(1)-(3)), and the one family limit of
+    two spouses, without the catch-ups (§223(b)(5))."""
+    from .hsa_limit import catch_up_twelfths, hsa_months
+
+    def accounts(person: Any, partner: Any) -> list[Any]:
+        paid_into = paid_in.get(person.unique_id, (0.0, []))[1]
+        return list({id(a): a for a in [*paid_into, *([] if person.is_deceased else person.hsas)]}.values())
+
+    # Each one's spouse, or the one a death this year parted them from.
+    partners = {i: person.spouse or person.deceased_spouse_this_year for i, person in people.items()}
+    partners |= {partner.unique_id: people[i] for i, partner in partners.items() if partner is not None}
+    found, couples = [], {}
+    for person_id, (paid, paid_into) in paid_in.items():
+        person = people.get(person_id)
+        if person is None:  # no longer in the model: by the accounts alone
+            base = law.contribution_limit_family if any(a.is_family for a in paid_into) else law.contribution_limit
+            found.append(
+                (person_id, paid, base * max(a.eligible_months(year) for a in paid_into) / 12, "HSA contributions")
+            )
+            continue
+        # What a death in the year leaves over is no fault of the plan: the one who died is held to the whole year's.
+        months = hsa_months(person, partners.get(person_id), year, accounts, whole_year=True)
+        catch_up = catch_up_twelfths(person, year, months, law) / 12
+        own, shared = months.own_twelfths(law) / 12, law.contribution_limit_family * months.shared / 12
+        found.append((person_id, paid, own + shared + catch_up, "HSA contributions"))
+        if months.shared:
+            couple = frozenset((person_id, partners[person_id].unique_id))
+            of_both, limit, _ = couples.get(couple, (0.0, shared, person_id))
+            couples[couple] = (of_both + max(0.0, paid - catch_up - own), limit, person_id)
+    found += [
+        (person_id, paid, limit, "HSA contributions of a couple with family coverage")
+        for paid, limit, person_id in couples.values()
+    ]
+    return found
 
 
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:
