@@ -89,7 +89,8 @@ function withoutTerms(part: unknown, foreign: Foreign): unknown {
   if (typeof part !== "object" || part === null) return part;
   const kept = Object.entries(part).filter(([field]) => !foreign.fields.includes(field));
   return Object.fromEntries(
-    kept.map(([field, value]) => [field, typeof value === "string" ? own(own(foreign.values, field) ?? {}, value) ?? value : withoutTerms(value, foreign)]),
+    // (The names of someone's spending categories are their own words.)
+    kept.map(([field, value]) => [field, field === "categories" ? value : typeof value === "string" ? own(own(foreign.values, field) ?? {}, value) ?? value : withoutTerms(value, foreign)]),
   );
 }
 

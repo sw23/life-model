@@ -275,7 +275,7 @@ errors.
 
 | Code | What the spec has | What to do |
 |---|---|---|
-| `us_term_abroad` | `kind: iso` on an option of a job outside the U.S. The option was not income when it was exercised: a Canadian who exercised one for a gain of 50,000 in 2027 paid 17,172 of income tax that year, and 35,531 as `kind: nso` | Give `kind: nso` |
+| `us_term_abroad` | `kind: iso` on an option of a job outside the U.S. The option was not income when it was exercised: a Canadian who exercised one for a gain of 50,000 in 2027 paid 17,172 of income tax that year, and 35,531 as `kind: nso`. A U.S. citizen whose job is in Canada is refused too: as `nso` both returns tax the gain as pay, where the U.S. return counted it only for the minimum tax | Give `kind: nso` |
 | `us_term_abroad` | `instrument: i_bond` of an owner that the U.S. does not tax, on a holding without `country: US`. Its interest stayed untaxed until it was cashed: on 100,000 at 4%, income tax was 17,292 in 2026, against 18,500 for a CD | Give the holding `country: US`, or use another instrument |
 | `no_rrsp_account` | A `convert_rrsp_to_rrif` event without an `account`, of a person who (with a spouse) has no RRSP and no FHSA | Add the account, or remove the event |
 | `account_kind_country` | An account of a U.S. kind (`401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`) with another `country`. Without a `country` it is in the U.S., wherever its owner lives | Leave `country` out |
