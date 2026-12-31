@@ -56,6 +56,7 @@ from ..currency import UnknownCurrencyError, format_amount, format_money, get_cu
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
+from .firing import ADDED, FiringOrder, account_targets, event_items, event_targets
 from .residence import (
     SpecResidence,
     ambiguous_region,
@@ -749,7 +750,7 @@ class _SpecChecker:
                     if item.id is not None:
                         ids.setdefault(item.id, (p.id, collection, item))
         for event in self.spec.events:
-            for collection, item in _event_items(event):
+            for collection, item in event_items(event):
                 if item.id is not None:
                     ids.setdefault(item.id, (event.person, collection, item))
         return ids
@@ -772,7 +773,7 @@ class _SpecChecker:
                     claim(item.id, f"people[{i}].{collection}[{j}].id")
         for i, event in enumerate(self.spec.events):
             claim(event.id, f"events[{i}].id")
-            for collection, item in _event_items(event):
+            for collection, item in event_items(event):
                 claim(item.id, f"events[{i}].{collection}.id")
 
     def check_countries(self) -> None:
@@ -2093,7 +2094,6 @@ class _SpecChecker:
     def spouse_since(self, p: s.Person) -> tuple | None:
         """When ``p`` first has a spouse in the run, as a :meth:`firing_order`: ``()`` for a marriage in effect at the
         start, None without a marriage."""
-        by_id = {e.id: e for e in self.spec.events if e.id is not None}
         found: list[tuple] = []
         for marriage in self.spec.relationships.marriages:
             if p.id in marriage.spouses:
@@ -2102,7 +2102,7 @@ class _SpecChecker:
                 found.append(() if year is None or year <= self.start else (year, 1, 0))
         for event in self.spec.events:
             if isinstance(event, s.MarryEvent) and p.id in (event.person, event.spouse):
-                order = self.firing_order(event, by_id, self.positions[id(event)])
+                order = self.firing_order(event)
                 if order is not None:
                     found.append(order)
         return min(found, default=None)
@@ -2118,8 +2118,7 @@ class _SpecChecker:
         begins: tuple[int, int] | None = entered
         if account.in_payout:
             opened = next((e for e in self.spec.events if getattr(e, "account", None) is account), None)
-            by_id = {e.id: e for e in self.spec.events if e.id is not None}
-            order = () if opened is None else self.firing_order(opened, by_id, self.positions[id(opened)])
+            order = () if opened is None else self.firing_order(opened)
             covered = since == () or (since is not None and order is not None and since < order)
         elif widowed:
             return
@@ -2801,26 +2800,39 @@ class _SpecChecker:
 
         return {id(event): i for i, event in enumerate(_sorted(self.spec.events))}
 
-    def firing_order(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], position: int) -> tuple | None:
-        """A sort key matching the engine's firing order: the month an event is due, its stage, its day,
-        then the compiled order (undated before dated, anchors before dependents, canonical position).
-        An event applied to a running model comes after the others of its day. None when the date does not resolve."""
+    @functools.cached_property
+    def _firing(self) -> FiringOrder:
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        return FiringOrder(self.spec.events, lambda event: self._natural_order(event, by_id))
+
+    def firing_order(self, event: s.EventBase, *_: Any) -> tuple | None:
+        """A sort key matching the engine's firing order: the month an event is due, its stage, its day, then the
+        compiled order (:class:`~life_model.spec.firing.FiringOrder`). None when the date does not resolve. (The events by
+        id and the canonical position, which a caller may pass, are the checker's own.)"""
+        return self._firing.key(event)
+
+    def _natural_order(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> tuple[tuple, tuple] | None:
+        """The month, stage and day of ``event``, and its key by these, then undated before dated, anchors before
+        dependents, canonical position. An event applied to a running model comes after the others of its day."""
         from ..lifeevents import LIFE_EVENT_STAGES
         from .events import ACTION_STAGES
 
         year = self.resolve(event.at, event.person, by_id)
         if year is None:
             return None
-        month = self.event_month(event, by_id)
+        month, day = self.event_month(event, by_id), self.event_day(event, by_id) or 1
+        if isinstance(event, s.ConvertToRothEvent) and event.fill_bracket_pct is not None and month != 12:
+            month, day = 12, 1  # (it waits for the year's income)
         due = month if month is not None else (self.start_month if year == self.start else 1)
         depth, at, seen = 0, event.at, set()
         while at.relative is not None and at.relative.after in by_id and at.relative.after not in seen:
             seen.add(at.relative.after)
             depth, at = depth + 1, by_id[at.relative.after].at
-        stage = LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events"))
+        when = (year, due, LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events")), day)
+        position = self.positions[id(event)]
         if id(event) in self.live:
-            return (year, due, stage, self.event_day(event, by_id) or 1, 13, self.live[id(event)], position)
-        return (year, due, stage, self.event_day(event, by_id) or 1, month or 0, depth, position)
+            return when, (*when, 13, self.live[id(event)], position)
+        return when, (*when, month or 0, depth, position)
 
     def check_bridges(self, by_id: Mapping[str, s.EventBase]) -> None:
         """A bridge is drawn before it matures, and one with no maturity is repaid after its last draw: by a repayment, or
@@ -2833,10 +2845,7 @@ class _SpecChecker:
         ]
         if not lines:
             return
-        dated = [
-            (i, event, self.firing_order(event, by_id, self.positions[id(event)]))
-            for i, event in enumerate(self.spec.events)
-        ]
+        dated = [(i, event, self.firing_order(event)) for i, event in enumerate(self.spec.events)]
         for path, debt in lines:
             due = debt.maturity
             # When each draw fires (an opening balance: before every event), and each event that pays the line off.
@@ -2867,9 +2876,9 @@ class _SpecChecker:
         """An event acting on a home, an account or a job that another event adds must fire after it, and what a person
         has from the start cannot name one."""
         added_by = {
-            item.id: (event, _ADDED[collection])
+            item.id: (event, ADDED[collection])
             for event in self.spec.events
-            for collection, item in _event_items(event)
+            for collection, item in event_items(event)
             if item.id is not None
         }
         if not added_by:
@@ -2889,12 +2898,12 @@ class _SpecChecker:
                         "event_order",
                     )
         for i, event in enumerate(self.spec.events):
-            for field, target in _event_targets(event):
+            for field, target in event_targets(event):
                 if target not in added_by:
                     continue
                 source, noun = added_by[target]
-                mine = self.firing_order(event, by_id, self.positions[id(event)])
-                theirs = self.firing_order(source, by_id, self.positions[id(source)])
+                mine = self.firing_order(event)
+                theirs = self.firing_order(source)
                 if mine is not None and theirs is not None and mine < theirs:
                     self.error(
                         f"events[{i}].{field}",
@@ -3239,63 +3248,12 @@ def _loan_fix(field: str, message: str, loan) -> str:
     return "recheck it against the statement (see docs/units-and-conventions.md, loans)."
 
 
-def _event_items(event) -> list[tuple[str, Any]]:
-    """Items an event creates (with the collection they join)."""
-    items: list[tuple[str, Any]] = []
-    if isinstance(event, s.ChangeJobEvent) and event.new_job is not None:
-        items.append(("jobs", event.new_job))
-    if isinstance(event, s.StartRentalEvent):
-        items.append(("housing", event.rental))
-    if isinstance(event, s.BuyHomeEvent):
-        items.append(("housing", event.home))
-    if isinstance(event, s.AddAccountEvent):
-        items.append(("accounts", event.account))
-    return items
-
-
-#: What the collections an event can add to hold.
-_ADDED = {"housing": "home", "accounts": "account", "jobs": "job"}
-
-
-def _event_targets(event) -> list[tuple[str, str]]:
-    """The ``(field, id)`` of each home, account and job an event needs to be there."""
-    found: list[tuple[str, str | None]] = []
-    if isinstance(
-        event, s.MortgageRenewalEvent | s.MortgageMaturityEvent | s.MortgagePrepaymentEvent | s.SellHomeEvent
-    ):
-        found = [("home", event.home)]
-    elif isinstance(event, s.RefinanceEvent):
-        found = [("debt", event.debt)]
-    elif isinstance(event, s.EndRentalEvent):
-        found = [("rental", event.rental)]
-    elif isinstance(event, s.ContributeEvent | s.StopContributionEvent | s.ChangeContributionEvent):
-        found = [("account", event.account)]
-    elif isinstance(event, s.ReserveCashEvent):
-        found = [("bank", event.bank)]
-    elif isinstance(event, s.ConvertToRothEvent):
-        found = [("source", event.source), ("target", event.target)]
-    elif isinstance(event, s.ChangeJobEvent):
-        found = [("job", event.job)]
-    elif isinstance(event, s.AddAccountEvent):
-        found = [(f"account.{field}", target) for field, target in _account_targets(event.account)]
-    return [(field, target) for field, target in found if target is not None]
-
-
-def _account_targets(account) -> list[tuple[str, str | None]]:
-    """The job a 401(k) or a pension is of, and the account a pension's lump sum goes to."""
-    if isinstance(account, s.Job401k):
-        return [("job", account.job)]
-    if isinstance(account, s.Pension):
-        return [("job", account.job), ("rollover_account", account.rollover_account)]
-    return []
-
-
 def _opening_targets(person: s.Person) -> list[tuple[str, str]]:
     """The path under ``person`` and the id of each account and job that what they have from the start names."""
     found = [
         (f"accounts[{k}].{field}", target)
         for k, account in enumerate(person.accounts)
-        for field, target in _account_targets(account)
+        for field, target in account_targets(account)
     ]
     found += [
         (f"contribution_plans[{k}].account", plan.account) for k, plan in enumerate(person.contribution_plans or ())
