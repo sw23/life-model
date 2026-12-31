@@ -77,6 +77,16 @@ class TestAJobThatHasEnded(SavedHouseholdCase):
         self.assertEqual(sorted(e.action for e in saved[36].events), ["change_job", "one_time_expense"])
 
 
+class TestAJobAfterRetirement(SavedHouseholdCase):
+    def test_it_goes_on(self):
+        """John retires at 62 and takes a job at 64, which no retirement age ends."""
+        accounts = [bank(200_000), {"kind": "traditional_ira", "id": "ira", "balance": 90_000, "growth_pct": 5}]
+        john = person("John", "1965-06", accounts, jobs=[job(90_000)], retire=62)
+        again = event("change_job", "john", 2029, 9, new_job=job(80_000, id="next", company="Bargain Ben"))
+        saved = self.assert_goes_on(household(john, end=2034, events=[again]), 12, 30, 43, 44, 60)
+        self.assertEqual([saved[k].people[0].retirement_age for k in (12, 30, 60)], [62, 100, 100])
+
+
 class TestTwoPrimaryBankAccounts(SavedHouseholdCase):
     def test_a_widow_with_both_primary_accounts(self):
         """Both spouses' banks were primary: the survivor's own stays the primary one."""

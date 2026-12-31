@@ -60,6 +60,9 @@ from .builder import (
 from .residence import ambiguous_region, default_region_country
 from .year_to_date import DEFAULT_SOURCES, contributed_by_plan
 
+#: The retirement age written for somebody who works after theirs, whose jobs end by their own terms.
+WORKS_ON = 100
+
 #: Less than any amount that is written.
 _RESIDUE = 1e-6
 
@@ -625,7 +628,7 @@ class _Extractor:
             else f"{person.birth_year:04d}-{person.birth_month:02d}",
             birth_day=getattr(person, "birth_day", None),
             gender=person.gender.value,
-            retirement_age=person.retirement_age,
+            retirement_age=WORKS_ON if self.works_past_retirement(person) else person.retirement_age,
             residency=self.residency(person, default_state),
             prior_residence=self.prior_residence(person),
             citizenship=self.citizenship(person, self._first_period()),
@@ -948,6 +951,17 @@ class _Extractor:
         contributed = plan.contributed_ytd(self.start) if self.year_under_way else 0.0
         yearly = self.year_under_way and plan.source == "bank" and plan.amount_annual not in (None, MAX)
         return {"year_to_date": {"contributed": contributed}} if contributed or yearly else {}
+
+    def works_past_retirement(self, person) -> bool:
+        """Whether the person has reached their retirement age and has a job they took since, or takes one by an event to
+        come: on loading, that age would end it."""
+        if not person.retirement_triggered:
+            return False
+        pid = self.pid(person)
+        return any(not job.retired for job in person.jobs) or any(
+            isinstance(event, s.ChangeJobEvent) and event.person == pid and event.new_job is not None
+            for event in self.pending_sources()
+        )
 
     @staticmethod
     def without_plans_of_accounts(person: s.Person) -> s.Person:
