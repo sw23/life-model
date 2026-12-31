@@ -10,8 +10,8 @@ export interface AgentHost {
   engine(): Engine;
   /** The household on the page. */
   household(): Household;
-  /** Put another household on the page. */
-  replace(household: Household): void;
+  /** Show `household` on the page: the one there with a change, or another one. */
+  replace(household: Household, isAnother: boolean): void;
   /** What the household on the page comes to, once that has been simulated. */
   outcome(): Promise<RunOutcome>;
 }
@@ -30,6 +30,8 @@ export interface AgentTool {
 const READS_HOUSEHOLD = { readOnlyHint: true, untrustedContentHint: true };
 
 const describe = ({ path, message, fix }: Finding) => `${path ? `${path}: ` : ""}${message}${fix ? ` ${fix}` : ""}`;
+
+const CAN_UNDO = "The user can undo it until the page is closed or reloaded.";
 
 const errorsIn = (findings: Finding[]) => findings.filter(({ level }) => level === "error").map(describe);
 
@@ -55,13 +57,13 @@ function report({ real, findings, deaths }: RunOutcome): object {
 /** The tools the page offers to an AI agent in the browser. Changes go through the same checks as the form's. */
 export function agentTools(host: AgentHost): AgentTool[] {
   /** Show a household that the simulator accepts, and say what it comes to. */
-  const show = async (before: Household, next: Household, signal?: AbortSignal): Promise<object> => {
+  const show = async (before: Household, next: Household, isAnother: boolean, signal?: AbortSignal): Promise<object> => {
     const errors = errorsIn(await host.engine().validate(next));
     if (errors.length > 0) return { changed: false, errors };
     if (host.household() !== before)
       return { changed: false, errors: ["The household was edited on the page meanwhile. Read it again first."] };
     signal?.throwIfAborted();
-    host.replace(next);
+    host.replace(next, isAnother);
     return { changed: true, ...report(await host.outcome()) };
   };
 
@@ -130,7 +132,8 @@ export function agentTools(host: AgentHost): AgentTool[] {
       description:
         "Change the household on the page with a JSON merge patch, and return the new results. Name list items by id, " +
         'as in {"people": {"person_1": {"retirement_age": 62}}}; add to a list with a key ending in +, as in ' +
-        '{"events+": [...]}; remove with null. An invalid change is refused with the reasons. The user can undo it. ' +
+        '{"events+": [...]}; remove with null. An invalid change is refused with the reasons. ' +
+        `${CAN_UNDO} ` +
         "Use amounts the user has given.",
       inputSchema: {
         type: "object",
@@ -144,7 +147,7 @@ export function agentTools(host: AgentHost): AgentTool[] {
         await host.outcome().catch(() => {});
         const before = host.household();
         const { household, findings } = await host.engine().change(before, patch);
-        return household ? show(before, household, signal) : { changed: false, errors: errorsIn(findings) };
+        return household ? show(before, household, false, signal) : { changed: false, errors: errorsIn(findings) };
       },
     },
     {
@@ -152,7 +155,7 @@ export function agentTools(host: AgentHost): AgentTool[] {
       title: "Start from another household",
       description:
         "Replace the whole household on the page, and return the new results. Give a new one as YAML, or start from a " +
-        "simple new household or an example. The user can undo it.",
+        `simple new household or an example. ${CAN_UNDO}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -172,14 +175,14 @@ export function agentTools(host: AgentHost): AgentTool[] {
         const before = host.household();
         if (yaml !== undefined) {
           const { household, findings } = await host.engine().parse(String(yaml));
-          return household ? show(before, household, signal) : { changed: false, errors: errorsIn(findings) };
+          return household ? show(before, household, true, signal) : { changed: false, errors: errorsIn(findings) };
         }
         if (country !== undefined && !isCountry(country)) throw new Error(`country must be one of ${COUNTRY_CODES.join(", ")}.`);
         if (start_from === "new")
-          return show(before, newHousehold(new Date().getFullYear(), country ?? householdCountry(before)), signal);
+          return show(before, newHousehold(new Date().getFullYear(), country ?? householdCountry(before)), true, signal);
         const names = (await host.engine().catalog()).examples.map(({ name }) => name);
         if (!names.includes(String(start_from))) throw new Error(`start_from must be new, ${names.join(", ")}.`);
-        return show(before, await host.engine().example(String(start_from)), signal);
+        return show(before, await host.engine().example(String(start_from)), true, signal);
       },
     },
   ];

@@ -29,6 +29,7 @@ const error = (message: string): Finding => ({ level: "error", path: "people[0]"
 function page() {
   let household = newHousehold(2026);
   const shown: Household[] = [];
+  const others: Household[] = [];
   const outcome = (): RunOutcome => ({ findings: [], nominal: summary(household), real: summary(household), deaths: [] });
   const engine = {
     catalog: async () => ({ examples: [{ name: "couple", title: "", description: "" }], regions: {}, flatRates: { US: 5 }, rates: {} }),
@@ -40,16 +41,17 @@ function page() {
   const host: AgentHost = {
     engine: () => engine,
     household: () => household,
-    replace: (next) => {
+    replace: (next, isAnother) => {
       household = next;
       shown.push(next);
+      if (isAnother) others.push(next);
     },
     outcome: async () => outcome(),
   };
   const tools = agentTools(host);
   const call = (name: string, input: Record<string, unknown> = {}, options?: { signal: AbortSignal }) =>
     tools.find((tool) => tool.name === name)?.execute(input, options);
-  return { call, tools, shown, edit: (next: Household) => (household = next), engine };
+  return { call, tools, shown, others, edit: (next: Household) => (household = next), engine };
 }
 
 describe("the tools for AI agents", () => {
@@ -79,6 +81,19 @@ describe("the tools for AI agents", () => {
       final_net_worth: 60000,
     });
     expect(shown.map(({ people }) => people[0].retirement_age)).toEqual([60]);
+  });
+
+  it("tell the page when the household is another one, not this one changed", async () => {
+    const { call, others } = page();
+    await call("change_household", { patch: { retirement_age: 60 } });
+    expect(others).toEqual([]);
+    await call("replace_household", { start_from: "new" });
+    expect(others).toHaveLength(1);
+  });
+
+  it("say how long a change can be undone", () => {
+    for (const { name, description } of page().tools.filter(({ annotations }) => !annotations.readOnlyHint))
+      expect(description, name).toContain("The user can undo it until the page is closed or reloaded.");
   });
 
   it("keep both of two changes made at once", async () => {

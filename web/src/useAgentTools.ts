@@ -20,7 +20,8 @@ interface Page {
   household: Household;
   /** Null until the household is known to be in today's format. */
   simulation: Simulation | null;
-  onReplace(household: Household): void;
+  /** `isAnother` tells a household that takes the place of the one on the page from that one with a change. */
+  onReplace(household: Household, isAnother: boolean): void;
 }
 
 /** Offer the page to AI agents in the browser as WebMCP tools. */
@@ -55,8 +56,8 @@ export function useAgentTools(page: Page) {
         return engine;
       },
       household: () => latest.current.household,
-      replace: (household) => {
-        latest.current.onReplace(household);
+      replace: (household, isAnother) => {
+        latest.current.onReplace(household, isAnother);
         latest.current = { ...latest.current, household }; // so that outcome() waits for this one
       },
       outcome,

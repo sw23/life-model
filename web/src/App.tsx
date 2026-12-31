@@ -115,12 +115,16 @@ export function App() {
     failure: status.state === "failed" ? status.message : null,
     household,
     simulation: upgraded ? simulation : null,
-    onReplace: (next) => {
+    onReplace: (next, isAnother) => {
       setNotice((last) => ({
         message: "An AI agent in your browser changed this household.",
         undo: last?.undo ?? household, // what it was before the agent's first change
       }));
       history.set(next);
+      if (isAnother) {
+        setYear(null);
+        setBefore(null);
+      }
     },
   });
 
