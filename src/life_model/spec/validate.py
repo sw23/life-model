@@ -385,12 +385,17 @@ def _location(parts: tuple, in_file: bool) -> str:
 
 
 def _schema_findings(error: ValidationError) -> list[Finding]:
-    return [
-        Finding(
-            ERROR, _location(err["loc"], err["type"] == "extra_forbidden"), err["msg"], None, f"schema.{err['type']}"
-        )
-        for err in error.errors()
-    ]
+    findings = []
+    for err in error.errors():
+        unknown = err["type"] == "extra_forbidden"
+        fix = None
+        if unknown:
+            fix = (
+                f"check the spelling of {str(err['loc'][-1])!r} (docs/household-spec.md has the fields), or upgrade "
+                "life-model: a later version may have added it."
+            )
+        findings.append(Finding(ERROR, _location(err["loc"], unknown), err["msg"], fix, f"schema.{err['type']}"))
+    return findings
 
 
 def duplicate_key(error: DuplicateKeyError) -> Finding:

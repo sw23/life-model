@@ -74,6 +74,9 @@ export const FORM_FIXES: Record<string, string> = {
   prior_residence_too_long: "Correct “Years in Canada since 18”.",
   public_pension_not_claimed: "Enter the age at which it starts, if they will claim it.",
   rrsp_past_conversion_age: "Remove the RRSP under Accounts, and add a RRIF with what it holds.",
+  deferral_twice: "Keep one: set “{field}” to 0, or take the plan out with “Edit as text”.",
+  "schema.extra_forbidden":
+    "Check its spelling. If the household is from a later version of life-model, reload the page to get the newest one.",
 };
 
 /** Findings whose own message is about the text as well, or about how the simulator works. */
@@ -141,6 +144,8 @@ export const FORM_MESSAGES: Record<string, string> = {
     "The family benefits and credits of the first months are not paid, since the household does not have the tax returns that set them: {whose}.",
   oas_residence_not_given: "{name} has no years in Canada from before the simulation, so Old Age Security counts only those in it.",
   oas_residence_too_short: "{name} does not reach the {years} years in Canada that Old Age Security needs, so it pays nothing.",
+  deferral_twice: "A 401(k) has two amounts for the same savings: “{field}”, and a contribution plan that would take its place.",
+  "schema.extra_forbidden": "The household has a field that this version of the simulator does not know, at “{place}”.",
   prior_residence_too_long: "{years} years in Canada since 18 are more than {name} can have at {age}.",
   // What the simulator warned of in words that are not for visitors, and that has no text here.
   run: "The simulator warned of something in this household that this page has no words for, so check the results with care. To read the warning, save the household to a file and run it with the command line.",
@@ -171,6 +176,7 @@ export const LABELS: Record<string, string> = {
   up_to_pay_pct: "On savings up to",
   pretax_contrib_pct: "Pre-tax savings",
   roth_contrib_pct: "Roth savings",
+  after_tax_contrib_pct: "After-tax savings",
   rate_pct: "Interest rate",
   property_tax_pct: "Property tax",
   insurance_pct: "Insurance",
