@@ -371,6 +371,8 @@ class Person(LifeModelAgent):
 
         self.stat_money_spent = 0.0
         self.stat_taxes_paid = 0.0
+        # Their part of the tax on the last year's return, once it is settled (see _part_of_return).
+        self._tax_of_last_year = 0.0
         self.stat_bank_balance = 0.0
         self.stat_housing_costs = 0.0
         self.stat_interest_paid = 0.0
@@ -2283,16 +2285,58 @@ class Person(LifeModelAgent):
 
     def _debts_of_estate(self) -> float:
         """What this person's estate owes (deductible, IRC §2053(a)), in the reporting currency: end-of-life costs still
-        to be paid, unpaid bills, every debt of theirs with the interest accrued on it, and what a mortgage is above its
-        home's value (the rest is taken off the home, :meth:`_gross_estate_value`). A debt has one borrower, so all of it
-        is theirs. One discharged by the death is gone by now (:meth:`StudentLoan.discharge_at_death
-        <life_model.debt.student_loan.StudentLoan.discharge_at_death>`)."""
+        to be paid, unpaid bills, the tax due on returns already filed (:meth:`_filed_tax_balance`), every debt of theirs
+        with the interest accrued on it, and what a mortgage is above its home's value (the rest is taken off the home,
+        :meth:`_gross_estate_value`). A debt has one borrower, so all of it is theirs. One discharged by the death is gone
+        by now (:meth:`StudentLoan.discharge_at_death <life_model.debt.student_loan.StudentLoan.discharge_at_death>`).
+
+        Simplification: the tax on the income of the year of the death is left out, since that return is figured in
+        December."""
         total = self._estate_value(self._unpaid_final_expenses, self) + self._estate_value(self.debt, self)
+        total += self._filed_tax_balance(refund=False)
         total += sum(self._estate_value(debt.owed, debt) for debt in self.all_debts)
         for home in self.homes:
             if home.mortgage is not None:
                 total += self._estate_value(max(0.0, home.mortgage.owed - home.home_value), home)
         return total
+
+    def _filed_tax_balance(self, *, refund: bool) -> float:
+        """This person's part of the balances due (or, with ``refund``, of the refunds) on last year's returns that are
+        not settled yet, in every tax system, in the reporting currency.
+
+        A joint return's balance is recorded with one of the couple, but the estate has the decedent's part of it,
+        whichever of them that is (:meth:`_part_of_return`; Treas. Reg. §20.2053-6(f))."""
+        from ..tax_coordinator import registered_tax_systems
+        from .payment_unit import tax_balance
+
+        spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
+        total = 0.0
+        for system in registered_tax_systems():
+            own = tax_balance(self, system.balance_labels(self)[refund])
+            spouses = tax_balance(spouse, system.balance_labels(spouse)[refund]) if spouse is not None else 0.0
+            if own or spouses:
+                part = self._part_of_return(system, spouse)
+                mine = own if part is None else part * (own + spouses)
+                total += self.in_reporting(mine, system.currency)
+        return total
+
+    def _part_of_return(self, system, spouse: Optional["Person"]) -> float | None:
+        """This person's part (0 to 1) of last year's joint return with ``spouse`` in ``system``, None when they filed
+        none: their share of its tax, by each one's income. Simplifications: Treas. Reg. §20.2053-6(f) goes by the tax
+        each would have paid on a separate return, and takes off what each has paid already; here the payments, from
+        money the couple pool, count as made in the same proportion."""
+        if spouse is None:
+            return None
+        year, returns = self.model.year - 1, self.model.tax_returns
+        ids = (self.unique_id, spouse.unique_id)
+        for unit in returns.units_for_year(year):
+            if unit.system == system.country and set(ids) <= set(unit.member_ids):
+                split = returns.result((unit.system, year, unit.unit_id)).by_member
+                # A system that keeps its own records splits the tax in the members' stats.
+                taxes = [split.get(i, 0.0) for i in ids] if split else [p._tax_of_last_year for p in (self, spouse)]
+                mine, theirs = (max(0.0, tax) for tax in taxes)
+                return mine / (mine + theirs) if mine + theirs > 0 else 0.5
+        return None
 
     def _estate_value(self, value: float, holder) -> float:
         """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
@@ -2389,8 +2433,8 @@ class Person(LifeModelAgent):
             )
 
     def _gross_estate_value(self) -> float:
-        """Approximate estate value (account balances, cash held outside a bank, home equity, and what annuities and life
-        insurance pay others after the death), in the reporting currency.
+        """Approximate estate value (account balances, cash held outside a bank, home equity, tax refunds due, and what
+        annuities and life insurance pay others after the death), in the reporting currency.
 
         Revocable-trust balances are included (the grantor keeps control, so they remain in the
         gross estate); irrevocable-trust balances are excluded — that exclusion is the modelable
@@ -2404,6 +2448,7 @@ class Person(LifeModelAgent):
             equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
             total += self._estate_value(max(0.0, equity), home)
         total += sum(self._estate_value(t.balance, t) for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
+        total += self._filed_tax_balance(refund=True)
         return total + self._left_by_contract_value()
 
     def _left_by_contract_value(self) -> float:
@@ -2871,6 +2916,7 @@ class Person(LifeModelAgent):
 
             close_person_rooms(self, self.model.year)
         self.income.clear()
+        self._tax_of_last_year = self.stat_taxes_paid
         for record in self._records():
             record.on_year_end()
 

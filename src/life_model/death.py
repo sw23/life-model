@@ -68,15 +68,15 @@ class Estate:
     """A decedent's estate, valued before anything is transferred.
 
     * ``inheritor``: who the rest of the estate passes to, or None for nobody;
-    * ``gross_value``: account balances, cash, home equity, revocable trusts, and what annuities
+    * ``gross_value``: account balances, cash, home equity, tax refunds due, revocable trusts, and what annuities
       (``Annuity.value_after_owner_death``) and the decedent's own life insurance pay others after the death, each
       converted into ``currency`` at the death month's rate before it is summed. A pension's survivor benefit is left
       out;
     * ``taxable_base``: the gross estate less the share passing to a surviving spouse, the unpaid final expenses and
-      the decedent's debts, in ``currency``: what an estate tax applies to (:meth:`taxable_base_in` gives it in a
-      tax system's currency);
+      the decedent's debts (the tax due on returns already filed among them), in ``currency``: what an estate tax
+      applies to (:meth:`taxable_base_in` gives it in a tax system's currency);
     * ``by_country``: the gross estate by the country of each asset's situs, in that country's currency, in the
-      order first found. Cash held outside a bank and life insurance paid to somebody have none;
+      order first found. Cash held outside a bank, a tax refund due and life insurance paid to somebody have none;
     * ``currency``: the currency ``gross_value`` and ``taxable_base`` are in (the reporting currency; None: the
       currency of whoever reads them);
     * ``marital_share`` and ``deductions``: the parts of ``taxable_base``'s reduction, in ``currency``: the value
