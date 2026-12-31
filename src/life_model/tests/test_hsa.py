@@ -72,8 +72,8 @@ class TestHSA(unittest.TestCase):
         self.assertEqual(hsa.contributions_ytd, 1200)
 
     def test_family_limit_higher_than_individual(self):
-        individual = HealthSavingsAccount(self.person, hsa_type=HSAType.INDIVIDUAL)
-        family = HealthSavingsAccount(self.person, hsa_type=HSAType.FAMILY)
+        individual = HealthSavingsAccount(_person_at(), hsa_type=HSAType.INDIVIDUAL)
+        family = HealthSavingsAccount(_person_at(), hsa_type=HSAType.FAMILY)
         self.assertGreater(family.annual_contribution_limit(), individual.annual_contribution_limit())
 
 

@@ -30,6 +30,7 @@ from .tax.federal import FilingStatus
 if TYPE_CHECKING:
     from ...people.person import Person
     from ...tax_system import ReturnHousehold
+    from .agents.hsa import HealthSavingsAccount
     from .tax.payments import EstimatedPayments
     from .tax.return_record import TaxReturn
 
@@ -107,6 +108,11 @@ class USProfile(CountryProfile):
         self.estate_exemption_used: float = 0.0
         #: Whether the person's estate owed federal estate tax (set at the death).
         self.estate_tax_due: bool = False
+        #: The person's marriages in the run, in order: each spouse, and the ``(year, month)`` of the wedding, None for a
+        #: marriage from before the run that gives no month.
+        self.marriages: list[tuple[Person, tuple[int, int] | None]] = []
+        #: The HSAs opened for the person, whoever has them now: they state the person's HDHP coverage.
+        self.hsas_opened: list[HealthSavingsAccount] = []
         #: The month of the last home sale whose gain, or part of it, was excluded (IRC §121(b)(3)).
         self.last_excluded_home_sale: tuple[int, int] | None = None
         #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
@@ -167,8 +173,18 @@ class USProfile(CountryProfile):
         return [*kept, ElectionTerm(SEPARATE_RETURNS, True, None, None)]
 
     def on_marriage(self, spouse: "Person") -> None:
-        """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`)."""
+        """A marriage starts married filing jointly (unless a spouse elects separate returns, :attr:`filing_status`), and
+        a wedding in the run is when a Social Security claim on the spouse's record can begin."""
         self.filing_status = FilingStatus.MARRIED_FILING_JOINTLY
+        if self.person is None:
+            return
+        model = self.person.model
+        under_way = model.period > 0 or model.current_stage is not None
+        month = (model.year, model.month) if under_way else None
+        self.marriages.append((spouse, month))
+        claim = self.person.public_pension_claims.get("social_security")
+        if claim is not None:
+            claim.note_marriage(month)
 
     def on_widowhood_over(self) -> None:
         """A surviving spouse files jointly for the year of the death, then single (or, through the unit's grouping,

@@ -16,6 +16,7 @@
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
 * ``person``: the standing Roth conversion (``roth_conversion``);
+* ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
 * ``household``: the ``estimated_payments`` entries.
 """
 
@@ -94,7 +95,7 @@ def social_security(context: Any) -> Any:
 
     person, pid = context.person, context.pid
     ss = person.social_security
-    if ss is None:
+    if ss is None or ss.is_survivor_only:
         return None
     claim = ss.withdrawal_start_age
     for record in context.extractor.build_time:
@@ -258,19 +259,22 @@ def accounts(context: Any) -> list:
             )
         )
     for account in person.hsas:
+        # What an inherited HSA says of coverage was the late spouse's: for the survivor it ended before the spec starts.
+        own = account.opened_for is person
         out.append(
             s.HealthSavingsAccount(
                 kind="hsa",
                 id=item_id(account),
-                coverage="family" if account.hsa_type.name == "FAMILY" else "individual",
+                coverage="family" if own and account.hsa_type.name == "FAMILY" else "individual",
                 balance=account.balance,
                 growth_pct=growth(account._growth_rate_override),
                 employer_contribution_annual=_none_if(
-                    account.employer_contribution, cfg.accounts.hsa.default_employer_contribution
+                    account.employer_contribution if own else 0.0,
+                    cfg.accounts.hsa.default_employer_contribution,
                 ),
-                contribution_limit_annual=account._contribution_limit_override,
-                hdhp_start=_coverage_month(account.hdhp_start),
-                hdhp_end=_coverage_month(account.hdhp_end),
+                contribution_limit_annual=account.own_override,
+                hdhp_start=_coverage_month(account.hdhp_start) if own else None,
+                hdhp_end=_coverage_month(account.hdhp_end if own else (extractor.start - 1, 12)),
                 basis=None if abs(account.contribution_basis - account.balance) < 0.005 else account.contribution_basis,
                 **invest(account),
                 **situs(account),
@@ -367,6 +371,25 @@ def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, f
     )
 
 
+def marriage_fields(context: Any) -> dict[str, Any]:
+    """The year of the marriage, and the month of a wedding in the run or of one given with it, when they are known: to a
+    spouse's U.S. record, or without a month to a Social Security claim. No date where it would only make a remarried
+    widow(er) wait: the spec does not keep the widow(er)'s benefit that waives the year of marriage."""
+    from .profile import us_record
+
+    claims = [person.social_security for person in (context.person, context.item)]
+    spousal = [claim for claim in claims if claim is not None and claim.spousal_benefit]
+    if spousal and all(claim.is_spousal_undated for claim in spousal):
+        return {}
+    records = [us_record(person) for person in (context.person, context.item)]
+    for record in records:
+        if record is not None and record.marriages and record.marriages[-1][1] is not None:
+            year, month = record.marriages[-1][1]
+            return {"year": year, "month": month}
+    years = [claim.married_in[0] for claim in claims if claim is not None and claim.married_in is not None]
+    return {"year": years[0]} if years else {}
+
+
 #: The U.S. extractors by extraction stage (``SpecFragment.extractors``).
 EXTRACTORS = {
     "meta": meta_fields,
@@ -378,6 +401,7 @@ EXTRACTORS = {
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
     "person": person_fields,
+    "marriage": marriage_fields,
     "household": household_fields,
 }
 

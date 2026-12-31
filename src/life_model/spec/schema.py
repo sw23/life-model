@@ -1451,7 +1451,10 @@ class HealthSavingsAccount(SpecModel):
     kind: Literal["hsa"]
     id: Identifier | None = _id_field("account")
     coverage: Literal["individual", "family"] = spec_field(
-        "individual", description="HDHP coverage tier (sets the limit).", core="HealthSavingsAccount.hsa_type"
+        "individual",
+        description="HDHP coverage tier (sets the limit). The limit is one for all of a person's HSAs, and spouses of whom "
+        "either has family coverage share one family limit: half each, or what the other does not plan to use.",
+        core="HealthSavingsAccount.hsa_type",
     )
     balance: NonNegativeMoney = spec_field(
         0.0, description="Balance.", unit="money", core="HealthSavingsAccount.balance"
@@ -1474,7 +1477,8 @@ class HealthSavingsAccount(SpecModel):
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
-        description="Override of the annual contribution limit.",
+        description="Override of this account's annual contribution limit, whatever the person's other HSAs and their "
+        "spouse's take.",
         unit="money/year",
         core="HealthSavingsAccount.contribution_limit",
     )
@@ -2990,8 +2994,9 @@ class SocialSecurity(SpecModel):
     )
     spousal_benefit: bool = spec_field(
         False,
-        description="Pay the spousal benefit once both spouses claim: half the spouse's PIA less the person's own "
-        "(with its delayed credits), reduced for each month before full retirement age.",
+        description="Pay the spousal benefit once both spouses claim and a year after the wedding: half the spouse's PIA "
+        "less the person's own (with its delayed credits), reduced for each month from its start to full retirement age. "
+        "A remarried widow(er) gets the larger of it and the survivor's benefit.",
         core="SocialSecurity.spousal_benefit",
     )
     fra_from_birth_year: bool = spec_field(
@@ -3752,11 +3757,20 @@ class Person(SpecModel):
 class Marriage(SpecModel):
     """A marriage. The first spouse listed is the head of the joint tax unit."""
 
+    _OMIT_WHEN_NONE = ("month",)
+
     spouses: tuple[Identifier, Identifier] = spec_field(description="The two person ids; the first is the head.")
     year: Year | None = spec_field(
         None,
-        description="Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event.",
+        description="Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. "
+        "In the U.S. a Social Security spousal_benefit starts no sooner than a year after the wedding.",
         unit="year",
+    )
+    month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
+        None,
+        description="The month of the wedding in year (1-12), for one from before the run or in its first month; a later "
+        "wedding with a month is a 'marry' event. Unset: January.",
+        unit="month",
     )
 
 

@@ -123,10 +123,11 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     catch-up) across a person's 401(k)s, 415(c) annual additions per employer (the dollar limit, without the
     catch-up), the shared IRA limit (plus the age-50 catch-up) and the return's compensation
     (:func:`_over_compensation`), and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for
-    every month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
+    every month of HDHP coverage, over a person's HSAs and, for the family limit, over a couple's
+    (:func:`_hsa_excess`). What somebody who died had contributed is held to their own limits, whoever has the
     account now."""
     from .accounts import job_401k_catch_up_limit, regular_401k_deferrals
-    from .agents.hsa import HealthSavingsAccount, HSAType
+    from .agents.hsa import HealthSavingsAccount
     from .agents.job401k import Job401kAccount
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
@@ -138,7 +139,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     deferrals: dict[int | None, float] = {}
     ira: dict[int | None, float] = {}
     ira_accounts: dict[int | None, list[Any]] = {}
-    hsa: dict[int | None, tuple[float, list[tuple[float, int]]]] = {}
+    hsa: dict[int | None, tuple[float, list[Any]]] = {}
     # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions,
     # and whose they are.
     additions: dict[int | str, tuple[list[str], float, float, int | None]] = {}
@@ -160,12 +161,8 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
                 ira[person_id] = ira.get(person_id, 0.0) + amount
                 ira_accounts.setdefault(person_id, []).append(account)
             elif isinstance(account, HealthSavingsAccount):
-                base = config.accounts.hsa.contribution_limit_family
-                if account.hsa_type != HSAType.FAMILY:
-                    base = config.accounts.hsa.contribution_limit
-                paid, coverages = hsa.get(person_id, (0.0, []))
-                months = account.eligible_months(ctx.year, people.get(person_id))
-                hsa[person_id] = (paid + amount, [*coverages, (base, months)])
+                paid, accounts = hsa.get(person_id, (0.0, []))
+                hsa[person_id] = (paid + amount, [*accounts, account])
     from .employer_plans import AFTER_TAX_401K_CAUSE, SELF_EMPLOYED_EMPLOYER_CAUSE
 
     for entry in ctx.entries:
@@ -217,13 +214,94 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         age = age_of(person_id)
         limit = config.retirement.ira.contribution_limit + (params.limit_ira_catch_up if age and age >= 50 else 0)
         over(person_id, paid, limit, "IRA contributions")
-    hsa_config = config.accounts.hsa
-    for person_id, (paid, coverages) in hsa.items():
-        age = age_of(person_id)
-        catch_up = hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0
-        limit = max((base + catch_up) * (1.0 if months == 12 else months / 12) for base, months in coverages)
-        over(person_id, paid, limit, "HSA contributions")
+    for person_id, paid, limit, what in _hsa_excess(ctx, config.accounts.hsa, people, hsa):
+        over(person_id, paid, limit, what)
     return violations + _over_compensation(ctx, ira, ira_accounts)
+
+
+def _hsa_excess(
+    ctx: YearContext, law: Any, people: "dict[int | None, Any]", paid_in: "dict[int | None, tuple[float, list[Any]]]"
+) -> "list[tuple[int | None, float, float, str]]":
+    """What ``paid_in`` (by person: the year's HSA contributions and the accounts they went to) has over a limit of the
+    ``law``, as ``(person, contributed, limit, what)``: a person's own (IRC §223(b)(1)-(3)), and the one family limit of
+    two spouses, without the catch-ups (§223(b)(5)).
+
+    What a wedding or a death leaves over is no fault of the plan: the contributions before it are held to the limit as it
+    stood then, and those that follow to what the event leaves."""
+    from ...ledger import account_label
+    from .hsa_limit import catch_up_twelfths, hsa_months
+    from .profile import us_profile
+
+    year, labels = ctx.year, {account_label(account) for _, accounts in paid_in.values() for account in accounts}
+    owners = ctx.agents_by_label()
+    entries = [e for e in ctx.entries if e.kind == FlowKind.CONTRIBUTION.value and e.to_account in labels]
+    paid = [(_contributor(e, owners.get(e.to_account)), e.month or 1, e.amount) for e in entries]
+
+    def through(person: Any, month: int) -> float:
+        return sum(amount for who, when, amount in paid if who == person.unique_id and when <= month)
+
+    def limits(person: Any, known: tuple[int, int]) -> tuple[float, dict[Any, float]]:
+        """The person's own limit and, by spouse, the ones shared, as known in a month."""
+        months = hsa_months(person, year, known)
+        own = (months.own_twelfths(law) + catch_up_twelfths(person, year, months, law)) / 12
+        return own, {spouse: months.shared_with(spouse, law) for spouse in months.shared}
+
+    def of_shared(person: Any, spouse: Any, month: int, known: tuple[int, int]) -> float:
+        """What the person's contributions through ``month`` use of the limit shared with ``spouse``."""
+        own, shared = limits(person, known)
+        return max(0.0, through(person, month) - own - sum(v for other, v in shared.items() if other is not spouse))
+
+    def one(person: Any, before: int, month: int, known: tuple[int, int]) -> tuple[float, float]:
+        own, shared = limits(person, known)
+        return through(person, month), max(own + sum(shared.values()), through(person, before))
+
+    def couple(person: Any, spouse: Any, before: int, month: int, known: tuple[int, int]) -> tuple[float, float]:
+        shared = limits(person, known)[1].get(spouse, 0.0)
+        if not shared:
+            return 0.0, 0.0
+        both = (person, spouse), (spouse, person)
+        used, earlier = (sum(of_shared(*pair, m, known) for pair in both) for m in (month, before))
+        return used, max(shared, earlier)
+
+    def excess(check: Any, events: "list[tuple[int, int]]") -> tuple[float, float] | None:
+        """``(contributed, limit)`` of the first stretch of the year that has too much, or None."""
+        # In the month of an event a paycheck comes before it, and a contribution from the bank after it.
+        stretches = []
+        for month in sorted({month for y, month in events if y == year}):
+            stretches += [(month - 1, (month - 1,)), (month, (month - 1, month))]
+        before = 0
+        for month, knowns in [*stretches, (12, (12,))]:
+            stretch = [check(before, month, (year, known)) for known in knowns]
+            if all(used > limit + MONEY_TOLERANCE for used, limit in stretch):
+                return min(stretch, key=lambda pair: pair[0] - pair[1])
+            before = month
+        return None
+
+    def weddings_and_deaths(person: Any) -> "list[tuple[int, int]]":
+        """Those of the person and of everybody they have been married to."""
+        marriages = us_profile(person).marriages
+        months = [wedding for _, wedding in marriages if wedding is not None]
+        return [*months, *(p.death_period for p in [person, *(s for s, _ in marriages)] if p.is_deceased)]
+
+    found: list[tuple[int | None, float, float, str]] = []
+    couples: set[frozenset[int]] = set()
+    for person_id in paid_in:
+        person = people.get(person_id)
+        if person is None:
+            continue
+        over = excess(lambda *stretch, p=person: one(p, *stretch), weddings_and_deaths(person))
+        if over is not None:
+            found.append((person_id, *over, "HSA contributions"))
+        for spouse, _ in us_profile(person).marriages:
+            pair = frozenset((person.unique_id, spouse.unique_id))
+            if pair in couples:
+                continue
+            couples.add(pair)
+            events = [*weddings_and_deaths(person), *weddings_and_deaths(spouse)]
+            over = excess(lambda *stretch, p=person, s=spouse: couple(p, s, *stretch), events)
+            if over is not None:
+                found.append((person_id, *over, "HSA contributions of a couple with family coverage"))
+    return found
 
 
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:

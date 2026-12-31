@@ -12,8 +12,10 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ..accounts import US_HSA
 from ..health import medicare_from
+from ..hsa_limit import contributed, hsa_limit
 from ..income_rules import EMPLOYER_HSA_MEMO, add_deduction
 from ..person_rules import withdraw_from_hsas
+from ..profile import us_profile
 from .base import TaxAdvantagedAccount
 
 
@@ -28,6 +30,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
     STATS_OWNED = frozenset({"stat_hsa_balance"})
     BALANCE_STAT = "stat_hsa_balance"
     kind = US_HSA
+    limit_group = US_HSA.rules.room.limit_group  # one limit for all the owner's HSAs
 
     basis: ContributionsFirst
     #: Contributions still in the account.
@@ -59,18 +62,23 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
 
         The limit is the year's for the months of HDHP coverage (IRC §223(b)(2)): a twelfth of the self-only or
         family limit, and of the age-55 catch-up, for each month from ``hdhp_start`` to ``hdhp_end`` (Form 8889,
-        line 3 worksheet and line 7). Unset, the owner is covered every month. A month the owner is entitled to
+        line 3 worksheet and line 7). Unset, the owner is covered every month. It is one limit for all the owner's
+        HSAs, and spouses with family coverage share one family limit
+        (:mod:`~life_model.countries.us.hsa_limit`). A month the owner is entitled to
         Medicare is not an eligible month (§223(b)(7)): for an owner with Medicare, from the month of the Medicare
         eligibility age. The last-month rule (§223(b)(8)) is not modelled: the engine has no testing period.
 
-        At the owner's death a spouse takes the HSA over; left to anyone else it ends, and its value is that person's
+        At the owner's death a spouse takes the HSA over as their own, under their own coverage and limit: the coverage
+        and ``contribution_limit_annual`` given here, and the employer's contribution, were those of the person it was
+        opened for (:attr:`opened_for`). Left to anyone else it ends, and its value is that person's
         income for the year (§223(f)(8)).
 
         Args:
             owner: The person who owns this HSA.
             hsa_type: Type of HSA (Individual or Family).
             balance: Current HSA balance.
-            contribution_limit_annual: Override for the annual contribution limit. Uses the year/age/tier indexed limit when None.
+            contribution_limit_annual: Override for this account's annual contribution limit, whatever the owner's other
+                HSAs and spouse contribute. Uses the year's limit when None.
             employer_contribution_annual: A yearly employer contribution deposited at each year start
                 while the owner has an active W-2 job (prefer
                 ``PayrollDeductions(hsa_employer_annual=)``, paid per paycheck). Uses the configured
@@ -109,38 +117,67 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         self.hdhp_start, self.hdhp_end = start, end
         self._contribution_limit_override = contribution_limit
         self.employer_contribution = employer_contribution
+        #: Whose HDHP coverage, limit override and employer contribution the account states: its first owner.
+        self.opened_for = person
+        us_profile(person).hsas_opened.append(self)
+        #: This year's contributions by whose they were (``unique_id``: at a death the account goes on with the spouse) and
+        #: when: 0 for the start of the year, else the month.
+        self.contributed_by: dict[int, dict[int, float]] = {}
+        #: The year's total of each of them, added up as the contributions came in.
+        self.contributed_ytd_by: dict[int, float] = {}
         self.model.registries.hsa_accounts.register(person, self)
 
+    @property
+    def own_override(self) -> float | None:
+        """The account's ``contribution_limit_annual``, None without one or once a surviving spouse has the account."""
+        return self._contribution_limit_override if self.person is self.opened_for else None
+
     def annual_contribution_limit(self) -> float:
-        """Self-only or family limit for the year, plus the age-55 catch-up, for the months of HDHP coverage
-        (:meth:`eligible_months`, a twelfth each; the override, when given, as given).
+        """The owner's limit for the year over all of their HSAs, employer contributions included
+        (:func:`~life_model.countries.us.hsa_limit.hsa_limit`), or this account's own override as given."""
+        return hsa_limit(self.person) if self.own_override is None else self.own_override
 
-        Employer contributions count against this same limit (they are deducted from the room in
-        :meth:`step`). The limit is the kind's rule (``countries.us.accounts.US_HSA_LIMIT``).
-        """
-        limit = super().annual_contribution_limit()
-        if self._contribution_limit_override is not None:
-            return limit
-        months = self.eligible_months(self.model.year)
-        return limit if months == 12 else limit * months / 12
+    def counted_contributions(self) -> float:
+        """What counts against :meth:`annual_contribution_limit` this year: the contributions to all the owner's HSAs, or
+        with an override to this one."""
+        return contributed(self.person) if self.own_override is None else self.contributions_ytd
 
-    def eligible_months(self, year: int, person: "Person | None" = None) -> int:
-        """The months of ``year`` ``person`` (the owner, or the one they had the account from) is an eligible individual: covered by the HDHP (``hdhp_start`` to
-        ``hdhp_end``) and not entitled to Medicare (IRC §223(b)(7)), which the engine takes to be from the month the
-        owner reaches the Medicare eligibility age when the household gives them Medicare (``Person.medicare``)."""
-        person = person or self.person
-        end = self.hdhp_end
-        if person.medicare:
-            year_of, month_of = medicare_from(person)
-            last = (year_of - 1, 12) if month_of == 1 else (year_of, month_of - 1)
-            end = last if end is None else min(end, last)
-        if self.hdhp_start is None and end is None:
-            return 12
-        return sum(
-            1
-            for month in range(1, 13)
-            if (self.hdhp_start is None or (year, month) >= self.hdhp_start) and (end is None or (year, month) <= end)
-        )
+    def remaining_contribution_room(self) -> float:
+        """Contribution room left this year."""
+        return max(0.0, self.annual_contribution_limit() - self.counted_contributions())
+
+    @property
+    def is_family(self) -> bool:
+        """Whether the HDHP covers a family."""
+        return self.hsa_type == HSAType.FAMILY
+
+    def eligible_months(self, year: int) -> int:
+        """The months of ``year`` in which the person the account was opened for (:attr:`opened_for`) is an eligible
+        individual: covered by the HDHP (``hdhp_start`` to ``hdhp_end``) and not entitled to Medicare (IRC §223(b)(7)),
+        which the engine takes to be from the month they reach the Medicare eligibility age when the household gives them
+        Medicare (``Person.medicare``)."""
+        return sum(self.is_eligible_month(year, month) for month in range(1, 13))
+
+    def is_eligible_month(self, year: int, month: int) -> bool:
+        """Whether ``month`` of ``year`` is one of :meth:`eligible_months`."""
+        person = self.opened_for
+        if person.medicare and (year, month) >= medicare_from(person):
+            return False
+        after_start = self.hdhp_start is None or (year, month) >= self.hdhp_start
+        return after_start and (self.hdhp_end is None or (year, month) <= self.hdhp_end)
+
+    def _count_contribution(self, amount: float) -> None:
+        """Note ``amount`` as the owner's contribution of the year."""
+        who = self.person.unique_id
+        by_month = self.contributed_by.setdefault(who, {})
+        when = 0 if self.model.current_stage == "on_year_start" else self.model.month
+        by_month[when] = by_month.get(when, 0.0) + amount
+        self.contributed_ytd_by[who] = self.contributed_ytd_by.get(who, 0.0) + amount
+
+    def reset_annual_contributions(self):
+        super().reset_annual_contributions()
+        self.contributed_by = {}
+        self.contributed_ytd_by = {}
 
     def contribute(self, amount: float, **kwargs) -> float:
         """Contribute up to the remaining limit; the owner's contribution is deductible.
@@ -149,7 +186,9 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         not deducted. ``kwargs`` (``from_account``, ``source``) say where the money came from (see
         :meth:`TaxAdvantagedAccount.contribute`).
         """
+        before = self.contributions_ytd
         actual = super().contribute(amount, **kwargs)
+        self._count_contribution(self.contributions_ytd - before)
         add_deduction(self.person.income, actual, source="hsa_deduction")
         return actual
 
@@ -188,6 +227,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         against the limit, never an above-the-line deduction (it was kept out of wages). The job posts it."""
         self.balance += amount
         self.contributions_ytd += amount
+        self._count_contribution(amount)
         self.basis.contribute(amount)
 
     def receive_employer_contribution(self, amount: float, employer: str) -> float:
@@ -198,6 +238,7 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             return 0.0
         self.balance += employer_room
         self.contributions_ytd += employer_room
+        self._count_contribution(employer_room)
         self.basis.contribute(employer_room)
         self.model.ledger.post(
             employer_room,
@@ -214,12 +255,18 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         """Add the yearly employer contribution (``employer_contribution_annual``) at the year start,
         counted against the limit. It stops once all the owner's W-2 jobs have ended; an owner modeled
         without any W-2 job keeps receiving it every year."""
-        if self.employer_contribution <= 0:
-            return
+        amount = self.employer_contribution_in(self.model.year)
+        if amount > 0:
+            self.receive_employer_contribution(amount, "employer HSA contribution")
+
+    def employer_contribution_in(self, year: int) -> float:
+        """The yearly employer contribution of ``year`` (0 once all the owner's W-2 jobs have ended, or they have died)."""
+        if self.person is not self.opened_for:
+            return 0.0
         jobs = [job for job in self.person.jobs if not job.self_employed]
-        if jobs and not any(job.is_active_in(self.model.year) for job in jobs):
-            return
-        self.receive_employer_contribution(self.employer_contribution, "employer HSA contribution")
+        if jobs and not any(job.is_active_in(year) for job in jobs):
+            return 0.0
+        return max(0.0, self.employer_contribution)
 
     @classmethod
     def waterfall_draws(cls, person: Person, accounts: list, treatment_class: str) -> list:

@@ -908,6 +908,7 @@ A country lists its public pension programs in `Country.public_pensions`. Each i
 | `claim_ages(config)` | The claim ages from the config alone, without a person: the validator checks a spec's claim against them (`claim_age_out_of_range`); None when they depend on the person. A pack whose rule is not filled in raises `CountryRuleMissing`, and the validator leaves the claim to the pack's own checks. |
 | `benefit(claim)`, `spousal(claim)`, `survivor(deceased)` | This month's own benefit, the spousal benefit on top, and the floor a surviving spouse's benefit gets. |
 | `grant_survivor(claim, deceased)` | Optional (`PublicPensionDefaults`): gives the surviving spouse's claim its benefit at a death. The default fixes the claim's `survivor_floor` at `survivor(deceased)`; U.S. Social Security overrides it with a benefit figured each month, which can start before the survivor's own. |
+| `survivor_claim(survivor, deceased)` | Optional (`PublicPensionDefaults`): the claim made at a death for a surviving spouse who has none on the program, for `grant_survivor` to give the benefit to. Default None, also for a program without the method: they get nothing; U.S. Social Security makes a claim to the widow(er)'s benefit only. |
 | `indexation(year, currency)`, `statement_estimate(claim)` | The yearly increase (percent), and the program's own estimate of the benefit. |
 
 **Records** are per program and per person, in the profile of the program's country
@@ -934,7 +935,8 @@ currency and sourced in its country. Claims register in `person.public_pension_c
 program claims it from the event's month: Social Security sets the claim age of the person's `social_security` entry, and any
 other registered program gives the person a `PublicPensionClaim` (the program reads its inputs, the person's
 `public_pensions` entry, from their profile's `pension_inputs`). At a death, each program both spouses have a claim on
-grants the survivor's benefit (`grant_survivor`).
+grants the survivor's benefit (`grant_survivor`); for a survivor without a claim the program may make one
+(`survivor_claim`).
 
 **Taxing a benefit** is each tax system's job. Each payment is one `SS_BENEFIT` entry whose `source` is the program
 (`"social_security"`, `"ca_oas"`), whose `origin` is the claim and whose `gross` is the benefit received: the neutral
@@ -1297,7 +1299,7 @@ no U.S. config, makes no U.S. record for anyone, writes no U.S. column and shows
 | `tax/` | The return engine: `federal`, `state`, `fica`, `deductions`, `credits`, `household`, `amt`, `qbi`, `ptc`, `payments`, `self_employment`, `return_record` (`TaxReturn`) and `tax`. |
 | `income_rules.py`, `regions.py`, `explain.py` | The U.S. groupings of the shared income vocabulary, the states as region packs, and the return's `explain()` section. |
 | `payroll.py`, `employer_plans.py`, `payroll_deductions.py` | FICA and withholding, the 401(k) and self-employed plans, and the paycheck's §125, FSA, HSA and commuter items. |
-| `accounts.py`, `treatment.py`, `agents/` | The account kinds and their limits, their U.S. treatments, and the classes: `base.py`, `job401k.py`, `traditional_ira.py`, `roth_ira.py`, `hsa.py`, `inherited.py`, `plan529.py`, `social_security.py` (the claim), `medicare.py` and `marketplace.py`. |
+| `accounts.py`, `hsa_limit.py`, `treatment.py`, `agents/` | The account kinds and their limits, the HSA limit that a person's HSAs and a couple share, their U.S. treatments, and the classes: `base.py`, `job401k.py`, `traditional_ira.py`, `roth_ira.py`, `hsa.py`, `inherited.py`, `plan529.py`, `social_security.py` (the claim), `medicare.py` and `marketplace.py`. |
 | `social_security.py`, `health.py`, `medicaid.py`, `mortality.py`, `annuity_tables.py`, `property.py`, `estate.py` | Social Security as a public pension program, the health system (Medicare, the ACA marketplace, Medicaid's long-term care), the SSA life table, the Treasury's tables for the untaxed share of an annuity, the property rules (PMI) and the estate tax. |
 | `cross_border.py`, `validate.py` | The U.S. side of a life across borders ([moving-between-countries.md](moving-between-countries.md)) and its checks. |
 | `profile.py`, `person_rules.py`, `ages.py`, `tax_unit.py` | A person's U.S. record (`USProfile`, `us_profile`, `us_record`), the return helpers and named draws as functions of a person, when a person attains an age, and `TaxUnit`. |

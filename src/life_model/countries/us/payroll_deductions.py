@@ -158,7 +158,7 @@ class USPayrollBenefits(PayPart):
         account = plan.account
         employer = job.payroll.hsa_employer_annual / 12 if job.payroll is not None else 0.0
         employer_left = employer * (13 - month)
-        room = account.annual_contribution_limit() - (account.contributions_ytd - booked) - employer_left
+        room = account.annual_contribution_limit() - (account.counted_contributions() - booked) - employer_left
         return max(0.0, room) / max(1, remaining_months)
 
     def excluded(self, paycheck: Any) -> tuple[float, ...]:

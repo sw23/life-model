@@ -340,11 +340,12 @@ def check_pension_start(checker: Any, index: int, p: Any, path: str) -> None:
 
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
     """Social Security: an earnings record from 1978 on and within each year's wage base, the birth-year full retirement
-    age for an older person, and a spousal benefit needs a spouse with Social Security."""
+    age for an older person, and a spousal benefit needs a spouse with Social Security, and an entry of one's own."""
     from .spec_builders import FIRST_EARNINGS_YEAR
 
     ss = p.public_pension(SOCIAL_SECURITY)
     if ss is None:
+        check_no_entry(checker, p, path)
         return
     ss_path = _ss_path(p, path)
     early = sorted(year for year in ss.earnings_history or {} if year < FIRST_EARNINGS_YEAR)
@@ -383,9 +384,7 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             "ss_fra_by_birth_year",
         )
     if ss.spousal_benefit:
-        spouse_ids = {pid for m in checker.spec.relationships.marriages if p.id in m.spouses for pid in m.spouses} - {
-            p.id
-        }
+        spouse_ids = _spouse_ids(checker, p)
         spouses = [q for q in checker.spec.people if q.id in spouse_ids]
         if not spouses or all(q.public_pension(SOCIAL_SECURITY) is None for q in spouses):
             checker.warn(
@@ -393,6 +392,33 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
                 f"{p.name} has no spouse with Social Security, so there is no spousal benefit.",
                 code="unused_field",
             )
+
+
+def check_no_entry(checker: Any, p: Any, path: str) -> None:
+    """Warn that somebody without a Social Security entry, but with a spouse who has one, gets no benefit while the spouse
+    lives, when they reach the earliest claim age in the run."""
+    spouse_ids = _spouse_ids(checker, p)
+    spouses = [q.name for q in checker.spec.people if q.id in spouse_ids and q.public_pension(SOCIAL_SECURITY)]
+    if not spouses or not us_connected(checker, p):
+        return
+    earliest = _min_claim_age(checker)
+    if checker._year_at(p, earliest) > checker.end:
+        return
+    checker.warn(
+        f"{path}.public_pensions",
+        f"{p.name} has no Social Security entry: no benefit of their own is modeled, nor the spousal benefit on "
+        f"{spouses[0]}'s record. (A widow(er)'s benefit is paid without one.)",
+        "add {program: social_security, claim_age: ..., spousal_benefit: true} to the person's public_pensions, with an "
+        "earnings_history if they have one.",
+        "no_spousal_benefit",
+    )
+
+
+def _spouse_ids(checker: Any, p: Any) -> set[str]:
+    """Everyone the person is married to at the start or marries in the run."""
+    couples = [m.spouses for m in checker.spec.relationships.marriages]
+    couples += [(event.person, event.spouse) for event in checker.spec.events if event.action == "marry"]
+    return {pid for couple in couples if p.id in couple for pid in couple} - {p.id}
 
 
 # --- event ---------------------------------------------------------------------------------------

@@ -361,6 +361,20 @@ class IncomeLedger:
         if gross > 0:
             self.append(self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, gross, source, origin, currency, source_country))
 
+    def repay_social_security(
+        self,
+        amount: float,
+        *,
+        origin=None,
+        currency: str | None = None,
+        source_country: str | None = None,
+        source: str = "social_security",
+    ) -> None:
+        """Record public pension benefits paid back (``amount``): an entry of a negative gross, so the year's benefits
+        are those received less those repaid. The taxable portion is spread over the benefits received."""
+        if amount > 0:
+            self.append(self._entry(IncomeType.SS_BENEFIT, 0.0, 0.0, -amount, source, origin, currency, source_country))
+
     def add_wages(self, ordinary_amount: float, fica_wages: float, *, source: str = "wages", origin=None) -> None:
         """Append earned income.
 

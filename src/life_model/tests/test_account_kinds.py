@@ -120,7 +120,7 @@ class TestUSKinds(unittest.TestCase):
         self.assertIsInstance(accounts["roth_ira"], TaxAdvantagedAccount)
         self.assertEqual(TraditionalIRA.limit_group, "ira")
         self.assertEqual(RothIRA.limit_group, "ira")
-        self.assertIsNone(HealthSavingsAccount.limit_group)
+        self.assertEqual(HealthSavingsAccount.limit_group, "hsa")
         self.assertIs(accounts["401k"].rules.required_withdrawals, us_accounts.US_RMD)
         self.assertEqual(accounts["traditional_ira"].rules.successor.distribution_years, 10)
         registries = model.registries

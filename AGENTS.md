@@ -94,7 +94,8 @@ match looks harmless, ask the owner.
 - **Account kinds.** An account's product rules are its kind's (`account/rules.py`: `AccountKind(code, country,
   rules)`, `AccountRules` with a room model, eligibility, required withdrawals, conversions, successor and
   currencies); how it is taxed is each tax system's `treatment(kind, person, year)` (an `AccountTreatment`, with the
-  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (`limits.py` is its alias module), their treatments
+  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (`limits.py` is its alias module; the HSA limit a person's
+  HSAs and a couple share is `countries/us/hsa_limit.py`), their treatments
   `countries/us/treatment.py`; the U.S. classes carry `kind` and `rules` and read their limits, RMDs and penalties
   from them. A new country's kind is a `RegisteredAccount(owner, kind)` (`account/registered.py`; spec `{kind,
   country}`), with its room in `person.profile(cc).rooms`. `registries.accounts_by_kind` and

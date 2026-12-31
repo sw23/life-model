@@ -18,7 +18,8 @@
   * ``healthcare``: Medicare (``healthcare.medicare``);
   * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
-  * ``policies``: the standing Roth conversion (``roth_conversion``).
+  * ``policies``: the standing Roth conversion (``roth_conversion``);
+  * ``marriage``: the date of a marriage from before the run, for Social Security and the HSA limit.
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
 
@@ -324,6 +325,23 @@ def build_public_pensions(context: Any) -> None:
     context.register("public_pensions", p.public_pensions.index(ss), ss, agent)
 
 
+def note_marriage_date(context: Any) -> None:
+    """The date of a marriage that began by the start of the run (``relationships.marriages[]``: ``year`` and ``month``,
+    January without one, as for a later one), from which a spousal benefit can start."""
+    from .profile import us_record
+
+    year, month = getattr(context.item, "year", None), getattr(context.item, "month", None)
+    if year is None or year > context.person.model.start_year:
+        return
+    for person, spouse in ((context.person, context.spouse), (context.spouse, context.person)):
+        record = us_record(person)
+        if month is not None and record is not None:
+            record.marriages[-1] = (spouse, (year, month))
+        claim = person.social_security
+        if claim is not None:
+            claim.note_marriage((year, month or 1))
+
+
 # --- policies --------------------------------------------------------------------------------------
 
 
@@ -354,6 +372,7 @@ PERSON_BUILDERS = {
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
     "policies": attach_roth_conversion,
+    "marriage": note_marriage_date,
 }
 
 

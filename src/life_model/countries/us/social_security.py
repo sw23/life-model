@@ -204,8 +204,26 @@ class USSocialSecurity(PublicPensionDefaults):
 
     def grant_survivor(self, claim: Any, deceased: Any) -> None:
         """Start the widow(er)'s benefit on the deceased's record, figured each month from then on
-        (:class:`~life_model.countries.us.agents.social_security.SurvivorBenefit`)."""
-        claim.add_survivor_benefit(deceased)
+        (:class:`~life_model.countries.us.agents.social_security.SurvivorBenefit`), after the deceased's last earnings test.
+        A deceased with no benefit but a widow(er)'s leaves none."""
+        deceased.settle_at_death()
+        if not deceased.is_survivor_only:
+            claim.add_survivor_benefit(deceased)
+
+    def survivor_claim(self, survivor: Any, deceased: Any) -> Any:
+        """The claim of a widow(er) who had none: to the benefit on the deceased's record only, which takes no record of
+        their own (42 U.S.C. 402(e)(1), (f)(1)). It goes by the birth year's full retirement age and has the earnings
+        test, as the law does. The earnings record of the run is kept."""
+        import math
+
+        from .agents.social_security import SocialSecurity
+
+        if deceased.is_survivor_only:
+            return None
+        history = list(self.record_for(survivor).entries)
+        return SocialSecurity(
+            survivor, claim_age=math.inf, earnings_history=history, fra_from_birth_year=True, earnings_test=True
+        )
 
     def indexation(self, year: int, currency: str | None = None, *, model: Any = None) -> float:
         """The COLA (percent) that applies from ``year``'s December benefit (from the model's economy, when

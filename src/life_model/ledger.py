@@ -81,6 +81,7 @@ class FlowKind(str, Enum):
     DEBT_SERVICE = "debt_service"  #: Loan payments and the interest charged on debt.
     PREMIUM = "premium"  #: Insurance premiums (and whole-life cash value credited), an annuity exchanged for income.
     BENEFIT = "benefit"  #: Social Security, pensions, insurance payouts, debt relief.
+    BENEFIT_REPAID = "benefit_repaid"  #: Benefits paid back to their program, by the estate of somebody overpaid.
     TRANSFER = "transfer"  #: Money moved between household accounts.
     GIFT = "gift"  #: Charity, trust funding, and gifts received.
     INHERITANCE = "inheritance"  #: Assets passing at a death.
@@ -119,6 +120,7 @@ FLOW_KIND_DOCS: dict[str, str] = {
     "premium": "Insurance premiums (and whole-life cash value credited from them), and an annuity's value when it is "
     "annuitized for life.",
     "benefit": "Social Security, pensions, insurance payouts, debt relief.",
+    "benefit_repaid": "Benefits paid back to their program: what somebody who died had been overpaid, from the estate.",
     "transfer": "Money moved between household accounts.",
     "gift": "Charity, trust funding, and gifts received.",
     "inheritance": "Assets passing at a death.",

@@ -281,8 +281,9 @@ def _hsa_base(person, year, account) -> float:
     return hsa_config.contribution_limit_family if family else hsa_config.contribution_limit
 
 
-#: The HSA limit: the self-only or family limit for the year (by the account's coverage), plus the age-55 catch-up
-#: (by the end of the year). Employer contributions count against it.
+#: The HSA limit of a year's coverage: the self-only or family limit (by the account's coverage), plus the age-55 catch-up
+#: (by the end of the year). Employer contributions count against it. It is one limit for all the owner's HSAs, by their
+#: months of coverage, and spouses with family coverage share one (:mod:`~life_model.countries.us.hsa_limit`).
 US_HSA_LIMIT = AnnualLimit(
     base=_hsa_base,
     catch_ups=(
@@ -291,6 +292,7 @@ US_HSA_LIMIT = AnnualLimit(
             amount=lambda person, year: person.model.year_config.accounts.hsa.catch_up_amount,
         ),
     ),
+    limit_group="hsa",
 )
 
 #: The 529 plan's annual and lifetime limits (the configured defaults; a plan's own limits override them).
