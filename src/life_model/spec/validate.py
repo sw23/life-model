@@ -2747,11 +2747,30 @@ class _SpecChecker:
                 if pid in married:
                     self.error(path, f"{pid!r} is already married at {married[pid]}", code="married_twice")
                 married[pid] = path
-        for i, widowed in enumerate(self.spec.relationships.widowed or ()):
+        entries = self.spec.relationships.widowed or []
+        for i, widowed in enumerate(entries):
             path = f"relationships.widowed[{i}]"
             self.check_person_ref(widowed.person, f"{path}.person")
-            if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
-                self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
+            same = (widowed.person, widowed.year, widowed.month)
+            if any((other.person, other.year, other.month) == same for other in entries[:i]):
+                self.error(
+                    path, f"{widowed.person!r} has two widowed entries of one date", "keep one.", "duplicate_entry"
+                )
+            if (widowed.year, widowed.month or 1) > (self.start, self.start_month):
+                self.error(
+                    f"{path}.year",
+                    f"the death is after the start of the run ({self.start}-{self.start_month:02d}).",
+                    "make the spouse one of the people, with a die event.",
+                    "widowed_after_start",
+                )
+            for k, entry in enumerate(widowed.public_pensions or ()):
+                if "widowed" not in fragments.owner_of(type(entry), "public_pensions").extractors:
+                    self.error(
+                        f"{path}.public_pensions[{k}]",
+                        f"no survivor's benefit is figured on a late spouse's {entry.program} record.",
+                        "give what the survivor is paid on their own public_pensions entry.",
+                        "late_spouse_program",
+                    )
 
     def check_marriage_month(self, marriage: Any, path: str) -> None:
         """Error on the ``month`` of a marriage without a year, or after the run's first month."""

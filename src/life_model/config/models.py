@@ -375,6 +375,9 @@ class CurrencyEconomyConfig(StrictModel):
     # that year's annual percent; a "YYYY-MM" key is one month's own return (percent for the month).
     # Periods absent from a rate's table fall back to the year's entry, then the fixed constant above.
     paths: dict[str, dict[int | str, float]] = Field(default_factory=dict)
+    # What inflation and wage growth were in years before the run's first, e.g. {"inflation": {2027: 2.9}}, in every mode:
+    # for amounts indexed from a published year. A year without one takes the long-run assumption of what is indexed.
+    earlier_years: dict[Literal["inflation", "wage_growth"], dict[int, float]] = Field(default_factory=dict)
     stochastic: StochasticEconomyConfig = Field(default_factory=StochasticEconomyConfig)
     mortgage: MortgageRateConfig = Field(default_factory=MortgageRateConfig)
 

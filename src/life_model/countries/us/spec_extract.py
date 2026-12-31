@@ -17,6 +17,7 @@
 * ``public_pensions``: the Social Security entry;
 * ``person``: the standing Roth conversion (``roth_conversion``);
 * ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
+* ``widowed``: the late spouses whose Social Security records the person's widow(er)'s benefits are on;
 * ``household``: the ``estimated_payments`` entries;
 * ``events``: the changes to what goes into a 401(k) whose job has ended, which do nothing.
 """
@@ -91,7 +92,6 @@ def public_pensions(context: Any) -> list[Any]:
 def social_security(context: Any) -> Any:
     """The person's Social Security entry: the claim age (as written, when a build-time claim event set it), the
     benefit flags and the earnings record (a statement PIA, a synthesized career or the history)."""
-    from ...spec import schema as s
     from ...spec.events import is_claim
 
     person, pid = context.person, context.pid
@@ -103,12 +103,36 @@ def social_security(context: Any) -> Any:
         event = record["event"]
         if is_claim(event) and event.claimed_program == "social_security" and event.person == pid:
             claim = record["previous"]["claim_age"]
+    return social_security_entry(ss, claim, context.extractor.start)
+
+
+def benefit_state(ss: Any) -> dict[str, Any]:
+    """What has happened to a claim's benefit so far, as far as anything has: a late start, and the earnings test's months
+    and withholding."""
+
+    def by_year(months: list) -> "dict[int, list[int]] | None":
+        return {year: sorted(m for y, m in set(months) if y == year) for year in sorted({y for y, _ in months})} or None
+
+    return {
+        "benefit_start": _ym(ss.benefit_start or ss.late_start),
+        "months_charged": by_year(ss.months_charged),
+        "spousal_months_charged": by_year(ss.spousal_months_charged),
+        "withholding_due": ss.withholding_due or None,
+        "grace_year": ss.grace_year,
+    }
+
+
+def social_security_entry(ss: Any, claim: "float | None", year: int) -> Any:
+    """The entry of the claim ``ss`` with the claim age ``claim``, a statement's benefit in the dollars of ``year``."""
+    from ...spec import schema as s
+
     flags = {
         "program": "social_security",
         "spousal_benefit": ss.spousal_benefit,
         "fra_from_birth_year": ss.fra_from_birth_year,
         "earnings_test": ss.earnings_test,
         "survivor_claim_age": ss.survivor_claim_age,
+        **benefit_state(ss),
     }
     if ss.pia_override is not None:
         history = (
@@ -116,13 +140,40 @@ def social_security(context: Any) -> Any:
             if getattr(ss, "_statement_history", None)
             else None
         )
-        pia = ss.statement_benefit(context.extractor.start)
+        pia = ss.statement_benefit(year)
         return s.SocialSecurity(claim_age=claim, pia_override_monthly=pia, earnings_history=history, **flags)
     synthesized = getattr(ss, "spec_synthesized_history", None)
     if synthesized is not None and len(ss.income_history) == synthesized[1]:
         return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
     history = {income.year: income.amount for income in ss.income_history}
     return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
+
+
+def widowed(context: Any) -> list[Any]:
+    """The ``relationships.widowed`` entry of each late spouse on whose record the person has a widow(er)'s benefit."""
+    from ...spec import schema as s
+
+    claim = context.person.social_security
+    entries = []
+    for benefit in () if claim is None else claim.survivor_benefits:
+        deceased, died = benefit.deceased, benefit.death_period
+        spouse = deceased.person
+        ss = social_security_entry(deceased, deceased.withdrawal_start_age, died[0])
+        # A claim still to come at the death counts for nothing, and what was to be withheld is the survivor's now.
+        claimed = None if deceased.entitlement_period > died else ss.claim_age
+        ss = ss.model_copy(update={"claim_age": claimed, "withholding_due": benefit.withholding_due or None})
+        entries.append(
+            s.Widowed(
+                person=context.pid,
+                year=died[0],
+                month=died[1],
+                birth=f"{spouse.birth_year:04d}-{spouse.birth_month:02d}",
+                birth_day=spouse.birth_day,
+                public_pensions=[ss],
+                remarried_until=_ym(benefit.remarried_until or claim.ended_early_marriage(died)),
+            )
+        )
+    return entries
 
 
 def self_employment(context: Any) -> list[Any]:
@@ -283,8 +334,8 @@ def accounts(context: Any) -> list:
                     cfg.accounts.hsa.default_employer_contribution,
                 ),
                 contribution_limit_annual=account.own_override,
-                hdhp_start=_coverage_month(account.hdhp_start) if own else None,
-                hdhp_end=_coverage_month(account.hdhp_end if own else (extractor.start - 1, 12)),
+                hdhp_start=_ym(account.hdhp_start) if own else None,
+                hdhp_end=_ym(account.hdhp_end if own else (extractor.start - 1, 12)),
                 basis=None if abs(account.contribution_basis - account.balance) < 0.005 else account.contribution_basis,
                 **invest(account),
                 **situs(account),
@@ -383,14 +434,10 @@ def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, f
 
 def marriage_fields(context: Any) -> dict[str, Any]:
     """The year of the marriage, and the month of a wedding in the run or of one given with it, when they are known: to a
-    spouse's U.S. record, or without a month to a Social Security claim. No date where it would only make a remarried
-    widow(er) wait: the spec does not keep the widow(er)'s benefit that waives the year of marriage."""
+    spouse's U.S. record, or without a month to a Social Security claim."""
     from .profile import us_record
 
     claims = [person.social_security for person in (context.person, context.item)]
-    spousal = [claim for claim in claims if claim is not None and claim.spousal_benefit]
-    if spousal and all(claim.is_spousal_undated for claim in spousal):
-        return {}
     records = [us_record(person) for person in (context.person, context.item)]
     for record in records:
         if record is not None and record.marriages and record.marriages[-1][1] is not None:
@@ -426,11 +473,12 @@ EXTRACTORS = {
     "public_pensions": public_pensions,
     "person": person_fields,
     "marriage": marriage_fields,
+    "widowed": widowed,
     "household": household_fields,
     "events": spent_events,
 }
 
 
-def _coverage_month(month: "tuple[int, int] | None") -> "str | None":
-    """An HSA's HDHP coverage month as the spec writes it (``YYYY-MM``)."""
+def _ym(month: "tuple[int, int] | None") -> "str | None":
+    """A month as the spec writes it (``YYYY-MM``)."""
     return None if month is None else f"{month[0]:04d}-{month[1]:02d}"

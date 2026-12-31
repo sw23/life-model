@@ -146,7 +146,7 @@ household in any simulated country already runs there, edited as text.
    this way (`countries/ca/spec.py`).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
    `policy_accounts`, `job`, `work`, `accounts`, `account`, `insurance`, `healthcare`, `public_pensions`, `person`,
-   `marriage`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   `marriage`, `widowed`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
    parts (or its account entries, or the events to leave out), so the neutral extractor writes none of them. The U.S. pack writes its
    fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
@@ -274,7 +274,7 @@ is empty by default.
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `widowed` (the `relationships.widowed` entries of the late spouses whose records the country's programs pay a survivor on), `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 

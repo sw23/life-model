@@ -135,12 +135,29 @@ class CurrencyEconomy:
         """The annual rates of ``year``, resolving (and caching) its twelve months on first use."""
         rates = self.rates_by_year.get(year)
         if rates is None:
-            monthly, annual = self._compute_year(year)
+            monthly, annual = self._earlier_year(year) or self._compute_year(year)
             if self.year_adjuster is not None:
                 monthly, annual = self.adjusted(year, monthly, annual)
             self.monthly_by_year[year] = monthly
             self.rates_by_year[year] = rates = annual
         return rates
+
+    def is_known(self, name: str, year: int) -> bool:
+        """Whether the ``name`` rate of ``year`` is what happened: of a year simulated so far, or one before the run that
+        ``earlier_years`` gives."""
+        if year < self.model.start_year:
+            return year in self.config.earlier_years.get(name, {})
+        return year <= self.model.year
+
+    def _earlier_year(self, year: int) -> "tuple[dict[str, list[float]], dict[str, float]] | None":
+        """The rates of a year before the run of which ``earlier_years`` gives some (the others are the constants), None for
+        any other year."""
+        given = {name: years[year] for name, years in self.config.earlier_years.items() if year in years}
+        if not given or year >= self.model.start_year:
+            return None
+        annual = {**self._fixed_rates(), **given}
+        annual[MORTGAGE_RATE] = max(self.config.mortgage.floor, self._bond_level() + self.config.mortgage.spread)
+        return {name: [annual_to_monthly(rate)] * 12 for name, rate in annual.items()}, annual
 
     def adjusted(self, year: int, monthly: dict, annual: dict) -> "tuple[dict, dict]":
         adjusted = self.year_adjuster(year, dict(annual))
@@ -432,6 +449,11 @@ class EconomyModel(LifeModelAgent):
             raise ValueError(f"Unknown economy rate {name!r}; expected one of {RATE_NAMES}")
         year = self.model.year if year is None else year
         return self._ensure_year(year, currency)[name]
+
+    def is_known(self, name: str, year: int, *, currency: str | None = None) -> bool:
+        """Whether the ``name`` rate of ``year`` is what happened (:meth:`CurrencyEconomy.is_known`), so that reading it does
+        not draw a future year's."""
+        return self.series(currency).is_known(name, year)
 
     def monthly_rate(
         self, name: str, year: int | None = None, month: int | None = None, *, currency: str | None = None

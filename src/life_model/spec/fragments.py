@@ -153,6 +153,8 @@ BUILD_STAGES = (
 #:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
 #: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
+#: * ``widowed``: the ``relationships.widowed`` entries of the person's late spouses whose records the country's programs
+#:   go by (a country without one leaves the latest death, which the extractor writes itself);
 #: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written);
 #: * ``events``: the events still to come (``household.events``) that by now do nothing, on an account that has changed, say,
 #:   which are left out (``person`` is None; ``household``: the whole spec written). Called last, for a household saved during
@@ -169,6 +171,7 @@ EXTRACT_STAGES = (
     "public_pensions",
     "person",
     "marriage",
+    "widowed",
     "household",
     "events",
 )

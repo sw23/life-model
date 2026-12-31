@@ -362,6 +362,14 @@ class _EconomySeries(SpecModel):
         description="Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}.",
     )
     stochastic: StochasticEconomy | None = spec_field(None, description="Stochastic-mode distribution overrides.")
+    earlier_years: dict[Literal["inflation_pct", "wage_growth_pct"], dict[Year, float]] | None = spec_field(
+        None,
+        description="What prices and wages did in years before start_year, percent by year, e.g. {inflation_pct: {2027: "
+        "2.9}}: for what is indexed from the last published year on (tax brackets, Social Security). A year without one "
+        "takes the long-run assumption of what is indexed.",
+    )
+
+    _OMIT_WHEN_NONE = ("earlier_years",)
 
 
 class CurrencyEconomy(_EconomySeries):
@@ -431,7 +439,7 @@ class Economy(_EconomySeries):
     )
     fx: Fx | None = spec_field(None, description="Exchange rates between the model's currencies.")
 
-    _OMIT_WHEN_NONE = ("currencies", "fx")
+    _OMIT_WHEN_NONE = ("earlier_years", "currencies", "fx")
 
 
 # --- Timing -------------------------------------------------------------------------------------
@@ -2972,7 +2980,14 @@ class SocialSecurity(SpecModel):
     """A person's U.S. Social Security retirement benefits, from an earnings record."""
 
     CORE_CLASS = "SocialSecurity"
-    _OMIT_WHEN_NONE = ("survivor_claim_age",)
+    _OMIT_WHEN_NONE = (
+        "survivor_claim_age",
+        "benefit_start",
+        "months_charged",
+        "spousal_months_charged",
+        "withholding_due",
+        "grace_year",
+    )
 
     program: Literal["social_security"]
 
@@ -3039,6 +3054,39 @@ class SocialSecurity(SpecModel):
         "benefit still starts at claim_age, and the larger is paid.",
         unit="age",
         core="SocialSecurity.survivor_claim_age",
+    )
+    benefit_start: YearMonth | None = spec_field(
+        None,
+        description="The first month (YYYY-MM) of a benefit already in payment that began after claim_age, because the "
+        "person was not fully insured before. Unset: the month of claim_age, or of the last credit on the record.",
+        core="SocialSecurity.benefit_start",
+    )
+    months_charged: dict[Year, list[Annotated[int, Field(ge=1, le=12)]]] | None = spec_field(
+        None,
+        description="The months whose benefit the earnings test has withheld so far, in full or in part, by year (SSA's "
+        "letters say them), e.g. {2027: [1, 2, 3]}: at full retirement age they stop counting as months of early "
+        "retirement.",
+        core="SocialSecurity.months_charged",
+    )
+    spousal_months_charged: dict[Year, list[Annotated[int, Field(ge=1, le=12)]]] | None = spec_field(
+        None,
+        description="The same for the person's spousal benefit: the months withheld for the earnings of the spouse it is "
+        "paid on.",
+        core="SocialSecurity.spousal_months_charged",
+    )
+    withholding_due: NonNegativeMoney | None = spec_field(
+        None,
+        description="Benefits overpaid because of earnings that SSA still has to withhold from the next checks. On a late "
+        "spouse's entry: those withheld from the survivor's benefit.",
+        unit="money",
+        core="SocialSecurity.withholding_due",
+    )
+    grace_year: Year | None = spec_field(
+        None,
+        description="The year the monthly earnings test was used in: the first one with a month of benefits and little or no "
+        "work. It is used once.",
+        unit="year",
+        core="SocialSecurity.grace_year",
     )
 
     @field_validator("earnings_history")
@@ -3794,9 +3842,9 @@ class Marriage(SpecModel):
 class Widowed(SpecModel):
     """A marriage that ended with a spouse's death before the run (the spouse is not one of ``people``). In the U.S. the
     survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with
-    them."""
+    them, and gets a widow(er)'s Social Security benefit on the record that ``public_pensions`` gives."""
 
-    _OMIT_WHEN_NONE = ("month",)
+    _OMIT_WHEN_NONE = ("month", "birth", "birth_day", "public_pensions", "remarried_until")
 
     person: Identifier = spec_field(description="The surviving spouse.")
     year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
@@ -3807,6 +3855,34 @@ class Widowed(SpecModel):
         unit="month",
         core="Person.spouse_death_month",
     )
+    birth: YearMonth | None = spec_field(
+        None,
+        description="The late spouse's birth month (YYYY-MM), which public_pensions needs.",
+        core="LateSpouse.birth",
+    )
+    birth_day: Annotated[int, Field(ge=1, le=31)] | None = spec_field(
+        None, description="The late spouse's day of birth (1-31).", core="LateSpouse.birth_day"
+    )
+    public_pensions: list["PublicPension"] | None = spec_field(
+        None,
+        description="The late spouse's own public pension, on whose record the survivor is paid: a social_security entry, "
+        "as the person's own would be written, with the earnings_history to the death or a pia_override_monthly in the "
+        "dollars of the year of the death, and the claim_age if the benefit had started. The survivor's own entry has "
+        "their survivor_claim_age.",
+        core="SocialSecurity.survivor_benefits",
+    )
+    remarried_until: YearMonth | None = spec_field(
+        None,
+        description="The last month (YYYY-MM) of a later marriage made before 60 that has ended: the widow(er)'s benefit is "
+        "not paid while such a marriage lasts.",
+        core="SurvivorBenefit.start_period",
+    )
+
+    @model_validator(mode="after")
+    def _born(self) -> "Widowed":
+        if self.birth is None and (self.public_pensions or self.birth_day is not None):
+            raise ValueError("a late spouse's public_pensions and birth_day need their birth (YYYY-MM)")
+        return self
 
 
 class Relationships(SpecModel):
@@ -4632,6 +4708,7 @@ def _assemble() -> None:
     _set_annotation(HouseholdSpec, "events", list[Event])
     _set_annotation(HouseholdSpec, "tax_elections", list[Election])
     _set_annotation(Person, "public_pensions", list[PublicPension])
+    _set_annotation(Widowed, "public_pensions", list[PublicPension] | None)
     _set_annotation(_actuals.ActualRecords, "documents", list[Document])
     _assemble_item_blocks(found)
     _assemble_regions(found)
@@ -4640,6 +4717,8 @@ def _assemble() -> None:
         ChangeJobEvent,
         BuyHomeEvent,
         Person,
+        Widowed,
+        Relationships,
         MoveEvent,
         AddAccountEvent,
         _actuals.ActualRecords,

@@ -295,25 +295,73 @@ def build_social_security(builder: Any, person: Any, person_spec: Any, ss: Any, 
         history = synthetic_earnings(builder, person_spec, ss.assumed_career_start_age)
     else:
         history = sorted((ss.earnings_history or {}).items())
-    agent = SocialSecurity(
-        person,
-        claim_age=claim_age,
-        earnings_history=history,
-        pia_override_monthly=ss.pia_override_monthly,
-        fra_from_birth_year=ss.fra_from_birth_year,
-        spousal_benefit=ss.spousal_benefit,
-        earnings_test=ss.earnings_test,
-        survivor_claim_age=ss.survivor_claim_age,
-    )
+    agent = SocialSecurity(person, claim_age=claim_age, earnings_history=history, **benefit_terms(ss))
+    set_benefit_state(agent, ss)
     if ss.assumed_career_start_age is not None:
         # Provenance for the extractor: the record was synthesized, not entered.
         agent.spec_synthesized_history = (ss.assumed_career_start_age, len(history))
     return agent
 
 
+def benefit_terms(ss: Any) -> dict[str, Any]:
+    """The terms of the Social Security entry ``ss``, as the claim takes them."""
+    return {
+        "pia_override_monthly": ss.pia_override_monthly,
+        "fra_from_birth_year": ss.fra_from_birth_year,
+        "spousal_benefit": ss.spousal_benefit,
+        "earnings_test": ss.earnings_test,
+        "survivor_claim_age": ss.survivor_claim_age,
+    }
+
+
+def set_benefit_state(claim: Any, ss: Any) -> None:
+    """What has happened to the benefit of ``claim`` by the start, from its entry ``ss``: a late start, and the earnings
+    test's months and withholding."""
+    claim.benefit_start = _period(ss.benefit_start)
+    claim.months_charged = _periods(ss.months_charged)
+    claim.spousal_months_charged = _periods(ss.spousal_months_charged)
+    claim.withholding_due = ss.withholding_due or 0.0
+    claim.grace_year = ss.grace_year
+
+
+def _period(month: "str | None") -> "tuple[int, int] | None":
+    """``YYYY-MM`` as ``(year, month)``."""
+    return None if month is None else (int(month[:4]), int(month[5:]))
+
+
+def _periods(months: "dict[int, list[int]] | None") -> "list[tuple[int, int]]":
+    """``{year: [month, ...]}`` as ``(year, month)`` pairs."""
+    return [(year, month) for year, listed in (months or {}).items() for month in listed]
+
+
+def build_survivor_benefits(context: Any) -> None:
+    """The widow(er)'s benefits of the person on the records of spouses who died before the run
+    (``relationships.widowed[].public_pensions``), with a claim to them alone for somebody without an entry of their own."""
+    from .agents.social_security import LateSpouse, LateSpouseClaim
+    from .social_security import US_SOCIAL_SECURITY
+
+    person = context.person
+    for late in context.builder.spec.relationships.widowed or ():
+        ss = next((entry for entry in late.public_pensions or () if entry.program == SOCIAL_SECURITY), None)
+        if late.person != context.spec.id or ss is None:
+            continue
+        spouse = LateSpouse(person, _period(late.birth), late.birth_day, (late.year, late.month or 1))
+        history = sorted((ss.earnings_history or {}).items())
+        deceased = LateSpouseClaim(spouse, ss.claim_age, earnings_history=history, **benefit_terms(ss))
+        set_benefit_state(deceased, ss)
+        claim = person.social_security or US_SOCIAL_SECURITY.survivor_claim(person, deceased)
+        claim.add_earlier_survivor_benefit(deceased, _period(late.remarried_until))
+
+
 def build_public_pensions(context: Any) -> None:
     """Social Security (the program's ``public_pensions`` entry), claimed at the build-time claim's age when there is one (which it
-    takes from ``context.claims``), else at the entry's ``claim_age``."""
+    takes from ``context.claims``), else at the entry's ``claim_age``; and the person's widow(er)'s benefits."""
+    build_own_social_security(context)
+    build_survivor_benefits(context)
+
+
+def build_own_social_security(context: Any) -> None:
+    """The claim of the person's own entry (:func:`build_public_pensions`)."""
     p = context.spec
     missing = object()
     claimed = context.claims.pop((p.id, SOCIAL_SECURITY), missing)

@@ -382,6 +382,8 @@ def _series_overrides(economy: "s.Economy | s.CurrencyEconomy") -> dict[str, Any
             out[config_name] = value
     if economy.paths is not None:
         out["paths"] = {_ECONOMY_FIELDS[name]: dict(years) for name, years in economy.paths.items()}
+    if economy.earlier_years is not None:
+        out["earlier_years"] = {_ECONOMY_FIELDS[name]: dict(years) for name, years in economy.earlier_years.items()}
     if economy.stochastic is not None:
         stochastic = {}
         for name, value in economy.stochastic.model_dump(exclude_none=True).items():
@@ -704,10 +706,10 @@ class _Builder:
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
-        for widowed in self.spec.relationships.widowed or ():
-            if widowed.person == p.id:
-                person.spouse_death_year, person.spouse_death_month = widowed.year, widowed.month
-                break
+        widowed = [entry for entry in self.spec.relationships.widowed or () if entry.person == p.id]
+        if widowed:
+            last = max(widowed, key=lambda entry: (entry.year, entry.month or 1))
+            person.spouse_death_year, person.spouse_death_month = last.year, last.month
         self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)

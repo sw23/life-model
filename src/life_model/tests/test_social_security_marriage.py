@@ -219,23 +219,22 @@ class TestSavedAroundAWedding(unittest.TestCase):
         return self._saved_at(period, *events, people=people, marriages=TestWidowWhoRemarries.AB)
 
     def test_a_remarried_widow_does_not_wait_after_loading(self):
-        # 800 and 700 on Casey's record from April 2027 (20 CFR 404.330(a)(3)); the spec does not keep the widow(er)'s
-        # benefit that waives the year, so it keeps no date that would start one.
+        # 800 and 700 on Casey's record from April 2027: the widow(er)'s benefit on Alex's record, which the spec keeps,
+        # waives the year (20 CFR 404.330(a)(3)).
         for period in ((2027, 4), (2027, 12), (2028, 2)):
             with self.subTest(saved=period):
                 left, again, spec, _ = self._widow_saved_at(period)
                 self.assertEqual(left[("b", *period)], 1500)
                 self.assertEqual(again, left)
                 marriage = spec.relationships.marriages[0]
-                self.assertEqual((marriage.year, marriage.month), (None, None))
+                self.assertEqual((marriage.year, marriage.month), (2027, 3))
 
-    def test_the_date_is_kept_where_the_reduction_goes_by_it(self):
-        # Blake (FRA 67, June 2029) claimed at 62: without the date the benefit on Casey's record would be reduced for
-        # good for the months since July 2024, not since the wedding.
-        _, again, spec, _ = self._widow_saved_at((2027, 4), birth="1962-06", claim_age=62)
-        marriage = spec.relationships.marriages[0]
-        self.assertEqual((marriage.year, marriage.month), (2027, 3))
-        self.assertEqual(again["b", 2028, 3], 1190)
+    def test_the_reduction_goes_by_the_date_after_loading(self):
+        # Blake (FRA 67, June 2029) claimed at 62: the benefit on Casey's record is reduced for the months since the
+        # wedding, not since July 2024.
+        left, again, _, _ = self._widow_saved_at((2027, 4), birth="1962-06", claim_age=62)
+        self.assertEqual(left["b", 2028, 3], 1136)
+        self.assertEqual(again, left)
 
     def test_a_marriage_with_only_a_year_is_saved_with_only_a_year(self):
         model = _built(TestWeddingInTheRun()._people(), 2027, marriages=[{"spouses": ["b", "c"], "year": 2025}])

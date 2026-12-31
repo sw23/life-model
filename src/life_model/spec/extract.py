@@ -430,18 +430,17 @@ class _Extractor:
         current = self.base.economy
         baseline = FinancialConfig(scenario=self.config.scenario).base.economy
         values = self._series(current, baseline)
+        if earlier := self.earlier_years(current, None):
+            values["earlier_years"] = earlier
         # Other currencies' series and the exchange rates, where they differ from the config's.
         currencies = {}
         for code, block in current.currencies.items():
             base = baseline.currencies.get(code)
-            if base is None:
-                base = type(block)()
-                changed = self._series(block, base) or {}
+            changed = self._series(block, type(block)() if base is None else base)
+            if earlier := self.earlier_years(block, code):
+                changed["earlier_years"] = earlier
+            if base is None or changed:
                 currencies[code] = s.CurrencyEconomy(**changed)
-            else:
-                changed = self._series(block, base)
-                if changed:
-                    currencies[code] = s.CurrencyEconomy(**changed)
         if currencies:
             values["currencies"] = currencies
         fx: dict[str, Any] = {}
@@ -470,6 +469,22 @@ class _Extractor:
         base, quote = pair.split("/")
         year, month = (self.start, self.model.month - 1) if self.model.month > 1 else (self.start - 1, 12)
         return self.model.fx.rate(base, quote, year, month)
+
+    def earlier_years(self, block, currency: str | None) -> dict[str, dict[int, float]]:
+        """What prices and wages did in ``currency`` in the years before the save: those given with the run, and the run's
+        own."""
+        from .builder import _ECONOMY_FIELDS
+
+        found: dict[str, dict[int, float]] = {}
+        for spec_name in ("inflation_pct", "wage_growth_pct"):
+            name = _ECONOMY_FIELDS[spec_name]
+            years = dict(block.earlier_years.get(name, {}))
+            for year in self.model.simulated_years:
+                if year < self.start:
+                    years[year] = round(self.model.economy.rate(name, year, currency=currency), 8)
+            if years:
+                found[spec_name] = years
+        return found
 
     @staticmethod
     def _series(current, baseline) -> dict[str, Any]:
@@ -1525,11 +1540,13 @@ class _Extractor:
         for source in self.pending_sources():
             if isinstance(source, s.Marriage):
                 marriages.append(source)
-        widowed = [
-            s.Widowed(person=self.pid(person), year=person.spouse_death_year, month=person.spouse_death_month)
-            for person in people
-            if person.spouse_death_year is not None and person.spouse is None
-        ]
+        widowed = []
+        for person in people:
+            entries = self.fragment_items("widowed", person)
+            died = (person.spouse_death_year, person.spouse_death_month)
+            if died[0] is not None and person.spouse is None and all((e.year, e.month) != died for e in entries):
+                entries.append(s.Widowed(person=self.pid(person), year=died[0], month=died[1]))
+            widowed += sorted(entries, key=lambda entry: (entry.year, entry.month or 1))
         return s.Relationships(marriages=marriages, widowed=widowed or None)
 
     def prior_residence(self, person) -> "list[s.PriorResidence] | None":
@@ -1589,10 +1606,18 @@ class _Extractor:
                 if anchor is not None and first_pending[id(anchor)] == (first_year, first_month, first_day):
                     at = source.at
             update: dict[str, Any] = {"at": at}
+            if isinstance(source, s.MarryEvent) and self.is_before(source.spouse, source.person):
+                # The one made first heads the couple, and the builder makes the event's person first.
+                update |= {"person": source.spouse, "spouse": source.person}
             if isinstance(source, s.RecurringExpenseEvent):
                 update["until"] = s.At(year=max(when[0] for when in dates[id(source)]))
             retimed.append(source.model_copy(update=update))
         return retimed
+
+    def is_before(self, one: str, other: str) -> bool:
+        """Whether the person with the spec id ``one`` comes before ``other`` in the household."""
+        order = list(self.person_ids.values())
+        return one in order and other in order and order.index(one) < order.index(other)
 
     def deceased(self) -> set[str]:
         """The spec ids of the people of the source spec who have died."""

@@ -178,6 +178,8 @@ class TestAStubUsesTheSlots(unittest.TestCase):
                 ("person", "sam", None),
                 ("meta", None, None),
                 ("marriage", "rae", "Sam"),
+                ("widowed", "rae", None),
+                ("widowed", "sam", None),
                 ("household", None, None),
             ],
         )

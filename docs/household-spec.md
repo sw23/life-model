@@ -160,6 +160,7 @@ Builds: `config.economy`.
 | `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
 | `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
 | `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
+| `earlier_years` | map[`"inflation_pct"` \\| `"wage_growth_pct"` → map[integer → number]] (optional) |  | — |  | What prices and wages did in years before start_year, percent by year, e.g. {inflation_pct: {2027: 2.9}}: for what is indexed from the last published year on (tax brackets, Social Security). A year without one takes the long-run assumption of what is indexed. |
 | `currencies` | map[string → [CurrencyEconomy](#currencyeconomy)] (optional) |  | — |  | Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in that currency grows with and its home market returns. |
 | `fx` | [Fx](#fx) (optional) |  | — |  | Exchange rates between the model's currencies. |
 
@@ -204,6 +205,7 @@ Builds: `config.economy.currencies`.
 | `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
 | `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
 | `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
+| `earlier_years` | map[`"inflation_pct"` \\| `"wage_growth_pct"` → map[integer → number]] (optional) |  | — |  | What prices and wages did in years before start_year, percent by year, e.g. {inflation_pct: {2027: 2.9}}: for what is indexed from the last published year on (tax brackets, Social Security). A year without one takes the long-run assumption of what is indexed. |
 
 ## Fx
 
@@ -1297,6 +1299,11 @@ Builds: `SocialSecurity`.
 | `fra_from_birth_year` | boolean |  | `False` | `SocialSecurity.fra_from_birth_year` | Full retirement age by birth year (66 and 6 months for 1957, ...) instead of the configured 67 (the validator warns for births before 1960). |
 | `earnings_test` | boolean |  | `True` | `SocialSecurity.earnings_test` | Withhold benefits claimed before full retirement age while earnings exceed the year's exempt amount ($1 per $2; $1 per $3 in the year of FRA), recomputing the reduction at FRA without the months charged. In the run's first year with a month of benefits and little or no work, only the months of work are charged: those with wages over a twelfth of the exempt amount, or with a business. A spouse's spousal_benefit on this record is withheld with it. |
 | `survivor_claim_age` | number (optional) | age | — | `SocialSecurity.survivor_claim_age` | Age to start a widow(er)'s benefit at if the spouse dies (60 or later). Unset: as soon as it can be paid, the month after the death or at 60, with up to 28.5% off for good before full retirement age. The own benefit still starts at claim_age, and the larger is paid. |
+| `benefit_start` | string (optional) |  | — | `SocialSecurity.benefit_start` | The first month (YYYY-MM) of a benefit already in payment that began after claim_age, because the person was not fully insured before. Unset: the month of claim_age, or of the last credit on the record. |
+| `months_charged` | map[integer → list[integer]] (optional) |  | — | `SocialSecurity.months_charged` | The months whose benefit the earnings test has withheld so far, in full or in part, by year (SSA's letters say them), e.g. {2027: [1, 2, 3]}: at full retirement age they stop counting as months of early retirement. |
+| `spousal_months_charged` | map[integer → list[integer]] (optional) |  | — | `SocialSecurity.spousal_months_charged` | The same for the person's spousal benefit: the months withheld for the earnings of the spouse it is paid on. |
+| `withholding_due` | number (optional) | USD | — | `SocialSecurity.withholding_due` | Benefits overpaid because of earnings that SSA still has to withhold from the next checks. On a late spouse's entry: those withheld from the survivor's benefit. |
+| `grace_year` | integer (optional) | year | — | `SocialSecurity.grace_year` | The year the monthly earnings test was used in: the first one with a month of benefits and little or no work. It is used once. |
 
 ## CanadaCPP
 
@@ -1479,13 +1486,17 @@ A marriage. The first spouse listed is the head of the joint tax unit.
 
 ## Widowed
 
-A marriage that ended with a spouse's death before the run (the spouse is not one of ``people``). In the U.S. the survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with them.
+A marriage that ended with a spouse's death before the run (the spouse is not one of ``people``). In the U.S. the survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with them, and gets a widow(er)'s Social Security benefit on the record that ``public_pensions`` gives.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | The surviving spouse. |
 | `year` | integer | year | **required** | `Person.spouse_death_year` | The year the spouse died. |
 | `month` | integer (optional) | month | — | `Person.spouse_death_month` | The month the spouse died (1-12). In the U.S. the main home sold up to two years after the death still gets a couple's $500,000 exclusion; without the month the two years count from January. |
+| `birth` | string (optional) |  | — | `LateSpouse.birth` | The late spouse's birth month (YYYY-MM), which public_pensions needs. |
+| `birth_day` | integer (optional) |  | — | `LateSpouse.birth_day` | The late spouse's day of birth (1-31). |
+| `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] (optional) |  | — | `SocialSecurity.survivor_benefits` | The late spouse's own public pension, on whose record the survivor is paid: a social_security entry, as the person's own would be written, with the earnings_history to the death or a pia_override_monthly in the dollars of the year of the death, and the claim_age if the benefit had started. The survivor's own entry has their survivor_claim_age. |
+| `remarried_until` | string (optional) |  | — | `SurvivorBenefit.start_period` | The last month (YYYY-MM) of a later marriage made before 60 that has ended: the widow(er)'s benefit is not paid while such a marriage lasts. |
 
 ## ForeignEarnedIncomeExclusion
 
