@@ -1499,9 +1499,11 @@ class Person(LifeModelAgent):
         return sum(a.balance for a in self.bank_accounts if getattr(a, "reserve", False))
 
     def _redemption_order(self, reserve: bool) -> list:
+        # Of one maturity and name: a household spec's own order (by id), else the order the first month put them in.
+        by_id = self.model.registries.keep_order
         return sorted(
             (h for h in self.fixed_income_holdings if h.reserve == reserve and h.redeemable > 0),
-            key=lambda h: (h.maturity or (9999, 12), h.name),
+            key=lambda h: (h.maturity or (9999, 12), h.name, h.unique_id if by_id else 0),
         )
 
     def preview_redemption(

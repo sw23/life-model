@@ -203,6 +203,48 @@ class TestLikeAccountsOrder(unittest.TestCase):
             self.assertLess(one.balance, 200000)
             self.assertGreater(two.balance, 300000)
 
+    def test_a_spec_keeps_its_own_order_after_a_death(self):
+        """Two CDs of one maturity and name go by id, the inherited one of the spouse listed first before the survivor's
+        own."""
+
+        def person(name, rate, **more):
+            return {
+                "id": name.lower(),
+                "name": name,
+                "birth": "1954-01",
+                "age": 72,
+                "retirement_age": 60,
+                "residency": [{"country": "US", "state": "TX"}],
+                "spending": {"amount_annual": 12000, "growth_pct": 0},
+                "accounts": [
+                    {"kind": "bank", "id": f"bank_{name.lower()}", "balance": 3000, "interest_pct": 0},
+                    {
+                        "kind": "fixed_income",
+                        "id": f"cd_{name.lower()}",
+                        "instrument": "cd",
+                        "face": 40000,
+                        "rate_pct": rate,
+                        "maturity": "2032-06",
+                    },
+                ],
+                **more,
+            }
+
+        for rates in ((5, 1), (1, 5)):
+            spec = {
+                "spec_version": 2,
+                "meta": {"name": "two", "start_year": 2026, "end_year": 2028},
+                "people": [person("Pat", rates[0], mortality="fixed_age", death_age=73), person("Robin", rates[1])],
+                "relationships": {"marriages": [{"spouses": ["pat", "robin"]}]},
+            }
+            model = build(yaml.safe_dump(spec), seed=1, checks="off")
+            model.checks = "strict"
+            model.run()
+            pats, robins = (model.household.items[key] for key in ("cd_pat", "cd_robin"))
+            self.assertIs(pats.person, robins.person)
+            self.assertLess(pats.redeemable, 30000, rates)
+            self.assertGreater(robins.redeemable, 39000, rates)
+
 
 if __name__ == "__main__":
     unittest.main()
