@@ -40,6 +40,9 @@ The arrows beside **Edit as text**, or at the bottom of a phone's screen, are **
 too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, opening another one included, until you close or
 reload the page.
 
+Removing something also takes out what depends on it, such as a loan on a home or a joint account when a marriage ends. A
+message says what else changed, and its **Undo** brings everything back.
+
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
 
@@ -90,7 +93,7 @@ The figures at the top sum up the whole simulation, and the charts below show ea
 - **Years with unpaid bills** is the one to look at first. If it is 0, the household can pay for everything under these
   assumptions. If the money runs out for good, a notice says in which year, and the charts stop there.
 - **Show money in** switches between the first year's dollars and each year's own. The first year's dollars are easier to
-  judge: $6.7 million in 2072 is worth $1.7 million in 2026.
+  judge: $6.8 million in 2072 is worth $1.7 million in 2026.
 - A line such as "2 assumptions to check" appears when the simulator had to assume something that matters. Open it to
   see what, and how to replace the assumption.
 - **All years as a table** has the exact amounts, which the figures at the top round.
@@ -107,7 +110,7 @@ example, choose it above the figures, then change John's **Retires at** from 60 
 
 ![The comparison: a table of both results with their difference, both lines of net worth on one chart, and the income and costs before and now side by side](../img/web-app-compare.png)
 
-Two years less of pay leave the couple with $78,647 less in 2072, in 2026 dollars, and every bill is still paid. Your
+Two years less of pay leave the couple with $78,654 less in 2072, in 2026 dollars, and every bill is still paid. Your
 amounts can differ a little, since tax data and rules are updated.
 
 - Every edit counts from the same start, so change one thing at a time to see what each is worth.
@@ -128,6 +131,10 @@ that only just works here may fail in practice. The command line's `montecarlo` 
 The app keeps your household in this browser, so it is there on your next visit. Clearing the browser's data deletes it,
 and some private windows do not keep it at all. **Save file** downloads a copy, which **Open file** reads on any computer.
 The file holds everything you entered, so store it as you would a bank statement.
+
+If you change the household in two tabs, the older one stops saving and asks which household to go on with: the one from the
+other tab, or its own. A number that you are typing is saved when you leave the field, or a second after the last digit, so
+closing the page in the middle of one keeps the number from before.
 
 ## Go beyond the form
 

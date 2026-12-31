@@ -30,8 +30,10 @@ npm run smoke                 # runs the build in your installed Chrome, and typ
 python -m pytest web/tests    # the Python bridge, and every edit the form offers; from the repository root
 ```
 
-`web/tests/form_edits.mjs` applies each edit to a new household and to every example, and `test_form_edits.py` checks
-that the simulator accepts the results. When the form gains an edit, add it there.
+`web/tests/form_edits.mjs` applies each edit to a new household, to every example and to those in `linked_households.mjs`,
+whose parts name each other in every way that a spec allows. `test_form_edits.py` checks that the simulator accepts the
+results. When the form gains an edit, add it there. When a spec gains a field that holds the id of something, a test asks
+for it in `linked_households.mjs`: an edit that removes what is named has to clean the field up (`src/household/links.ts`).
 
 An edit can depend on what it changes: a new age moves the years someone has lived in Canada. So a `NumberField` makes each
 text typed in it an edit of the household as it was before the first one, and typing 46 over 45 never goes through an age
@@ -39,8 +41,16 @@ of 4. `typeInForm` in `scripts/smoke.mjs` types a digit at a time to check it.
 
 `HouseholdEditor` keeps each new salary that nobody has entered at what the job would pay, after every edit (`followPay`).
 
-A warning that the simulator gives while it runs is for its developers. `bridge.py` gives each a code, and `Findings.tsx` a text
-for visitors. A test fails when `src/life_model` gains a warning without a code.
+What the simulator finds wrong with a household is written for its text, and what it warns of while it runs is for its developers.
+`findingText.ts` has the page's own words for each code that the form can lead to, with details that `bridge.py` takes from the
+message; anything else is shown in the simulator's words, with its place in the text. Tests fail when `src/life_model` gains
+a warning of a run without a code, or an edit of the form leads to a finding without the page's words.
+
+`src/useSaved.ts` keeps the household in the browser: never over one that another tab has saved since, and with a number only once
+its field is left or its typing pauses.
+
+`node scripts/screenshots.mjs` makes the pictures of the guide from the build, and prints the amounts that the guide quotes.
+Run it when the page looks different.
 
 ## AI agents
 
