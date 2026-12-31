@@ -16,11 +16,14 @@ The fund of ``test_us_foreign_fund_lots``: CAD 800,000 that cost 100,000, at 1.4
 """
 
 import unittest
+from unittest import mock
 
 import yaml
 
 from ..api import build
+from ..countries.us.joint_return import part_of_joint_balance
 from ..countries.us.tax.federal import FilingStatus
+from ..countries.us.tax_system import US_TAX_SYSTEM
 from .test_ca_us_citizen_december_sale import fund
 from .test_ca_us_citizens_joint_fund import BOTH, CANADIAN
 from .test_us_foreign_fund_lots import moving
@@ -90,6 +93,26 @@ class TestTheYearOfADeath(unittest.TestCase):
                 self.assertEqual(
                     tuple(FilingStatus[found["robin", year].filing_status] for year in (2027, 2028)), statuses
                 )
+
+
+class TestWhatTheEstateOwes(unittest.TestCase):
+    def test_no_joint_balance_to_divide(self):
+        """Pat, a citizen, dies in June 2027. The estate of the spouse of a non-resident alien is not asked for a part of a joint return's
+        balance (Treas. Reg. §20.2053-6(f)): there is no such return, for this year or the last one."""
+        for other, divided in ((CANADIAN, False), (BOTH, True)):
+            with self.subTest(other=other):
+                model = build(yaml.safe_dump(moving(fund(800000, 100000), other=other)), seed=1, checks="strict")
+                asked = []
+
+                def spy(*args, asked=asked):
+                    asked.append(args[0].name)
+                    return part_of_joint_balance(*args)
+
+                with mock.patch.object(
+                    type(US_TAX_SYSTEM), "part_of_joint_balance", lambda _, *args, spy=spy: spy(*args)
+                ):
+                    model.run()
+                self.assertEqual("Pat" in asked, divided)
 
 
 if __name__ == "__main__":
