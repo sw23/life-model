@@ -36,6 +36,7 @@ from ...tax_system import (
     PayrollItem,
     ReturnHousehold,
     Segment,
+    StockPurchaseLimits,
     TaxInputs,
     TaxResult,
     TaxSystemDefaults,
@@ -101,6 +102,12 @@ class USReturn:
 
 #: The hypothetical income types of a previewed sale (``USFilingUnit.taxes_with_sale``).
 _SALE_TYPES = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
+
+
+#: An employee stock purchase plan's: a price of at least 85% of the stock's value (IRC §423(b)(6)), and at most $25,000 of
+#: stock, valued when the option is granted (the offering date), accruing in a calendar year (§423(b)(8)).
+# vintage: statutory, source: 26 U.S.C. §423(b)(6) and (8) (Cornell LII, fetched 2026-10-18)
+STOCK_PURCHASE_LIMITS = StockPurchaseLimits(discount_pct=15.0, value_annual=25_000.0, source="IRC §423(b)(6)")
 
 
 class USTaxSystem(TaxSystemDefaults):
@@ -745,6 +752,10 @@ class USTaxSystem(TaxSystemDefaults):
         from .earlier_income import last_agi_and_household
 
         return last_agi_and_household(person, year)[0]
+
+    def stock_purchase_limits(self, year: int) -> StockPurchaseLimits:
+        """A discount of 15% (IRC §423(b)(6)) and $25,000 of stock a calendar year (§423(b)(8)), by statute the same in every year."""
+        return STOCK_PURCHASE_LIMITS
 
     def return_household(self, person: Any, year: int) -> ReturnHousehold:
         """The filers and dependents of the return :meth:`adjusted_income` reads

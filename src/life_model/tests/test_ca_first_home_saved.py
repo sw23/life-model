@@ -17,6 +17,7 @@ from ..api import build
 from ..spec import SpecWarning, dumps, loads, spec_from_model
 from ..spec.validate import validate_spec
 from .test_ca_accounts import BANK, account, built
+from .test_ca_benefits import last_homes
 from .test_ca_death import house, household
 from .test_ca_first_home import FHSA, OLD_FHSA, buy, give, hbp, lines, owing, qualifying, saver, take
 
@@ -224,8 +225,7 @@ class TestAHomeSold(_Saved):
             warnings.simplefilter("always")
             again = spec_from_model(model)
         self.assertEqual([str(one.message) for one in caught if one.category is SpecWarning], [])
-        said = [(one.person, one.year) for one in again.canada.last_lived_in_own_home]
-        self.assertEqual(said, [("pat", 2026)])
+        self.assertEqual(last_homes(again), [("pat", 2026)])
 
 
 class TestTheBlock(unittest.TestCase):

@@ -123,7 +123,7 @@ people:
 tax_elections:
   # Worth it above the credit.
   - {election: foreign_earned_income_exclusion, person: alex}  # Form 2555
-  - {election: pension_split, person: alex, share: auto}
+  - {election: pension_split, person: alex, share_pct: auto}
 # What happens.
 events:
   - {action: retire, person: bo, at: {year: 2027}}
@@ -255,12 +255,12 @@ people:
         purchase_price: 100000
         expenses: {property_tax_pct: 1}
     insurance:
-      - {kind: auto, premium_annual: 900, coverage_amount: 1000}
+      - {kind: auto, premium_annual: 900}
       - kind: ltc
         premium_annual: 900
         # Not a benefit of this policy.
         # wrong
-        coverage_amount: 1000
+        benefit_annual: 1000
   - id: bo
     name: Bo
     age: 58
@@ -397,7 +397,7 @@ people:
           grandfathered_debt: 180000
         expenses: {property_tax_pct: 1}
     insurance:
-      - {kind: disability, premium_annual: 900, coverage_amount: 0, benefit_pct: 60, premiums_pretax: true}
+      - {kind: disability, premium_annual: 900, benefit_pct: 60, premiums_pretax: true}
     giving:
       - kind: donation
         charity: A club
@@ -511,6 +511,7 @@ class TestTheText(unittest.TestCase):
                 f"{loan}.renewal_state.acquisition_cap -> {loan}.acquisition_debt",
                 f"{loan}.renewal_state.grandfathered_cap -> {loan}.grandfathered_debt",
                 f"{loan}.renewal_state -> {loan}.original_schedule",
+                "people[0].insurance[0].coverage_amount -> dropped: it sets nothing on disability insurance",
                 "people[0].insurance[0].benefits_taxable -> people[0].insurance[0].premiums_pretax",
                 "people[0].giving[0].tax_deductible -> people[0].giving[0].qualified_charity",
                 "people[0].jobs[0].sep_ira_contrib_pct -> people[0].contribution_plans[0] (into alex_plan)",

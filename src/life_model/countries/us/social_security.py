@@ -232,9 +232,7 @@ class USSocialSecurity(PublicPensionDefaults):
         if deceased.is_survivor_only:
             return None
         history = list(self.record_for(survivor).entries)
-        return SocialSecurity(
-            survivor, claim_age=math.inf, earnings_history=history, fra_from_birth_year=True, earnings_test=True
-        )
+        return SocialSecurity(survivor, claim_age=math.inf, earnings_history=history, earnings_test=True)
 
     def indexation(self, year: int, currency: str | None = None, *, model: Any = None) -> float:
         """The COLA (percent) that applies from ``year``'s December benefit (from the model's economy, when

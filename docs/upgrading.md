@@ -7,12 +7,48 @@ What to change in your code when a release moves, renames or removes something.
 ### Household specs are in format 2
 
 Spec files from 0.6.0 and earlier must be migrated: `life-model migrate FILE --write` does it, keeping comments and
-results. Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
+what the file says. It also lists what the file leaves to a [default that changed](migrating-specs.md#defaults-that-changed).
+Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
 elections (separate returns included) are in the household's `tax_elections` with the years they are in effect, a
 business is one of the `jobs`, mortgage insurance is on the mortgage, and the `people[].us` and `people[].canada` blocks
 are gone.
 [Migrating household specs](migrating-specs.md) lists every move, and [Migrating Python code](migrating-python.md) the
 Python and country-pack changes.
+
+A few names say more exactly what they hold, and a few fields that set nothing are gone. `life-model migrate` changes these
+too, and the web app does when it opens a household:
+
+| Before | Now |
+|---|---|
+| `insurance[].coverage_amount` of a long-term care policy (`ltc`) | `benefit_annual`: the most the policy pays for a year of care |
+| `insurance[].coverage_amount` of any other policy | Gone. No run read it |
+| `insurance[].deductible`, except on `health` and `ltc`, and `max_claims_per_year`, except on `ltc` | Gone. No run read them |
+| `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years`: it is a number of years |
+
+A home's municipality, and whether its buyer is a first-time buyer, are fields of any home and purchase, not of a
+`canada` block: `home.canada: {municipality: Toronto, first_time_buyer: true}` of a `buy_home` event is now
+`home.municipality: Toronto` and `first_time_buyer: true` of the event, and `housing[].canada.municipality` is
+`housing[].municipality`. The municipality of a home that is owned already is a record, which nothing reads. In a country
+whose rules do not read one of these, the validator warns (`unused_field`).
+
+A 529 plan without a `plan_state` no longer counts as New York's: the state is not known. No result depends on it.
+
+An unknown field in a spec is still refused, and the error now says what to do: check the spelling, or upgrade life-model,
+since a later version may have added the field.
+
+What a person's tax returns from before the run leave for it is in their `tax_history`, in a block for each country
+(`us`, `canada`). A file from the web app or a development version of 0.7.0 can have these facts in a `canada` block of
+the household, or the U.S. one directly in `tax_history`: `life-model migrate FILE` moves them, and the web app does it
+when it opens the household. [Migrating household specs](migrating-specs.md) lists every move under "Files from before the
+release".
+
+Last year's tax and AGI, which the first year's estimated tax goes by, moved from the payments to the person:
+`estimated_payments[].prior_year_tax` and `prior_year_agi` are the `tax` and `agi` of an item of
+`people[].tax_history.us.returns`, with its `year`. `life-model migrate FILE` moves them, with the year before
+`meta.start_year`, and the web app does it when it opens the household. A couple's joint return is stated whole, on
+either spouse; if both state it, the figures must be the same (`joint_return_differs`). Where the two policies of a
+couple had different figures, the script keeps the ones the run went by, the first spouse's, and lists the others as
+dropped.
 
 ### Engine classes hold only their own terms
 
@@ -157,7 +193,10 @@ You will also notice that:
   hidden or closed. If you close the page in the middle of a number, the digits typed so far are kept, so look at that
   field on your next visit.
 - **Two tabs no longer overwrite each other.** A tab without changes of its own shows what the other one saved. A tab
-  with something that the other one's household would replace stops saving and asks which to go on with.
+  with something that the other one's household would replace stops saving and asks which to go on with. Before, a tab
+  that had just loaded or had just followed the other tab could write an older household over the one the other tab had
+  saved since. Both tabs then showed the older household, under "Your household is saved in this browser". A tab no
+  longer writes a household that is already stored.
 - **Removing a person leaves their spouse the joint accounts and the family home**, with its mortgage and the loans on
   it. A message names the accounts and homes that went and what else changed, and has **Undo**.
 - **What the simulator finds** in a household is in plain words, for everything that the form can lead to.
@@ -174,8 +213,13 @@ All of them are optional. The [household spec reference](household-spec.md) desc
 | `people[].children[].other_parent` | A child was born before the couple's wedding: a spouse's or widow(er)'s Social Security then asks for no length of marriage |
 | `relationships.marriages[].month` | A couple married in the year before the run: a spousal benefit starts a year after the wedding |
 | `accidental: true` on a `die` event | The death is an accident: a widow(er)'s Social Security then asks for no nine months of marriage. The law wants the death within three months of the injury, and a person who could be expected at the wedding to live nine months |
-| `people[].tax_history.ira_deducted_after_70_half` | IRA contributions were deducted at 70½ or later, and gifts are made from the IRA (`donation_type: qcd`) |
-| `canada.child_benefit_recipients: [{person: kim}]` | In Ontario, the child benefits go to somebody else than the mother |
+| `people[].tax_history.us.ira_deducted_after_70_half` | IRA contributions were deducted at 70½ or later, and gifts are made from the IRA (`donation_type: qcd`) |
+| `tax_elections: [{election: child_benefit_recipient, person: kim}]` | In Ontario, the child benefits go to somebody else than the mother |
+| `people[].tax_history.canada` | A Canadian household has facts from before the run: `returns` (net income, and the rent or property tax paid, which set the family benefits of the first months), `designated_years` (years the principal residence exemption of homes already sold used) |
+| `people[].last_lived_in_own_home` | A home that the person owned and lived in was sold before the run: the year they last lived in it, which the tests of a first-time buyer in Canada look back at. Each owner of a joint one gives it |
+| `housing[].municipality`, also on the `home` of a `buy_home` event | The home is in a city or town with a transfer tax of its own (Toronto's, in Canada), which counts when an event buys the home |
+| `first_time_buyer: true` on a `buy_home` event | The buyer is a first-time buyer. In Canada this decides refunds of the land transfer taxes |
+| `people[].tax_history.us.returns: [{year: 2025, tax: 8000, agi: 60000}]` | Somebody pays estimated tax by `policy: safe_harbor`, or has tax withheld and may owe the underpayment penalty in the first year |
 | `accounts[].lots[].us` | Nothing to give by hand, as a rule: a household saved during a run writes in it what earlier U.S. returns included of a fund outside the U.S. |
 | `meta.accepted_warnings: [code@path]` | A warning is right to keep in one place only: `fraction_percent@people[alex].jobs[main].raise_pct`, with the path that `life-model validate` shows, or with ids in it. A code alone accepts the warning everywhere, as before |
 
@@ -194,6 +238,7 @@ file: `people[0].accounts[0].balance`, not `people[0].accounts[0].bank.balance`.
 | `purchase_price_not_covered` | A `buy_home` event whose down payment and mortgage do not add up to the price, or a mortgage above the price | Set `down_payment` to what is missing, or leave it out |
 | `duplicate_key` | A key given twice in one place, such as two `accounts:` lists. Only the last was read | Join the two |
 | `duplicate_contribution_plan` | Two `contribution_plans` for one account. The second replaced the first: a plan of $1,200 a year to 2026 and one of $2,400 from 2027 paid nothing in 2026 | Use one plan, and a `change_contribution` event |
+| `deferral_twice` | A 401(k) with a deferral percent of its own and a contribution plan into the same bucket (pre-tax, Roth or after-tax). The plan replaced the percent for the whole run: 5% on the account and a plan of 10% put in 10%, and nothing before the plan's `start`. `spec_from_model` wrote both | Remove the percent to keep the result. Or keep it, and use a `change_contribution` event |
 | `purchase_after_start` | A home in `housing` with a `purchase_year` after the start of the run | Correct the year, or buy it with a `buy_home` event |
 | `event_home_purchase_year` | A `purchase_year` on the home of a `buy_home` event that says another date than the event. It was ignored. (One that repeats the date is a warning) | Leave it out |
 | `acquired_after_start` | A tax lot or a holding dated after it enters the run | Correct the date |
@@ -219,22 +264,41 @@ Others stopped the run with a Python error, some only in the year they mattered.
 - `grant_without_value`: a stock grant with an `unvested_value` and nothing left to vest, or without a value.
 - `invalid_scenario`: a scenario of your own with a value that the configuration refuses.
 - An account, a mortgage, a job or a rental that an event adds is held to the rules of one that is there at the start.
+- `stock_purchase_discount`: an `espp.discount_pct` over the limit of the job's country. It passed validation.
+
+**A percent that stops at 100 is refused above it** (`schema.less_than_equal`): the `survivor_pct` of a pension or an
+annuity, a credit card's `spending_charged_pct`, a stock purchase plan's `contribution_pct` and a prepayment privilege's
+`annual_limit_pct`. More than 100 passed validation.
+
+**Terms that need a country's rules** are refused where those rules have no say. A U.S. household gets none of these
+errors.
+
+| Code | What the spec has | What to do |
+|---|---|---|
+| `us_term_abroad` | `kind: iso` on an option of a job outside the U.S. The option was not income when it was exercised: a Canadian who exercised one for a gain of 50,000 in 2027 paid 17,172 of income tax that year, and 35,531 as `kind: nso`. A U.S. citizen whose job is in Canada is refused too: as `nso` both returns tax the gain as pay, where the U.S. return counted it only for the minimum tax | Give `kind: nso` |
+| `us_term_abroad` | `instrument: i_bond` of an owner that the U.S. does not tax, on a holding without `country: US`. Its interest stayed untaxed until it was cashed: on 100,000 at 4%, income tax was 17,292 in 2026, against 18,500 for a CD | Give the holding `country: US`, or use another instrument |
+| `no_rrsp_account` | A `convert_rrsp_to_rrif` event without an `account`, of a person who (with a spouse) has no RRSP and no FHSA | Add the account, or remove the event |
+| `account_kind_country` | An account of a U.S. kind (`401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`) with another `country`. Without a `country` it is in the U.S., wherever its owner lives | Leave `country` out |
 
 **New warnings.** A run with `--checks strict` stops on one, unless `meta.accepted_warnings` names it.
 
 | Code | What it means |
 |---|---|
-| `unused_field` (for more fields), `unused_economy` | A field changes nothing as the spec stands: a `death_age` without `mortality: fixed_age`, or random draws of the economy without `mode: stochastic` |
+| `unused_field` (for more fields), `unused_economy` | A field changes nothing as the spec stands: a `death_age` without `mortality: fixed_age`, or random draws of the economy without `mode: stochastic`. Also a term of U.S. law in a household that the U.S. has no say in: `sstb`, `state_tax_exempt`, `tax_exempt`, `marketplace`, `acquisition_debt`, `grandfathered_debt`, `pmi`, `pmi_monthly`, `upfront_insurance`, `community_property`, `qualifying_payments`, `donation_type: qcd`, `meta.default_state`, `tax_history.us` and the U.S. tax elections |
 | `fraction_percent` (for nearly every percent field) | A percent looks like a fraction, such as 0.07 for 7. Small percents that are real, such as a raise of 0.5 or a car loan at 0.9, no longer have it |
 | `ira_without_compensation` | An IRA contribution puts nothing in, since the person has no pay in those years |
 | `no_spousal_benefit` | A spouse has no Social Security entry, so no spousal benefit is paid |
 | `ss_earnings_over_wage_base` | An `earnings_history` has a year over its wage base. Only the base counts |
 | `financed_fee` | A home loan is a little more than the price: the difference is taken as a fee that the loan pays |
 | `marriage_after_death`, `marriage_while_married` | A wedding does not take place, or only in a run in which the first spouse has died |
-| `event_after_end` | An event is dated after the run. It had the code `warning`; `life-model migrate` changes it in `meta.accepted_warnings` |
+| `event_after_end` | An event is dated after the run. It is reported once, and accepting the code silences it altogether. It had the code `warning`; `life-model migrate` changes it in `meta.accepted_warnings` |
+| `safe_harbor_without_return` | A `safe_harbor` policy has no return of the year before the run, or one of another year. It pays nothing in the first year, as it did before without a word. A file that left out `prior_year_tax` gets this warning |
 | `missing_cash_yield`, `missing_fixed_income_series` | An account in another currency follows an economy that has no series for it, so it earns nothing, or only its stated part |
 | `bridge_without_repayment` | A bridge loan that an event draws is never repaid |
 | `unmatched_accepted_warning` | An entry `code@path` in `meta.accepted_warnings` leads nowhere |
+
+The warning `ss_fra_by_birth_year` is gone, since the full retirement age of the birth year is now the default.
+`life-model migrate` takes its code out of `meta.accepted_warnings`.
 
 ### Strict checks cover more
 
@@ -242,15 +306,21 @@ Others stopped the run with a Python error, some only in the year they mattered.
 balances, and the after-tax money left in the IRAs has to agree. `one_payment_unit`: each living person's bills are paid
 once a month. Contribution limits now cover the year's compensation
 and a couple's one HSA family limit, and the check for money sold while there was cash covers CDs, bonds and bond funds.
-[Checking the model](reconciliation.md) lists the checks.
+The conservation check allows 1e-13 of the largest amount where that is
+more than $1 (from ten trillion). [Checking the model](reconciliation.md) lists the checks.
 
 ### The command line and the MCP server
 
 - **Exit codes.** Input that is not valid ends with exit code 2 and `error.kind: validation`, where some of it gave 1: a
   file that is not valid YAML or JSON (the message has the line), an end year before the start or after 2200, a negative
   seed, `--workers 0`, and an `--out` that is a file or cannot be written. `--out` is checked before the run.
+- **A file nested too deep.** A YAML or JSON file with more than 100 lists and mappings inside one another, or one that
+  holds itself through an anchor, is invalid input (exit code 2, "nested too deep", code `unreadable`), not a
+  `RecursionError` (exit code 1).
+- **`reconcile` without records** raises `api.MissingRecordsError` (an `InputError`) in Python.
 - **Ctrl-C** ends a command with `error: interrupted` and exit code 130, once the command has started. One press is
-  enough, also where Python would have dropped it. With `--json` it prints one object whose `error.kind` is
+  enough, also where Python would have dropped it, or where library code raises an error of its own in the interrupt's
+  place. With `--json` it prints one object whose `error.kind` is
   `interrupted`. The worker processes of a Monte Carlo study end with it. Python code that calls `life_model.run` or
   `MonteCarlo` itself keeps Python's own handling of Ctrl-C, unless it runs inside `life_model.interrupts.kept()`.
 - **`life-model schema SECTION`** prints one part of the household spec's JSON Schema, such as `accounts.roth_ira`,
@@ -444,9 +514,12 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
   larger than expected could make the payments for the year too high: with $12,000 of marketplace premiums and a profit of
   $50,000 they came to $3,244, not $2,074. Contribution plans hold back a little less cash for the year's tax too.
 - **Estimated tax after a mid-year start.** The `safe_harbor` policy pays a full year's tax in the second year, where it
-  paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of `prior_year_tax` for the
-  months simulated, both policies spread the year over the installments due from the start on, and the underpayment
+  paid the tax of the first, shorter return. In the first year, `safe_harbor` pays the share of last year's `tax`
+  (`tax_history.us.returns`) for the months simulated, both policies spread the year over the installments due from the start on, and the underpayment
   penalty no longer counts installments due before it.
+- **Last year's return counts for somebody who only has tax withheld** too: the prior-year safe harbor of Form 2210
+  (IRC §6654(d)(1)(B)(ii)) is checked in the first year. Without the return
+  (`people[].tax_history.us.returns`) it is taken as met, as before.
 - **Federal income tax withheld in 2022 and 2023.** A job with a withholding policy has federal income tax withheld in runs
   that start before 2024, where nothing was withheld and the whole tax fell due the next April. On a salary of $100,000,
   a single filer has $14,768 withheld in 2022. Years before 2022 use the tables of 2022.
@@ -629,7 +702,7 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **Gifts from an IRA** (`donation_type: qcd`) follow IRC §408(d)(8) and Pub. 590-B in five more places:
   - The part that is not taxed is less by the IRA contributions deducted for the years in which the person was 70½ or
     older. With $50,000 of wages, $5,000 deducted at 71 and $6,000 given, the income is $50,000 in place of $45,000. For
-    contributions from before the run, give `people[].tax_history.ira_deducted_after_70_half`.
+    contributions from before the run, give `people[].tax_history.us.ira_deducted_after_70_half`.
   - From an IRA with after-tax money, only what would be taxed is given untaxed; the rest comes out of the after-tax
     money. $25,000 given from an IRA of $30,000 with $10,000 of it leaves $5,000, where $10,000 was left.
   - What the two rules above take out of the gift counts as a cash gift for the charitable deduction.
@@ -681,8 +754,14 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **`reconcile` of a 401(k)'s Form 1099-R.** Box 2a leaves out after-tax contributions and qualified Roth money. It
   repeated box 1: $10,000 of after-tax money, 80% of it contributions, showed $10,000 as taxable, and shows $2,000 now.
 
+(changed-social-security)=
 #### Social Security
 
+- **The spousal benefit and the full retirement age of the birth year** are the default, as they are the law (42 U.S.C.
+  402(b), (c), 416(l)). Both were off unless a household asked for them. A couple born in June 1958 and January 1959, with
+  $3,000 and $400 a month at full retirement age, who both claim at 67, get $4,579 a month in 2026 in place of $3,400:
+  $3,080 and $405, since they reached full retirement age at 66 and 8 months and at 66 and 10 months, and a spousal
+  benefit of $1,094 on top. `spousal_benefit: false` and `fra_from_birth_year: false` give the old figures.
 - **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
   year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
@@ -909,7 +988,7 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
   account has the $7,500 as after-tax money. The whole $7,500 was deducted.
 - **The funeral and the final medical costs** of somebody who leaves nobody to inherit are paid from everything the estate
   holds: the bank first, then the other accounts, and a home last. Only the bank paid, and the rest was never paid. In the
-  `single_renter` example the estate pays $40,700 in 2067, $8,350 of it from the 401(k), in place of $34,003.
+  `single_renter` example the estate pays $40,700 in 2067 (with `--seed 1`), $8,350 of it from the 401(k), in place of $34,003.
 - **An IRA or a 401(k) left to somebody other than the spouse** takes no new money. Its money moves to an inherited account,
   and it is empty, but the heir's contribution plan could go on paying into it. A surviving spouse's pension lump sum with
   a `rollover_account` that was left to somebody else went there too: $90,000 of the spouse's ended in a child's IRA. It
@@ -949,6 +1028,10 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 
 #### Homes and mortgages
 
+- **Maintenance, improvements and HOA dues of a home** rise with inflation unless the household gives a rate, as property tax
+  and home insurance already did. They stayed the same for good, and nothing said so. A home with $6,000 of maintenance,
+  $2,000 of improvements and $200 a month of HOA dues costs $13,977 in 2036, not $10,400, at 3% inflation from 2026.
+  `maintenance_growth_pct: 0`, `improvement_growth_pct: 0` and `hoa_growth_pct: 0` give the old costs.
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
   both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
   buyer's retirement account, with tax and a penalty, while the spouse had cash.
@@ -1165,9 +1248,16 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
   then worth $52,440 (it was $60,500).
 - **The stock plan of a job that starts later** (`start_year`) makes its sign-on grant in the job's first year. For a
   job from 2028 the grant above first vests in January 2029, $11,000. It vested $12,100 in 2027, before the job began.
+- **A stock purchase plan of a job outside the U.S.** is no longer held to the U.S. limits (a 15% discount, 25,000 of stock
+  a year, in the job's currency). On pay of 300,000 with 15% set aside, a Canadian plan buys 52,941 of stock a year, where
+  it bought 25,000. A U.S. job's plan is as it was.
 
 #### Savings, investments and the economy
 
+- **A donor-advised fund** without a `growth_pct` follows the economy's equity return, as other investments do. It grew by 7% a
+  year whatever the economy did, in Monte Carlo runs too. In an economy whose equity return is 5%, a fund of $100,000 is
+  $91,053 after eleven years of its 0.6% fee and 5% of grants, not $112,055. With the default economy, 7% a year, nothing
+  changes. `growth_pct: 7` keeps the fixed rate.
 - **Tax lots bought in the same year** are sold oldest first, by the month they were bought. A spec's lots of one year
   were sold lowest cost first, and `BrokerageAccount(lots=)` sold its lots in the order of the list. Of two $10,000 lots
   bought in February 2025 for $9,000 and in November 2025 for $6,000, a sale of $8,000 in June 2026 now has a long-term
@@ -1324,7 +1414,7 @@ who lives in the U.S.
 #### Households saved during a run
 
 - **Estimated tax of a household saved during a run** (`spec_from_model`) goes by the tax of its last return. The saved
-  household kept the `prior_year_tax` of the year before the run: with $10,000 given and a tax of $37,608 since, the
+  household kept the tax of the year before the run: with $10,000 given and a tax of $37,608 since, the
   first year after loading paid $10,000 of estimated tax.
 - **Amounts of a household saved during a run** (`spec_from_model`) are in the money of the year it is saved in. Several were
   written as given for the first year, without the growth since: the costs of children and dependents,
@@ -1366,12 +1456,14 @@ who lives in the U.S.
   in April and then dies has $81,000 in the column, where it was $0.
 - **The `Medical Costs` column in the year of a death** leaves out the bill of the month of the death, which is not
   paid: that month is in the final medical costs, which the estate pays and the column has never included. In the
-  `single_renter` example the column has $30,258 for 2067, where it was $32,885.
+  `single_renter` example the column has $30,258 for 2067 (with `--seed 1`), where it was $32,885.
 - **`--checks strict`** no longer fails in the year of a wedding for a couple of whom one sold investments before it
   while the other had cash.
 - **`run --collect month --format parquet`** works. It stopped with an `ArrowTypeError`.
 - **`explain` of a result loaded from CSV** no longer fails when a text column of the ledger is empty, and it no longer
   shows `-$0`.
+- **A saved result of a later version** of life-model, with a tax return field that this one does not know, is refused by
+  `RunResult.load` with a `LaterVersionError` (a `ValueError`) that says so and names the field. It raised a `TypeError`.
 - **A saved Monte Carlo study** keeps its trials without events when it is loaded (`MonteCarloResult.load`). They were
   lost: a study in which every trial had paid its bills came back with a success rate of 0%.
 - **`compare`** with several `--change` files applies each to what the one before it left. An `events+` in a later file

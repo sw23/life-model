@@ -406,13 +406,13 @@ def _kitchen_sink() -> dict:
             "kind": "ltc",
             "company": "LTC Co",
             "premium_annual": 2500,
-            "coverage_amount": 150000,
+            "benefit_annual": 150000,
             "coverage_end_age": 95,
             "benefit_growth_pct": 3,
             "lifetime_benefit_max": 300000,
             "waive_premium_in_claim": False,
         },
-        {"kind": "umbrella", "premium_annual": 300, "coverage_amount": 1e6, "premium_increase_pct": 1},
+        {"kind": "umbrella", "premium_annual": 300, "premium_increase_pct": 1},
     ]
     alex["public_pensions"] = [
         {"program": "social_security", "claim_age": 68, "earnings_history": {2018: 50000, 2019: 52000}}

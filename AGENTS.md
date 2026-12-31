@@ -377,10 +377,16 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
   (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
   A spec field sits on what it describes: there is one `Person`, with no block per country, so a choice on a return is
-  a `tax_elections` item, a pension record a `public_pensions` entry, what a person's earlier U.S. returns leave for later
-  ones a `tax_history` field, and an employer's or an account's fact is on the job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
-  `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`. A format that no release
-  has shipped may still change without a new `SPEC_VERSION`: the same stages of `spec/migrate.py` move its earlier spellings.
+  a `tax_elections` item, a pension record a `public_pensions` entry, what a person's returns from before the run leave for later
+  ones is in their `tax_history` (`us` or `canada`, each block defined in its own pack), and an employer's or an account's fact is
+  on the job or account. Only what is unique to a country is in its block, its item or a term of its own; a fact that people in any
+  country have (a home's `municipality`, a purchase's `first_time_buyer`, `people[].last_lived_in_own_home`) is a field of the
+  neutral model, and what it means is asked of the country. Each pack lists the neutral fields and values that its rules read and not
+  every country's do (`SpecFragment.fields`, a `CountryField` each; the U.S. ones in `countries/us/spec.py`), and the validator
+  (`spec/country_fields.py`) says where no country reads one (`unused_field`), or refuses a term that would give a wrong result.
+  Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run `life-model migrate --write` on the
+  repo's own specs, and update `docs/migrating-specs.md`. A format that no release has shipped
+  may still change without a new `SPEC_VERSION`: the same stages of `spec/migrate.py` move its earlier spellings.
   `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). Where a spec
   person lives is one list, `people[].residency`, which every reader takes from `spec.residence.residences`. `state`
   without a `country`, `meta.default_state` and `Person(state=)` name the country whose spec fragment keeps the field

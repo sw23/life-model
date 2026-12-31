@@ -24,7 +24,7 @@ RRIF = {"kind": "rrif", "country": "CA", "id": "rrif", "balance": 900000, "growt
 def couple(*events: dict, married: bool = False, end: int = 2026) -> dict:
     """Pat, 80 all year, who has a RRIF, and Robin, 70, without income."""
     spec = employee(birth="1946-01", age=80, jobs=[], accounts=[])
-    spec["tax_elections"] = [{"election": "pension_split", "person": "pat", "share": 50}]
+    spec["tax_elections"] = [{"election": "pension_split", "person": "pat", "share_pct": 50}]
     (pat,) = spec["people"]
     bank = {"kind": "bank", "company": "Community Bank", "balance": 100000, "interest_pct": 0}
     pat["accounts"] = [{**bank, "id": "bank"}, RRIF]

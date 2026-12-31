@@ -9,7 +9,8 @@ It holds what Canada keeps about a person across years, and stays with them afte
 
 * ``rooms``, ``pension_records``, ``pension_inputs`` and ``elections`` (from :class:`~life_model.people.country_profile.CountryProfile`):
   the room under each Canadian account kind, the CPP and OAS records, the person's CPP and OAS
-  entries from the household spec and their pension-split elections, which the features read;
+  entries from the household spec and their elections (how a pension is split, who is paid the child benefits), which the
+  features read;
 * :attr:`CAProfile.payments`: what was paid toward each tax year during it (income tax withheld, instalments,
   payroll contributions), recorded as it is paid;
 * :attr:`CAProfile.returns`: each settled year's ``TaxResult``;
@@ -324,11 +325,6 @@ class CAProfile(CountryProfile):
         self.residences: dict[int, tuple[Any, frozenset[int], bool]] = {}
         #: The years that homes sold before the run took of the person's, their spouse's homes included.
         self.designated_before: frozenset[int] = frozenset()
-        #: The last year the person lived in a home of theirs that was sold before the run (None: none is given).
-        self.last_lived_in_own_home: int | None = None
-        #: Whether the household names the person as the one of a couple who is primarily responsible for the children, and so is
-        #: paid the child benefits (without one, :func:`~life_model.countries.ca.benefits.child_benefits_payee`).
-        self.receives_child_benefits = False
         #: The year the person married their spouse, None for a marriage from before the run.
         self.married_in: int | None = None
         #: The year and month of that marriage, None for one from before the run.

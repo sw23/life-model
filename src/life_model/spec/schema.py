@@ -176,15 +176,17 @@ def _id_field(what: str) -> Any:
 SITUS_MODELS: list[str] = []
 
 
-def situs_fields(what: str, *, foreign_currency_ok: bool = False):
+def situs_fields(what: str, *, foreign_currency_ok: bool = False, own_kind: bool = False):
     """Class decorator: append the optional ``country`` and ``currency`` fields to an item model.
 
     Both are omitted from the dump when unset (the output-shape rule). ``foreign_currency_ok`` marks a kind
-    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule).
+    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule), and ``own_kind`` an account that only
+    one country has, the one it is in.
     """
 
     def decorate(model: type[BaseModel]) -> type[BaseModel]:
         model.FOREIGN_CURRENCY_OK = foreign_currency_ok  # type: ignore[attr-defined]
+        model.SITUS_NOUN = what  # type: ignore[attr-defined]
         currency_rule = (
             "may be another currency than the country's (an account held abroad or in a foreign-currency deposit)"
             if foreign_currency_ok
@@ -194,8 +196,12 @@ def situs_fields(what: str, *, foreign_currency_ok: bool = False):
             str | None,
             spec_field(
                 None,
-                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; default: the owner's "
-                "country of residence when it is created. Fixed after.",
+                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; "
+                + (
+                    "default: the one country that has the kind, wherever the owner lives. No other can be given."
+                    if own_kind
+                    else "default: the owner's country of residence when it is created. Fixed after."
+                ),
             ),
         )
         model.__pydantic_fields__["currency"] = FieldInfo.from_annotated_attribute(
@@ -799,7 +805,9 @@ class StockOption(SpecModel):
 
     CORE_CLASS = "StockOption"
 
-    kind: Literal["iso", "nso"] = spec_field(description="Incentive (ISO) or nonqualified (NSO) option.")
+    kind: Literal["iso", "nso"] = spec_field(
+        description="Incentive (iso: a U.S. term, for a job in the U.S.) or nonqualified (nso: its gain is pay when it is exercised)."
+    )
     exercise_year: Year = spec_field(description="Year the option is exercised.", unit="year")
     exercise_cost: NonNegativeMoney = spec_field(
         description="Strike price times shares (cash paid at exercise).", unit="money", core="StockOption.exercise_cost"
@@ -830,9 +838,9 @@ class StockPlan(SpecModel):
     refresher_value: NonNegativeMoney = spec_field(
         0.0, description="Each annual refresher grant.", unit="money", core="StockPlan.refresher_value"
     )
-    refresher_start_year: int = spec_field(
+    refresher_delay_years: int = spec_field(
         1,
-        description="Years after the plan starts before the first refresher.",
+        description="Years from the plan's first year to its first refresher (0: one in the first year too).",
         unit="years",
         core="StockPlan.refresher_start_year",
         ge=0,
@@ -894,19 +902,17 @@ class EmployeeStockPurchasePlan(SpecModel):
 
     CORE_CLASS = "ESPP"
 
-    contribution_pct: Annotated[Percent, Field(gt=0)] = spec_field(
+    contribution_pct: Annotated[float, Field(gt=0, le=100)] = spec_field(
         description="Contribution, percent of gross pay (after tax).",
         unit="percent",
         core="ESPP.contribution_pct",
-        le=100,
         typical_above_one=True,
     )
-    discount_pct: NonNegativePercent = spec_field(
+    discount_pct: Annotated[float, Field(ge=0, lt=100)] = spec_field(
         15.0,
-        description="Purchase discount (at most 15, IRC §423(b)(6)).",
+        description="Purchase discount, up to what the law of the job's country allows (15 in the U.S., IRC §423(b)(6)).",
         unit="percent",
         core="ESPP.discount_pct",
-        le=15,
         typical_above_one=True,
     )
     purchase_months: list[Annotated[int, Field(ge=1, le=12)]] = spec_field(
@@ -1146,7 +1152,8 @@ class FixedIncomeAccount(SpecModel):
     kind: Literal["fixed_income"]
     id: Identifier | None = _id_field("account")
     instrument: Literal["cd", "treasury", "i_bond", "bond_fund"] = spec_field(
-        description="Instrument type.", core="FixedIncomeHolding.kind"
+        description="Instrument type. An i_bond is a U.S. savings bond: for somebody the U.S. taxes, or in the U.S.",
+        core="FixedIncomeHolding.kind",
     )
     name: str | None = spec_field(None, description="Issuer or fund name.", core="FixedIncomeHolding.name")
     face: NonNegativeMoney = spec_field(
@@ -1315,7 +1322,7 @@ class BrokerageAccount(SpecModel):
         return self
 
 
-@situs_fields("plan")
+@situs_fields("plan", own_kind=True)
 class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
@@ -1420,7 +1427,7 @@ class Job401k(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
@@ -1457,7 +1464,7 @@ class TraditionalIRA(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
@@ -1502,7 +1509,7 @@ class RothIRA(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class HealthSavingsAccount(SpecModel):
     """A health savings account."""
 
@@ -1571,7 +1578,7 @@ class HealthSavingsAccount(SpecModel):
     )
 
 
-@situs_fields("plan")
+@situs_fields("plan", own_kind=True)
 class Plan529(SpecModel):
     """A 529 education savings plan."""
 
@@ -1583,7 +1590,11 @@ class Plan529(SpecModel):
         None, description="Id of one of the owner's children.", core="Plan529.beneficiary"
     )
     balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="Plan529.balance")
-    plan_state: str = spec_field("NY", description="Sponsoring state (informational in core).", core="Plan529.state")
+    plan_state: str | None = spec_field(
+        None,
+        description="The state that sponsors the plan (nothing is figured from it). Unset: not known.",
+        core="Plan529.state",
+    )
     growth_pct: GrowthPct = spec_field(
         "economy",
         description="Annual return; 'economy' follows the equity return.",
@@ -1622,7 +1633,7 @@ _FIRST_YEAR_DESC = (
 )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class InheritedPretaxAccount(SpecModel):
     """A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year
     rule): an even slice each January, and more when the household's bills need it, without the 10% penalty. Every heir
@@ -1670,7 +1681,7 @@ class InheritedPretaxAccount(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class InheritedRothAccount(SpecModel):
     """A Roth IRA or Roth 401(k) inherited from someone other than a spouse (SECURE Act 10-year rule): free of tax and
     penalty at any age, drawn when the household's bills need it, and paid into the bank at the end of the last year."""
@@ -1743,7 +1754,7 @@ class Pension(SpecModel):
         core="Pension.cola_percent",
         fraction_up_to=0.1,
     )
-    survivor_pct: NonNegativePercent = spec_field(
+    survivor_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         0.0,
         description="Share continued to a surviving spouse (50 = joint-and-50%).",
         unit="percent",
@@ -1941,12 +1952,11 @@ class Annuity(SpecModel):
     joint_annuitant: Identifier | None = spec_field(
         None, description="Person id of the second life (joint_and_survivor).", core="Annuity.joint_annuitant"
     )
-    survivor_pct: NonNegativePercent = spec_field(
+    survivor_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         100.0,
         description="Share continued to the joint annuitant.",
         unit="percent",
         core="Annuity.survivor_percent",
-        le=100,
         fraction_up_to=1,
     )
     basis: NonNegativeMoney | None = spec_field(
@@ -2029,8 +2039,12 @@ class DonorAdvisedFund(SpecModel):
     id: Identifier | None = _id_field("account")
     name: str = spec_field("DAF", description="Fund name.", core="DonorAdvisedFund.fund_name")
     balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="DonorAdvisedFund.balance")
-    growth_pct: Percent = spec_field(
-        7.0, description="Annual return.", unit="percent", core="DonorAdvisedFund.growth_rate", fraction_up_to=0.25
+    growth_pct: GrowthPct = spec_field(
+        "economy",
+        description="Annual return; 'economy' follows the equity return.",
+        unit="percent",
+        core="DonorAdvisedFund.growth_rate",
+        fraction_up_to=0.25,
     )
     management_fee_pct: NonNegativePercent = spec_field(
         0.6, description="Annual fee.", unit="percent", core="DonorAdvisedFund.management_fee"
@@ -2333,13 +2347,12 @@ class CreditCard(SpecModel):
         unit="money/month",
         core="CreditCard.fixed_payment",
     )
-    spending_charged_pct: NonNegativePercent = spec_field(
+    spending_charged_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         0.0,
         description="Percent of the owner's monthly living spending charged to the card (up to the available "
         "credit) instead of paid from the bank; 'full_balance' then pays it each month with no interest.",
         unit="percent",
         core="CreditCard.spending_charge_pct",
-        le=100,
         fraction_up_to=1,
     )
 
@@ -2512,10 +2525,9 @@ class MortgagePrepaymentPrivilege(SpecModel):
     """Annual cap on lump-sum principal payments."""
 
     anniversary: date = spec_field(description="First eligible date and annual reset anniversary.")
-    annual_limit_pct: NonNegativePercent = spec_field(
+    annual_limit_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         description="Percentage of the fixed contract basis allowed per contract year.",
         unit="percent",
-        le=100,
         typical_above_one=True,
     )
     basis_amount: NonNegativeMoney | None = spec_field(
@@ -2701,7 +2713,7 @@ class HomeExpenses(SpecModel):
         0.0, description="Maintenance.", unit="money/year", core="HomeExpenses.maintenance_amount"
     )
     maintenance_growth_pct: GrowthPct = spec_field(
-        0.0,
+        "economy",
         description="Yearly increase of maintenance; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.maintenance_increase",
@@ -2714,7 +2726,7 @@ class HomeExpenses(SpecModel):
         core="HomeExpenses.improvement_amount",
     )
     improvement_growth_pct: GrowthPct = spec_field(
-        0.0,
+        "economy",
         description="Yearly increase of improvements; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.improvement_increase",
@@ -2727,7 +2739,7 @@ class HomeExpenses(SpecModel):
         core="HomeExpenses.hoa_amount",
     )
     hoa_growth_pct: GrowthPct = spec_field(
-        0.0,
+        "economy",
         description="Yearly increase of HOA dues; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.hoa_increase",
@@ -2741,7 +2753,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from", "municipality")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2809,6 +2821,12 @@ class Home(SpecModel):
         "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
         "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
         core="Home.inherited_from",
+    )
+    municipality: str | None = spec_field(
+        None,
+        description="The city or town the home is in, for a transfer tax of its own when an event buys the home (Toronto's, in "
+        "Canada). For a home that is owned already it is a record.",
+        core="Home.municipality",
     )
 
     @model_validator(mode="after")
@@ -2983,12 +3001,6 @@ class InsurancePolicy(SpecModel):
     premium_annual: NonNegativeMoney = spec_field(
         description="Annual premium.", unit="money/year", core="Insurance.annual_premium"
     )
-    coverage_amount: NonNegativeMoney = spec_field(
-        description="Coverage limit (long-term care: the yearly benefit).",
-        unit="money",
-        core="Insurance.coverage_amount",
-    )
-    deductible: NonNegativeMoney = spec_field(0.0, description="Deductible.", unit="money", core="Insurance.deductible")
     coverage_start_age: Age | None = spec_field(
         None, description="Coverage start age (immediate when unset).", unit="age", core="Insurance.coverage_start_age"
     )
@@ -3002,9 +3014,6 @@ class InsurancePolicy(SpecModel):
         core="Insurance.premium_increase_rate",
         fraction_up_to=0.25,
     )
-    max_claims_per_year: int | None = spec_field(
-        None, description="Claims allowed per year.", core="Insurance.max_claims_per_year", ge=0
-    )
 
 
 @situs_fields("policy")
@@ -3014,6 +3023,12 @@ class HealthInsurance(InsurancePolicy):
     CORE_CLASS = "Insurance + HealthCoverage"
 
     kind: Literal["health"]
+    deductible: NonNegativeMoney = spec_field(
+        0.0,
+        description="The medical costs of a year the person pays in full, before coinsurance_pct.",
+        unit="money",
+        core="Insurance.deductible",
+    )
     oop_max_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
@@ -3079,12 +3094,27 @@ class DisabilityInsurance(InsurancePolicy):
 
 @situs_fields("policy")
 class LongTermCareInsurance(InsurancePolicy):
-    """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care
-    (``healthcare.long_term_care``)."""
+    """A long-term care policy: it pays for the care the person needs (``healthcare.long_term_care``)."""
 
     CORE_CLASS = "Insurance + LongTermCareCoverage"
 
     kind: Literal["ltc"]
+    benefit_annual: NonNegativeMoney = spec_field(
+        description="The most the policy pays for one year's care.", unit="money/year", core="Insurance.coverage_amount"
+    )
+    deductible: NonNegativeMoney = spec_field(
+        0.0,
+        description="The part of a year's claim the policy does not pay.",
+        unit="money",
+        core="Insurance.deductible",
+    )
+    max_claims_per_year: int | None = spec_field(
+        None,
+        description="Claims allowed per year. A year's care is one claim, so 0 pays nothing and any other number changes "
+        "nothing.",
+        core="Insurance.max_claims_per_year",
+        ge=0,
+    )
     elimination_months: int = spec_field(
         3,
         description="Care months before benefits start (met once).",
@@ -3095,8 +3125,7 @@ class LongTermCareInsurance(InsurancePolicy):
     )
     benefit_growth_pct: NonNegativePercent = spec_field(
         0.0,
-        description="Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this "
-        "percent a year, compounded.",
+        description="Inflation rider; benefit_annual and the lifetime maximum grow by this percent a year, compounded.",
         unit="percent",
         core="LongTermCareCoverage.benefit_growth_pct",
         fraction_up_to=0.25,
@@ -3116,7 +3145,7 @@ class LongTermCareInsurance(InsurancePolicy):
 
 @situs_fields("policy")
 class GeneralInsurance(InsurancePolicy):
-    """A property or liability policy (premium-only in core except for claims)."""
+    """A property or liability policy: the run charges its premium and has no losses to claim."""
 
     kind: Literal["umbrella", "auto", "home", "renters", "flood", "earthquake"]
 
@@ -3172,16 +3201,16 @@ class SocialSecurity(SpecModel):
         core="SocialSecurity.pia_override",
     )
     spousal_benefit: bool = spec_field(
-        False,
+        True,
         description="Pay the spousal benefit once both spouses claim and a year after the wedding: half the spouse's PIA "
         "less the person's own (with its delayed credits), reduced for each month from its start to full retirement age. "
-        "A remarried widow(er) gets the larger of it and the survivor's benefit.",
+        "A remarried widow(er) gets the larger of it and the survivor's benefit. False leaves it out.",
         core="SocialSecurity.spousal_benefit",
     )
     fra_from_birth_year: bool = spec_field(
-        False,
-        description="Full retirement age by birth year (66 and 6 months for 1957, ...) instead of the configured "
-        "67 (the validator warns for births before 1960).",
+        True,
+        description="Full retirement age by birth year (66 and 6 months for 1957, ...; 67 from 1960 on). False: the "
+        "configured 67 for everyone.",
         core="SocialSecurity.fra_from_birth_year",
     )
     earnings_test: bool = spec_field(
@@ -3384,21 +3413,10 @@ class EstimatedPayments(SpecModel):
     )
     policy: Literal["safe_harbor", "current_year"] | None = spec_field(
         None,
-        description="'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% "
-        "of this year's tax, projected from the income and the deductible costs of the year so far; each less the "
-        "withholding expected, a quarter per installment.",
+        description="'safe_harbor': last year's tax (110% when last year's AGI was over $150,000), in the first year of the run "
+        "that of the return in people[].tax_history.us.returns; 'current_year': 90% of this year's tax, projected from the "
+        "income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment.",
         core="EstimatedPayments.policy",
-    )
-    prior_year_tax: NonNegativeMoney | None = spec_field(
-        None,
-        description="Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when "
-        "the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has "
-        "that of its last return.",
-        unit="money",
-        core="EstimatedPayments.prior_year_tax",
-    )
-    prior_year_agi: NonNegativeMoney | None = spec_field(
-        None, description="Last year's AGI (the 110% test).", unit="money", core="EstimatedPayments.prior_year_agi"
     )
 
     @model_validator(mode="after")
@@ -3531,7 +3549,10 @@ class ContributionPlan(SpecModel):
         core="ContributionPlan.source",
     )
     bucket: Literal["pretax", "roth", "after_tax"] | None = spec_field(
-        None, description="For a 401k: which bucket (default pretax).", core="ContributionPlan.bucket"
+        None,
+        description="For a 401k: which bucket (default pretax). The account's own percent for that bucket (pretax_contrib_pct, "
+        "roth_contrib_pct, after_tax_contrib_pct) must then be left out: giving both is a validation error (deferral_twice).",
+        core="ContributionPlan.bucket",
     )
     months: Annotated[int, Field(ge=1, le=12)] | list[Annotated[int, Field(ge=1, le=12)]] = spec_field(
         12,
@@ -3778,25 +3799,24 @@ class Citizenship(SpecModel):
 
 
 class TaxHistory(SpecModel):
-    """What a person's earlier U.S. returns leave for later ones."""
+    """What the taxes and benefits of the run look back at in the time before it, which the person's earlier tax returns say. Each
+    country has its own block, with the fields that its rules read."""
 
-    _OMIT_WHEN_NONE = ("ira_deducted_after_70_half",)
-
-    ira_deducted_after_70_half: NonNegativeMoney | None = spec_field(
-        None,
-        description="Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that "
-        "have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, "
-        "IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed.",
-        unit="money",
-        core="USProfile.deducted_after_70_half",
-    )
+    # ``_assemble_item_blocks`` adds each country's block (``SpecFragment.item_blocks``).
 
 
 class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_history")
+    _OMIT_WHEN_NONE = (
+        "residency",
+        "citizenship",
+        "birth_day",
+        "prior_residence",
+        "last_lived_in_own_home",
+        "tax_history",
+    )
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3845,6 +3865,15 @@ class Person(SpecModel):
         None,
         description="Years lived in each country before the run, one entry a country.",
         core="Person.prior_residence",
+    )
+    last_lived_in_own_home: Year | None = spec_field(
+        None,
+        description="The last year the person lived in a home they owned that was sold before the run, and so is not in the "
+        "spec; each owner of a joint one gives it. A test of a first-time buyer looks back at it: in Canada those for opening an "
+        "FHSA, a withdrawal from one, the Home Buyers' Plan and the home buyers' amount, on the person's homes and their spouse's. "
+        "Unset: none.",
+        unit="year",
+        core="Person.last_lived_in_own_home",
     )
     citizenship: list[str | Citizenship] | None = spec_field(
         None,
@@ -3912,7 +3941,8 @@ class Person(SpecModel):
         core="RothConversionPolicy",
     )
     tax_history: TaxHistory | None = spec_field(
-        None, description="What the person's earlier U.S. returns leave for later ones.", core="USProfile"
+        None,
+        description="What the person's tax returns from before the run leave for it, in a block for each country.",
     )
 
     @model_validator(mode="before")
@@ -4158,6 +4188,8 @@ class BuyHomeEvent(EventBase):
     """Buy a home: the down payment and closing costs are paid from the household's accounts. The mortgage's first
     payment is in the month after."""
 
+    _OMIT_WHEN_NONE = ("first_time_buyer",)
+
     action: Literal["buy_home"]
     home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
     down_payment: NonNegativeMoney | None = spec_field(
@@ -4175,6 +4207,13 @@ class BuyHomeEvent(EventBase):
         unit="percent",
         core="HomePurchase.closing_cost_pct",
         fraction_up_to=0.1,
+    )
+    first_time_buyer: bool | None = spec_field(
+        None,
+        description="Whether the buyer is a first-time buyer, by the test of the home's country for what it takes off the taxes of the "
+        "purchase (in Canada the refunds of the land transfer tax, for somebody who never owned a home anywhere). Unset: nothing "
+        "is taken off.",
+        core="HomePurchase.first_time_buyer",
     )
     cash_funding: HomeCashFunding | None = spec_field(
         None, description="Optional rule that sets the down payment, closing costs and mortgage from bank cash."

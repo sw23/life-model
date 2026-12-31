@@ -99,7 +99,8 @@ class PropertyRules(Protocol):
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
         """The transfer tax on buying ``home`` for ``price``, paid at closing; None for none. It is asked before the purchase too, to
         size a down payment from bank cash, with what is known of the home by then
-        (:class:`~life_model.housing.closing.ProspectiveHome`)."""
+        (:class:`~life_model.housing.closing.ProspectiveHome`). What it can go by besides the place: the home's ``municipality`` and
+        its ``purchase.first_time_buyer``, which a spec gives for a home in any country."""
         ...
 
     def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":

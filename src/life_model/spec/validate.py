@@ -23,7 +23,7 @@ Warnings: fraction-looking percent, two unmarried adults in one family, every in
 on fixed growth (Monte Carlo becomes a no-op for them), mortgage term/origination/balance
 inconsistent, rent left at the 5% core default, spending or salary with 0% growth, a bank account
 standing in for bonds/CDs/Treasuries, several bank accounts without a primary, an event after the
-end year, a field that another one makes useless, a dependent-care FSA with no child under 13, a child whose income is
+end year, a field that another one makes useless or that the rules of no country concerned read, a dependent-care FSA with no child under 13, a child whose income is
 over the Form 8814 limit (the child's own return is not modeled). :data:`WARNING_CODES` has the code of each.
 """
 
@@ -58,6 +58,7 @@ from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
 from .accepted import accepted_place
+from .country_fields import check_country_fields
 from .firing import ADDED, FiringOrder, account_targets, along, event_items, event_targets
 from .residence import (
     SpecResidence,
@@ -173,7 +174,8 @@ def _takes_cash(code: str) -> bool:
     return kind is not None and takes_cash_contributions(kind)
 
 
-#: Account kinds whose growth follows the economy when growth_pct is "economy".
+#: The household's own accounts whose growth follows the economy when growth_pct is "economy" (the money of a donor-advised
+#: fund is not the household's).
 _INVESTMENT_KINDS = (
     "brokerage",
     "401k",
@@ -385,12 +387,17 @@ def _location(parts: tuple, in_file: bool) -> str:
 
 
 def _schema_findings(error: ValidationError) -> list[Finding]:
-    return [
-        Finding(
-            ERROR, _location(err["loc"], err["type"] == "extra_forbidden"), err["msg"], None, f"schema.{err['type']}"
-        )
-        for err in error.errors()
-    ]
+    findings = []
+    for err in error.errors():
+        unknown = err["type"] == "extra_forbidden"
+        fix = None
+        if unknown:
+            fix = (
+                f"check the spelling of {str(err['loc'][-1])!r} (docs/household-spec.md has the fields), or upgrade "
+                "life-model: a later version may have added it."
+            )
+        findings.append(Finding(ERROR, _location(err["loc"], unknown), err["msg"], fix, f"schema.{err['type']}"))
+    return findings
 
 
 def duplicate_key(error: DuplicateKeyError) -> Finding:
@@ -619,6 +626,7 @@ class _SpecChecker:
         self.check_tax_elections()
         self.check_estimated_payments()
         self.check_prior_residence()
+        self.check_earlier_home()
         self.check_events()
         self.check_unmarried_adults()
         self.check_growth()
@@ -630,6 +638,7 @@ class _SpecChecker:
         self.check_cash_sweep()
         self.check_withdrawal_floors()
         self.check_unused_fields()
+        check_country_fields(self)
         self.check_unused_economy()
         self.check_fragments()
         return self.findings
@@ -690,6 +699,39 @@ class _SpecChecker:
                 if country is not None:
                     countries.append(country)
         return list(dict.fromkeys(countries))
+
+    def couple_of(self, person: s.Person) -> list[s.Person]:
+        """``person`` and everyone they are married to at the start or marry in the run."""
+        pairs = [tuple(m.spouses) for m in self.spec.relationships.marriages]
+        pairs += [(e.person, e.spouse) for e in self.spec.events if isinstance(e, s.MarryEvent)]
+        spouses = {other for pair in pairs if person.id in pair for other in pair} - {person.id}
+        return [person, *(p for p in self.spec.people if p.id in spouses)]
+
+    def taxed_by(self, country: str, person: s.Person) -> bool:
+        """Whether ``country`` taxes ``person`` on all their income: they live there at some time in the run or, for a country
+        that taxes its citizens abroad, list its citizenship (without a list it is that of their first residence)."""
+        if country in self.lived_in(person):
+            return True
+        held = [entry if isinstance(entry, str) else entry.country for entry in person.citizenship or ()]
+        return country in held and _taxes_citizens_abroad(country)
+
+    def have_items(self, country: str) -> set[str]:
+        """The ids of the people with a job, an account or another item in ``country``, of the start or of an event. An account of
+        one of its kinds is there without saying so."""
+        from ..account.rules import account_kinds
+
+        owners = {f"people[{i}]": p.id for i, p in enumerate(self.spec.people)}
+        owners |= {f"events[{i}]": event.person for i, event in enumerate(self.spec.events)}
+        codes = {kind.code for kind in account_kinds(country)}
+        return {
+            owners[path.split(".")[0]]
+            for path, item, _ in self._situs_items()
+            if item.country == country or (item.country is None and getattr(item, "kind", None) in codes)
+        }
+
+    def month_of(self, event: s.EventBase) -> int | None:
+        """The month ``event`` fires in (``model.month_index``), None when its date cannot be resolved."""
+        return self._event_index(event, {e.id: e for e in self.spec.events if e.id is not None})
 
     def check_cost_levels(self) -> None:
         """A household that relies on a country's cost levels needs that country to publish them
@@ -1222,18 +1264,20 @@ class _SpecChecker:
         return place
 
     def _situs_items(self):
-        """``(path, item, owner's first-residence country)`` for every item that takes ``country`` / ``currency``."""
+        """``(path, item, the country it is in when it names none)`` for every item that takes ``country`` / ``currency``: the
+        owner's first residence's, or that of an account of a country's own kind."""
         owners = {p.id: self.first_country(p) for p in self.spec.people}
         for i, p in enumerate(self.spec.people):
             for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
                 for k, item in enumerate(getattr(p, collection)):
                     if type(item).__name__ in s.SITUS_MODELS:
-                        yield f"people[{i}].{collection}[{k}]", item, owners[p.id]
+                        yield f"people[{i}].{collection}[{k}]", item, fragments.account_country(item) or owners[p.id]
         for i, event in enumerate(self.spec.events):
             for name in ("account", "home", "new_job", "rental"):
                 item = getattr(event, name, None)
                 if item is not None and type(item).__name__ in s.SITUS_MODELS:
-                    yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), self.default_country)
+                    first = owners.get(getattr(event, "person", None), self.default_country)
+                    yield f"events[{i}].{name}", item, fragments.account_country(item) or first
 
     def check_situs(self) -> None:
         """An item's ``country`` must be a simulated country, its ``currency`` a known one, and a kind not marked
@@ -1244,6 +1288,16 @@ class _SpecChecker:
             if item.country is not None:
                 country = self.check_place(item.country, {}, path)
                 if country is None:
+                    continue
+                whose = fragments.account_country(item)
+                if whose not in (None, country):
+                    self.error(
+                        f"{path}.country",
+                        f"a {item.kind} is an account of {get_country(whose).name} ({whose}), not of "
+                        f"{get_country(country).name} ({country}).",
+                        f"leave country out, or use a kind of {country}'s (see Countries in docs/household-spec.md).",
+                        "account_kind_country",
+                    )
                     continue
             if item.currency is None:
                 continue
@@ -1648,7 +1702,7 @@ class _SpecChecker:
             keys = [(f"{path}.allocation_pct", key) for key in (getattr(item, "allocation_pct", None) or {})]
             if isinstance(item, s.Trust):
                 keys.append((f"{path}.asset_class", item.asset_class))
-            if not keys and getattr(item, "allocation_pct", "") is None:
+            if not keys and (getattr(item, "allocation_pct", "") is None or isinstance(item, s.DonorAdvisedFund)):
                 keys.append((f"{path}.growth_pct", "equity"))  # no allocation: the home market's equity return
             home_checked = False
             for key_path, key in keys:
@@ -2130,7 +2184,7 @@ class _SpecChecker:
 
     def event_date(self, event: s.EventBase) -> tuple[int, int] | None:
         """The year and month ``event`` fires in (None when its timing cannot be resolved)."""
-        index = self._event_index(event, {e.id: e for e in self.spec.events if e.id is not None})
+        index = self.month_of(event)
         return None if index is None else (index // 12, index % 12 + 1)
 
     def _event_index(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
@@ -2334,6 +2388,7 @@ class _SpecChecker:
                 self.check_order_of_dates(where, "end_year", job.start_year, job.end_year)
                 if entered is not None and entered <= self._month(self.end, 12):
                     self.check_grants(job, where, entered)
+                    self.check_stock_purchases(job, where, job.country or self.country_in(p, entered))
             job_ids = {job.id for job in (*p.jobs, *(new for _, new, _ in new_jobs)) if job.id is not None}
             child_ids = {c.id for c in p.children if c.id is not None}
             for where, account, entered in self.accounts_of(p):
@@ -2662,6 +2717,23 @@ class _SpecChecker:
                 "a home that a buy_home event buys is not inherited.",
                 "leave inherited_from out, or list a home inherited before the run in the person's housing.",
                 "bought_and_inherited",
+            )
+
+    def check_stock_purchases(self, job: s.Job, path: str, country: str) -> None:
+        """An employee stock purchase plan's discount is one that the law of the job's ``country`` allows
+        (``TaxSystem.stock_purchase_limits``)."""
+        try:
+            system = get_country(country).tax_system
+        except UnknownCountryError:
+            return  # (reported by the situs checks)
+        limits = None if system is None or job.espp is None else system.stock_purchase_limits(self.start)
+        if limits is not None and job.espp.discount_pct > limits.discount_pct:
+            self.error(
+                f"{path}.espp.discount_pct",
+                f"a discount of {job.espp.discount_pct:g}% is more than the {limits.discount_pct:g}% that the law of "
+                f"{get_country(country).name} ({country}) lets a stock purchase plan give ({limits.source}).",
+                f"correct it: the plan's document gives the discount, at most {limits.discount_pct:g}.",
+                "stock_purchase_discount",
             )
 
     def check_grants(self, job: s.Job, path: str, entered: int) -> None:
@@ -3204,6 +3276,17 @@ class _SpecChecker:
                     f"{total:g} years lived after age 18 is more than {p.name} has had at {p.age}.",
                     "count only the years after age 18 and before the run.",
                     "prior_residence_too_long",
+                )
+
+    def check_earlier_home(self) -> None:
+        """``people[].last_lived_in_own_home`` is of a home sold before the run."""
+        for i, p in enumerate(self.spec.people):
+            if (p.last_lived_in_own_home or self.start) > self.start:
+                self.error(
+                    f"people[{i}].last_lived_in_own_home",
+                    f"{p.name}'s last year in a home sold before the run is after the run's first year.",
+                    "give the last year they lived in a home sold before the run; one sold in the run is known from its event.",
+                    "last_lived_in_own_home_year",
                 )
 
     def year_at_age(self, person: s.Person, age: int) -> int:

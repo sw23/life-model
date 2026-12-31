@@ -24,7 +24,7 @@ class DonorAdvisedFund(Investment):
         person: "Person",
         fund_name: str,
         balance: float = 0,
-        growth_rate: float = 7.0,
+        growth_rate: float | None = None,
         management_fee: float = 0.6,
         distribution_rate: float = 5.0,
         *,
@@ -37,7 +37,7 @@ class DonorAdvisedFund(Investment):
             person: The person to which this fund belongs
             fund_name: Name of the donor advised fund
             balance: Current balance in the fund
-            growth_rate: Expected annual growth rate percentage (default 7%)
+            growth_rate: Expected annual growth rate percentage. Defers to the economy's equity return when None.
             management_fee: Annual management fee percentage (default 0.6%)
             distribution_rate: Percentage of balance to distribute to charity annually (default 5%)
         """

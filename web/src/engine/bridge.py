@@ -123,6 +123,7 @@ _DETAILS = {
     "fraction_percent": _of_percent,
     "event_order": _of_order,
     "contribution_plan_never_runs": _of_plan,
+    "schema.extra_forbidden": lambda household, path: {"place": path},
 }
 
 _last_result: Any = None

@@ -6,14 +6,15 @@
 """The United States spec fragment.
 
 The U.S. fields of the neutral models sit outside a country block (``people[].residency[].state``, ``estimated_payments``, ...;
-:data:`LEGACY_FIELDS`). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a 529, an inherited pre-tax
+:func:`fields`). It registers the U.S. account kinds (a 401(k), the IRAs, an HSA, a 529, an inherited pre-tax
 account) and events (``convert_to_roth``, ``claim_social_security``, ``expatriate``), and places them among the core
 fragment's where they have always been (:data:`AFTER`), so the assembled unions, the JSON Schema and
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
 and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
 the treatment of a non-resident spouse as a resident, which the profile and
-:func:`~life_model.countries.us.cross_border.us_election` read. Its one block is a tax lot's (``accounts[].lots[].us``,
-:func:`tax_lot_block`): the U.S. basis of a U.S. person's fund outside the U.S.
+:func:`~life_model.countries.us.cross_border.us_election` read. Its blocks are a tax lot's (``accounts[].lots[].us``,
+:func:`tax_lot_block`: the U.S. basis of a U.S. person's fund outside the U.S.) and what a person's earlier U.S. returns leave
+(``people[].tax_history.us``, :func:`tax_history_block`).
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -24,26 +25,13 @@ The schema imports this lazily (``Country.spec_fragment``), after its models are
 from functools import cache
 from typing import Any, Literal
 
+from pydantic import model_validator
+
 #: Why an expatriation is refused.
 EXPATRIATION_NOT_MODELED = (
     "giving up U.S. citizenship or long-term residence (expatriation) is not modeled: the IRC §877A exit tax on a "
     "covered expatriate (a deemed sale of everything at market value, the deferred-compensation and trust rules) and "
     "the §2801 tax on gifts and bequests from one are out of scope"
-)
-
-#: The U.S. fields placed outside a country block, by spec path (documentation and the docs section): at the top
-#: level of the spec or the person, or on a neutral model (the healthcare block's Medicare and Medicaid switches, a
-#: job's payroll).
-LEGACY_FIELDS = (
-    "meta.default_state",
-    "people[].residency[].state",
-    "people[].healthcare.medicare",
-    "people[].healthcare.medicaid",
-    "people[].roth_conversion",
-    "people[].jobs[].payroll",
-    "people[].jobs[].sstb",
-    "people[].tax_history",
-    "estimated_payments",
 )
 
 #: What to know about the codes of the region field, ``state``.
@@ -63,6 +51,80 @@ AFTER = {
     "convert_to_roth": "change_contribution",
     "claim_social_security": "convert_to_roth",
 }
+
+#: The code of the error for a U.S. term that would give a wrong result where the U.S. has no say.
+TERM_ABROAD = "us_term_abroad"
+
+
+def fields() -> tuple[Any, ...]:
+    """The fields of the neutral models that U.S. rules read and not every country's do, each with for whom they read it: the terms of
+    U.S. law outside a country block (the docs list them, and the validator goes by the same list), and the facts of any country
+    whose U.S. meaning is mortgage insurance's or community property's. ``None``: another check of the pack holds it to the U.S.
+    (``us_payroll_abroad``, ``no_us_account``, ``no_us_return``), or it is the residence's or its health system's."""
+    from ...spec.fragments import CountryField
+
+    def fact(path: str, read_for: str) -> Any:
+        return CountryField(path, read_for, own=False)
+
+    mortgage, funding = "people[].housing[].mortgage", "events[].cash_funding"
+    return (
+        CountryField("meta.default_state", "resident"),
+        CountryField("people[].residency[].state", None),
+        CountryField("people[].healthcare.medicare", None),
+        CountryField("people[].healthcare.medicaid", None),
+        CountryField("people[].roth_conversion", None),
+        CountryField("people[].jobs[].payroll", None),
+        CountryField("people[].jobs[].sstb", "tied"),
+        CountryField(
+            "people[].jobs[].stock_plan.options[].kind",
+            "item",
+            values=("iso",),
+            otherwise="An incentive stock option (IRC §422) is not income when it is exercised, and only a U.S. return has the "
+            "minimum tax on it.",
+            fix="write it as kind: nso, whose gain is pay when it is exercised.",
+            refused=TERM_ABROAD,
+        ),
+        CountryField("people[].accounts[].state_tax_exempt", "resident"),
+        CountryField("people[].accounts[].tax_exempt", "taxed"),
+        CountryField(
+            "people[].accounts[].instrument",
+            "tied",
+            values=("i_bond",),
+            otherwise="It is a U.S. savings bond, whose interest is not income until the bond is cashed.",
+            fix="write a savings bond of another country as a cd, whose interest is income as it is credited, or give the holding "
+            "country: US.",
+            refused=TERM_ABROAD,
+        ),
+        fact("people[].accounts[].community_property", "taxed"),
+        fact("people[].housing[].community_property", "taxed"),
+        CountryField(f"{mortgage}.acquisition_debt", "taxed"),
+        CountryField(f"{mortgage}.grandfathered_debt", "taxed"),
+        *(fact(f"{mortgage}.{name}", "item") for name in ("pmi", "pmi_monthly", "upfront_insurance")),
+        *(fact(f"{funding}.{name}", "item") for name in ("pmi", "pmi_monthly")),
+        *(fact(f"events[].{name}", "item") for name in ("pmi", "upfront_insurance")),
+        CountryField(
+            "people[].insurance[].marketplace",
+            "item",
+            otherwise="There is no premium tax credit, and the premium is paid a month at a time.",
+        ),
+        CountryField("people[].debts[].qualifying_payments", "item"),
+        CountryField(
+            "people[].giving[].donation_type",
+            "tied",
+            values=("qcd",),
+            otherwise="The gift is one of cash.",
+            fix="write donation_type: cash.",
+        ),
+        CountryField("people[].tax_history.us", "tied"),
+        CountryField("estimated_payments", None),
+        CountryField("tax_elections[].election", "tied", values=tuple(_election_names())),
+    )
+
+
+def _election_names() -> list[str]:
+    from ...spec.fragments import discriminator_values
+
+    return [value for model in elections() for value in discriminator_values(model, "election")]
 
 
 @cache
@@ -147,6 +209,66 @@ def tax_lot_block() -> Any:
 
 
 @cache
+def tax_history_block() -> Any:
+    """The U.S. block of a person's ``tax_history`` (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class PastReturn(s.SpecModel):
+        """What later years read of a U.S. return a person filed before the start. A couple's joint return is a return of each:
+        its figures are the whole return's, on either of the two or the same on both."""
+
+        _OMIT_WHEN_NONE = ("tax", "agi")
+
+        year: s.Year = s.spec_field(description="The tax year.", unit="year")
+        tax: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The year's tax for the next year's estimated tax (Form 2210 line 8), a joint return's for both spouses: "
+            "the whole year's, also when the run starts mid-year. That of the year before the run is what a safe_harbor policy "
+            "pays in the first year, and what the underpayment penalty of anybody who pays during the year goes by. Unset: a "
+            "safe_harbor policy pays nothing in the first year, and no penalty is charged for it.",
+            unit="money",
+            core="EstimatedPayments.prior_year_tax",
+        )
+        agi: float | None = s.spec_field(
+            None,
+            description="Adjusted gross income (Form 1040 line 11) of the return the person was on, with a spouse's on a joint "
+            "one: over $150,000 ($75,000 when this year's return is separate), a safe harbor is 110% of the tax. Unset: 100%.",
+            unit="money",
+            core="EstimatedPayments.prior_year_agi",
+        )
+
+        @model_validator(mode="after")
+        def _has_a_figure(self) -> "PastReturn":
+            if self.tax is None and self.agi is None:
+                raise ValueError(f"the return of {self.year} has no figure: give its tax, its agi or both")
+            return self
+
+    class USTaxHistory(s.SpecModel):
+        """What a person's earlier U.S. returns leave for later ones (people[].tax_history.us)."""
+
+        _OMIT_WHEN_NONE = ("returns", "ira_deducted_after_70_half")
+
+        returns: list[PastReturn] | None = s.spec_field(
+            None,
+            description="The person's returns from before the run. The one of the year before it sets the estimated tax of the first "
+            "year; no rule reads an older one. Two people who marry in the first year each give their own, and so do spouses who "
+            "file separately in it. Two who filed separately last year and file jointly in the first give one, with both taxes "
+            "added up and the higher AGI. A household saved during a run has its last return.",
+        )
+
+        ira_deducted_after_70_half: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that "
+            "have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, "
+            "IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed.",
+            unit="money",
+            core="USProfile.deducted_after_70_half",
+        )
+
+    return USTaxHistory
+
+
+@cache
 def expatriate_event() -> Any:
     """The ``expatriate`` event model (built once, after the schema's models)."""
     from ...spec import schema as s
@@ -182,7 +304,7 @@ def fragment() -> Any:
         country="US",
         region_help=REGION_HELP,
         block_field="us",
-        item_blocks={"TaxLot": tax_lot_block()},
+        item_blocks={"TaxLot": tax_lot_block(), "TaxHistory": tax_history_block()},
         accounts=(
             s.Job401k,
             s.TraditionalIRA,
@@ -199,7 +321,7 @@ def fragment() -> Any:
         person_builders=PERSON_BUILDERS,
         extractors=EXTRACTORS,
         after=AFTER,
-        legacy_fields=LEGACY_FIELDS,
+        fields=fields(),
         elections=elections(),
         public_pensions=(s.SocialSecurity,),
         documents=tuple(documents()),

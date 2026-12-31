@@ -254,10 +254,11 @@ class TestTheMigration(unittest.TestCase):
         data["people"][0]["housing"][0]["canada"] = {"first_time_buyer": True}
         spec = migrate_data(data)[0]
         first, second = spec["events"]
-        self.assertEqual(second["canada"], {"first_time_buyer": True, "municipality": "Toronto"})
-        self.assertNotIn("canada", second["home"])
-        self.assertEqual(first["canada"], {"first_time_buyer": False})
-        self.assertNotIn("canada", first["home"])
+        self.assertEqual((second["first_time_buyer"], second["home"]["municipality"]), (True, "Toronto"))
+        self.assertIs(first["first_time_buyer"], False)
+        for event in (first, second):
+            self.assertNotIn("canada", event)
+            self.assertNotIn("canada", event["home"])
         self.assertNotIn("canada", spec["people"][0]["housing"][0])
 
     def test_what_it_cannot_settle_is_an_error(self):

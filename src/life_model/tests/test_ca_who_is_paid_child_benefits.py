@@ -31,6 +31,10 @@ FAMILY = ("gst_credit", "trillium")
 MAN, WOMAN = GenderAtBirth.MALE, GenderAtBirth.FEMALE
 
 
+def elect(person: str) -> dict:
+    return {"election": "child_benefit_recipient", "person": person}
+
+
 def paid_to(model, names: dict) -> dict:
     """``{benefit: {who was paid it}}`` in the run."""
     who: dict = {}
@@ -51,7 +55,7 @@ class TestInPython(unittest.TestCase):
             person = people[name] = Person(family, name, 40, 39, budget, jurisdiction=home, gender=genders[name])
             BankAccount(person, company="Bank", balance=90000, interest_pct=0)
         if named is not None:
-            people[named].profile("CA").receives_child_benefits = True
+            people[named].profile("CA").elect("child_benefit_recipient")
         people[order[0]].get_married(people[order[1]], log_event=False)
         Child(people[order[0]], "Ann", 2020, cost_annual=1000, college_cost_annual=0)
         model.run()
@@ -96,7 +100,7 @@ class TestInASpec(unittest.TestCase):
         )
         spec["relationships"] = {"marriages": [{"spouses": list(spouses)}]}
         if named is not None:
-            spec.setdefault("canada", {})["child_benefit_recipients"] = [{"person": one} for one in named]
+            spec["tax_elections"] = [elect(one) for one in named]
         return spec
 
     def paid(self, text: str) -> set:
@@ -121,17 +125,17 @@ class TestInASpec(unittest.TestCase):
         for _ in range(12):
             model.step()
         text = dumps(spec_from_model(model))
-        self.assertEqual(yaml.safe_load(text)["canada"]["child_benefit_recipients"], [{"person": "robin"}])
+        self.assertEqual(yaml.safe_load(text)["tax_elections"], [elect("robin")])
         self.assertEqual(self.paid(text), {"robin"})
         plain = build(yaml.safe_dump(self.spec()), seed=1)
-        self.assertNotIn("child_benefit_recipients", dumps(spec_from_model(plain)))
+        self.assertNotIn("child_benefit_recipient", dumps(spec_from_model(plain)))
 
     def test_what_a_spec_may_not_say(self):
         for named, code in ((["lee"], "unknown_reference"), (["pat", "robin"], "child_benefit_recipient")):
             with self.subTest(named=named):
                 found = validate_spec(HouseholdSpec.model_validate(self.spec(named=named)))
                 codes = [(one.path, one.code) for one in found if one.level == "error"]
-                self.assertEqual(codes, [(f"canada.child_benefit_recipients[{len(named) - 1}].person", code)])
+                self.assertEqual(codes, [(f"tax_elections[{len(named) - 1}].person", code)])
 
 
 if __name__ == "__main__":

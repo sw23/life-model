@@ -115,6 +115,7 @@ from ...tax_system import (
     PayrollCheck,
     PayrollItem,
     ReturnHousehold,
+    StockPurchaseLimits,
     TaxCalendar,
     TaxInputs,
     TaxResult,
@@ -186,6 +187,8 @@ ZZ_PENSION_CONTRIBUTION_PCT = 5.0
 ZZ_PAYROLL_MAXIMUM = 40_000.0
 #: ZZ's qualifying-relative income test: a dependent with this gross income or more (ZZD a year) does not qualify.
 ZZ_DEPENDENT_INCOME_LIMIT = 5_000.0
+#: What an employee stock purchase plan of a ZZ job can give: a discount of 20%, on 1,000 ZZD of stock a year.
+ZZ_STOCK_PURCHASE_LIMITS = StockPurchaseLimits(discount_pct=20.0, value_annual=1_000.0, source="ZZ law")
 #: ZZ's gift tax: the gifts to one recipient a year (ZZD) that use none of the donor's lifetime exemption.
 ZZ_GIFT_EXCLUSION = 10_000.0
 #: The ZZ kinds whose withdrawals by a non-resident have the non-resident tax withheld.
@@ -677,6 +680,10 @@ class ZZTaxSystem(TaxSystemDefaults):
             return 0.0
         figures = results[(self.country, max(filed), person.unique_id)].detail
         return figures.resident_income + figures.nonresident_income
+
+    def stock_purchase_limits(self, year):
+        """:data:`ZZ_STOCK_PURCHASE_LIMITS`."""
+        return ZZ_STOCK_PURCHASE_LIMITS
 
     def return_household(self, person, year):
         """ZZ taxes each person alone and counts their children, whatever their age, as dependents."""

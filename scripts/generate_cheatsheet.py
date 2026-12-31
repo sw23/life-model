@@ -141,6 +141,7 @@ def silent_defaults() -> list[tuple[str, str, str]]:
     salary = _class("life_model.work.job", "Salary")
     apartment = _class("life_model.housing.apartment", "Apartment")
     card_cls = _class("life_model.debt.credit_card", "CreditCard")
+    social_security = _class("life_model.countries.us.agents.social_security", "SocialSecurity")
     return [
         (
             "`Person(mortality_mode=)`",
@@ -230,6 +231,14 @@ def silent_defaults() -> list[tuple[str, str, str]]:
             "Homes appreciate at the economy's rate when given `None`.",
         ),
         (
+            "`HomeExpenses(*_growth_pct=None)`",
+            f"economy `inflation` = {economy.inflation:g}%",
+            (
+                "Maintenance, improvements, HOA dues, and property tax and insurance given in money follow inflation "
+                "unless given a rate."
+            ),
+        ),
+        (
             "economy",
             f"mode `{economy.mode}`",
             (
@@ -284,6 +293,17 @@ def silent_defaults() -> list[tuple[str, str, str]]:
                 "An SSA statement's estimate assumes work at the latest earnings until full retirement age. Alone, "
                 "the override ignores an earlier retirement (the spec validator warns); with the statement's "
                 "`earnings_history` it is scaled for the years not worked."
+            ),
+        ),
+        (
+            "`SocialSecurity(fra_from_birth_year=, spousal_benefit=)`",
+            ", ".join(
+                _fmt(_param(social_security, name).default) for name in ("fra_from_birth_year", "spousal_benefit")
+            ),
+            (
+                "Full retirement age goes by the year of birth, and a spouse whose own benefit is under half the other's "
+                "is topped up once both have claimed. `False` turns either off: the configured full retirement age "
+                f"({config.social_security.normal_retirement_age}) for everyone, and no spousal benefit."
             ),
         ),
         (

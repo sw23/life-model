@@ -174,10 +174,12 @@ class AccountBuild:
         """A spec growth rate as the core takes it (``"economy"``: None)."""
         return _growth(value)
 
-    @staticmethod
-    def situs(item: Any) -> dict[str, Any]:
-        """The ``country=`` / ``currency=`` keyword arguments of a spec item that sets them."""
-        return _situs(item)
+    def situs(self, item: Any) -> dict[str, Any]:
+        """The ``jurisdiction=`` / ``currency=`` keyword arguments of the spec account ``item``, when it sets them or its owner lives
+        outside the country whose kind it is."""
+        whose = fragments.account_country(item)
+        away = {} if whose in (None, self.person.residence.country) else {"jurisdiction": whose}
+        return away | _situs(item)
 
 
 # --- Canonical order -----------------------------------------------------------------------------
@@ -711,6 +713,7 @@ class _Builder:
             birth_day=p.birth_day,
             citizenships=_citizenships(p.citizenship),
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
+            last_lived_in_own_home=p.last_lived_in_own_home,
             unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
         )
         person.spec_id = p.id
@@ -873,7 +876,7 @@ class _Builder:
             ],
             signon_value=plan.signon_value,
             refresher_value=plan.refresher_value,
-            refresher_start_year=plan.refresher_start_year,
+            refresher_start_year=plan.refresher_delay_years,
             refresher_growth_pct=plan.refresher_growth_pct,
             schedule=_fractions(plan.vesting_schedule_pct),
             signon_schedule=_fractions(plan.signon_vesting_schedule_pct),
@@ -1068,7 +1071,7 @@ class _Builder:
                 person=person,
                 fund_name=account.name,
                 balance=account.balance,
-                growth_rate=account.growth_pct,
+                growth_rate=_growth(account.growth_pct),
                 management_fee=account.management_fee_pct,
                 distribution_rate=account.distribution_pct,
                 **_situs(account),
@@ -1267,6 +1270,7 @@ class _Builder:
             joint=home.joint,
             community_property=home.community_property,
             inherited_from=home.inherited_from,
+            municipality=home.municipality,
             **_situs(home),
         )
 
@@ -1326,12 +1330,13 @@ class _Builder:
             coverage=coverage_for(insurance_type, **terms),
             company=policy.company,
             premium_annual=policy.premium_annual,
-            coverage_amount=policy.coverage_amount,
-            deductible=policy.deductible,
+            # The spec has a limit, a deductible and a number of claims only where a run files a claim.
+            coverage_amount=getattr(policy, "benefit_annual", 0.0),
+            deductible=getattr(policy, "deductible", 0.0),
             coverage_start_age=policy.coverage_start_age,
             coverage_end_age=policy.coverage_end_age,
             premium_increase_pct=policy.premium_increase_pct,
-            max_claims_per_year=policy.max_claims_per_year,
+            max_claims_per_year=getattr(policy, "max_claims_per_year", None),
             **_situs(policy),
         )
 

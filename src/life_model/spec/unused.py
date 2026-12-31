@@ -124,7 +124,7 @@ def _stock_plan(plan: StockPlan) -> Iterator[UnusedField]:
             plan, "signon_vesting_schedule_pct", "there is no signon_value", "give signon_value, or leave it out."
         )
     if not plan.refresher_value:
-        names, fix = "refresher_growth_pct refresher_start_year", "give refresher_value, or leave it out."
+        names, fix = "refresher_growth_pct refresher_delay_years", "give refresher_value, or leave it out."
         yield from _each(plan, names, "there is no refresher_value", fix)
 
 

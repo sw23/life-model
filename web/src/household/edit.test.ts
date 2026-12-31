@@ -265,15 +265,14 @@ describe("household edits", () => {
     expect(eventIds(next)).toEqual(["trip"]); // a name is not a reference
   });
 
-  it("removes what a country's block says of a removed person", () => {
-    const canada = {
-      last_lived_in_own_home: [{ person: "john", year: 2024 }],
-      designated_years: [{ person: "john", years: [2020] }, { person: "jane", years: [2020] }],
-    };
-    expect(removePerson({ ...couple, canada }, 0).canada).toEqual({ designated_years: [{ person: "jane", years: [2020] }] });
-    const only = { last_lived_in_own_home: canada.last_lived_in_own_home };
-    expect(removePerson({ ...couple, canada: only }, 0)).not.toHaveProperty("canada");
-    expect(removePerson({ ...couple, canada: only }, 1).canada).toEqual(only);
+  it("removes a removed person's choices on a tax return, and leaves the other's history alone", () => {
+    const tax_history = { canada: { designated_years: [2020] } };
+    const tax_elections = ["john", "jane"].map((person) => ({ election: "child_benefit_recipient", person }));
+    const household = { ...updatePerson(couple, 1, { tax_history, last_lived_in_own_home: 2024 }), tax_elections };
+    const next = removePerson(household, 0);
+    expect(next.tax_elections).toEqual([tax_elections[1]]);
+    expect(next.people[0]).toMatchObject({ tax_history, last_lived_in_own_home: 2024 });
+    expect(removePerson({ ...household, tax_elections: [tax_elections[0]] }, 0)).not.toHaveProperty("tax_elections");
   });
 
   it("keeps a removed job's 401(k) balance and stops its contributions", () => {

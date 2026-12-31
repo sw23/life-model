@@ -13,6 +13,7 @@ because the model has no share price to quote them against.
 """
 
 import html
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
@@ -212,15 +213,6 @@ class StockPrice:
     def _growth_factor(self, month: int) -> float:
         """The growth from the index's own month to ``month`` of the same year (13: the next January)."""
         return (1 + self.growth_in(self._year) / 100) ** ((month - self._month) / 12)
-
-
-#: IRC §423(b)(8): at most $25,000 of stock (valued when the option is granted, the offering date) may
-#: accrue per calendar year under an employee stock purchase plan.
-# vintage: statutory, source: 26 U.S.C. §423(b)(8) (Cornell LII, fetched 2026-10-18)
-ESPP_ANNUAL_LIMIT = 25_000.0
-#: IRC §423(b)(6): the purchase price may be no less than 85% of fair market value (a 15% discount).
-# vintage: statutory, source: 26 U.S.C. §423(b)(6)
-ESPP_MAX_DISCOUNT_PCT = 15.0
 
 
 @dataclass
@@ -632,11 +624,12 @@ class StockPlan(LifeModelAgent):
 
 
 class ESPP(LifeModelAgent):
-    """An employee stock purchase plan of a job (IRC §423): pay set aside after tax buys the employer's stock at a
-    discount in the purchase months.
+    """An employee stock purchase plan of a job (in the U.S. one of IRC §423): pay set aside after tax buys the employer's stock at
+    a discount in the purchase months.
 
-    The discount is W-2 income in the year of the purchase but not FICA wages (§3121(a)(22)); at most $25,000 of stock,
-    valued at the offering date, is bought in a calendar year (§423(b)(8)). Every sale is modeled as a disqualifying
+    The discount is W-2 income in the year of the purchase but not FICA wages (§3121(a)(22)). The law of the job's country can limit
+    the discount and the stock bought in a calendar year, valued at the offering date
+    (:meth:`~life_model.tax_system.TaxSystem.stock_purchase_limits`). Every sale is modeled as a disqualifying
     disposition, and the contributions leave the bank at the purchase rather than out of each paycheck. Held shares have
     their market value as basis. The first offering starts with the first month of the run in which the job pays, each
     later one with the purchase before it (:class:`StockPrice` is the stock's price). Attaches to a
@@ -665,7 +658,8 @@ class ESPP(LifeModelAgent):
         Args:
             job: The job this plan is part of.
             contribution_pct: Percent of gross pay set aside each month.
-            discount_pct: The purchase discount (at most 15, §423(b)(6)).
+            discount_pct: The purchase discount (below 100, and at most what the law of the job's country lets a plan give: 15 in
+                the U.S.).
             purchase_months: The months the plan buys in.
             lookback: Whether the price uses the lower of the offering-start and purchase prices.
             disposition: ``"sell"`` sells the shares at purchase; ``"hold"`` keeps them in a brokerage account.
@@ -675,8 +669,11 @@ class ESPP(LifeModelAgent):
         """
         if not 0 <= contribution_pct <= 100:
             raise ValueError("ESPP contribution_pct must be 0-100")
-        if not 0 <= discount_pct <= ESPP_MAX_DISCOUNT_PCT:
-            raise ValueError(f"ESPP discount_pct must be 0-{ESPP_MAX_DISCOUNT_PCT:g} (IRC §423(b)(6))")
+        if not 0 <= discount_pct < 100:
+            raise ValueError("ESPP discount_pct must be 0 or more and below 100")
+        limits = job.stock_purchase_limits()
+        if limits is not None and discount_pct > limits.discount_pct:
+            raise ValueError(f"ESPP discount_pct must be 0-{limits.discount_pct:g} ({limits.source})")
         if disposition not in ("sell", "hold"):
             raise ValueError("ESPP disposition must be 'sell' or 'hold'")
         months = tuple(sorted({int(m) for m in purchase_months}))
@@ -696,7 +693,7 @@ class ESPP(LifeModelAgent):
         self.price = StockPrice(self.model, growth_pct)
         self.brokerage_account = brokerage_account
         # Pay set aside since the last purchase, the price index at the offering's start (None before the first), and
-        # the year's §423(b)(8) usage (stock value at the offering date).
+        # the year's use of the yearly limit (stock value at the offering date).
         self._set_aside = 0.0
         self._offering_index: float | None = None
         self._year_usage: tuple[int, float] = (self.model.year, 0.0)
@@ -745,12 +742,14 @@ class ESPP(LifeModelAgent):
         self._offering_index = now
         if price <= 0 or contributions <= 0:
             return
-        # §423(b)(8): stock valued at the offering date, at most $25,000 a calendar year.
+        # What the law of the job's country lets a year's plan buy, in stock valued at the offering date (its own currency).
+        limits = self.job.stock_purchase_limits()
+        limit = math.inf if limits is None else limits.value_annual
         used_year, used = self._year_usage
         used = used if used_year == year else 0.0
         offering_value = contributions * start / price
-        if used + offering_value > ESPP_ANNUAL_LIMIT:
-            contributions *= max(0.0, ESPP_ANNUAL_LIMIT - used) / offering_value
+        if used + offering_value > limit:
+            contributions *= max(0.0, limit - used) / offering_value
             offering_value = contributions * start / price
         self._year_usage = (year, used + offering_value)
         if contributions <= 0:

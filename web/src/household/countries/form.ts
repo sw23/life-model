@@ -47,8 +47,11 @@ export interface CountryForm {
   pensions: string[];
   events: string[];
   insurance: string[];
-  /** Fields of a household, a person or one of their items. */
+  /** Fields of a household, a person or one of their items that only its rules read: its own, and facts that the others' do not
+   * go by (the simulator's `SpecFragment.fields`). */
   fields: string[];
+  /** Values of a field that are its own, by the field, each with what it is anywhere else. */
+  values: Record<string, Record<string, string>>;
 
   /**
    * `after`, an edit of `before`, with what follows from an age, a birth month, the work or a retirement age changed to

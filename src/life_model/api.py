@@ -92,9 +92,10 @@ class MissingRecordsError(InputError):
 def invalid_input() -> tuple[type[Exception], ...]:
     """What bad input other than an invalid spec raises, which the command line (exit code 2) and the MCP server
     report as ``validation`` with the error's one-line message."""
+    from .saved_records import LaterVersionError
     from .tools import UnsupportedJurisdictionError
 
-    return InputError, FileNotFoundError, UnsupportedJurisdictionError
+    return InputError, FileNotFoundError, UnsupportedJurisdictionError, LaterVersionError
 
 
 class CheckWarning(UserWarning):

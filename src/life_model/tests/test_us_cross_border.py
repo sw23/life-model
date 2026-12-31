@@ -862,7 +862,7 @@ class TestASharedBenefitEntry(unittest.TestCase):
             BankAccount(sam, company="US Bank", balance=10_000, interest_pct=0.0)
             if foreign:
                 BankAccount(sam, company="ZZ Bank", balance=1_000, interest_pct=0.0, jurisdiction="ZZ")
-            SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0)
+            SocialSecurity(sam, claim_age=67, pia_override_monthly=2_000.0, fra_from_birth_year=False)
             Pension(sam, company="Co", vesting_years=0, benefit_annual=60_000)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")

@@ -390,7 +390,7 @@ class TestSocialSecurityStatement(unittest.TestCase):
     def test_fra_from_birth_year_changes_the_delayed_credit(self):
         model = _model()
         person = _person(model, birth="1957-01")
-        configured = SocialSecurity(person, 67, pia_override_monthly=2000)
+        configured = SocialSecurity(person, 67, pia_override_monthly=2000, fra_from_birth_year=False)
         self.assertAlmostEqual(configured.get_pia(), 2000, places=2)
         by_birth = SocialSecurity(
             _person(model, birth="1957-01", name="Q"), 67, pia_override_monthly=2000, fra_from_birth_year=True

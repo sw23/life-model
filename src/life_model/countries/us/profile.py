@@ -73,6 +73,9 @@ class USProfile(CountryProfile):
         #: A full year's Form 2210 tax for the same years, with a full year of the costs its deductions and credits count:
         #: the next year's estimated tax safe harbor.
         self.full_year_tax: dict[int, float] = {}
+        #: The tax and the AGI, each None when not known, of the person's returns from before the run, by year
+        #: (``tax_history.us.returns`` of the household spec; a joint return's are the couple's).
+        self.returns_before_run: dict[int, tuple[float | None, float | None]] = {}
         #: The person's part of the tax on their joint return, ``(tax year, 0 to 1)``, when the two spouses file apart the
         #: year after (:mod:`~life_model.countries.us.prior_year_tax`).
         self.part_of_joint_tax: tuple[int, float] | None = None

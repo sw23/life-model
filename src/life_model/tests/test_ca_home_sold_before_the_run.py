@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A home somebody lived in and sold before the run is a fact of the person (``canada.last_lived_in_own_home``): every test of a
+"""A home somebody lived in and sold before the run is a fact of the person (``people[].last_lived_in_own_home``): every test of a
 first-time buyer reads it, also for somebody without a registered account.
 
 The tests look at the year and the four before it: Income Tax Act, s.146.6(1) (opening an FHSA), 146.01(1) (the Home Buyers'
@@ -17,6 +17,7 @@ from ..api import build
 from ..spec import dumps, loads, spec_from_model
 from ..spec.validate import validate_spec
 from .test_ca_accounts import account
+from .test_ca_benefits import last_homes
 from .test_ca_first_home import FHSA, OLD_FHSA, buy, hbp, saver
 from .test_ca_home_buyers_amount import buy as buys
 from .test_ca_home_buyers_amount import claimed, household
@@ -24,8 +25,8 @@ from .test_ca_home_buyers_amount import claimed, household
 
 def sold(spec: dict, **years: int) -> dict:
     """``spec`` with the last year each person lived in a home sold before the run."""
-    entries = [{"person": person, "year": year} for person, year in years.items()]
-    return spec | {"canada": {"last_lived_in_own_home": entries}}
+    history = {who: {"last_lived_in_own_home": year} for who, year in years.items()}
+    return spec | {"people": [one | history.get(one["id"], {}) for one in spec["people"]]}
 
 
 def errors(spec) -> list:
@@ -59,7 +60,7 @@ class TestWithoutARegisteredAccount(unittest.TestCase):
         saves.append(spec_from_model(model))
         for saved in saves:
             again = loads(dumps(saved))
-            self.assertEqual([(one.person, one.year) for one in again.canada.last_lived_in_own_home], [("pat", 2025)])
+            self.assertEqual(last_homes(again), [("pat", 2025)])
             self.assertEqual(errors(again), [])
         for year, amount in ((2028, 0), (2030, 10_000)):
             later = saves[-1].model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -71,8 +72,7 @@ class TestWithoutARegisteredAccount(unittest.TestCase):
     def test_nothing_is_written_for_nobody(self):
         model = build(yaml.safe_dump(household()), seed=1)
         model.step()
-        block = spec_from_model(model).canada
-        self.assertIsNone(None if block is None else block.last_lived_in_own_home)
+        self.assertEqual(last_homes(spec_from_model(model)), [])
 
 
 class TestThePlans(unittest.TestCase):

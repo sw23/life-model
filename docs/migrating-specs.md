@@ -30,9 +30,10 @@ life-model validate my-models/household.yaml
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), or cannot
   tell whose a comment is (one above the dash of a home that becomes a `buy_home` event, beside other homes), it writes the
   file out again without comments, and says so.
-- The migration does not change results, with two exceptions, both under "Buying a home" below: a home with
-  `purchase: true`, and a purchase whose price was not all paid for. Every shipped example and golden household gives
-  identical output in both formats.
+- The migration does not change what a file says, with two exceptions, both under "Buying a home" below: a home with
+  `purchase: true`, and a purchase whose price was not all paid for.
+- What a file leaves to a default can change: some defaults are others than in 0.6.0. The migration lists the ones your file
+  leaves out, and writes none of them into it. See [Defaults that changed](#defaults-that-changed).
 - The validator is stricter than that of 0.6.0, so it can refuse a file that ran there, such as one with two plans for one
   account. [The codes and what to do](upgrading.md#the-validator-refuses-and-warns-of-more) are in Upgrading.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
@@ -40,8 +41,8 @@ life-model validate my-models/household.yaml
   development version of 0.7.0 wrote before the release can have a few fields under earlier names, and the command moves those
   too: see [Files from before the release](#files-from-before-the-release).
 
-A format 1 file is refused with the error `outdated_spec` until it is migrated. So is a spec with no `spec_version` that
-uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `newer_spec`:
+A format 1 file is refused with the error `schema.outdated_spec` until it is migrated. So is a spec with no `spec_version` that
+uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `schema.newer_spec`:
 upgrade life-model.
 
 A file that gives one key twice in one place, such as two `accounts:` lists for a person, is refused too, by the migration
@@ -59,7 +60,7 @@ list, `<<: [*a, *b]`.
 | `canada.oas` | `people[].prior_residence[]`: `country: CA` and the `years` |
 | `us.feie: true` | `tax_elections[]` with `election: foreign_earned_income_exclusion` |
 | `us.us_joint_election: true` | `tax_elections[]` with `election: nonresident_spouse_as_resident` |
-| `canada.pension_split` | `tax_elections[]` with `election: pension_split` and `share` |
+| `canada.pension_split` | `tax_elections[]` with `election: pension_split` and `share_pct` |
 | `canada.tfsa_room`, `canada.rrsp_room` | `opening_room` of the person's `tfsa` or `rrsp` account |
 | `us.section_3121l_affiliates` | `covered_by_agreement: [US]` on the jobs in those countries |
 | `us.healthcare`, `us.roth_conversion` | The same field, directly on the person |
@@ -73,6 +74,7 @@ list, `<<: [*a, *b]`.
 |---|---|
 | `people[].self_employment` | An item of `people[].jobs[]` with `kind: self_employed` |
 | `people[].estimated_payments` | `estimated_payments[]` at the top level, with `person` |
+| Its `prior_year_tax` and `prior_year_agi` | `tax` and `agi` of last year's return, an item of the person's `tax_history.us.returns[]` with its `year` |
 | `people[].state`, `country`, `province` | The first item of `people[].residency[]` |
 | `people[].residency[]` as `[YYYY-MM, state]` | `people[].residency[]` as `{from: YYYY-MM, state: XX}` |
 | `people[].widowed_year` | `relationships.widowed[]`: `person` and `year` |
@@ -83,15 +85,19 @@ list, `<<: [*a, *b]`.
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
 | `housing[]` with `purchase: true` | A `buy_home` event in the first month |
 | `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |
-| `home.canada` of a `buy_home` event (`first_time_buyer`, `municipality`) | The same fields in the `canada` block of the event |
-| `housing[].canada` of a home already owned | Gone: it set nothing |
+| `home.canada.municipality` of a `buy_home` event, `housing[].canada.municipality` | `municipality` of the home |
+| `home.canada.first_time_buyer` of a `buy_home` event | `first_time_buyer` of the event |
+| `housing[].canada.first_time_buyer` of a home already owned | Gone: it set nothing |
 | `cash_funding.down_payment_fraction: 0.5` of a `buy_home` event | `cash_funding.cash_pct: 50` |
 | `cash_fraction: 0.5` of a `prepay_mortgage` event | `cash_pct: 50` |
 | `down_payment`, `closing_cost_pct` and `purchase: false` of a home already owned | Gone: they set nothing |
 | `jobs[].stock_plan.espp_*` | `jobs[].espp`, without the prefix |
+| `jobs[].stock_plan.refresher_start_year` (a number of years, not a year) | `jobs[].stock_plan.refresher_delay_years` |
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
 | `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
 | `insurance[]` fields of another kind of policy | Gone: they set nothing |
+| `insurance[].coverage_amount` of an `ltc` policy | `insurance[].benefit_annual` |
+| `insurance[].coverage_amount` of any other policy, `deductible` and `max_claims_per_year` where they do nothing | Gone: they set nothing |
 | `insurance[].benefits_taxable` (disability) | `insurance[].premiums_pretax` |
 | `giving[].tax_deductible` | `giving[].qualified_charity` |
 | `people[].unpaid_bills_debt` | An item of `people[].debts[]` with `kind: unpaid_bills_debt` and its `balance` |
@@ -104,6 +110,30 @@ list, `<<: [*a, *b]`.
 
 The same moves are made inside the events that hold a job, an account or a home (`change_job`, `add_account` and
 `buy_home`).
+
+(defaults-that-changed)=
+### Defaults that changed
+
+These fields have another default than in 0.6.0. A file that states a value keeps it. For one that leaves the field out, the
+results change, and the old value brings the old results back:
+
+| Field | In 0.6.0 | Now | To keep the old results |
+|---|---|---|---|
+| `spousal_benefit` of a `social_security` entry | `false` | `true` | `spousal_benefit: false` |
+| `fra_from_birth_year` of a `social_security` entry | `false` | `true` | `fra_from_birth_year: false` |
+| `maintenance_growth_pct`, `improvement_growth_pct` and `hoa_growth_pct` of a home's `expenses` | `0` | `economy` (inflation) | `0` for each |
+| `growth_pct` of a `daf` account | `7` | `economy` (the equity return) | `growth_pct: 7` |
+
+Social Security figures change for a couple in which one's own benefit is less than half the other's, and for people born
+before 1960, whose full retirement age is below 67 (for a widow(er)'s benefit, before 1962). Both rules are the law.
+[Upgrading](upgrading.md#changed-social-security) has an example. The costs of a home rise with inflation, 3% a year in the
+default economy, where they stayed the same. A donor-advised fund changes only where the equity return is not 7%, as in a
+Monte Carlo run. The warning `ss_fra_by_birth_year` is gone, and the migration takes
+its code out of `meta.accepted_warnings`.
+
+The command lists these defaults only for a format 1 file. A file that is already in format 2, written by a development
+version of 0.7.0 or stored by the web app before the release, gets the new defaults without a list: its results change in the
+same way.
 
 ### Public pensions
 
@@ -146,7 +176,7 @@ people:
 # Format 2
 tax_elections:
   - {election: foreign_earned_income_exclusion, person: alex}
-  - {election: pension_split, person: alex, share: 40}
+  - {election: pension_split, person: alex, share_pct: 40}
 ```
 
 Format 1 made an election for the whole run, and the migrated entry does the same. Format 2 also takes the first and last
@@ -228,7 +258,7 @@ people:
   - id: alex
     jobs: []
     self_employment: {business: Example Consulting, net_profit_annual: 90000}
-    estimated_payments: {policy: safe_harbor}
+    estimated_payments: {policy: safe_harbor, prior_year_tax: 8000, prior_year_agi: 60000}
     widowed_year: 2025
 
 # Format 2
@@ -236,6 +266,7 @@ people:
   - id: alex
     jobs:
       - {kind: self_employed, business: Example Consulting, net_profit_annual: 90000}
+    tax_history: {us: {returns: [{year: 2025, tax: 8000, agi: 60000}]}}
 estimated_payments:
   - {person: alex, policy: safe_harbor}
 relationships:
@@ -244,6 +275,12 @@ relationships:
 ```
 
 An item of `jobs` without a `kind` is employment, as before. A person has at most one business.
+
+Last year's tax and AGI are facts of a return, not of the payments. The script dates them with the year before `meta.start_year`,
+and stops when the file gives no start year. A couple's joint return is a return of each spouse: an entry has the whole return's
+figures, and one is enough, on either of the two. If both policies had figures, both entries stay when they are the same. When they
+differ, the script keeps the first spouse's, which is what the run went by, and lists the other as dropped. Spouses who file
+separately in the first year, and two people who marry after the start, each keep their own.
 
 ### Homes, mortgages and stock purchase plans
 
@@ -338,7 +375,19 @@ events:
   - {action: prepay_mortgage, ..., cash_floor: 5000, cash_pct: 50}
 ```
 
-**A municipality** (`canada.municipality: Toronto`) is on the purchase, whose land transfer tax it decides.
+**A municipality** (`municipality: Toronto`) is a field of the home, and whether its buyer is a first-time buyer one of the
+event, in every country: the rules of the home's country say what they decide (in Canada the land transfer taxes and their
+refunds). In a country whose rules read neither, the validator warns that they are not used (`unused_field`).
+
+```yaml
+# Format 1
+events:
+  - {action: buy_home, ..., home: {kind: home, id: condo, ..., canada: {municipality: Toronto, first_time_buyer: true}}}
+
+# Format 2
+events:
+  - {action: buy_home, ..., first_time_buyer: true, home: {kind: home, id: condo, ..., municipality: Toronto}}
+```
 
 **Results can change for a home with `purchase: true`.** Format 1 paid for it while the household was still being set
 up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
@@ -496,6 +545,25 @@ the benefit percentage and end age for `disability`, the benefit growth and life
 any of them on any policy and ignored the ones that did not apply. The script drops those, and lists each one: check
 that it was not meant for another policy.
 
+The coverage limits are among them. A run claims only for long-term care, for medical costs and for lost pay, so a car, home
+or umbrella policy is its premium:
+
+```yaml
+# Format 1
+insurance:
+  - {kind: ltc, premium_annual: 3000, coverage_amount: 60000}
+  - {kind: health, premium_annual: 6000, coverage_amount: 1000000, deductible: 1500, oop_max_annual: 6000}
+  - {kind: renters, premium_annual: 180, coverage_amount: 30000, deductible: 500}
+
+# Format 2
+insurance:
+  - {kind: ltc, premium_annual: 3000, benefit_annual: 60000}
+  - {kind: health, premium_annual: 6000, deductible: 1500, oop_max_annual: 6000}
+  - {kind: renters, premium_annual: 180}
+```
+
+`deductible` stays on `health` and `ltc`, and `max_claims_per_year` on `ltc`.
+
 ### Files from before the release
 
 Format 2 changed a little before 0.7.0 was released. A file with `spec_version: 2` from the web app or from a development version
@@ -505,10 +573,23 @@ household, from a file or as it was saved in the browser.
 | Earlier | Now |
 |---|---|
 | `canada.home_purchases[]` with `home` and `month` | The month in that home's `purchase_year` |
-| `accounts[].canada.last_lived_in_own_home` | `canada.last_lived_in_own_home[]` with `person` and `year` |
-| `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
-| `housing[].canada` | Gone: it set nothing |
+| `canada.earlier_returns[]` with `person` | `returns[]` in that person's `tax_history.canada` |
+| `canada.designated_years[]` with `person` and `years` | `designated_years`, a list of years, in that person's `tax_history.canada` |
+| `canada.last_lived_in_own_home[]` with `person` and `year` | `last_lived_in_own_home`, a year, of that person |
+| `accounts[].canada.last_lived_in_own_home` | The same field of the account's owner |
+| `people[].tax_history.canada.last_lived_in_own_home` | The same field of the person |
+| `canada.child_benefit_recipients[]` with `person` | `tax_elections[]` with `election: child_benefit_recipient` and the `person` |
+| `people[].tax_history.ira_deducted_after_70_half` | The same field in `people[].tax_history.us` |
+| `estimated_payments[].prior_year_tax`, `prior_year_agi` | `tax` and `agi` of an item of the person's `tax_history.us.returns[]`, as for [format 1](#a-business-its-tax-payments-and-a-spouse-who-died) |
+| `home.canada.municipality` or `canada.municipality` of a `buy_home` event | `municipality` of its `home` |
+| `home.canada.first_time_buyer` or `canada.first_time_buyer` of a `buy_home` event | `first_time_buyer` of the event |
+| `housing[].canada.municipality` | `housing[].municipality` |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
+| `share` of a `pension_split` election | `share_pct` |
+| `municipal_tax_not_in_closing_cash` in `meta.accepted_warnings` | Gone: no warning has this code |
+| `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years` |
+| `insurance[].coverage_amount` of an `ltc` policy | `benefit_annual` |
+| `insurance[].coverage_amount` of any other policy, `deductible` except on `health` and `ltc`, `max_claims_per_year` except on `ltc` | Gone: they set nothing |
 
 ```yaml
 # Earlier
@@ -520,6 +601,8 @@ people:
       - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025, expenses: {property_tax_pct: 1}}
 canada:
   home_purchases: [{home: house, month: 2025-11}]
+  earlier_returns: [{person: alex, year: 2025, net_income: 47000}]
+  child_benefit_recipients: [{person: alex}]
 
 # Now
 people:
@@ -528,11 +611,17 @@ people:
       - {kind: tfsa, country: CA, balance: 20000}
     housing:
       - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025-11, expenses: {property_tax_pct: 1}}
-canada:
-  last_lived_in_own_home: [{person: alex, year: 2023}]
+    tax_history:
+      canada: {returns: [{year: 2025, net_income: 47000}]}
+    last_lived_in_own_home: 2023
+tax_elections:
+  - {election: child_benefit_recipient, person: alex}
 ```
 
-Each person who owned a home that was sold before the run now has an entry, with or without a registered account.
+The household has no `canada` block any more. What a person's returns from before the run leave for it is in their `tax_history`,
+under `us` or `canada`. Everybody who owned a home that was sold before the run gives its year in `last_lived_in_own_home`, a field of
+the person in every country, with or without a registered account. The script stops at an entry of the old block for a `person` who is not in the household: correct the id, or
+remove the entry.
 
 ## What to update by hand
 

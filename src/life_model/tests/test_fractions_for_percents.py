@@ -71,13 +71,13 @@ CASES = {
     "fill_bracket_pct": ("roth_conversion", lambda v: {"fill_bracket_pct": v}, (0.22,), (22,)),
     "benefit_pct": (
         "insurance",
-        lambda v: {"kind": "disability", "premium_annual": 1, "coverage_amount": 0, "benefit_pct": v},
+        lambda v: {"kind": "disability", "premium_annual": 1, "benefit_pct": v},
         (0.6, 1),
         (60, 100),
     ),
     "coinsurance_pct": (
         "insurance",
-        lambda v: {"kind": "health", "premium_annual": 1, "coverage_amount": 0, "coinsurance_pct": v},
+        lambda v: {"kind": "health", "premium_annual": 1, "coinsurance_pct": v},
         (0.2, 1),
         (20, 0),
     ),

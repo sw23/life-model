@@ -570,16 +570,14 @@ class TestSpecFields(unittest.TestCase):
                 {
                     "kind": "health",
                     "premium_annual": 9000,
-                    "coverage_amount": 1000000,
                     "marketplace": {"slcsp_monthly": 700, "advance_monthly": "estimate"},
                 }
             ],
         )
         data["people"][0]["jobs"][0]["payroll"] = {"withholding": {"w4": {"extra_monthly": 25}}}
         data["relationships"] = {"widowed": [{"person": "alex", "year": 2025}]}
-        data["estimated_payments"] = [
-            {"person": "alex", "policy": "safe_harbor", "prior_year_tax": 9000, "prior_year_agi": 90000}
-        ]
+        data["estimated_payments"] = [{"person": "alex", "policy": "safe_harbor"}]
+        data["people"][0]["tax_history"] = {"us": {"returns": [{"year": 2025, "tax": 9000, "agi": 90000}]}}
         return data
 
     def test_build_and_extract_round_trip(self):

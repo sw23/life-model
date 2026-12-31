@@ -59,9 +59,9 @@ WARNING_CODES = (
     "no_health_coverage",
     "no_spousal_benefit",
     "pfic_simplified",
+    "safe_harbor_without_return",
     "ss_earnings_over_wage_base",
     "ss_estimate_assumes_work",
-    "ss_fra_by_birth_year",
     "withholding_suggested",
 )
 
@@ -259,26 +259,53 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
         check_bracket(checker, p, rc.fill_bracket_pct, f"{path}.roth_conversion", _conversion_years(checker, p))
     check_business_plan(checker, p, path)
+    check_deferrals(checker, p, path)
     check_ira_compensation(checker, p, path)
     check_deducted_after_70_half(checker, p, path)
+    check_past_returns(checker, p, path)
     check_payroll(checker, p, path)
 
 
 def check_deducted_after_70_half(checker: Any, p: Any, path: str) -> None:
-    """IRA contributions deducted since the age of 70½ (``tax_history.ira_deducted_after_70_half``) need somebody of that
+    """IRA contributions deducted since the age of 70½ (``tax_history.us.ira_deducted_after_70_half``) need somebody of that
     age."""
     from .ira_year import QCD_AGE
 
-    if p.tax_history is None or not p.tax_history.ira_deducted_after_70_half:
+    history = None if p.tax_history is None else p.tax_history.us
+    if history is None or not history.ira_deducted_after_70_half:
         return
     attained = checker._month(*checker._birth(p)) + round(QCD_AGE * 12)
     if attained // 12 > checker.start:
         checker.error(
-            f"{path}.tax_history.ira_deducted_after_70_half",
+            f"{path}.tax_history.us.ira_deducted_after_70_half",
             f"{p.name} is not {QCD_AGE:g} by the end of {checker.start}, so no contribution was deducted at that age.",
             "remove it: contributions deducted before that age do not count.",
             "deducted_before_70_half",
         )
+
+
+def _past_returns(p: Any) -> list:
+    """The spec person's U.S. returns from before the run (``tax_history.us.returns``)."""
+    from .spec_builders import past_returns
+
+    return past_returns(p)
+
+
+def check_past_returns(checker: Any, p: Any, path: str) -> None:
+    """The returns from before the run (``tax_history.us.returns``) are of years before it, one a year."""
+    seen: set[int] = set()
+    for k, filed in enumerate(_past_returns(p)):
+        where = f"{path}.tax_history.us.returns[{k}].year"
+        if filed.year >= checker.start:
+            checker.error(
+                where,
+                f"{p.name}'s {filed.year} return is of a year of the run, which starts in {checker.start}: the run files it.",
+                f"use {checker.start - 1} or an earlier year, or leave it out.",
+                "after_the_start",
+            )
+        elif filed.year in seen:
+            checker.error(where, f"{p.name}'s {filed.year} return is there twice.", "keep one.", "duplicate_entry")
+        seen.add(filed.year)
 
 
 #: The kinds that take no more than the year's compensation (IRC §219(b)(1)(B), §408A(c)(2)).
@@ -410,6 +437,30 @@ def check_business_plan(checker: Any, p: Any, path: str) -> None:
             checker.error(f"{where}.profit_pct", f"the plan rate is at most {limit:g} (IRC §404(a)(8)).")
 
 
+def check_deferrals(checker: Any, p: Any, path: str) -> None:
+    """A 401(k) deferral is given once for each bucket: by the account's own percent, or by a contribution plan, which would
+    take its place for the whole run."""
+    plans = {
+        (plan.account, plan.bucket or "pretax"): k
+        for k, plan in enumerate(p.contribution_plans or ())
+        if plan.profit_pct is None
+    }
+    for j, account in enumerate(p.accounts):
+        if account.kind != "401k" or account.id is None:
+            continue
+        for bucket in ("pretax", "roth", "after_tax"):
+            field, k = f"{bucket}_contrib_pct", plans.get((account.id, bucket))
+            if k is not None and getattr(account, field):
+                checker.error(
+                    f"{path}.accounts[{j}].{field}",
+                    f"the deferral is given twice: by the account's {field} and by contribution_plans[{k}], which would "
+                    "take its place for the whole run, also in the months outside the plan's own.",
+                    f"keep one: remove {field}, or the plan. For a percent that changes later, keep {field} and add a "
+                    "change_contribution event.",
+                    "deferral_twice",
+                )
+
+
 def check_payroll(checker: Any, p: Any, path: str) -> None:
     """Payroll HSA money needs an HSA; a health FSA over the year's limit is cut to it; employer HSA money is
     entered once; an HSA's HDHP coverage ends no earlier than it starts."""
@@ -477,27 +528,13 @@ def check_pay_stub(checker: Any, p: Any, job: Any, path: str, home: str) -> None
     )
 
 
-def _have_us_items(checker: Any) -> "set[str]":
-    """The ids of the people with a job, an account or another item in the U.S., of the start or of an event."""
-    from ...account.rules import account_kinds
-
-    owners = {f"people[{i}]": p.id for i, p in enumerate(checker.spec.people)}
-    owners |= {f"events[{i}]": event.person for i, event in enumerate(checker.spec.events)}
-    codes = {kind.code for kind in account_kinds(US)}  # (an IRA is a U.S. account without ``country: US`` too)
-    return {
-        owners[path.split(".")[0]]
-        for path, item, _ in checker._situs_items()
-        if item.country == US or (item.country is None and getattr(item, "kind", None) in codes)
-    }
-
-
 def check_converter(checker: Any, p: Any, path: str) -> None:
     """Whoever converts to a Roth account can have a U.S. account to convert (``no_us_account``): they or a spouse live in the U.S. at some
     time in the run, are its citizens or have an item there."""
     couple = {p.id, *_spouse_ids(checker, p)}
     if any(us_connected(checker, checker.people[one]) for one in couple if one in checker.people):
         return
-    if not couple.isdisjoint(_have_us_items(checker)):
+    if not couple.isdisjoint(checker.have_items(US)):
         return
     checker.error(
         path,
@@ -531,8 +568,8 @@ def check_pension_start(checker: Any, index: int, p: Any, path: str) -> None:
 
 
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
-    """Social Security: an earnings record from 1978 on and within each year's wage base, the birth-year full retirement
-    age for an older person, and a spousal benefit needs a spouse with Social Security, and an entry of one's own."""
+    """Social Security: an earnings record from 1978 on and within each year's wage base, and an entry for somebody whose
+    spouse has one."""
     from .spec_builders import FIRST_EARNINGS_YEAR
 
     ss = p.public_pension(SOCIAL_SECURITY)
@@ -566,24 +603,6 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             "use the statement's taxed Social Security earnings, not its Medicare earnings or gross pay.",
             "ss_earnings_over_wage_base",
         )
-    birth_year = int(p.birth.split("-")[0]) if p.birth is not None else checker.start - p.age
-    if not ss.fra_from_birth_year and birth_year < 1960:
-        checker.warn(
-            f"{ss_path}.fra_from_birth_year",
-            f"{p.name} was born in {birth_year}: the full retirement age for that birth year is below the "
-            "configured 67, so early reductions and delayed credits are off.",
-            "set fra_from_birth_year: true.",
-            "ss_fra_by_birth_year",
-        )
-    if ss.spousal_benefit:
-        spouse_ids = _spouse_ids(checker, p)
-        spouses = [q for q in checker.spec.people if q.id in spouse_ids]
-        if not spouses or all(q.public_pension(SOCIAL_SECURITY) is None for q in spouses):
-            checker.warn(
-                f"{ss_path}.spousal_benefit",
-                f"{p.name} has no spouse with Social Security, so there is no spousal benefit.",
-                code="unused_field",
-            )
 
 
 def check_no_entry(checker: Any, p: Any, path: str) -> None:
@@ -600,8 +619,8 @@ def check_no_entry(checker: Any, p: Any, path: str) -> None:
         f"{path}.public_pensions",
         f"{p.name} has no Social Security entry: no benefit of their own is modeled, nor the spousal benefit on "
         f"{spouses[0]}'s record. (A widow(er)'s benefit is paid without one.)",
-        "add {program: social_security, claim_age: ..., spousal_benefit: true} to the person's public_pensions, with an "
-        "earnings_history if they have one.",
+        "add {program: social_security, claim_age: ...} to the person's public_pensions, with an earnings_history "
+        "if they have one.",
         "no_spousal_benefit",
     )
 
@@ -664,10 +683,12 @@ def check_event(checker: Any, index: int, event: Any, path: str, year: int | Non
 
 
 def check_records(checker: Any) -> None:
-    """Who pays estimated tax (:func:`check_estimated_payers`), the filed records (:func:`check_actuals`,
+    """Who pays estimated tax (:func:`check_estimated_payers`) and what last year's return asks of them
+    (:func:`check_last_years_return`), the filed records (:func:`check_actuals`,
     :func:`check_withholding_inputs`), then the tax inputs with a
     surprising treatment (:func:`check_tax_inputs`)."""
     check_estimated_payers(checker)
+    check_last_years_return(checker)
     check_actuals(checker)
     check_withholding_inputs(checker)
     check_tax_inputs(checker)
@@ -680,7 +701,7 @@ def check_estimated_payers(checker: Any) -> None:
     if not payers:
         return
     people = checker.spec.people
-    tied = {p.id for p in people if us_connected(checker, p)} | _have_us_items(checker)
+    tied = {p.id for p in people if us_connected(checker, p)} | checker.have_items(US)
     for i, entry in enumerate(payers):
         p = checker.people.get(entry.person)
         if p is None or not tied.isdisjoint({p.id, *_spouse_ids(checker, p)}):
@@ -694,6 +715,81 @@ def check_estimated_payers(checker: Any) -> None:
             "citizenship or residency if they file a U.S. return.",
             "no_us_return",
         )
+
+
+def joint_at_start(checker: Any) -> list[tuple[int, int]]:
+    """The couples, as indexes in ``people``, married when the run starts who file jointly in its first year: neither spouse
+    elects separate returns for it."""
+    year, spec = checker.start, checker.spec
+    separate = {
+        item.person
+        for item in spec.tax_elections or ()
+        if item.election == "married_filing_separately"
+        and (item.from_ is None or item.from_ <= year)
+        and (item.until is None or year <= item.until)
+    }
+    index = {p.id: i for i, p in enumerate(spec.people)}
+    spouses = checker.start_spouses()
+    return [
+        (index[a], index[b])
+        for a, b in spouses.items()
+        if a in index and b in index and index[a] < index[b] and spouses.get(b) == a and separate.isdisjoint((a, b))
+    ]
+
+
+#: Two figures of one return can differ by the rounding of the form to whole dollars.
+_ROUNDING = 1.0
+
+
+def check_last_years_return(checker: Any) -> None:
+    """The return of the year before the run (``tax_history.us.returns``), which the first year's estimated tax goes by: the
+    joint one of a couple has the same figures on both when both have it (``joint_return_differs``), and a ``safe_harbor`` policy
+    needs one (``safe_harbor_without_return``)."""
+    people, year = checker.spec.people, checker.start - 1
+    found = {
+        i: (k, filed) for i, p in enumerate(people) for k, filed in enumerate(_past_returns(p)) if filed.year == year
+    }
+
+    def same(one: Any, other: Any) -> bool:
+        pairs = ((one.tax, other.tax), (one.agi, other.agi))
+        return all(a == b or None not in (a, b) and abs(a - b) <= _ROUNDING for a, b in pairs)
+
+    couples = joint_at_start(checker)
+    for a, b in couples:
+        if a not in found or b not in found or same(found[a][1], found[b][1]):
+            continue
+        where, other = (f"people[{i}].tax_history.us.returns[{found[i][0]}]" for i in (b, a))
+        checker.error(
+            where,
+            f"{people[a].name} and {people[b].name} file jointly, and their two entries for {year} ({other} and {where}) differ: "
+            "each is the whole of the return the two file on.",
+            "give the figures of their joint return on one of the two, or the same on both. If each filed their own for "
+            f"{year}, give one entry with both taxes added up and the higher agi.",
+            "joint_return_differs",
+        )
+    for i, entry in enumerate(checker.spec.estimated_payments or ()):
+        if entry.policy != "safe_harbor" or entry.person not in checker.people:
+            continue
+        payer = next(k for k, p in enumerate(people) if p.id == entry.person)
+        filers = {payer, *(k for couple in couples if payer in couple for k in couple)}
+        filers |= _marry_in_first_year(checker, entry.person)
+        if any(k in found and found[k][1].tax is not None for k in filers):
+            continue
+        name = people[payer].name
+        checker.warn(
+            f"estimated_payments[{i}]",
+            f"a safe_harbor policy pays last year's tax, and {name}'s tax for {year} is not given: it pays nothing in "
+            f"{checker.start}.",
+            f"add the {year} return to people[{payer}].tax_history.us.returns: {{year: {year}, tax: ..., agi: ...}} (a couple's "
+            "joint return on either spouse).",
+            "safe_harbor_without_return",
+        )
+
+
+def _marry_in_first_year(checker: Any, pid: str) -> set[int]:
+    """The indexes in ``people`` of whom the person ``pid`` marries in the first year of the run."""
+    couples = [pair for order, _, pair in checker.weddings() if order and order[0] == checker.start and pid in pair]
+    return {i for i, p in enumerate(checker.spec.people) if p.id != pid and any(p.id in pair for pair in couples)}
 
 
 def check_actuals(checker: Any) -> None:

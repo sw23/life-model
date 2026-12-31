@@ -24,7 +24,7 @@ amount, when the family begins to have the benefit later (a first child is born,
 small goes by the children born by then. What a later birth adds is paid in its own months.
 
 **Who is paid** (:func:`child_benefits_payee`). The child benefits go to whoever the household names as the one primarily responsible
-for the children (``canada.child_benefit_recipients``), else to the mother when the couple has one, else to the first of the two:
+for the children (the ``child_benefit_recipient`` tax election), else to the mother when the couple has one, else to the first of the two:
 of a marriage in a household spec, else by name. The others go to the first of the two. The CRA's page "Before you apply" for the Canada
 child benefit: "the female parent is presumed to be primarily responsible for the care and upbringing of all the children in the
 home", "if the other parent is primarily responsible, they should apply", and "if the child resides with same-sex parents, only one
@@ -41,7 +41,7 @@ not touch its amount: each recipient keeps theirs after a marriage, and a surviv
 Without a spouse it is the estate's when the death is in June, else nobody's. A run that starts from February to June 2026 takes its family for January's.
 
 **The first months of a run** are paid on returns from before it, which the household enters
-(``canada.earlier_returns``, :meth:`CAProfile.add_earlier_return
+(``people[].tax_history.canada.returns``, :meth:`CAProfile.add_earlier_return
 <life_model.countries.ca.profile.CAProfile.add_earlier_return>`): the return two years before the first year sets the payments
 to June, and the one before it those from July. Without them nothing is paid until July of the year after the first full
 year. A first year that starts after January is not a whole year's income, so its return is entered too.
@@ -65,6 +65,7 @@ from .t1 import pct
 
 __all__ = [
     "CCB",
+    "CHILD_BENEFIT_RECIPIENT",
     "GST_CREDIT",
     "ONTARIO_CHILD_BENEFIT",
     "TRILLIUM",
@@ -97,6 +98,8 @@ ONTARIO_CHILD_BENEFIT = "ontario_child_benefit"
 GST_CREDIT = "gst_credit"
 TRILLIUM = "trillium"
 _MONTHS = 12
+#: The tax election of the one of a couple who is paid the child benefits.
+CHILD_BENEFIT_RECIPIENT = "child_benefit_recipient"
 #: The months of the GST/HST credit: January, April, July and October.
 _QUARTERS = range(1, _MONTHS, 3)
 
@@ -155,9 +158,9 @@ def family_of(person: Any, *, without: Any = None, children: "tuple[Any, ...]" =
     )
 
 
-def child_benefits_payee(family: Family) -> Any:
-    """Which of ``family``'s adults is paid the child benefits (the module docstring)."""
-    named = [one for one in family.adults if one.profile(CA).receives_child_benefits]
+def child_benefits_payee(family: Family, base_year: int) -> Any:
+    """Which of ``family``'s adults is paid the child benefits that the returns for ``base_year`` set (the module docstring)."""
+    named = [one for one in family.adults if one.profile(CA).election(CHILD_BENEFIT_RECIPIENT, base_year)]
     mothers = [one for one in family.adults if one.gender is GenderAtBirth.FEMALE]
     return next((found[0] for found in (named, mothers) if len(found) == 1), family.adults[0])
 
@@ -261,7 +264,7 @@ def ccb_payments(family: Family, base_year: int, first: "tuple[int, int] | None"
         return year < law.ccb_least_monthly * _MONTHS
 
     months = benefit_year_months(base_year)
-    payee = child_benefits_payee(family)
+    payee = child_benefits_payee(family, base_year)
     return [
         *_pay(CCB, canada, months, small, family, payee, base_year, first),
         *_pay(ONTARIO_CHILD_BENEFIT, province, months, lambda _, year: False, family, payee, base_year, first),

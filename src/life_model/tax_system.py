@@ -49,6 +49,8 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from .saved_records import rebuild
+
 if TYPE_CHECKING:
     from .death import Charge, Estate
     from .property_rules import HomeSaleShare, HousingItems
@@ -77,6 +79,7 @@ __all__ = [
     "ReturnHousehold",
     "ScheduledPayment",
     "Segment",
+    "StockPurchaseLimits",
     "TaxCalendar",
     "TaxConnection",
     "TaxInputs",
@@ -370,7 +373,7 @@ def tax_result_from_dict(data: dict[str, Any]) -> TaxResult:
     lines = data.pop("detail_lines", None)
     if lines is not None:
         data["detail"] = DetailLines(tuple(lines), data.get("detail"))
-    return TaxResult(**data)
+    return rebuild(TaxResult, data)
 
 
 _RESULT_MAPPINGS = ("by_member", "foreign_tax_paid_out", "detail", "taxed_by_source")
@@ -742,6 +745,18 @@ class PayrollCheck:
     maximum: float | None = None
     exact: bool = True
     rule: str = "payroll_maximums"
+
+
+@dataclass(frozen=True)
+class StockPurchaseLimits:
+    """The most that an employee stock purchase plan can give under a country's law (:meth:`TaxSystem.stock_purchase_limits`)."""
+
+    #: The highest discount, in percent of the stock's value.
+    discount_pct: float
+    #: The most stock an employee buys in a calendar year, valued at the offering date, in the system's currency.
+    value_annual: float
+    #: The law, for a message.
+    source: str
 
 
 @dataclass(frozen=True)
@@ -1220,6 +1235,12 @@ class TaxSystem(Protocol):
         country's system. The default is None: no such measure."""
         ...
 
+    def stock_purchase_limits(self, year: int) -> StockPurchaseLimits | None:
+        """What an employee stock purchase plan of a job in this country can give in ``year`` (the U.S.: a discount of 15% and
+        $25,000 of stock a year, IRC §423(b)); asked of the job's country's system, by the plan and by the spec validator. The
+        default is None: no limit."""
+        ...
+
     def return_household(self, person: Any, year: int) -> ReturnHousehold:
         """Who is on the return :meth:`adjusted_income` reads for ``person`` and ``year``, and the dependents claimed on
         it (the U.S.: both spouses of a joint return); asked with it by a student loan's income-driven repayment plan.
@@ -1418,6 +1439,9 @@ class TaxSystemDefaults:
         return None
 
     def adjusted_income(self, person: Any, year: int) -> float | None:
+        return None
+
+    def stock_purchase_limits(self, year: int) -> StockPurchaseLimits | None:
         return None
 
     def return_household(self, person: Any, year: int) -> ReturnHousehold:

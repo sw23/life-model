@@ -133,6 +133,7 @@ class ProspectiveHome:
     purchase_price: float
     jurisdiction: Any
     currency: str
+    municipality: str | None = None
 
 
 def closing_transfer_tax(
@@ -142,19 +143,20 @@ def closing_transfer_tax(
     jurisdiction=None,
     currency: str | None = None,
     purchase: "HomePurchase | None" = None,
+    municipality: str | None = None,
 ) -> float:
     """The transfer tax at closing on a home bought by ``owner`` for ``price``, in whole cents of the owner's payment
     currency: the :meth:`~life_model.property_rules.PropertyRules.transfer_tax` of the home's country (its
-    ``jurisdiction``, by default the owner's residence) on a home in ``currency`` (the country's, if None) bought by the terms
-    of ``purchase``, which hold the country's own (a buyer's first home, the municipality). 0.0 for a country without one (the
-    U.S.)."""
+    ``jurisdiction``, by default the owner's residence) on a home in ``currency`` (the country's, if None) and in
+    ``municipality``, bought by the terms of ``purchase`` (which say whether the buyer is a first-time buyer). 0.0 for a country
+    without one (the U.S.)."""
     from ..countries import get_country
     from ..model import round_money
     from ..situs import resolve_situs
 
     place, held_in = resolve_situs(owner, jurisdiction=jurisdiction, currency=currency)
     rules = get_country(place.country).property_rules
-    home = ProspectiveHome(owner.model, owner, purchase, price, place, held_in)
+    home = ProspectiveHome(owner.model, owner, purchase, price, place, held_in, municipality)
     charge = None if rules is None else rules.transfer_tax(home, price)
     if charge is None or charge.amount <= 0:
         return 0.0

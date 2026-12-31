@@ -31,4 +31,4 @@ relationships:
   marriages:
     - {spouses: [pat, robin]}
 tax_elections:
-  - {election: pension_split, person: robin, share: none}
+  - {election: pension_split, person: robin, share_pct: none}

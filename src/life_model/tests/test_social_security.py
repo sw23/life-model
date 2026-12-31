@@ -164,7 +164,7 @@ class TestSocialSecurity(unittest.TestCase):
             income_history.append(Income(year, income))
             chk_scaled_income.append(scaled_income)
 
-        ss = SocialSecurity(owner=person, claim_age=67, earnings_history=income_history)
+        ss = SocialSecurity(owner=person, claim_age=67, earnings_history=income_history, fra_from_birth_year=False)
 
         # Make sure the scaled income matches the example data
         indexed_income_history = ss.get_indexed_income_history()
@@ -194,7 +194,8 @@ class TestSocialSecurity(unittest.TestCase):
             birth="1957-01",
             birth_day=2,
         )
-        ss = SocialSecurity(owner=person)
+        # The table's row for a full retirement age of 67.
+        ss = SocialSecurity(owner=person, fra_from_birth_year=False)
 
         # https://www.ssa.gov/oact/ProgData/ar_drc.html
         test_values = (
@@ -316,7 +317,7 @@ class TestSocialSecurityPerModelConfig(unittest.TestCase):
         model = LifeModel(start_year=2020, end_year=2030, config=config)
         person = Person(family=Family(model), name="SS", age=67, retirement_age=62, spending=Spending(model, 10000))
         BankAccount(owner=person, company="Bank", balance=0)
-        ss = SocialSecurity(owner=person, claim_age=67, earnings_history=list(self.EARNINGS))
+        ss = SocialSecurity(owner=person, claim_age=67, earnings_history=list(self.EARNINGS), fra_from_birth_year=False)
         return ss.get_pia()
 
     def test_models_with_different_ss_config_compute_different_benefits(self):

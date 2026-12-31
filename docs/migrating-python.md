@@ -278,6 +278,7 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `job.post_withholding(items, bank, cause, supplemental=, payroll_wages=)` | `job.post_withholding(items, bank, cause)` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
 | `plan.espp_discount_total` | `job.espp.discount_total` |
+| `life_model.work.stock.ESPP_ANNUAL_LIMIT`, `ESPP_MAX_DISCOUNT_PCT` | `job.stock_purchase_limits()`, the limits of the job's country (None without any); the U.S. ones are `value_annual` and `discount_pct` of `life_model.countries.us.tax_system.STOCK_PURCHASE_LIMITS` |
 
 ### Accounts
 
@@ -361,6 +362,14 @@ These keep their names and give something else:
   price, and 1.0 is the month the plan is made in. It can be set as before.
 - **`hsa.eligible_months(year)`** goes by the person the account was opened for, so an HSA inherited from a spouse gives
   the survivor no months.
+- **`SocialSecurity(...)`** pays the spousal benefit, goes by the full retirement age of the birth year and applies the
+  retirement earnings test: `spousal_benefit`, `fra_from_birth_year` and `earnings_test` default to `True`, where they were
+  `False`. Pass `False` for the old figures. A household spec already had the earnings test on.
+- **`HomeExpenses(...)`** has maintenance, improvements and HOA dues grow with inflation: `maintenance_growth_pct`,
+  `improvement_growth_pct` and `hoa_growth_pct` default to `None`, where they were `0.0`. Pass `0` for costs that stay the
+  same.
+- **`DonorAdvisedFund(...)`** follows the economy's equity return: `growth_rate` defaults to `None`, where it was `7.0`. A
+  fund in another currency than the model's needs a series for it (`economy.currencies`), or a rate.
 - **`SocialSecurity.months_withheld`** is read-only.
 - **`roth_ira.receive_conversion(amount, taxable)`** returns the conversion's lot, where it returned nothing.
 - **`api.load_spec`, `run` and the other one-call functions** raise `SpecValidationError` for text that is not valid
@@ -388,6 +397,7 @@ and `person.filing_status` can still be read and set.
 | `life_model.countries.us.spec_builders.person_arguments`, `.attach_sep_account`, `.marry` | Gone: the steps are in the builders of the U.S. spec fragment |
 | `life_model.countries.us.cross_border.USReturnAbroad.taxable_compensation`, `.compensation_limit` | Gone: `life_model.countries.us.tax.household.ira_compensation_limit(unit, member)` is the limit |
 | `USProfile.pfic_unrealized`, `.pfic_inclusions`, `USIncomeView.pfic_inclusion(account)` | `life_model.countries.us.foreign_funds`: `marks(account, lot, owner, share)`, which have each lot's `basis` and `inclusions`, and `inclusion(account, owner, share)` |
+| `life_model.countries.us.spec.LEGACY_FIELDS` | `fields()` of that module is the whole list, and `life_model.spec.fragments.fragment_for("US").legacy_fields` has the paths of the U.S.'s own |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.

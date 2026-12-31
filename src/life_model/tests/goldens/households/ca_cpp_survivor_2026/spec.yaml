@@ -26,6 +26,6 @@ people:
       - {kind: pension, id: pension, company: Example Consulting LLC, vesting_years: 0, benefit_annual: 30000, start_age: 60}
 relationships: {marriages: [{spouses: [pat, robin]}]}
 tax_elections:
-  - {election: pension_split, person: robin, share: none}
+  - {election: pension_split, person: robin, share_pct: none}
 events:
   - {action: die, person: pat, at: {year: 2026}}

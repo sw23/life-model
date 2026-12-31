@@ -59,6 +59,7 @@ it("has a stand-in for a name that was emptied", () => {
   expect(said("unmarried_adults", { names: ", Sam, " })).toMatch(/^Unnamed, Sam, Unnamed are not married/);
   expect(said("default_child_costs", { child: "", parent: "", costs: "9" })).toBe("Unnamed costs what is typical, on top of Unnamed's yearly spending: 9.");
   expect(said("opening_room_not_given", { account: "'s RRSP", known: "nothing" })).toMatch(/^Unnamed's RRSP has no room/);
+  expect(said("earlier_returns_not_given", { whose: "'s for 2025; 's for 2025" })).toMatch(/: Unnamed's for 2025; Unnamed's for 2025\.$/);
   expect(said("unmarried_adults", { names: ", " })).toMatch(/^Unnamed, Unnamed are not married/);
   expect(said("unmarried_adults", { names: "Alex, Sam" })).toMatch(/^Alex, Sam are/);
   expect(said("no_health_coverage", { name: "Alex" })).toBe("Raw text.");

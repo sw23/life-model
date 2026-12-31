@@ -151,8 +151,9 @@ class TestTheHouseholdsRecords(unittest.TestCase):
         data = couple()
         data["estimated_payments"] = [
             {"person": "bo", "quarterly": 500},
-            {"person": "alex", "policy": "safe_harbor", "prior_year_tax": 9000},
+            {"person": "alex", "policy": "safe_harbor"},
         ]
+        data["people"][0]["tax_history"] = {"us": {"returns": [{"year": 2025, "tax": 9000}]}}
         built = build(data)
         self.assertEqual(built.people["alex"].estimated_payments.policy, "safe_harbor")
         self.assertEqual(dumps(spec_from_model(built.model)), dumps(canonical(spec_of(data))))
@@ -239,8 +240,8 @@ class TestOnWhatTheyDescribe(unittest.TestCase):
             spec_of(minimal(housing=[{**home, "pmi": True}]))
 
     def test_a_policy_takes_only_its_own_kinds_fields(self):
-        policy = {"premium_annual": 900, "coverage_amount": 1000}
-        own = {"health": {"oop_max_annual": 5000}, "disability": {"benefit_pct": 60}, "ltc": {"benefit_growth_pct": 3}}
+        policy = {"premium_annual": 900}
+        own = {"health": {"oop_max_annual": 5000}, "disability": {"benefit_pct": 60}, "ltc": {"benefit_annual": 1000}}
         for kind in (*own, "auto"):
             for owner, fields in own.items():
                 with self.subTest(kind=kind, fields=owner):

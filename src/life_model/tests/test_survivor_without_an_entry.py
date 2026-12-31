@@ -168,7 +168,7 @@ class TestOtherPrograms(unittest.TestCase):
 
 
 class TestSpousalWarning(unittest.TestCase):
-    """The spousal benefit is a choice (``spousal_benefit``), so somebody without an entry is told what to add."""
+    """The spousal benefit is paid to a claim, so somebody without an entry is told what to add."""
 
     CODE = "no_spousal_benefit"
 
@@ -181,7 +181,7 @@ class TestSpousalWarning(unittest.TestCase):
     def test_a_spouse_of_62_without_an_entry(self):
         found = self._found(_without_entry("1959-03"))
         self.assertEqual([f.path for f in found], ["people[1].public_pensions"])
-        self.assertIn("spousal_benefit: true", found[0].fix)
+        self.assertIn("add {program: social_security, claim_age: ...}", found[0].fix)
 
     def test_not_before_62_or_with_an_entry(self):
         self.assertFalse(self._found(_without_entry("1975-03")))

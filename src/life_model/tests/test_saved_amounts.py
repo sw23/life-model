@@ -67,7 +67,9 @@ def _child(born: int, **costs) -> dict[str, Any]:
 
 
 def _policy(kind: str, premium: float, **terms) -> dict[str, Any]:
-    return {"kind": kind, "company": "Mutual", "premium_annual": premium, "coverage_amount": 60_000, **terms}
+    if kind == "ltc":
+        terms["benefit_annual"] = 60_000
+    return {"kind": kind, "company": "Mutual", "premium_annual": premium, **terms}
 
 
 def _life(**terms) -> dict[str, Any]:
@@ -177,7 +179,7 @@ CASES: dict[str, tuple[dict[str, Any], int]] = {
                     "bonus_fixed_annual": 5_000,
                     "stock_plan": {
                         "refresher_value": 4_000,
-                        "refresher_start_year": 2,
+                        "refresher_delay_years": 2,
                         "refresher_growth_pct": 5,
                         "growth_pct": 3,
                     },
@@ -193,7 +195,7 @@ CASES: dict[str, tuple[dict[str, Any], int]] = {
                     **JOB,
                     "stock_plan": {
                         "refresher_value": 4_000,
-                        "refresher_start_year": 7,
+                        "refresher_delay_years": 7,
                         "refresher_growth_pct": 5,
                         "growth_pct": 3,
                     },
@@ -500,14 +502,14 @@ class TestTheAmountsOfASavedHousehold(unittest.TestCase):
         policy.stat_claims_paid_out = 50_000.0
         (written,) = _saved(model).people[0].insurance
         # Five years of the rider at 3%, on the benefit and on the pool, less what the policy has paid.
-        self.assertAlmostEqual(written.coverage_amount, 60_000 * 1.03**5, places=2)
+        self.assertAlmostEqual(written.benefit_annual, 60_000 * 1.03**5, places=2)
         self.assertAlmostEqual(written.lifetime_benefit_max, 200_000 * 1.03**5 - 50_000, places=2)
 
     def test_the_refresher_of_a_year_that_has_begun_is_not_given_again(self):
         # 4,000 from the second year on, 5% more each: June 2031 is after the fifth year's, so 2032's is next.
         data = HouseholdSpec.model_validate(CASES["pay and refreshers"][0])
         plan = _saved(_run(_build(data), 66)).people[0].jobs[0].stock_plan
-        self.assertEqual(plan.refresher_start_year, 1)
+        self.assertEqual(plan.refresher_delay_years, 1)
         self.assertAlmostEqual(plan.refresher_value, 4_000 * 1.05**4, places=2)
 
     def test_a_dependents_income_grows(self):

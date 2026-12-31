@@ -27,7 +27,8 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; what tax
+the state); retired jobs are omitted; a term of one country's law that is not concerned with the household by then is left out of
+one saved during a run (:func:`~life_model.spec.country_fields.drop_unread_terms`); what tax
 returns carry forward, a tax balance not yet settled and the beneficiaries of accounts have no field either (the spec
 reference lists them, "Saving a household during a run").
 """
@@ -56,6 +57,7 @@ from .builder import (
     sorted_housing,
     sorted_pensions,
 )
+from .country_fields import drop_unread_terms
 from .residence import ambiguous_region, default_region_country
 
 
@@ -382,6 +384,8 @@ class _Extractor:
             household = (
                 household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
             )
+        if self.stepped:
+            drop_unread_terms(household, self.config)
         return household if self.source is None else with_ids(self.source, household)
 
     def withdrawal_order(self) -> list | None:
@@ -568,7 +572,12 @@ class _Extractor:
                 ]
             ),
             **self.policies(person),
-            **self.fragment_fields("person", person, job_ids=job_ids),
+            tax_history=self.tax_history(person),
+            # (A country that keeps a record of the homes sold in the run gives the year as it is now.)
+            **{
+                "last_lived_in_own_home": person.last_lived_in_own_home,
+                **self.fragment_fields("person", person, job_ids=job_ids),
+            },
         )
 
     def tax_lots(self, account) -> list:
@@ -606,6 +615,11 @@ class _Extractor:
             if profile is not None and "public_pensions" not in fragment.extractors:
                 entries += profile.pension_inputs.values()
         return sorted_pensions(entries)
+
+    def tax_history(self, person) -> s.TaxHistory | None:
+        """What the person's returns from before the spec's first month leave, by country; None without any."""
+        blocks = self.fragment_fields("tax_history", person)
+        return s.TaxHistory(**blocks) if blocks else None
 
     def tax_elections(self, people) -> list:
         """The household's ``tax_elections``: each election the people's profiles hold that the country's fragment
@@ -837,7 +851,7 @@ class _Extractor:
         return s.StockPlan(
             signon_value=signon,
             refresher_value=plan.refresher_value * growth,
-            refresher_start_year=first - elapsed,
+            refresher_delay_years=first - elapsed,
             refresher_growth_pct=plan.refresher_growth_percent,
             vesting_schedule_pct=schedule,
             signon_vesting_schedule_pct=None if signon_schedule == _pcts(plan.schedule) else signon_schedule,
@@ -1027,7 +1041,7 @@ class _Extractor:
                     id=self.item_id(daf),
                     name=daf.fund_name,
                     balance=daf.balance,
-                    growth_pct=daf.growth_rate,
+                    growth_pct=_growth(daf._growth_rate_override),
                     management_fee_pct=daf.management_fee,
                     distribution_pct=daf.distribution_rate,
                     **self.situs(daf),
@@ -1362,6 +1376,7 @@ class _Extractor:
                     joint=home.joint,
                     community_property=self.community_property(home, home.joint),
                     inherited_from=home.inherited_from,
+                    municipality=home.municipality,
                     **self.situs(home),
                     **self.item_blocks(home, "Home"),
                 )
@@ -1427,25 +1442,28 @@ class _Extractor:
             model: Any = _POLICY_MODELS.get(kind, s.GeneralInsurance)
             coverage = policy.coverage
             terms = {name: getattr(coverage, name) for name in COVERAGE_TERMS if name in model.model_fields}
-            amount = policy.coverage_amount
-            if self.stepped and kind == "ltc":  # the inflation rider's growth so far, and what is left of the pool
-                amount *= coverage.benefit_growth_factor
-                if coverage.lifetime_benefit_max is not None:
-                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
+            if "deductible" in model.model_fields:
+                terms["deductible"] = policy.deductible
+            if kind == "ltc":
+                terms["benefit_annual"] = policy.coverage_amount
+                terms["max_claims_per_year"] = _none_if(
+                    policy.max_claims_per_year, general_cfg.default_max_claims_per_year
+                )
+                if self.stepped:  # the inflation rider's growth so far, and what is left of the pool
+                    terms["benefit_annual"] *= coverage.benefit_growth_factor
+                    if coverage.lifetime_benefit_max is not None:
+                        terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
             out.append(
                 model(
                     kind=cast(Any, kind),
                     id=self.item_id(policy),
                     company=policy.company,
                     premium_annual=policy.annual_premium,
-                    coverage_amount=amount,
-                    deductible=policy.deductible,
                     coverage_start_age=_none_if(policy.coverage_start_age, person.age),
                     coverage_end_age=policy.coverage_end_age,
                     premium_increase_pct=_none_if(
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
-                    max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
                     **terms,
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),

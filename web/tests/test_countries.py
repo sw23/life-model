@@ -50,6 +50,13 @@ class TestCountries(unittest.TestCase):
                 self.assertEqual(set(form["events"]), literals(fragment.events, "action"))
                 self.assertEqual(set(form["pensions"]), {pension.program for pension in pack.public_pensions})
                 self.assertLessEqual(blocks, set(form["fields"]))
+                # What its rules read and not every country's do. (The region and the elections go with every move.)
+                named = {one.path.rpartition(".")[2]: one for one in fragment.fields if not one.values}
+                within = {"state", "default_state", "medicare", "medicaid"}
+                self.assertLessEqual(set(named) - within, set(form["fields"]))
+                values = {one.path.rpartition(".")[2]: set(one.values) for one in fragment.fields if one.values}
+                values.pop("election", None)
+                self.assertEqual({field: set(known) for field, known in form["values"].items()}, values)
 
 
 if __name__ == "__main__":

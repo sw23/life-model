@@ -56,7 +56,8 @@ def _run(people: list[dict], start: str, policy: dict, end_year: int = 2027):
     return household
 
 
-_SAFE_HARBOR = {"policy": "safe_harbor", "prior_year_tax": 30_000, "prior_year_agi": 160_000}
+_SAFE_HARBOR = {"policy": "safe_harbor"}
+_LAST_YEAR = {"us": {"returns": [{"year": 2025, "tax": 30_000, "agi": 160_000}]}}
 
 
 def _medicare_costs(model, year: int) -> float:
@@ -65,7 +66,9 @@ def _medicare_costs(model, year: int) -> float:
 
 class TestAPartFirstYear(unittest.TestCase):
     def _couple(self, start: str, pension: float):
-        household = _run([_person("alex", pension=pension), _person("blair")], start, _SAFE_HARBOR)
+        household = _run(
+            [_person("alex", pension=pension, tax_history=_LAST_YEAR), _person("blair")], start, _SAFE_HARBOR
+        )
         return household.model, us_profile(household.people["alex"])
 
     def test_the_full_years_income_by_hand(self):
