@@ -14,6 +14,12 @@
   one person can claim the reduction for a dependent child".
 * **CARE** (line 63050). Schedule ON479-A (5006-TCA) counts a supporting person's income only if they "lived with you at any time
   in 2025 and at any time in the first 60 days of 2026", which nobody who died in the year did.
+* **Child care** (line 21400). Form T778 (2025), page 2, "Other situations": the return of the person who died claims
+  the expenses "paid while that person was living with the eligible child as if they were the only person supporting the
+  child", and another person living with the child "may also be considered the only person supporting the child and can
+  claim eligible child care expenses paid while living with the child, as long as the expenses were not claimed on the
+  return of another person". The most for each child (Part B) and two thirds of earned income (Part D) are each return's
+  own.
 """
 
 import unittest
@@ -103,11 +109,85 @@ class TestTheOneWhoDied(unittest.TestCase):
         self.assertNotIn("ON428:tax_reduction", found["robin"])
 
     def test_care_is_on_their_own_income(self):
-        # Pat has the lower net income and deducts the care. CARE is at Pat's own adjusted income: 41,250 paid to November less
+        # Pat deducts the care paid to November. CARE is at Pat's own adjusted income: 41,250 paid to November less
         # 380.42 of enhanced CPP, so 57%.
         pat = lines(couple(45000, 120000, child("kit", 2021, 8000)))["pat"]
-        self.assertAlmostEqual(pat["T1:21400"], 8000, places=6)
-        self.assertAlmostEqual(pat["ON479:63050"], 4560.00, places=2)
+        self.assertAlmostEqual(pat["T1:21400"], 8000 * 11 / 12, places=6)
+        self.assertAlmostEqual(pat["ON479:63050"], 4180.00, places=2)
+
+
+CARE = (child("kit", 2021, 8000), child("lee", 2023, 8000))
+
+
+def paid(found: dict) -> float:
+    """What the two returns come to: the tax, less the refundable credits (T1 lines 43500 and 47900)."""
+    return sum(one["T1:43500"] - one.get("T1:47900", 0.0) for one in found.values())
+
+
+class TestChildCare(unittest.TestCase):
+    """Two children under 7, so at most 8,000 for each, and 16,000 of care in the year."""
+
+    def care(self, found: dict) -> dict:
+        return {key: (one.get("T1:21400", 0.0), one.get("ON479:63050", 0.0)) for key, one in found.items()}
+
+    def check(self, found: dict, **expected):
+        care = self.care(found)
+        for who, (deduction, credit) in expected.items():
+            with self.subTest(who=who):
+                self.assertAlmostEqual(care[who][0], deduction, places=2)
+                self.assertAlmostEqual(care[who][1], credit, places=2)
+
+    def test_a_low_income_until_february(self):
+        # Pat is paid 1,666.67, and two thirds of it is 1,111.11 of the 2,666.67 paid by then, at 75%. Robin has the
+        # other 14,888.89. Robin's 120,000 less 1,127 of enhanced CPP: CARE at 118,873 is 17%.
+        children = (child("kit", 2021, 8000), child("lee", 2018, 8000))
+        found = lines(couple(10000, 120000, *children, month=2))
+        self.check(found, pat=(1111.11, 833.33), robin=(13000, 2210.00))
+        # Robin: 105,873 of net income. Federal 8,193.22 + 47,350 x 20.5% - 14% x (16,452 x 2 for the eligible dependant
+        # + 1,501 + 4,642.52) = 12,433.32. Ontario 2,721.50 + 51,982 x 9.15% - 5.05% x (12,989 + 11,029 + 4,642.52) =
+        # 6,030.49, 42.50 of surtax and 750 of premium. Less 2,210: 17,046.31. Pat has no tax: -833.33.
+        self.assertAlmostEqual(paid(found), 16212.97, delta=0.011)
+
+    def test_each_has_the_care_paid_in_their_time(self):
+        # 8,000 by June and 8,000 after it, under 13,000 for the two children and two thirds of 22,500. Pat's 22,500
+        # less 207.50 is 73%. Robin's 45,000 less 415 is 57%, and Robin has no tax but 335.10 of premium (as in
+        # TestTheSurvivor).
+        children = (child("kit", 2021, 8000), child("lee", 2018, 8000))
+        found = lines(couple(45000, 45000, *children, month=6))
+        self.check(found, pat=(8000, 5840.00), robin=(8000, 4560.00))
+        self.assertAlmostEqual(paid(found), -10064.90, places=2)
+
+    def test_the_survivor_claims_first_when_that_saves_more(self):
+        # Pat's 200,000 gets nothing of CARE. Robin's 57% on all that the children allow is worth more than Pat's rate.
+        children = (child("kit", 2021, 8000), child("lee", 2018, 8000))
+        found = lines(couple(200000, 45000, *children, month=12))
+        self.check(found, pat=(3000, 0), robin=(13000, 13000 * 0.57))
+
+    def test_nothing_paid_after_the_death_is_on_the_last_return(self):
+        # Robin has no earned income, so the 5,333.33 paid after August is nobody's.
+        found = lines(couple(90000, 0.01, *CARE, month=8))
+        self.check(found, pat=(16000 * 8 / 12, 16000 * 8 / 12 * 0.51))
+
+    def test_a_living_couple(self):
+        found = lines(couple(120000, 45000, *CARE, month=None))
+        self.check(found, pat=(0, 0), robin=(16000, 0))
+
+    def test_a_parent_without_a_spouse(self):
+        # Pat has the half of the year to June, and Robin, who takes the children, what was paid after it.
+        spec = couple(60000, 60000, month=6)
+        del spec["relationships"]
+        spec["people"][0]["children"] = [child("kit", 2021, 8000)]
+        spec["meta"]["accepted_warnings"] += ["unmarried_adults"]
+        found = lines(spec)
+        self.assertAlmostEqual(found["pat"]["T1:21400"], 4000, places=6)
+        self.assertAlmostEqual(found["robin"]["T1:21400"], 4000, places=6)
+
+    def test_a_parent_nobody_inherits_from(self):
+        spec = couple(60000, 0, month=6)
+        spec["people"].pop()
+        del spec["relationships"]
+        spec["people"][0]["children"] = [child("kit", 2021, 8000)]
+        self.assertAlmostEqual(lines(spec)["pat"]["T1:21400"], 4000, places=6)
 
 
 class TestWhoClaimsTheChildren(unittest.TestCase):

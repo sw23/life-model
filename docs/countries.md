@@ -1475,7 +1475,10 @@ reaches 18): there is no Canadian figure to fall back on, so the validator refus
 which the model already counts. The care that is deducted goes in `care_expenses_annual`; it stops at the 13th birthday.
 
 On the return a single parent claims the amount for an eligible dependant, the lower income of a couple deducts child care
-expenses (Form T778), and Ontario gives its child care tax credit and a tax reduction for each child.
+expenses (Form T778), and Ontario gives its child care tax credit and a tax reduction for each child. In the year a parent dies
+their last return deducts the care paid through the month of the death, and the surviving spouse's what that return does not
+claim of the year's (or the other way around, when that gives the lower tax). An heir who takes the children deducts the care
+paid after the death.
 
 The Canada Child Benefit with the Ontario Child Benefit, the GST/HST credit (since July 2026 the Canada Groceries and Essentials
 Benefit) and the Ontario Trillium Benefit are paid from July to June on the return of the year before, tested on the net income

@@ -7,13 +7,17 @@
 
 Each spouse files their own return, but six things cross between the two: eligible pension income split by election
 (Form T1032), the spouse amount (line 30300), the unused age and pension amounts (Schedule 2 and Ontario's), who claims the
-children's amounts and care, the home buyers' amount, and the tests on the couple's income. :func:`couple_terms` settles them for one split, and :func:`settle_couple` picks the split:
-the one the couple elected, or, for ``auto``, the whole percent (from either spouse) that gives the lowest combined tax.
+children's amounts and care, the home buyers' amount, and the tests on the couple's income. :func:`couple_terms` settles
+them for one split, and :func:`settle_couple` picks the split: the one the couple elected, or, for ``auto``, the whole
+percent (from either spouse) that gives the lowest combined tax.
 
 In the year one of them dies the pension split, the spouse amount and the transfers are still a couple's, but Ontario's credits
 take each of the two as single (Form ON428, the tax reduction; Schedule ON428-A; Schedule ON479-A, whose supporting person is one
 who lived with the claimant in the next year): the low-income and child care credits go by the person's own income, and either
-one, not both, may claim the reduction for the children. The one whose tax it reduces more does.
+one, not both, may claim the reduction for the children. The one whose tax it reduces more does. Child care is claimed
+by each of them as the only one supporting the children (Form T778, "Other situations"): the last return has the care
+paid by the death, the survivor's the year's, and neither has what the other claims. Whoever claims first is the one
+that gives the lower combined tax.
 """
 
 from collections.abc import Iterator
@@ -25,6 +29,7 @@ from .on428 import ontario_age_amount, ontario_return
 from .t1 import (
     CoupleTerms,
     T1Facts,
+    T1Return,
     eligible_at_any_age,
     eligible_pension_income,
     federal_return,
@@ -59,28 +64,74 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     if amount:
         split[giver] = CoupleTerms(split_out=amount)
         split[receiver] = CoupleTerms(split_in=amount, split_in_eligible=eligible)
-    # Neither claims an eligible dependant, and the lower net income before the deduction claims child care expenses.
+    # Neither claims an eligible dependant.
     split = [
         replace(one, claims_eligible_dependant=False, claims_child_care=False, home_buyers_claim=0.0) for one in split
     ]
-    first = [federal_return(facts[i], split[i], law.federal, law.pensions) for i in (0, 1)]
-    higher = 0 if first[0].net_income >= first[1].net_income else 1
-    lower = 1 - higher
-    if facts[lower].child_care_expenses:
-        split[lower] = replace(split[lower], claims_child_care=True)
-        first[lower] = federal_return(facts[lower], split[lower], law.federal, law.pensions)
+    before = [federal_return(facts[i], split[i], law.federal, law.pensions) for i in (0, 1)]
+    higher = 0 if before[0].net_income >= before[1].net_income else 1
+    best = None
+    for claims in _child_care_claims(facts, split, before, law):
+        found = _with_the_rest(facts, claims, before, higher, law)
+        if best is None or found.tax < best.tax - _SAME_TAX:
+            best = found
+    assert best is not None
+    return best
 
-    # Either spouse may claim what the other does not need, whoever has more income. What a spouse needs does not depend
-    # on what they receive, so the two do not go around in a circle.
-    unused = [_unused_amounts(facts[i], first[i], law) for i in (0, 1)]
-    ended = facts[0].final or facts[1].final
+
+def _child_care_claims(
+    facts, split: "list[CoupleTerms]", before: "list[T1Return]", law: CATaxYear
+) -> "list[list[CoupleTerms]]":
+    """The ways to claim the child care expenses. The lower net income does, that before the deduction and the OAS
+    repayment (Form T778, "Net income"; ``before``: the returns without the deduction); in the year of a death both do,
+    the one or the other first."""
+    if not any(one.child_care_expenses for one in facts):
+        return [split]
+    if not _ended(facts):
+        lower = 1 if before[0].net_income_before_repayment >= before[1].net_income_before_repayment else 0
+        return [[replace(split[i], claims_child_care=i == lower) for i in (0, 1)]]
+    paid = max(one.child_care_expenses for one in facts)
+    died = 1 - _survivor(facts)
+    ways = []
+    for first in (died, 1 - died):
+        claims = [replace(one, claims_child_care=True) for one in split]
+        claimed = federal_return(facts[first], claims[first], law.federal, law.pensions).child_care
+        claims[1 - first] = replace(claims[1 - first], child_care_left=_left_of(paid, claimed))
+        ways.append(claims)
+    return ways
+
+
+def _left_of(paid: float, claimed: float) -> float:
+    """What is left of ``paid``; less than half a cent is the rounding of the arithmetic."""
+    left = paid - claimed
+    return left if left >= _SAME_TAX else 0.0
+
+
+def _ended(facts) -> bool:
+    """Whether a death ended the marriage in the year."""
+    return facts[0].final or facts[1].final
+
+
+def _survivor(facts) -> int:
+    """The index of the one whose spouse died, in the year of a death (they may have died after them)."""
+    return 1 if facts[1].widowed or not facts[1].final else 0
+
+
+def _with_the_rest(
+    facts, split: "list[CoupleTerms]", before: "list[T1Return]", higher: int, law: CATaxYear
+) -> CoupleReturns:
+    """The terms with the pension ``split`` and the child care claimed, and everything else settled. ``before`` are the
+    returns without child care, and ``higher`` the index of the one with the higher net income."""
+    lower, ended = 1 - higher, _ended(facts)
+    first = [
+        federal_return(facts[i], split[i], law.federal, law.pensions) if split[i].claims_child_care else before[i]
+        for i in (0, 1)
+    ]
     terms = [
         replace(
             split[i],
             spouse_net_income=None if ended else first[1 - i].net_income,
             claims_dependants=i == higher,
-            transferred=unused[1 - i][0],
-            ontario_transferred=unused[1 - i][1],
         )
         for i in (0, 1)
     ]
@@ -91,6 +142,11 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
         child, spouse = facts[i].eligible_dependant_income, terms[i].spouse_amount_income
         if facts[i].widowed and child is not None and (spouse is None or child < spouse):
             terms[i] = replace(terms[i], spouse_amount_income=None, claims_eligible_dependant=True)
+
+    # Either spouse may claim what the other does not need, whoever has more income. What a spouse needs does not depend
+    # on what they receive, so the two do not go around in a circle.
+    unused = [_unused_amounts(facts[i], first[i], law) for i in (0, 1)]
+    terms = [replace(terms[i], transferred=unused[1 - i][0], ontario_transferred=unused[1 - i][1]) for i in (0, 1)]
     amounts = (facts[0].home_buyers_amount, facts[1].home_buyers_amount)
     if any(amounts):
         rate = pct(law.federal.lowest_rate_pct)
@@ -99,7 +155,7 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
         terms = [replace(terms[i], home_buyers_claim=claims[i]) for i in (0, 1)]
     best = _figured(facts, terms, law)
     if ended and facts[0].dependants:
-        survivor = 1 if facts[0].final else 0
+        survivor = _survivor(facts)
         for who in (survivor, 1 - survivor):
             found = _figured(facts, [replace(terms[i], claims_dependants=i == who) for i in (0, 1)], law)
             if who == survivor or found.tax < best.tax - _SAME_TAX:
@@ -118,7 +174,7 @@ def _figured(facts: "tuple[T1Facts, T1Facts]", terms: "list[CoupleTerms]", law: 
     return CoupleReturns((terms[0], terms[1]), tax)
 
 
-def _unused_amounts(facts: T1Facts, federal, law: CATaxYear) -> tuple[float, float]:
+def _unused_amounts(facts: T1Facts, federal: T1Return, law: CATaxYear) -> tuple[float, float]:
     """The federal and Ontario age and pension amounts a spouse does not need (Schedule 2, line 13)."""
     lines = federal.lines
     amounts = lines.get("T1:30100", 0.0) + lines.get("T1:31400", 0.0)

@@ -13,7 +13,10 @@ A child's own costs are the household's to enter (feature ``cost_levels``, :func
   in the year of a marriage the couple has the spouse amount.
 * **The deduction for child care expenses** (Form T778, line 21400): the care the household paid
   (``children[].care_expenses_annual``, to the 13th birthday), limited by child and by a fraction of earned income. In a
-  couple the one with the lower net income claims it.
+  couple the one with the lower net income claims it. In the year a parent dies each return claims as the only one
+  supporting the children (Form T778, "Other situations"): the last return the care paid through the month of the death,
+  a surviving spouse's what that return does not claim of the year's, and the return of an heir who takes the children
+  the care paid after the death.
 * **Ontario's child care tax credit** (CARE, Schedule ON479-A, line 63050): a refundable percent of that deduction, by
   family income.
 * **The Ontario tax reduction** for each dependant (:mod:`~life_model.countries.ca.on428`).
@@ -24,6 +27,7 @@ withholds without the eligible dependant amount and the deduction (Form TD1 and 
 """
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 from ...config.models import MissingCostLevelsError
@@ -57,17 +61,41 @@ def _household(member: Any, year: int) -> list:
     in the year without a spouse are on that person's last return, not the heir's."""
     found = children_of((member, getattr(member, "spouse", None)))
     theirs = member.profile("CA").children_left
-    return [*theirs, *(child for child in found if child.country_records.get("CA") != year)]
+    return [*theirs, *(child for child in found if _left_in(child, year) is None)]
+
+
+@dataclass(frozen=True)
+class _Left:
+    """What a child remembers of a parent who died without a spouse: the year, and what had been paid for its care in
+    it."""
+
+    year: int
+    care_paid: float
+
+
+def _left_in(child: Any, year: int) -> _Left | None:
+    """The record of a parent of ``child`` who died in ``year`` without a spouse, or None."""
+    left = child.country_records.get("CA")
+    return left if left is not None and left.year == year else None
+
+
+def _care_since(child: Any, year: int) -> float:
+    """What has been paid in ``year``, the current one, for the care of ``child`` since a parent left it to an heir, or
+    in all."""
+    left = _left_in(child, year)
+    return child.care_expenses_this_year - (0.0 if left is None else left.care_paid)
 
 
 def leave_children(person: Any) -> None:
-    """Keep the children of ``person``, who dies without a spouse, for their last return: the year is noted on each child,
-    before the heir has them."""
+    """Keep what the last return of ``person``, who dies, says of children: the care the household had paid by now, and,
+    without a spouse, their own children, which note it before the heir has them."""
+    profile, year = person.profile("CA"), person.model.year
+    profile.care_paid = tuple((child, _care_since(child, year)) for child in children_of((person, person.spouse)))
     if person.spouse is not None and not person.spouse.is_deceased:
         return
-    person.profile("CA").children_left = tuple(person.children)
+    profile.children_left = tuple(person.children)
     for child in person.children:
-        child.country_records["CA"] = person.model.year
+        child.country_records["CA"] = _Left(year, child.care_expenses_this_year)
 
 
 def age_at_start(child: Any, when: tuple[int, int]) -> int:
@@ -99,17 +127,28 @@ def eligible_dependant_income(member: Any, year: int, law: CAFederalYear) -> flo
     return min(incomes, default=None)
 
 
+def _care_paid(member: Any, year: int) -> list[tuple[Any, float]]:
+    """The children whose care ``member``'s return for ``year`` may claim, each with what was paid for it: by the death
+    for somebody who died in the year, and since the death for a child taken over from a parent who died without a
+    spouse."""
+    if member.death_period is not None and member.death_period[0] == year:
+        return list(member.profile("CA").care_paid)
+    found = children_of((member, getattr(member, "spouse", None)))
+    return [(child, _care_since(child, year)) for child in found]
+
+
 def child_care_expenses(member: Any, year: int) -> float:
-    """What the household has paid this year for the care of its children, in CAD."""
+    """What ``member``'s return for ``year``, the current one, may claim of the care the household has paid for, in CAD
+    (:func:`_care_paid`)."""
     if year != member.model.year:
         return 0.0
-    return sum(_in_cad(child, child.care_expenses_this_year) for child in _household(member, year))
+    return sum(_in_cad(child, paid) for child, paid in _care_paid(member, year))
 
 
 def child_care_limit(member: Any, year: int, law: CAFederalYear) -> float:
     """The most child care expenses the children allow for ``year`` (Form T778, Part B): each one's by the age at its end."""
     total = 0.0
-    for child in _household(member, year):
+    for child, _ in _care_paid(member, year):
         age = year - child.birth_year
         if age >= 0:
             total += next((amount for up_to, amount in law.child_care_limits if age <= up_to), 0.0)

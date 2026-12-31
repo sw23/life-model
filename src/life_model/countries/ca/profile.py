@@ -325,6 +325,9 @@ class CAProfile(CountryProfile):
         self.probate_value: float | None = None
         #: The children the person left to an heir, for their last return (``children.leave_children``).
         self.children_left: tuple[Any, ...] = ()
+        #: What the household had paid for the care of each of its children in the year by the person's death, for the
+        #: same.
+        self.care_paid: tuple[tuple[Any, float], ...] = ()
         #: Returns from before the run, by year (:meth:`add_earlier_return`).
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.

@@ -120,7 +120,8 @@ class T1Facts:
     dependants: int = 0
     #: The net income of the child who can be claimed as an eligible dependant (line 30400); None without one.
     eligible_dependant_income: float | None = None
-    #: What the household paid for child care, and the most its children allow (Form T778, Parts A and B).
+    #: What the household paid for child care that this return may claim, and the most the children allow (Form T778,
+    #: Parts A and B). A last return's is what was paid by the death.
     child_care_expenses: float = 0.0
     child_care_limit: float = 0.0
     #: Whether this is the return of the year of death.
@@ -155,8 +156,12 @@ class CoupleTerms:
     claims_dependants: bool = True
     #: Whether this person claims a child as an eligible dependant (a person without a spouse).
     claims_eligible_dependant: bool = True
-    #: Whether this person deducts the household's child care expenses (the lower net income of a couple).
+    #: Whether this person deducts the household's child care expenses (the lower net income of a couple; both of them
+    #: in the year one dies).
     claims_child_care: bool = True
+    #: The most of those expenses this person can claim, in the year of a death: what the other's return leaves. None:
+    #: all.
+    child_care_left: float | None = None
     #: What this person claims of the home buyers' amount, which a couple shares; None: all they could.
     home_buyers_claim: float | None = None
 
@@ -281,7 +286,10 @@ def federal_return(
     child_care = 0.0
     if terms.claims_child_care:
         earned = facts.employment + max(0.0, facts.self_employment)
-        child_care = child_care_deduction(facts.child_care_expenses, facts.child_care_limit, earned, law)
+        expenses = facts.child_care_expenses
+        if terms.child_care_left is not None:
+            expenses = min(expenses, terms.child_care_left)
+        child_care = child_care_deduction(expenses, facts.child_care_limit, earned, law)
     deductions = {
         "20800": facts.rrsp_deduction,
         "20805": facts.fhsa_deduction,
