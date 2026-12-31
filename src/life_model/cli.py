@@ -368,10 +368,11 @@ def _compare(args: argparse.Namespace) -> tuple[dict, str]:
         f"final net worth: {format_money(base.get('final_net_worth', 0))} -> {format_money(changed.get('final_net_worth', 0))} "
         f"({format_money(deltas['final_net_worth'], signed=True)})"
     )
-    lines.append(
-        f"total taxes: {format_money(base.get('totals', {}).get('Taxes', 0))} -> "
-        f"{format_money(changed.get('totals', {}).get('Taxes', 0))} ({format_money(deltas['total_taxes'], signed=True)})"
-    )
+    if deltas["total_taxes"] is not None:
+        lines.append(
+            f"total taxes: {format_money(api.total_taxes(base))} -> {format_money(api.total_taxes(changed))} "
+            f"({format_money(deltas['total_taxes'], signed=True)})"
+        )
     for column, delta in deltas["final_balances"].items():
         if abs(delta) >= 0.5:
             lines.append(f"final {column}: {format_money(delta, signed=True)}")

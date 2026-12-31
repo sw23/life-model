@@ -48,7 +48,8 @@ formats its money in that currency (`CA$1,234`); a U.S. summary has no `currency
 `life-model run SPEC [--out DIR] [--format json|csv|parquet] [--collect year|month]`
 
 Builds and runs the household and prints the key columns per year (Year, Income, Taxes, Spending,
-Housing, Bank Balance, Debt, Net Worth) and a summary: the span (`2026-05 to 2030-12` when
+Housing, Bank Balance, Debt, Net Worth; a household that involves another country or a second currency has
+`Income Tax` and `Payroll Contributions`, which count every country's, in place of the U.S. `Taxes`) and a summary: the span (`2026-05 to 2030-12` when
 `meta.start` is mid-year; `start` in the JSON summary), final net worth, run totals, the net-worth
 peak and the lowest year-end cash (each in nominal and start-year money, named by the reporting currency's
 unit, "dollars" or its code, and the lowest cash after
@@ -118,7 +119,8 @@ inside `Y` reconciles a part year: only the simulated months, as the report note
 `life-model compare SPEC (--change FILE | --set PATH=VALUE)... [--montecarlo N] [--workers N]`
 
 Runs the household as written and with a change, on the same seed, and prints the deltas
-(changed minus base): final-year net worth, total taxes over the run, each final-year balance, the
+(changed minus base): final-year net worth, total taxes over the run (income tax and payroll contributions, in
+every country), each final-year balance that both runs have a column for, the
 number of shortfall years (always printed, `0 -> 0 (+0)` included), each run's net-worth peak and
 lowest cash with their years (nominal and start-year dollars), and with `--montecarlo N` both success
 rates over `N` paired trials and their difference (use `--scenario stochastic` so trials differ; `--workers N` sets the Monte Carlo

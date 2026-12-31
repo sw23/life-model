@@ -57,8 +57,16 @@ CHECK_MODES = ("strict", "warn", "off")
 Collect = Literal["year", "month"]
 COLLECT_MODES = ("year", "month")
 
-#: Model-frame columns shown in summaries (when present).
-SUMMARY_COLUMNS = ("Year", "Income", "Taxes", "Spending", "Housing", "Bank Balance", "Debt", "Net Worth")
+#: The year's taxes of a frame that has the neutral columns (any household but a U.S.-only one): together they count
+#: every country's.
+NEUTRAL_TAX_COLUMNS = ("Income Tax", "Payroll Contributions")
+#: The year's taxes of a U.S. household's frame. Beside the neutral columns it is the U.S. part only.
+TAX_COLUMNS = ("Taxes",)
+#: Model-frame columns shown in summaries (when present; the tax columns: :func:`_tax_columns`).
+SUMMARY_COLUMNS = (
+    *("Year", "Income", *TAX_COLUMNS, *NEUTRAL_TAX_COLUMNS),
+    *("Spending", "Housing", "Bank Balance", "Debt", "Net Worth"),
+)
 #: Event kind that marks a year the household could not pay its bills (carried as new debt).
 SHORTFALL_KIND = "shortfall_debt"
 
@@ -397,6 +405,21 @@ def shortfall_years(result: "RunResult") -> list[int]:
     return sorted({int(y) for y in events.loc[events["kind"] == SHORTFALL_KIND, "year"]})
 
 
+def _tax_columns(columns: Iterable[str]) -> tuple[str, ...]:
+    """The columns that together hold the year's taxes among ``columns`` (those of a model frame or of a summary's
+    ``totals``): the neutral ones when they are there, else the U.S. one; empty when there are none."""
+    columns = set(columns)
+    return next((group for group in (NEUTRAL_TAX_COLUMNS, TAX_COLUMNS) if columns.issuperset(group)), ())
+
+
+def total_taxes(summary: Mapping[str, Any]) -> float | None:
+    """The taxes over the run of a :func:`summarize` summary, payroll taxes and contributions included, in every
+    country; None when the run has no tax column."""
+    totals = summary.get("totals", {})
+    columns = _tax_columns(totals)
+    return sum(totals[column] for column in columns) if columns else None
+
+
 def _balance_columns(frame) -> list[str]:
     columns = [c for c in frame.columns if c.endswith(" Balance") and c != "Useable Balance"]
     return columns + [c for c in ("Home Equity", "Debt", "Mortgage Principal") if c in frame.columns]
@@ -507,15 +530,17 @@ def summarize(result: "RunResult", *, yearly: bool = True) -> dict[str, Any]:
     summary["final_year"] = int(last["Year"])
     summary["final_net_worth"] = _number(last.get("Net Worth"))
     summary["final_balances"] = {c: _number(last[c]) for c in _balance_columns(frame) if _number(last[c]) != 0}
+    taxes = _tax_columns(frame.columns)
     summary["totals"] = {
-        c: _number(frame[c].sum()) for c in ("Income", "Taxes", "Spending", "Housing", "Interest Paid") if c in frame
+        c: _number(frame[c].sum()) for c in ("Income", *taxes, "Spending", "Housing", "Interest Paid") if c in frame
     }
     summary["shortfall_years"] = shortfall_years(result)
     failures = [record.year for record in result.conservation() if not record.ok()]
     summary["conservation_failures"] = failures
     summary.update(extremes(result))
     if yearly:
-        columns = [c for c in SUMMARY_COLUMNS if c in frame.columns]
+        other_taxes = {*TAX_COLUMNS, *NEUTRAL_TAX_COLUMNS} - set(taxes)
+        columns = [c for c in SUMMARY_COLUMNS if c in frame.columns and c not in other_taxes]
         summary["yearly"] = [
             {c: (int(row[c]) if c == "Year" else round(_number(row[c]), 2)) for c in columns}
             for _, row in frame[columns].iterrows()
@@ -834,11 +859,14 @@ class Comparison:
         }
 
 
-def _deltas(base: dict, changed: dict) -> dict[str, Any]:
-    balances = sorted(set(base.get("final_balances", {})) | set(changed.get("final_balances", {})))
+def _deltas(base: dict, changed: dict, one_sided: "set[str] | frozenset[str]" = frozenset()) -> dict[str, Any]:
+    """The differences of two summaries. A balance that is 0 in one run is left out of its summary, and counts as 0;
+    ``one_sided`` names the columns only one run's frame has, which have no difference."""
+    balances = sorted((set(base.get("final_balances", {})) | set(changed.get("final_balances", {}))) - one_sided)
+    taxes = total_taxes(base), total_taxes(changed)
     return {
         "final_net_worth": changed.get("final_net_worth", 0.0) - base.get("final_net_worth", 0.0),
-        "total_taxes": changed.get("totals", {}).get("Taxes", 0.0) - base.get("totals", {}).get("Taxes", 0.0),
+        "total_taxes": None if None in taxes else taxes[1] - taxes[0],
         "final_balances": {
             column: changed.get("final_balances", {}).get(column, 0.0) - base.get("final_balances", {}).get(column, 0.0)
             for column in balances
@@ -900,7 +928,8 @@ def compare(
     real_terms = real_terms or real_dollars
     base = run(base_spec, seed=seed, real_terms=real_terms, checks=checks)
     changed = run(changed_spec, seed=seed, real_terms=real_terms, checks=checks)
-    deltas = _deltas(summarize(base, yearly=False), summarize(changed, yearly=False))
+    one_sided = set(base.model_frame) ^ set(changed.model_frame)
+    deltas = _deltas(summarize(base, yearly=False), summarize(changed, yearly=False), one_sided)
     described = {
         "patch": copy.deepcopy(dict(change)) if change else None,
         "sets": [s if isinstance(s, str) else f"{s[0]}={s[1]!r}" for s in sets],
