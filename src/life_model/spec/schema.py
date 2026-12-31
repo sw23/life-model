@@ -3910,7 +3910,8 @@ class BuyHomeEvent(EventBase):
     down_payment: NonNegativeMoney | None = spec_field(
         None,
         description="Down payment, in the home's currency: with the mortgage it adds up to the price. Unset: the price "
-        "less the mortgage, so all of it without one.",
+        "less the mortgage, so all of it without one. State it for a loan that also pays its own upfront fee: the loan is "
+        "then larger than the rest of the price by the fee.",
         unit="money",
         core="HomePurchase.down_payment",
     )

@@ -391,7 +391,7 @@ class Home(LifeModelAgent):
             return unit.pay_bills(amount, **post)
 
         # The down payment buys equity (a transfer into the home); the mortgage lends the rest of
-        # the price (borrowed into the home); closing costs are spent. Anything left unpaid is
+        # the price (borrowed into the home) and, when it is larger, its own fee; closing costs are spent. Anything left unpaid is
         # carried as debt.
         transfer_tax = 0.0
         with ledger.caused_by(cause):
@@ -404,12 +404,19 @@ class Home(LifeModelAgent):
                 transfer_tax = self.model.fx.convert(tax, unit.currency, self.currency)
                 unpaid = pay(tax, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
                 self.person.add_debt(unpaid, kind=FlowKind.TAX, sink=transfer.sink, cause=cause)
-        principal = self.mortgage.principal if self.mortgage is not None else 0.0
+        principal = lent = self.mortgage.principal if self.mortgage is not None else 0.0
         if self.mortgage is not None:
-            ledger.post_transfer(principal, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
+            # What it lends beyond the rest of the price pays a fee of the loan (an upfront premium, a funding fee).
+            beyond = purchase.down_payment + principal - self.purchase_price
+            fee = min(principal, beyond) if beyond > 0.005 else 0.0
+            lent = principal - fee
+            ledger.post_transfer(lent, self.mortgage, self, FlowKind.BORROW, cause=cause, agent=self.person)
+            ledger.post_transfer(
+                fee, self.mortgage, None, FlowKind.HOUSING, sink="loan fee", cause=cause, agent=self.person
+            )
             self._finance_premium(self.mortgage, cause)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
-        gap = self.home_value - purchase.down_payment - principal
+        gap = self.home_value - purchase.down_payment - lent
         if abs(gap) > 0.005:
             ledger.post(
                 gap,

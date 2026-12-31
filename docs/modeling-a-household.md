@@ -147,6 +147,11 @@ A home in `housing` is already owned. To buy one, even in the first month, use a
 `down_payment` the household pays the price less the mortgage. The mortgage's first payment is in the month after the
 purchase.
 
+A U.S. loan that also pays its own fee (an FHA upfront premium, a VA funding fee, a USDA guarantee fee) is entered whole,
+with the `down_payment` the buyer makes. What the two are above the price is taken as the fee, up to 3.3% of the rest of the
+loan, with the warning `financed_fee`: accept it when the loan has the fee. For a home in Canada, enter the mortgage without
+the insurance premium, which the run adds to it.
+
 In the year of a purchase or a sale, the U.S. return deducts the mortgage interest and the property tax of the months the
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
 closing costs are not deducted.

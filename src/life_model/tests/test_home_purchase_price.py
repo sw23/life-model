@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """The price of a home that a ``buy_home`` event buys is paid in full: by its mortgage and the down payment, which is what
-the mortgage leaves unless the event states it."""
+the mortgage leaves unless the event states it. A loan can lend its own fee besides."""
 
 import copy
 import unittest
@@ -20,6 +20,15 @@ HOME = {
     "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
 }
 LOAN = {"original_amount": 240000, "rate_pct": 6, "term_years": 30}
+
+#: The loan and the down payment on a home of 300,000, and the fee in it.
+FEES = {
+    "FHA, 1.75% of 289,500": (294566.25, 10500, 5066.25),
+    "VA, 2.15% with no down payment": (306450, 0, 6450),
+    "VA, not stated": (306450, None, 6450),
+    "VA, 3.3% after the first use": (309900, 0, 9900),
+    "a down payment rounded up": (240000, 60010, 10),
+}
 
 
 def _household(mortgage: dict | None = None, balance: float = 400000, **event) -> dict:
@@ -89,7 +98,7 @@ class TestWhatDoesNotAddUp(unittest.TestCase):
         self.assertIn("200,000", finding.fix)
 
     def test_a_down_payment_above_it(self):
-        for data in (_household(down_payment=600000), _household(LOAN, down_payment=60010)):
+        for data in (_household(down_payment=600000), _household(LOAN, down_payment=70000)):
             with self.subTest(data=data["events"][0]):
                 self.assertEqual(self._finding(data).path, "events[0].down_payment")
 
@@ -113,6 +122,80 @@ class TestWhatDoesNotAddUp(unittest.TestCase):
         data["people"][0]["housing"] = [HOME]
         data["events"] = []
         self.assertEqual(_findings(data), [])
+
+
+class TestAFeeThatTheLoanPays(unittest.TestCase):
+    """An upfront insurance premium, guarantee fee or funding fee is added to a new loan, which then exceeds the rest of the
+    price by it."""
+
+    def _terms(self, amount: float, down: float | None, **mortgage) -> dict:
+        loan = {**LOAN, "original_amount": amount, "pmi": False, **mortgage}
+        return _household(loan, **({} if down is None else {"down_payment": down}))
+
+    def test_it_is_borrowed_and_spent(self):
+        for name, (amount, down, fee) in FEES.items():
+            with self.subTest(name):
+                data = self._terms(amount, down)
+                self.assertEqual(_findings(data), [])
+                built = build_household(spec_of(data), collect="month")
+                model = built.model
+                model.checks = "strict"
+                model.step()
+                home = built.items["house"]
+                self.assertEqual((home.home_value, home.cost_basis), (300000, 300000))
+                self.assertAlmostEqual(home.mortgage.principal, amount, places=2)
+                entries = [e for e in model.ledger if (e.cause or "").startswith("purchase of")]
+                paid = sum(e.amount for e in entries if e.kind == "housing" and e.sink != "loan fee")
+                borrowed = sum(e.amount for e in entries if e.kind == "borrow")
+                fees = [e.amount for e in entries if e.sink == "loan fee"]
+                self.assertAlmostEqual(paid, down or 0, places=2)
+                self.assertAlmostEqual(borrowed, amount - fee, places=2)
+                self.assertEqual([round(spent, 2) for spent in fees], [fee])
+                self.assertEqual([e for e in entries if e.kind == "opening_balance"], [])
+                model.run()
+
+    def test_the_warning_says_how_the_amounts_were_read(self):
+        def warning(data: dict):
+            (found,) = [f for f in validate_spec(data, config=fixture_config()) if f.code == "financed_fee"]
+            return found
+
+        stated = warning(self._terms(294566.25, 10500))
+        self.assertEqual((stated.level, stated.path), ("warning", "events[0].home.mortgage"))
+        self.assertIn("$5,066", stated.message)
+        self.assertIn("set down_payment to $5,434", stated.fix)
+        self.assertIn("$300,000", warning(self._terms(306450, None)).fix)
+        data = self._terms(306450, None)
+        data["meta"]["accepted_warnings"] = ["financed_fee"]
+        self.assertNotIn("financed_fee", [f.code for f in validate_spec(data, config=fixture_config())])
+
+    def test_more_than_any_fee_is_refused(self):
+        for amount, down, path in (
+            (309950, 0, "events[0].home.mortgage"),
+            (299400, 10500, "events[0].down_payment"),
+            (320000, None, "events[0].home.mortgage"),
+        ):
+            with self.subTest(amount=amount):
+                (finding,) = _findings(self._terms(amount, down))
+                self.assertEqual((finding.code, finding.path), ("purchase_price_not_covered", path))
+                self.assertIn("3.3%", finding.fix)
+
+    def test_a_loan_taken_over_has_no_new_fee(self):
+        (finding,) = _findings(self._terms(240000, 70000, origination="2020-01"))
+        self.assertEqual(finding.code, "purchase_price_not_covered")
+
+    def test_where_the_run_adds_the_premium_itself(self):
+        """In Canada the insurer's premium is added to the loan at the closing: a loan that has it would count it twice."""
+        for country in ({"residency": [{"country": "CA", "province": "ON"}]}, {}):
+            data = self._terms(294000, 15000)
+            data["people"][0].update(country)
+            if not country:
+                data["events"].insert(
+                    0, {"action": "move", "person": "alex", "at": 2026, "country": "CA", "province": "ON"}
+                )
+            with self.subTest(country=country):
+                (finding,) = [f for f in _findings(data) if f.code == "purchase_price_not_covered"]
+                self.assertIn("adds the premium", finding.message)
+                self.assertIn("285,000", finding.fix)
 
 
 class TestAMigratedPurchase(unittest.TestCase):

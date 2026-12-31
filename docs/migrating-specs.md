@@ -315,6 +315,11 @@ without a `down_payment` pays the price less the mortgage. The script leaves out
 and the validator then refuses the file when the two do not add up to the price (`purchase_price_not_covered`) and says what
 would: correct the down payment or the mortgage.
 
+**A loan that pays its own fee** (an FHA upfront premium, a VA funding fee, a USDA guarantee fee) is larger than the rest of
+the price by the fee: a $400,000 home bought with $14,000 down and a loan of $392,755 has a fee of $6,755. The file runs as
+it did, with a warning (`financed_fee`) that says how the amounts were read. Keep the `down_payment` in the file, since
+without one the household would pay only what the whole loan leaves of the price.
+
 The script stops when a HELOC or a bridge line in `debts` is on a home with `purchase: true`: the line cannot come
 before the home. Write the home as already owned, without `purchase`, and lower the bank balance by what was paid.
 

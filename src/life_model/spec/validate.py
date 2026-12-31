@@ -2559,41 +2559,91 @@ class _SpecChecker:
             )
         return terms
 
+    def country_in(self, p: s.Person, month: int) -> str:
+        """The country ``p`` lives in in ``month`` (``model.month_index``), after their dated ``residency`` entries and the
+        ``move`` events of the two spouses."""
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        moves = [(place.month, place.country) for place in self.residences(p)]
+        household = {p.id, self.start_spouses().get(p.id)}
+        for event in self.spec.events:
+            if isinstance(event, s.MoveEvent) and event.person in household:
+                moved, country = self._event_index(event, by_id), self.move_country(event)
+                if moved is not None and country is not None:
+                    moves.append((moved, country))
+        return [country for _, country in sorted((m for m in moves if m[0] <= month), key=lambda m: m[0])][-1]
+
     def check_purchase(self, event: s.BuyHomeEvent, path: str, as_of: tuple[int, int]) -> None:
         """The terms of the mortgage a home is bought with in the month ``as_of``, and that the mortgage and a stated down
-        payment add up to the price (``purchase_price_not_covered``). Bank cash (``cash_funding``) sizes both itself."""
+        payment add up to the price (``purchase_price_not_covered``). A new loan can be larger by a fee that it pays
+        (``PropertyRules.financed_fee_pct`` of the home's country), which is a warning (``financed_fee``). Bank cash
+        (``cash_funding``) sizes the loan and the down payment itself."""
+        from ..model import month_index
+        from ..property_rules import adds_premium
+
         if event.cash_funding is not None:
             return
         person, price = self.people.get(event.person), event.home.purchase_price
         currency = None if person is None else self.item_currency(event.home, person)
-        owed = 0.0
+        owed, new = 0.0, False
         if event.home.mortgage is not None:
             terms = self.check_mortgage(event.home.mortgage, f"{path}.home.mortgage", as_of=as_of, currency=currency)
             if terms is None:
                 return
             owed = terms.current_balance
+            new = owed > terms.original_amount - PURCHASE_PRICE_TOLERANCE  # (one taken over has been paid down)
 
         def money(amount: float) -> str:
             return format_amount(amount, currency)
 
+        down = event.down_payment or 0.0
+        gap = price - owed - down
+        if abs(gap) <= PURCHASE_PRICE_TOLERANCE or (gap > 0 and event.down_payment is None):
+            return
+        try:
+            place = event.home.country or (None if person is None else self.country_in(person, month_index(*as_of)))
+            rules = None if place is None else get_country(place).property_rules
+        except UnknownCountryError:
+            return  # (reported by the situs checks)
+        loan = f"{path}.home.mortgage"
+        parts = f"the down payment of {money(down)} and the mortgage of {money(owed)} are" if down and owed else ""
+        fee_pct = rules.financed_fee_pct if rules is not None and new else 0.0
+        if 0 < -gap <= (price - down) * fee_pct / 100 + PURCHASE_PRICE_TOLERANCE:
+            self.warn(
+                loan,
+                f"{parts or f'the mortgage of {money(owed)} is'} {money(-gap)} more than the price of {money(price)}: taken "
+                "as a fee that the loan pays (an upfront insurance premium, a guarantee or funding fee).",
+                "accept the warning if the loan has the fee; otherwise "
+                + (
+                    f"lower the mortgage to {money(price - down)}."
+                    if owed >= price
+                    else f"set down_payment to {money(price - owed)}, or lower the mortgage to {money(price - down)}."
+                ),
+                "financed_fee",
+            )
+            return
+        note = fix = ""
+        if gap < 0 and owed:
+            if adds_premium(rules):
+                note = (
+                    " The run adds the premium of the mortgage's insurance itself, so the loan is entered without it."
+                )
+                if price > down:
+                    fix = f"enter the mortgage without the premium, {money(price - down)}. Otherwise "
+            elif fee_pct:
+                fix = f"a fee that the loan pays can be up to {fee_pct:g}% of the rest of the loan. Otherwise "
         if owed > price + PURCHASE_PRICE_TOLERANCE:
             self.error(
-                f"{path}.home.mortgage",
-                f"the mortgage of {money(owed)} is more than the price of the home, {money(price)}.",
-                "lower the mortgage's original_amount (or balance), or correct purchase_price.",
+                loan,
+                f"the mortgage of {money(owed)} is more than the price of the home, {money(price)}.{note}",
+                f"{fix}lower the mortgage's original_amount (or balance), or correct purchase_price.",
                 "purchase_price_not_covered",
             )
             return
-        down = event.down_payment
-        if down is None or abs(price - owed - down) <= PURCHASE_PRICE_TOLERANCE:
-            return
-        gap = price - owed - down
         self.error(
             f"{path}.down_payment",
-            f"the down payment of {money(down)}{f' and the mortgage of {money(owed)} are' if owed else ' is'} "
-            f"{money(abs(gap))} {'less' if gap > 0 else 'more'} than the price of {money(price)}"
-            f"{'' if owed else ', and the home has no mortgage'}.",
-            f"set down_payment to {money(price - owed)}, or leave it out: it is then the price less the mortgage"
+            f"{parts or f'the down payment of {money(down)} is'} {money(abs(gap))} {'less' if gap > 0 else 'more'} than "
+            f"the price of {money(price)}{'' if owed else ', and the home has no mortgage'}.{note}",
+            f"{fix}set down_payment to {money(price - owed)}, or leave it out: it is then the price less the mortgage"
             + (f". Or give the home a mortgage of {money(price - down)}." if down < price else "."),
             "purchase_price_not_covered",
         )
