@@ -159,6 +159,6 @@ def _lift_credit(facts: T1Facts, terms: CoupleTerms, net_income: float, law: CAO
     of employment income to a maximum, less a percent of the larger excess of the person's or the couple's income."""
     credit = min(law.lift_maximum, pct(law.lift_employment_income_rate_pct) * max(0.0, facts.employment))
     excess = max(0.0, net_income - law.lift_individual_threshold)
-    if terms.spouse_net_income is not None and not facts.final:
+    if terms.spouse_net_income is not None:
         excess = max(excess, net_income + terms.spouse_net_income - law.lift_family_threshold)
     return max(0.0, credit - pct(law.lift_reduction_pct) * excess)

@@ -9,6 +9,11 @@ Each spouse files their own return, but five things cross between the two: eligi
 (Form T1032), the spouse amount (line 30300), the unused age and pension amounts (Schedule 2 and Ontario's), who claims the
 children's amounts and care, and the tests on the couple's income. :func:`couple_terms` settles them for one split, and :func:`settle_couple` picks the split:
 the one the couple elected, or, for ``auto``, the whole percent (from either spouse) that gives the lowest combined tax.
+
+In the year one of them dies the pension split, the spouse amount and the transfers are still a couple's, but Ontario's credits
+take each of the two as single (Form ON428, the tax reduction; Schedule ON428-A; Schedule ON479-A, whose supporting person is one
+who lived with the claimant in the next year): the low-income and child care credits go by the person's own income, and either
+one, not both, may claim the reduction for the children. The one whose tax it reduces more does.
 """
 
 from collections.abc import Iterator
@@ -65,10 +70,11 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
     # Either spouse may claim what the other does not need, whoever has more income. What a spouse needs does not depend
     # on what they receive, so the two do not go around in a circle.
     unused = [_unused_amounts(facts[i], first[i], law) for i in (0, 1)]
+    ended = facts[0].final or facts[1].final
     terms = [
         replace(
             split[i],
-            spouse_net_income=first[1 - i].net_income,
+            spouse_net_income=None if ended else first[1 - i].net_income,
             claims_dependants=i == higher,
             transferred=unused[1 - i][0],
             ontario_transferred=unused[1 - i][1],
@@ -82,10 +88,22 @@ def couple_terms(facts: "tuple[T1Facts, T1Facts]", giver: int, amount: float, la
         child, spouse = facts[i].eligible_dependant_income, terms[i].spouse_amount_income
         if facts[i].widowed and child is not None and (spouse is None or child < spouse):
             terms[i] = replace(terms[i], spouse_amount_income=None, claims_eligible_dependant=True)
+    best = _figured(facts, terms, law)
+    if ended and facts[0].dependants:
+        survivor = 1 if facts[0].final else 0
+        for who in (survivor, 1 - survivor):
+            found = _figured(facts, [replace(terms[i], claims_dependants=i == who) for i in (0, 1)], law)
+            if who == survivor or found.tax < best.tax - _SAME_TAX:
+                best = found
+    return best
+
+
+def _figured(facts: "tuple[T1Facts, T1Facts]", terms: "list[CoupleTerms]", law: CATaxYear) -> CoupleReturns:
+    """The two returns on ``terms``, with their combined tax."""
     tax = 0.0
-    for i in (0, 1):
-        federal = federal_return(facts[i], terms[i], law.federal, law.pensions)
-        ontario = ontario_return(facts[i], terms[i], federal, law.federal.senior_age, law.ontario)
+    for one, own in zip(facts, terms, strict=True):
+        federal = federal_return(one, own, law.federal, law.pensions)
+        ontario = ontario_return(one, own, federal, law.federal.senior_age, law.ontario)
         tax += federal.tax + federal.recovery_tax
         tax += ontario.tax + ontario.health_premium - ontario.child_care_credit
     return CoupleReturns((terms[0], terms[1]), tax)

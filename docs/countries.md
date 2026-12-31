@@ -1584,7 +1584,8 @@ of both spouses:
   spouse's if they had elected it. Every estate pays the Estate Administration Tax on what passes by the will,
   which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
   owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
-  the last return, at the death.
+  the last return, at the death. In the year one of a couple dies, Ontario's low-income (LIFT) and child care (CARE) credits
+  are figured on each one's own income, and the reduction for the children goes to the return it reduces more.
 
 **Buying a first home.** An `hbp_withdrawal` and an `fhsa_withdrawal` with a `home` name the home of a `buy_home` event, and
 both can pay for the same one.

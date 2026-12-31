@@ -144,9 +144,11 @@ class CoupleTerms:
     #: The spouse's unused age and pension amounts: federal (line 32600) and Ontario (Form ON428, line 34).
     transferred: float = 0.0
     ontario_transferred: float = 0.0
-    #: The spouse's net income, for a test on the couple's; None for a single person.
+    #: The spouse's net income, for a test on the couple's (Ontario's low-income and child care credits); None for a single
+    #: person, and for both of a couple in the year one of them dies.
     spouse_net_income: float | None = None
-    #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple).
+    #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple; one of
+    #: the two in the year of a death).
     claims_dependants: bool = True
     #: Whether this person claims a child as an eligible dependant (a person without a spouse).
     claims_eligible_dependant: bool = True
