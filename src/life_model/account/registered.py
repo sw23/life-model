@@ -195,6 +195,10 @@ class RegisteredAccount(KindedAccount, Investment):
             return math.inf
         return self.rules.room.remaining(state, self.person, self.model.year)  # type: ignore[union-attr]
 
+    def planned_room(self, planned=()) -> float:
+        """See :meth:`KindedAccount.planned_room`: nothing while the owner may not contribute (:meth:`eligibility`)."""
+        return super().planned_room(planned) if self.eligibility() else 0.0
+
     def annual_contribution_limit(self) -> float:
         """What this account can take this year in all: its contributions so far plus the room left (a
         ``ContributionPlan``'s ``"max"``)."""

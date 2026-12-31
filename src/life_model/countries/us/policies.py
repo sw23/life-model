@@ -60,6 +60,11 @@ class RothConversionPolicy:
         self.target = target
         self.until_age = until_age
 
+    @property
+    def fills_bracket(self) -> bool:
+        """Whether the amount depends on the return's other income of the year, a spouse's conversion included."""
+        return self.fill_bracket_pct is not None
+
     def __repr__(self) -> str:
         what = (
             f"fill_bracket_pct={self.fill_bracket_pct:g}"

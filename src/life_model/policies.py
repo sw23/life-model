@@ -19,7 +19,7 @@ changed or removed, so a running model can change it between months:
   replace it (``person.add_contribution_plan`` replaces the plan for the same account and bucket). A person's plans are
   paid in the order they were added while the cash and a shared limit last. Two spouses whose cash cannot pay for all their
   plans of a month divide what they hold jointly by what each still wants beyond their own money (:func:`_share_cash`),
-  whichever of them is listed or made first. Where one person's policy does go before another's (two sweeps of one joint
+  whichever of them is listed or made first. Where it counts which of them goes first otherwise (two sweeps of one joint
   account, two conversions up to the top of one bracket), they go by name.
 * :class:`SavingsPolicy` (``person.savings_policy = SavingsPolicy(cash_floor=, sweep_to=)``; None holds
   cash): once a year, after the year's taxes are paid, cash in the owner's banks above ``cash_floor``
@@ -32,6 +32,7 @@ changed or removed, so a running model can change it between months:
 """
 
 import math
+from collections.abc import Callable
 from typing import TYPE_CHECKING, ClassVar
 
 from ._aliases import warn_moved_name
@@ -379,8 +380,7 @@ class PolicyRunner(LifeModelAgent):
             self.people.append(person)
 
     def _living(self) -> "list[Person]":
-        """The living people with a policy, by name: whoever was made, had a policy or is listed in the marriage first."""
-        return sorted((p for p in self.people if not p.is_deceased), key=lambda p: (p.name, p.age))
+        return [p for p in self.people if not p.is_deceased]
 
     def on_year_start(self):
         for person in self._living():
@@ -404,23 +404,26 @@ class PolicyRunner(LifeModelAgent):
     def post_step(self):
         """The month's contributions from the bank: each person's in the order of their plans, and those of two spouses who
         are short of cash together."""
-        living = self._living()
-        seen: list[Person] = []
-        paid: list[Person] = []
-        for person in living:
-            spouse = person.spouse
-            if spouse in living and spouse not in seen and _cash_is_short((person, spouse)):
-                _share_cash((person, spouse))
-                paid += [person, spouse]
-            seen.append(person)
-            if person not in paid:
+        short: list[tuple[Person, Person]] = []
+
+        def close(two: "tuple[Person, Person]") -> bool:
+            spare = _cash_to_spare(two)
+            if spare < 0:
+                short.append(two)
+            return spare < _tax_to_come(two)
+
+        for person in _in_turn(self._living(), close):
+            if not any(person in two for two in short):
                 for plan in _bank_plans(person):
                     _contribute_from_bank(person, plan)
+            for two in short:
+                if person is two[0]:
+                    _share_cash(two)
 
     def on_year_end(self):
         """Each living person's standing conversion policy, carried out by the policy itself
         (``policy.on_year_end(person)``)."""
-        for person in self._living():
+        for person in _in_turn(self._living(), _fill_one_return):
             policy = person.roth_conversion_policy
             if policy is not None:
                 policy.on_year_end(person)
@@ -450,18 +453,57 @@ class SweepRunner(LifeModelAgent):
         return _contributes_within_room(account)
 
     def _sweep(self, *, year_start: bool) -> None:
-        for person in self.runner._living():
+        def sweeps(person: "Person") -> bool:
             policy = person.savings_policy
-            if policy is None or policy.sweep_to is None:
-                continue
-            if self.sweeps_at_year_start(policy.sweep_to) == year_start:
-                sweep(person, policy)
+            return (
+                policy is not None
+                and policy.sweep_to is not None
+                and self.sweeps_at_year_start(policy.sweep_to) == year_start
+            )
+
+        def both_sweep(two: "tuple[Person, Person]") -> bool:
+            return all(map(sweeps, two)) and any(bank in _swept_banks(two[1]) for bank in _swept_banks(two[0]))
+
+        for person in _in_turn(self.runner._living(), both_sweep):
+            if sweeps(person):
+                sweep(person, person.savings_policy)
 
     def on_year_start(self):
         self._sweep(year_start=True)
 
     def on_year_end(self):
         self._sweep(year_start=False)
+
+
+def _in_turn(people: "list[Person]", compete: "Callable[[tuple[Person, Person]], bool]") -> "list[Person]":
+    """``people`` in their order, but two spouses who ``compete`` (asked with the two by name) by name: which of them goes
+    first counts then."""
+    turns = list(people)
+    for i, person in enumerate(people):
+        if person.spouse in people[i + 1 :]:
+            first, second = sorted((person, person.spouse), key=lambda one: (one.name, one.age))
+            if compete((first, second)):
+                turns[i], turns[people.index(person.spouse)] = first, second
+    return turns
+
+
+def _fill_one_return(two: "tuple[Person, Person]") -> bool:
+    """Whether two spouses who settle together both convert to Roth, one of them by what the return's income leaves of a
+    bracket (``policy.fills_bracket``)."""
+    from .people.payment_unit import PaymentUnit
+
+    policies = [person.roth_conversion_policy for person in two]
+    return (
+        None not in policies
+        and any(getattr(policy, "fills_bracket", False) for policy in policies)
+        and two[1] in PaymentUnit.for_member(two[0]).members
+    )
+
+
+def _swept_banks(person: "Person") -> "list[BankAccount]":
+    """The accounts with money in them that ``person``'s savings policy sweeps."""
+    source = person.savings_policy.source_bank
+    return [bank for bank in (_spendable_banks(person) if source is None else [source]) if bank.balance > 0]
 
 
 def _gross_pay_this_month(person: "Person") -> float:
@@ -533,79 +575,112 @@ def _bank_plans(person: "Person") -> list[ContributionPlan]:
 
 
 def _wants(person: "Person") -> dict[ContributionPlan, float]:
-    """What each of ``person``'s plans paid from the bank wants this month, in its account's currency."""
+    """What each of ``person``'s plans paid from the bank can use this month, in its account's currency: no more than the
+    account's room (:meth:`~life_model.account.rules.KindedAccount.planned_room`), which the plans before may share."""
     year, month, pay = person.model.year, person.model.month, _gross_pay_this_month(person)
-    return {plan: plan.month_amount(year, month, pay) for plan in _bank_plans(person)}
+    wants: dict[ContributionPlan, float] = {}
+    for plan in _bank_plans(person):
+        amount = plan.month_amount(year, month, pay)
+        if amount > 0 and _contributes_within_room(plan.account):
+            before = [(other.account, wanted) for other, wanted in wants.items()]
+            amount = min(amount, plan.account.planned_room(before))
+        wants[plan] = amount
+    return wants
 
 
 def _spendable_banks(person: "Person") -> "list[BankAccount]":
     return [bank for bank in person.usable_bank_accounts if not bank.reserve]
 
 
-def _cash_is_short(two: "tuple[Person, Person]") -> bool:
-    """Whether one of two spouses who both contribute this month would find too little cash for all their plans after the other's
-    are paid (a bank account that a plan pays into left out: :func:`_share_cash`)."""
+def _cash_to_spare(two: "tuple[Person, Person]") -> float:
+    """The least cash after tax (:func:`available_cash_after_tax`) that one of two spouses has left on paying their plans of the
+    month after the other, whichever goes first; negative if it cannot pay for them all, and infinite unless both contribute."""
     from .people.payment_unit import PaymentUnit
 
-    wants = [_wants(person) for person in two]
-    if any(sum(want.values()) < 0.005 for want in wants):
-        return False
-    units = [PaymentUnit.for_member(person) for person in two]
-    if units[0].currency != units[1].currency:
-        return False
-    totals = [
-        sum(unit._to_unit(amount, getattr(plan.account, "currency", None)) for plan, amount in want.items())
-        for unit, want in zip(units, wants, strict=True)
-    ]
-    targets = [plan.account for want in wants for plan in want]
-    banks = [[b for b in _spendable_banks(person) if not any(b is t for t in targets)] for person in two]
-    cash = [sum(unit._to_unit(b.balance, b.currency) for b in held) for unit, held in zip(units, banks, strict=True)]
-    if any(total > held for total, held in zip(totals, cash, strict=True)):
-        return True
-    after_tax = [
-        held
-        * available_cash_after_tax(person)
-        / sum(unit._to_unit(b.balance, b.currency) for b in _spendable_banks(person))
-        for person, unit, held in zip(two, units, cash, strict=True)
-    ]
-    if any(total > left for total, left in zip(totals, after_tax, strict=True)):
-        return True
-    same_unit = two[1] in units[0].members
-    for first, second in ((0, 1), (1, 0)):
-        # What the first draws, in the order of their banks, of the accounts that the second can draw on too.
-        rest, joint = totals[first], 0.0
-        for bank in banks[first]:
-            drawn = min(rest, units[first]._to_unit(bank.balance, bank.currency))
-            rest -= drawn
-            joint += drawn if bank in banks[second] else 0.0
-        # The tax kept back is the unit's, of which the second keeps the share that their cash is of the unit's.
-        bank_cash = units[second].bank_account_balance
-        kept = bank_cash * (1 - after_tax[second] / cash[second])
-        bank_cash -= totals[first] if same_unit else joint
-        if bank_cash <= 0 or (cash[second] - joint) * (1 - kept / bank_cash) < totals[second]:
-            return True
-    return False
+    wants = {person: _wants(person) for person in two}
+    if any(sum(want.values()) < 0.005 for want in wants.values()):
+        return math.inf
+    units = {person: PaymentUnit.for_member(person) for person in two}
+    if units[two[0]].currency != units[two[1]].currency:
+        return math.inf
+    banks = {person: _spendable_banks(person) for person in two}
+    taxes = {unit: max(0.0, unit_tax_holdback(unit)) for unit in units.values()}
+    ledger = two[0].model.ledger
+    spare = math.inf
+    for order in (two, two[::-1]):
+        left = {bank: bank.balance for held in banks.values() for bank in held}
+        for person in order:
+            unit = units[person]
+            unit_banks = {bank for member in two if member in unit.members for bank in banks[member]}
+            for plan, wanted in wants[person].items():
+                if wanted < 0.005:
+                    continue
+                cash, unit_cash = (
+                    sum(unit._to_unit(left[bank], bank.currency) for bank in held)
+                    for held in (banks[person], unit_banks)
+                )
+                if unit_cash > 0:
+                    cash -= taxes[unit] * cash / unit_cash
+                rest = wanted
+                for bank in banks[person]:
+                    if bank is not plan.account:
+                        drawn = min(left[bank], ledger.source_amount_for(rest, bank, plan.account))
+                        left[bank] -= drawn
+                        cash -= unit._to_unit(drawn, bank.currency)
+                        rest -= ledger.received_for(drawn, bank, plan.account)
+                if rest > 0.005 or cash < -0.005:
+                    return -math.inf
+                spare = min(spare, max(0.0, cash))
+                if plan.account in left:
+                    left[plan.account] += wanted
+    return spare
+
+
+def _tax_to_come(two: "tuple[Person, Person]") -> float:
+    """At most what the month's plans can add to the tax kept back, in the payment currency: a contribution that uses up room
+    of another plan's account (a Roth IRA's, that of a traditional one) takes the place of one that would be deducted."""
+    from .people.payment_unit import PaymentUnit
+
+    return sum(
+        PaymentUnit.for_member(person)._to_unit(wanted, plan.account.currency)
+        for person in two
+        for plan, wanted in _wants(person).items()
+        if _contributes_within_room(plan.account)
+        and any(other is not plan and plan.account.shares_room_with(other.account) for other in _bank_plans(person))
+    )
+
+
+def _own_and_joint(two: "tuple[Person, Person]") -> "list[list[list[BankAccount]]]":
+    """For each of two spouses the spendable banks in the order they are drawn on when cash is short: their own, their own that
+    a plan pays into, the joint ones, and the joint ones that a plan pays into."""
+    targets = [plan.account for person in two for plan in _bank_plans(person)]
+    held = [_spendable_banks(person) for person in two]
+    kinds = []
+    for mine, others in (held, held[::-1]):
+        groups: list[list[BankAccount]] = [[], [], [], []]
+        for bank in mine:
+            groups[2 * (bank in others) + any(bank is target for target in targets)].append(bank)
+        kinds.append(groups)
+    return kinds
 
 
 def _share_cash(two: "tuple[Person, Person]") -> None:
-    """Pay the month's bank plans of two spouses who are short of cash, with the same result whichever is first.
+    """Pay the month's bank plans of two spouses who are short of cash, with the same result whichever is listed first.
 
-    Each pays from their own banks first, and the two divide the joint accounts in proportion to what each still wants beyond
-    their own money. When that comes to more than the cash left after the tax kept back (:func:`available_cash_after_tax`), both
-    pay the same part of it. A person's money goes to their plans in order. What an account does not take, and the tax that a
-    deductible contribution saves, is divided again. A bank account that a plan pays into is drawn on last."""
+    Each pays from their own banks first (one that a plan pays into after the others), and the two divide the joint accounts in
+    proportion to what each still wants beyond their own money. When that comes to more than the cash left after the tax kept
+    back (:func:`available_cash_after_tax`), both pay the same part of it. A person's money goes to their plans in order. The tax
+    that a deductible contribution saves is divided again. A joint account that a plan pays into is drawn on last."""
     wants = [_wants(person) for person in two]
-    targets = [plan.account for want in wants for plan in want]
-    for last in (False, True):
-        banks = [[b for b in _spendable_banks(person) if any(b is t for t in targets) == last] for person in two]
+    groups = _own_and_joint(two)
+    for joint in (2, 3):
+        banks = [[*held[:2], held[joint]] for held in groups]
         open_plans = [[plan for plan, amount in want.items() if amount >= 0.005] for want in wants]
         for _ in range(20):
             moved = 0.0
-            for person, held, want, plans, cash in zip(
+            for person, sources, want, plans, cash in zip(
                 two, banks, wants, open_plans, _cash_of_each(two, banks, wants, open_plans), strict=True
             ):
-                other = banks[1] if held is banks[0] else banks[0]
-                sources = ([b for b in held if b not in other], [b for b in held if b in other])
                 for plan in list(plans):
                     paid = 0.0
                     for k, source in enumerate(sources):
@@ -620,35 +695,61 @@ def _share_cash(two: "tuple[Person, Person]") -> None:
                 break
 
 
+def _own_money(
+    unit, want: dict[ContributionPlan, float], groups: "list[list[BankAccount]]"
+) -> "tuple[list[float], float]":
+    """What the plans of ``want`` can take of each of ``groups`` of banks, in order, and what they still lack then, in the
+    payment currency. A plan does not draw on the account it pays into."""
+    taken, lacking = [0.0] * len(groups), 0.0
+    left = {bank: unit._to_unit(bank.balance, bank.currency) for group in groups for bank in group}
+    for plan, amount in want.items():
+        rest = unit._to_unit(amount, getattr(plan.account, "currency", None))
+        for k, group in enumerate(groups):
+            for bank in group:
+                if bank is not plan.account:
+                    drawn = min(rest, left[bank])
+                    left[bank] -= drawn
+                    taken[k] += drawn
+                    rest -= drawn
+        lacking += rest
+    return taken, lacking
+
+
 def _cash_of_each(two, banks, wants, open_plans) -> "list[list[float]]":
-    """What each of two spouses may spend on ``open_plans``, in the payment currency: of the ``banks`` that only they can draw on,
-    and of those both can."""
+    """What each of two spouses may spend on ``open_plans``, in the payment currency, from each of their three groups of
+    ``banks``: two that only they can draw on, and the joint ones."""
     from .people.payment_unit import PaymentUnit
 
     units = [PaymentUnit.for_member(person) for person in two]
-    own, wanted, held = [], [], []
-    joint = 0.0
-    for i, (person, unit) in enumerate(zip(two, units, strict=True)):
-        balances = [(unit._to_unit(b.balance, b.currency), b in banks[1 - i]) for b in banks[i]]
-        joint = sum(balance for balance, both in balances if both)
-        own.append(sum(balance for balance, both in balances if not both))
-        wanted.append(
-            sum(unit._to_unit(wants[i][plan], getattr(plan.account, "currency", None)) for plan in open_plans[i])
-        )
-        held.append(sum(unit._to_unit(b.balance, b.currency) for b in _spendable_banks(person)))
+    joint = sum(units[0]._to_unit(b.balance, b.currency) for b in banks[0][2])
+    own, missing = [], []
+    for unit, groups, want, plans in zip(units, banks, wants, open_plans, strict=True):
+        taken, lacking = _own_money(unit, {plan: want[plan] for plan in plans}, groups[:2])
+        own.append(taken)
+        missing.append(lacking)
+    held = [_spendable_banks(person) for person in two]
     if two[1] in units[0].members:
-        both_use = [b for b in _spendable_banks(two[0]) if b in _spendable_banks(two[1])]
-        cash = sum(held) - sum(units[0]._to_unit(b.balance, b.currency) for b in both_use)
+        cash = sum(units[0]._to_unit(b.balance, b.currency) for b in dict.fromkeys([*held[0], *held[1]]))
         spendable = cash - max(0.0, unit_tax_holdback(units[0], refresh_ledger=True))
     else:  # two returns, each with tax of its own to keep back
         kept = [max(0.0, unit_tax_holdback(unit, refresh_ledger=True)) for unit in units]
-        wanted = [max(0.0, min(want, have - tax)) for want, have, tax in zip(wanted, held, kept, strict=True)]
-        spendable = sum(own) + joint - min(kept)
-    missing = [max(0.0, want - have) for want, have in zip(wanted, own, strict=True)]
+        for i, unit in enumerate(units):
+            most = max(0.0, sum(unit._to_unit(b.balance, b.currency) for b in held[i]) - kept[i])
+            own[i][0] = min(own[i][0], most)
+            own[i][1] = min(own[i][1], most - own[i][0])
+            missing[i] = min(missing[i], most - sum(own[i]))
+        spendable = sum(map(sum, own)) + joint - min(kept)
     share = min(1.0, joint / sum(missing)) if sum(missing) > 0 else 0.0
-    spent = [min(want, have) + share * lacks for want, have, lacks in zip(wanted, own, missing, strict=True)]
+    spent = [sum(mine) + share * lacks for mine, lacks in zip(own, missing, strict=True)]
     part = min(1.0, max(0.0, spendable) / sum(spent)) if sum(spent) > 0 else 0.0
-    return [[min(have, part * x), max(0.0, part * x - have)] for x, have in zip(spent, own, strict=True)]
+    return [
+        [
+            min(mine[0], part * total),
+            min(mine[1], max(0.0, part * total - mine[0])),
+            max(0.0, part * total - sum(mine)),
+        ]
+        for mine, total in zip(own, spent, strict=True)
+    ]
 
 
 def _pay_plan(

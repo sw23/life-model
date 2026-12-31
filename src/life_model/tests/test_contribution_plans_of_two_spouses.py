@@ -123,6 +123,46 @@ class TestTheJointAccountIsDivided(unittest.TestCase):
                     with self.subTest(own=own, marriage=marriage, owner=owner):
                         self.assertEqual(_balances(_built(data)), balances)
 
+    def test_savings_that_a_plan_pays_into_are_ones_own_money(self):
+        """Sam's brokerage plan is paid from Sam's savings of 5,000, into which another plan puts 100 a month from the joint account:
+        of 3,000 Alex has the 2,500 they want, and of 1,100 the part 2,500 / 2,600."""
+        savings = {"sam": [_bank("savings", 5000)]}
+        for joint, alex in ((3000, 2500), (1100, 1100 * 2500 / 2600)):
+            plans = {"alex": [("alex_taxable", 2500)], "sam": [("sam_taxable", 500), ("savings", 100)]}
+            for marriage in ORDERS:
+                for owner in ("alex", "sam"):
+                    with self.subTest(joint=joint, marriage=marriage, owner=owner):
+                        data = _couple(joint, plans=plans, marriage=marriage, owner=owner, accounts=savings)
+                        found = _balances(_built(data))
+                        self.assertEqual(found["sam_taxable"], 500)
+                        self.assertAlmostEqual(found["alex_taxable"], alex, delta=0.01)
+
+    def test_an_account_wants_no_more_than_it_takes(self):
+        """Sam's 529 has room for 600 of 1,500, so Sam can use 1,100 with the 500 of a brokerage account, and Alex 1,000: the joint
+        1,000 goes 476.19 to Alex and 523.81 to Sam. Two IRAs share one limit: with 1,000 of it left, Sam uses 1,000 of the
+        1,500 and 1,500 their IRAs want, and has half of the joint 1,000."""
+        college = {"kind": "529", "id": "college", "balance": 0, "growth_pct": 0, "contribution_limit_annual": 600}
+        for sam, limit, alex, balances in (
+            ([("college", 1500), ("sam_taxable", 500)], None, 1000 * 1000 / 2100, {"college": 1000 * 1100 / 2100}),
+            ([("sam_ira", 1500), ("sam_roth", 1500)], 1000, 500, {"sam_ira": 500}),
+        ):
+            for marriage in ORDERS:
+                with self.subTest(sam=sam, marriage=marriage):
+                    plans = {"alex": [("alex_taxable", 1000)], "sam": sam}
+                    data = _couple(1000, plans=plans, marriage=marriage, accounts={"sam": [college]})
+                    if limit:
+                        data["people"][1]["jobs"] = [
+                            {"id": "job", "company": "Example Co", "salary_annual": 0.01, "raise_pct": 0}
+                        ]
+                    built = _built(data)
+                    if limit:
+                        for account in ("sam_ira", "sam_roth"):
+                            built.items[account]._contribution_limit_override = limit
+                    found = _balances(built)
+                    self.assertAlmostEqual(found["alex_taxable"], alex, delta=0.02)
+                    for account, balance in balances.items():
+                        self.assertAlmostEqual(found[account], balance, delta=0.02)
+
     def test_a_share_goes_to_the_plans_in_their_order(self):
         """Alex wants 400 and 2,600, Sam 1,500: of 3,000 Alex has 2,000, the first plan's 400 whole."""
         first, second = ("fund", 400), ("alex_taxable", 2600)
@@ -189,6 +229,37 @@ class TestTheJointAccountIsDivided(unittest.TestCase):
             self.assertEqual(_balances(again), {"alex_taxable": 3500, "sam_taxable": 3500})
 
 
+class TestAMonthWithEnoughCash(unittest.TestCase):
+    """Each plan is paid whole, and nothing tells the month from one of people who share no cash."""
+
+    def test_the_spouse_listed_first_is_posted_first(self):
+        for marriage in ORDERS:
+            built = _built(_couple(5000, plans=BOTH, marriage=marriage))
+            built.model.step()
+            posted = [entry for entry in built.model.ledger.entries if entry.cause == "contribution plan"]
+            with self.subTest(marriage=marriage):
+                self.assertEqual([entry.agent_id for entry in posted], [built.people[k].unique_id for k in marriage])
+                self.assertEqual([entry.amount for entry in posted], [2500, 2500])
+
+    def test_sweeps_of_accounts_apart_go_in_the_order_listed(self):
+        for marriage in ORDERS:
+            data = _couple(0, plans={}, marriage=marriage, accounts={n: [_bank(f"{n}_own", 5000)] for n in ORDERS[0]})
+            for person in data["people"]:
+                person["savings_policy"] = {"cash_floor": 1000, "sweep_to": f"{person['id']}_taxable"}
+            built = _built(data)
+            for _ in range(12):
+                built.model.step()
+            posted = [entry.agent_id for entry in built.model.ledger.entries if entry.cause == "savings sweep"]
+            with self.subTest(marriage=marriage):
+                self.assertEqual(posted, [built.people[name].unique_id for name in marriage])
+
+    def test_the_first_account_pays_first(self):
+        """Alex's own account comes before the joint one that Sam owns, so it pays, and the joint account pays Sam."""
+        for marriage in ORDERS:
+            data = _couple(2500, plans=BOTH, marriage=marriage, owner="sam", accounts={"alex": [_bank("own", 3000)]})
+            self.assertEqual(_balances(_built(data)), {"alex_taxable": 2500, "sam_taxable": 2500, "own": 500})
+
+
 class TestTheOrderDoesNotCount(unittest.TestCase):
     def test_random_couples(self):
         """Accounts, plans and wages of all kinds, in a short run, however the couple is listed."""
@@ -212,6 +283,54 @@ class TestTheOrderDoesNotCount(unittest.TestCase):
                 )
                 for m, k in ((ORDERS[0], 1), (ORDERS[1], -1), (ORDERS[1], 1))
             ]
+            with self.subTest(seed=seed):
+                for other in found[1:]:
+                    self.assertEqual(other.keys(), found[0].keys())
+                    for name, balance in found[0].items():
+                        self.assertAlmostEqual(other[name], balance, delta=0.02, msg=name)
+
+    def test_a_contribution_that_adds_to_the_tax_kept_back(self):
+        """In February 14,745 of the 19,000 in the bank can go into plans, 10 more than the couple wants. Alex's Roth contribution
+        takes room that a deductible one would have used, which adds 25 to the tax: one of them lacks 15, the same one in
+        either order."""
+        plans = {"alex": [("alex_roth", 500), ("alex_ira", 500)], "sam": [("sam_taxable", 13735)]}
+        found = []
+        for marriage in ORDERS:
+            data = _couple(0, plans=plans, marriage=marriage, wages={"alex": 60000, "sam": 60000})
+            data["people"][1]["contribution_plans"][0]["start"] = "2026-02"
+            found.append(_balances(_built(data), months=2))
+        self.assertEqual(found[0], found[1])
+        self.assertAlmostEqual(
+            found[0]["alex_roth"] + found[0]["alex_ira"] + found[0]["sam_taxable"], 15720, delta=0.02
+        )
+
+    def test_random_couples_with_separate_returns(self):
+        """Each has a return, and a share of the joint cash keeps back the tax of its own."""
+        for seed in range(12):
+            r = random.Random(seed)
+            plans = {
+                name: [
+                    (f"{name}_{kind}", r.choice([300, 1000, 4000])) for kind in r.sample(["taxable", "roth", "ira"], 2)
+                ]
+                for name in ("alex", "sam")
+            }
+            accounts = {name: [_bank(f"{name}_own", r.choice([300, 2000]))] for name in ("alex", "sam")}
+            wages = {name: r.choice([30000, 60000, 120000]) for name in ("alex", "sam")}
+            joint, owner = r.choice([500, 3000]), r.choice(["alex", "sam"])
+            found = []
+            for marriage in ORDERS:
+                for listed in (1, -1):
+                    data = _couple(
+                        joint,
+                        plans=plans,
+                        marriage=marriage,
+                        listed=listed,
+                        owner=owner,
+                        accounts=accounts,
+                        wages=wages,
+                    )
+                    data["tax_elections"] = [{"election": "married_filing_separately", "person": "alex"}]
+                    found.append(_balances(_built(data), months=14))
             with self.subTest(seed=seed):
                 for other in found[1:]:
                     self.assertEqual(other.keys(), found[0].keys())
