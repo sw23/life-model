@@ -47,6 +47,7 @@ def upgraded() -> dict:
     found = copy.deepcopy(SAVED)
     for one in found["people"]:
         one["tax_history"] = {"us": {"returns": [{"year": 2025, "tax": 21000, "agi": 120000}]}}
+        del one["insurance"][0]["coverage_amount"]  # a health policy's limit set nothing, and the format dropped it
     found["estimated_payments"] = [{"person": pid, "policy": "safe_harbor"} for pid in ("alex", "blair")]
     return found
 
