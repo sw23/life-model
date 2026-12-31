@@ -722,6 +722,10 @@ class StateRetirementExclusion(StateFilerAge):
     counts (Michigan). ``other_income_earned_limit``: what retirement income leaves of the amount covers the eligible
     members' other income, when the return's wages and business income are at most this (New Jersey's Worksheet D,
     whose maximum is the income times its ``share_by_income`` share, up to the amount).
+
+    ``less_social_security``: each person's ``amount`` is reduced by all of the Social Security they received in the year,
+    taxed or not, and ``employer_plans_only``: the income excluded is that of an employer's pension or 401(k), not of an
+    IRA, an annuity bought from an insurer or an inherited account (Maryland's Worksheet 13A; both for a rule per person).
     """
 
     amount: float = Field(default=0.0, ge=0)
@@ -734,6 +738,8 @@ class StateRetirementExclusion(StateFilerAge):
     older_filer: bool = False
     share_by_income: dict[str, list[list[float]]] | None = None
     other_income_earned_limit: float | None = Field(default=None, ge=0)
+    less_social_security: bool = False
+    employer_plans_only: bool = False
 
 
 class StateSeniorDeduction(StateFilerAge):
@@ -830,6 +836,9 @@ class StateTaxPack(StrictModel):
     # Whether capital gains are taxed by the state (qualified dividends always are: they are not capital gains). The
     # large majority of states tax them as ordinary income, so this defaults to True and only the exceptions set it.
     capital_gains_taxable: bool = True
+    #: Whether what the federal return taxes of the gain on a main home is taxed, on a sale that meets the tests of
+    #: IRC §121. Pennsylvania's exemption has no dollar limit.
+    main_home_gain_taxable: bool = True
     #: The share of a net long-term capital gain the state leaves out (Arizona, 25%).
     long_term_gain_exclusion: float = Field(default=0.0, ge=0, le=1)
     #: Percentage points a net short-term gain is taxed at above the pack's rates (Massachusetts: 8.5% instead of 5%).
