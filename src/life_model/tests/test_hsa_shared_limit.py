@@ -308,6 +308,29 @@ class TestASpousesPlanThatCannotPay(_Household):
                 self.assertEqual(check_model(self.model), [])
                 self.assertEqual([self.paid_in(person, 2026) for person in (alex, blake)], [8000, 0])
 
+    def test_the_order_does_not_matter_when_cash_comes_late(self):
+        # Both plans end in June. Alex plans 1,000 and has no cash until then, so Blake's plan has the whole 8,000.
+        found = []
+        for order in ((0, 1), (1, 0)):
+            self.setUp()
+            couple = [None, None]
+            for index in order:
+                couple[index] = self.person(("Alex", "Blake")[index])
+            alex, blake = couple
+            alex.get_married(blake)
+            alex.bank_accounts[0].balance = 0
+            for index in order:
+                plan = ContributionPlan(self.hsa(couple[index], FAMILY), amount_annual=(1000, "max")[index], months=6)
+                couple[index].add_contribution_plan(plan)
+            for month in range(1, 13):
+                if month == 6:
+                    alex.receive_cash(50_000, "gift")
+                self.model.step()
+            self.assertEqual(check_model(self.model), [])
+            found.append([self.paid_in(person, 2026) for person in couple])
+        self.assertEqual(found[0], found[1])
+        self.assertAlmostEqual(sum(found[0]), 8000)
+
     def test_the_order_does_not_matter_when_the_bank_cannot_pay(self):
         # 100 a month against the 333 that Blake's plan needs, with a gift in October.
         found = []

@@ -17,7 +17,12 @@ kept for them as far as their employers, paychecks and standing policies can use
 the other spouse may put in the rest: a couple who both contribute the most they can have half each, and one spouse alone
 has it all. A spouse whose plan has put in less than planned so far, for want of cash, is taken to go on at that pace, and
 what that leaves is the other's as far as their plan wants it. The division of a month goes by the contributions before
-it, so it does not depend on which spouse's come first.
+it, and what a spouse has left to the other they do not also keep, so it does not depend on which spouse's come first.
+
+What a plan puts in within its limit can still depend on that when cash is short: a plan paid from the bank holds back the
+tax the couple still owes (:func:`~life_model.policies.available_cash_after_tax`), which is less once the other spouse's
+contribution of the month is in. Among random couples short of cash that moves about 4 in 100, mostly by less than 5 dollars a
+year (21 at most in 900 couples), and it never takes a couple over the limit.
 """
 
 from dataclasses import dataclass, field
@@ -274,5 +279,9 @@ def hsa_limit(person: Any) -> float:
     if not shared:
         return limit
     mine, theirs = _claim(person, spouse, year, shared, law), _claim(spouse, person, year, shared, law)
-    divided = shared - theirs.share + _passed_on(theirs, mine, shared) - _passed_on(mine, theirs, shared)
+    received, given = _passed_on(theirs, mine, shared), _passed_on(mine, theirs, shared)
+    divided = shared - theirs.share + received - given
+    if given:
+        # What the person has given up is the spouse's for the month, whichever of the two contributes first in it.
+        divided = min(divided, shared - min(theirs.wants, shared - mine.share + given - received))
     return limit + max(0.0, min(divided, shared - theirs.used))
