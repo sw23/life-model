@@ -173,7 +173,7 @@ class TestHealth(unittest.TestCase):
         BankAccount(person, company="ZZ Bank", balance=10_000.0, interest_pct=0.0, currency="ZZD")
         coverage = PublicHealthCoverage(person)
         self._year(model)
-        self.assertAlmostEqual(coverage.stat_medical_costs, ZZ_HEALTH_PREMIUM, places=6)
+        self.assertAlmostEqual(coverage.stat_medical_costs, ZZ_HEALTH_PREMIUM / 4, places=6)  # in dollars
 
     def test_a_zz_subsidy_pays_its_share_of_a_private_premium(self):
         from ..insurance.coverage import HealthCoverage
@@ -267,7 +267,7 @@ class TestLongTermCareProgram(unittest.TestCase):
     def test_zz_care_aid_pays_all_but_the_co_payment(self):
         person, care, model = self._care_year(40_000.0)
         self.assertIs(care.means_tested_program(), ZZ_CARE_AID)
-        self.assertAlmostEqual(care.stat_medical_costs, 20_020.0, delta=0.01)
+        self.assertAlmostEqual(care.stat_medical_costs, 20_020.0 / 4, delta=0.01)  # in dollars
         self.assertAlmostEqual(care.program_paid_this_year, 60_060.0, delta=0.01)
         self.assertEqual(care.medicaid_paid_this_year, care.program_paid_this_year)
         self.assertAlmostEqual(person.bank_accounts[0].balance, 19_980.0, delta=0.01)
@@ -275,7 +275,7 @@ class TestLongTermCareProgram(unittest.TestCase):
 
     def test_zz_care_aid_pays_once_the_balances_are_under_its_limit(self):
         person, care, _ = self._care_year(60_000.0)
-        self.assertAlmostEqual(care.stat_medical_costs, 30_030.0, delta=0.01)
+        self.assertAlmostEqual(care.stat_medical_costs, 30_030.0 / 4, delta=0.01)  # in dollars
         self.assertAlmostEqual(care.program_paid_this_year, 50_050.0, delta=0.01)
         self.assertAlmostEqual(person.bank_accounts[0].balance, 29_970.0, delta=0.01)
 

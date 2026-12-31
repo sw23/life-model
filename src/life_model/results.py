@@ -380,8 +380,11 @@ class RunResult:
             frame.insert(0, "Year", [int(years[int(step) - 1]) for step in frame["Step"]])
             frame["Step"] = frame["Step"].astype(int)
             if self._model.multi_currency:
-                # Each agent's own currency (the output-shape rule: only a multi-currency model writes it).
-                frame["Currency"] = frame["AgentID"].map(self._model.agent_currencies)
+                # What each row's money is in (the output-shape rule: only a multi-currency model writes it). Before a
+                # second currency came in, all of it was in the reporting one.
+                reporting, found = self._model.reporting_currency, self._model.row_currencies
+                rows = zip(frame["Year"], frame["AgentID"], strict=True)
+                frame["Currency"] = [found.get(year, {}).get(agent, reporting) for year, agent in rows]
             self._agent_frame = frame
         return self._agent_frame
 
