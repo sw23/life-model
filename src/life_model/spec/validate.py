@@ -1781,6 +1781,11 @@ class _SpecChecker:
     def _month(self, year: int, month: int) -> int:
         return year * 12 + month - 1
 
+    def event_date(self, event: s.EventBase) -> tuple[int, int] | None:
+        """The year and month ``event`` fires in (None when its timing cannot be resolved)."""
+        index = self._event_index(event, {e.id: e for e in self.spec.events if e.id is not None})
+        return None if index is None else (index // 12, index % 12 + 1)
+
     def _event_index(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """The month index an event fires in (None when its timing cannot be resolved)."""
         year = self.resolve(event.at, event.person, by_id)
@@ -1968,15 +1973,21 @@ class _SpecChecker:
                         "set raise_pct: economy (follows wage growth) or a percentage.",
                         "zero_growth",
                     )
+            by_id = {e.id: e for e in self.spec.events if e.id is not None}
             new_jobs = [
-                (f"events[{k}].new_job", e.new_job)
+                (f"events[{k}].new_job", e.new_job, self._event_index(e, by_id))
                 for k, e in enumerate(self.spec.events)
                 if isinstance(e, s.ChangeJobEvent) and e.person == p.id and e.new_job is not None
             ]
-            for where, job in [*((f"{path}.jobs[{j}]", job) for j, job in p.wage_jobs), *new_jobs]:
+            opening = self._month(self.start, self.start_month)
+            for where, job, entered in [
+                *((f"{path}.jobs[{j}]", job, opening) for j, job in p.wage_jobs),
+                *new_jobs,
+            ]:
                 self.check_order_of_dates(where, "end_year", job.start_year, job.end_year)
-                self.check_grants(job, where)
-            job_ids = {job.id for job in (*p.jobs, *(new for _, new in new_jobs)) if job.id is not None}
+                if entered is not None and entered <= self._month(self.end, 12):
+                    self.check_grants(job, where, entered)
+            job_ids = {job.id for job in (*p.jobs, *(new for _, new, _ in new_jobs)) if job.id is not None}
             child_ids = {c.id for c in p.children if c.id is not None}
             for where, account, entered in self.accounts_of(p):
                 self.check_account_refs(account, where, job_ids, child_ids)
@@ -2259,10 +2270,11 @@ class _SpecChecker:
                 "end_before_start",
             )
 
-    def check_grants(self, job: s.Job, path: str) -> None:
-        """An existing stock grant with an ``unvested_value`` has shares left to vest, and a value they had."""
+    def check_grants(self, job: s.Job, path: str, entered: int) -> None:
+        """An existing stock grant with an ``unvested_value`` has shares left to vest when the job enters the run, in the
+        month ``entered`` (a month index), and a value they had."""
         plan = job.stock_plan
-        now = self.start - 1 if self.start_month == 1 else self.start  # (a vest is in January)
+        now = (entered - 1) // 12  # the last year whose vest, in January, is past
         for k, grant in enumerate((plan.existing_grants if plan is not None else None) or ()):
             if grant.unvested_value is None:
                 continue
@@ -2872,9 +2884,22 @@ class _SpecChecker:
                     "bridge_without_repayment",
                 )
 
+    def dies_by(self, person_id: str, month: tuple, by_id: Mapping[str, s.EventBase]) -> bool:
+        """Whether the person has died by the events of ``month`` (year, month), by a ``die`` event or at a fixed age."""
+        for event in self.spec.events:
+            if isinstance(event, s.DieEvent) and event.person == person_id:
+                order = self.firing_order(event)
+                if order is not None and order[:2] <= month:
+                    return True
+        person = self.people.get(person_id)
+        if person is None or person.mortality != "fixed_age" or person.death_age is None:
+            return False
+        return self._year_at(person, person.death_age) < month[0]
+
     def check_event_order(self, by_id: Mapping[str, s.EventBase]) -> None:
         """An event acting on a home, an account or a job that another event adds must fire after it, and what a person
-        has from the start cannot name one."""
+        has from the start cannot name one. One dated after the run, or after its person has died (when they do nothing with
+        an account or a job), has no order to keep."""
         added_by = {
             item.id: (event, ADDED[collection])
             for event in self.spec.events
@@ -2904,7 +2929,9 @@ class _SpecChecker:
                 source, noun = added_by[target]
                 mine = self.firing_order(event)
                 theirs = self.firing_order(source)
-                if mine is not None and theirs is not None and mine < theirs:
+                if mine is None or theirs is None or mine > theirs or mine[0] > self.end:
+                    continue
+                if noun == "home" or not self.dies_by(event.person, mine[:2], by_id):
                     self.error(
                         f"events[{i}].{field}",
                         f"'{event.action}' fires before the '{source.action}' event that adds {target!r}, so the "

@@ -106,6 +106,24 @@ class TestWhatAnEventAddsLater(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(_errors(_household(adds, uses)), [("event_order", f"events[1].{field}")])
 
+    def test_an_event_that_never_acts_is_not_asked(self):
+        """One after the run, or of somebody who has died by then."""
+        change = _event("change_contribution", 2031, account="ira", amount_annual=100)
+        after = _household(_open(IRA, 2032), change)
+        dies = _event("die", "2027-06")
+        for name, data in {
+            "after the run": after,
+            "died": _household(dies, _open(IRA, 2029), {**change, "at": "2027-06"}),
+            "died at a fixed age": _household(
+                _open(IRA, 2029), {**change, "at": 2028}, mortality="fixed_age", death_age=41
+            ),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(_errors(data), [])
+                _run(data)
+        alive = _household(dies, _open(IRA, 2029), {**change, "at": "2027-05"})
+        self.assertEqual(_errors(alive), [("event_order", "events[2].account")])
+
     def test_an_event_after_it_runs(self):
         events = [
             _open(IRA),
@@ -233,6 +251,22 @@ class TestTheItemsOfEvents(unittest.TestCase):
         )
         self.assertEqual(_errors(good), [])
         _run(good)
+
+    def test_the_grants_of_a_job_that_starts_later(self):
+        """What is left to vest is counted when the job enters the run; a year's vest is in January."""
+
+        def household(at: str, grant_year: int) -> dict:
+            grant = {"grant_year": grant_year, "vesting_schedule_pct": [25] * 4, "value": 100, "unvested_value": 90}
+            return _household(_event("change_job", at, new_job={**JOB, "stock_plan": {"existing_grants": [grant]}}))
+
+        path = "events[0].new_job.stock_plan.existing_grants[0].unvested_value"
+        for at, last_vested in (("2028-01", 2023), ("2028-06", 2024)):
+            with self.subTest(at=at):
+                self.assertEqual(_errors(household(at, last_vested)), [("grant_without_value", path)])
+                good = household(at, last_vested + 1)
+                self.assertEqual(_errors(good), [])
+                _run(good)
+        self.assertEqual(_errors(household("2031-01", 2020)), [])  # after the run: the job never starts
 
 
 #: An account of each kind with a tax basis, by its field (a space tells two fields of one name apart).

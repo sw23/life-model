@@ -198,6 +198,17 @@ class TestAFeeThatTheLoanPays(unittest.TestCase):
                 self.assertIn("285,000", finding.fix)
 
 
+class TestTheLeastDownPayment(unittest.TestCase):
+    def test_a_loan_taken_over_in_canada(self):
+        """What it still owes in the month of the purchase leaves less of the price than a lender there asks for."""
+        for borrowed, codes in ((305000, ["down_payment_below_minimum"]), (250000, [])):
+            data = _household({**LOAN, "original_amount": borrowed, "origination": "2025-01"})
+            data["people"][0]["residency"] = [{"country": "CA", "province": "ON"}]
+            found = [f.code for f in validate_spec(data) if "down_payment" in f.path]
+            with self.subTest(borrowed=borrowed):
+                self.assertEqual(found, codes)
+
+
 class TestAMigratedPurchase(unittest.TestCase):
     """What the format 1 file did not state, the event pays."""
 

@@ -657,7 +657,7 @@ def _purchase_findings(spec, config) -> Iterator:
     payment too small for a lender, and Toronto's tax with a down payment sized from bank cash."""
     from ...spec import schema as s
     from ...spec.loans import down_payment
-    from ...spec.validate import ERROR, WARNING, Finding
+    from ...spec.validate import ERROR, WARNING, Finding, _SpecChecker
 
     first = first_law(config)
     law = None if first is None else first.housing
@@ -688,7 +688,7 @@ def _purchase_findings(spec, config) -> Iterator:
             continue
         price = float(event.home.purchase_price)
         least = 0.0 if law is None else minimum_down_payment(price, law)
-        down = down_payment(event)
+        down = down_payment(event, _SpecChecker(spec, config).event_date(event))
         if down is not None and down < least - 1:
             yield Finding(
                 WARNING,
