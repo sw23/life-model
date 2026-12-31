@@ -71,7 +71,8 @@ supports a household that involves ZZ alone.
 
 **Further options and records** (off or empty by default): ``instalment`` (ZZD paid by a resident each June 30,
 credited on the return), ``holds_back`` (``expected_unpaid``: the balance due on the income so far) and
-``separate_spouses`` (``pays_separately``: a married resident keeps their own waterfall); ``year_end``,
+``separate_spouses`` (``pays_separately``: a married resident keeps their own waterfall); with
+:class:`JointZZTaxSystem`, whose couples file one return, ``each_owes_their_own`` (``part_of_joint_balance``); ``year_end``,
 ``inherited`` and ``payment_units`` record the coordinator's year-end steps, the successor-rule calls and the payment
 units built. ZZ's ``preview`` is its figures' total, its ``explain_section`` the neutral paragraph with a line of its
 rates, ``load_return`` rebuilds a :class:`ZZReturn` from its fields, and ``payroll_checks`` checks the pension
@@ -154,6 +155,7 @@ __all__ = [
     "ZZ_PENSION_CONTRIBUTION_PCT",
     "ZZ_PENSION_PCT",
     "ZZ_RESIDENT_PCT",
+    "JointZZTaxSystem",
     "ZZCareAid",
     "ZZCoveragePension",
     "ZZHealthSystem",
@@ -400,6 +402,11 @@ class ZZTaxSystem(TaxSystemDefaults):
     holds_back: bool = False
     #: Keep a married resident's money apart from their spouse's (``pays_separately``).
     separate_spouses: bool = False
+    #: What each person has paid toward the tax of a joint return, by ``unique_id`` (:class:`JointZZTaxSystem`).
+    paid: dict = field(default_factory=dict)
+    #: Each spouse on a joint return owes their own tax less what they paid (``part_of_joint_balance``); False: the
+    #: default, what is left in proportion to each one's tax.
+    each_owes_their_own: bool = False
     #: The year-end steps the coordinator asked for, ``(step, year, person id)`` (``prepare_year_end``,
     #: ``realize_gains``).
     year_end: list = field(default_factory=list)
@@ -702,6 +709,12 @@ class ZZTaxSystem(TaxSystemDefaults):
         """With :attr:`separate_spouses`, a married person living in ZZ in ``year`` keeps their own waterfall."""
         return self.separate_spouses and person.spouse is not None and bool(resident_months(person, year, self.country))
 
+    def part_of_joint_balance(self, person, spouse, result, balance):
+        """With :attr:`each_owes_their_own`, the person's own tax less what they paid."""
+        if not self.each_owes_their_own:
+            return None
+        return result.by_member[person.unique_id] - self.paid.get(person.unique_id, 0.0)
+
     def on_payment_unit(self, unit):
         """Record the unit's member ids."""
         self.payment_units.append(tuple(member.unique_id for member in unit.members))
@@ -882,6 +895,35 @@ class ZZTaxSystem(TaxSystemDefaults):
         self.moves.append((hook, tuple(month), person.unique_id))
         if self.log is not None:
             self.log.append((self.country, hook, tuple(month), person.unique_id))
+
+
+class JointZZTaxSystem(ZZTaxSystem):
+    """ZZ where the members of a payment unit file one return: the tax is the sum of each one's own, less what each has
+    paid (:attr:`paid`)."""
+
+    def filing_units(self, people, year, household):
+        return [FilingUnit(self.country, year, tuple(people), "joint")]
+
+    def _alone(self, unit, year):
+        return [FilingUnit(self.country, year, (member,), "individual") for member in unit.members]
+
+    def preview(self, unit, year, inputs):
+        return sum(super(JointZZTaxSystem, self).preview(one, year, inputs) for one in self._alone(unit, year))
+
+    def compute(self, unit, year, inputs):
+        results = [super(JointZZTaxSystem, self).compute(one, year, inputs) for one in self._alone(unit, year)]
+        split = {who: tax for result in results for who, tax in result.by_member.items()}
+        total, paid = sum(split.values()), sum(self.paid.get(who, 0.0) for who in split)
+        return TaxResult(
+            self.country,
+            year,
+            self.currency,
+            income_tax_national=total,
+            total=total,
+            withheld=paid,
+            balance_due=total - paid,
+            by_member=split,
+        )
 
 
 def full_zz_system(**kwargs) -> ZZTaxSystem:

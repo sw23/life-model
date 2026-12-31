@@ -2407,8 +2407,10 @@ class Person(LifeModelAgent):
         The return itself is figured in December, by whoever settles it; this is that return as it stands at the death. For
         a person without a surviving spouse nothing more comes in on it, so the two are the same but for the adjustments a
         system makes at the year end (the U.S.: half of the self-employment tax, student loan interest). Of a joint return
-        with a surviving spouse, figured on both spouses' income so far, the estate has all but the spouse's part, by each
-        one's income (``TaxResult.by_member``), as of last year's (:meth:`_part_of_return`). Nothing is recorded."""
+        with a surviving spouse, figured on both spouses' income so far, the estate has this person's part of what is left
+        to pay, as the system divides it between the two (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`),
+        else all but the spouse's part by each one's income (``TaxResult.by_member``). The survivor settles the whole
+        balance in December. Nothing is recorded."""
         from ..tax.income import preserved_income
         from .payment_unit import PaymentUnit
 
@@ -2427,13 +2429,18 @@ class Person(LifeModelAgent):
             returns = [result for result in results if result.currency == currency]
             whole = sum(result.total for result in returns)
             for result in returns:
-                part = 1.0
-                if spouse is not None:
-                    split = {who: max(0.0, one) for who, one in result.by_member.items()}
-                    everyone = sum(split.values())
-                    part = 1 - split.get(spouse.unique_id, 0.0) / everyone if everyone > 0 else 0.0
                 total = result.total * tax / whole if whole > 0 else result.total
-                owed += part * self.in_reporting(total - result.withheld - result.instalments_paid, currency)
+                balance = total - result.withheld - result.instalments_paid
+                mine = None
+                if spouse is not None:
+                    if {self.unique_id, spouse.unique_id} <= set(result.by_member):
+                        system = get_country(result.system).tax_system
+                        mine = system.part_of_joint_balance(self, spouse, result, balance)
+                    if mine is None:
+                        split = {who: max(0.0, one) for who, one in result.by_member.items()}
+                        everyone = sum(split.values())
+                        mine = (1 - split.get(spouse.unique_id, 0.0) / everyone if everyone > 0 else 0.0) * balance
+                owed += self.in_reporting(balance if mine is None else mine, currency)
         return owed
 
     def _filed_tax_balance(self, *, refund: bool) -> float:
@@ -2441,38 +2448,54 @@ class Person(LifeModelAgent):
         not settled yet, in every tax system, in the reporting currency.
 
         A joint return's balance is recorded with one of the couple, but the estate has the decedent's part of it,
-        whichever of them that is (:meth:`_part_of_return`; Treas. Reg. §20.2053-6(f))."""
+        whichever of them that is, as the system divides it between the two
+        (:meth:`~life_model.tax_system.TaxSystem.part_of_joint_balance`), else by :meth:`_part_of_return`. When one of them
+        has paid more than their part and the other less, the estate may have a refund of a return with a balance due."""
         from ..tax_coordinator import registered_tax_systems
         from .payment_unit import tax_balance
 
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
         total = 0.0
         for system in registered_tax_systems():
-            own = tax_balance(self, system.balance_labels(self)[refund])
-            spouses = tax_balance(spouse, system.balance_labels(spouse)[refund]) if spouse is not None else 0.0
-            if own or spouses:
+            people = [self] if spouse is None else [self, spouse]
+            due, back = ([tax_balance(one, system.balance_labels(one)[i]) for one in people] for i in (0, 1))
+            if not any(due) and not any(back):
+                continue
+            result = self._joint_return_of_last_year(system, spouse)
+            mine = None
+            if result is not None:
+                mine = system.part_of_joint_balance(self, spouse, result, sum(due) - sum(back))
+            if mine is not None:
+                mine = max(0.0, -mine if refund else mine)
+            else:
+                balances = back if refund else due
                 part = self._part_of_return(system, spouse)
-                mine = own if part is None else part * (own + spouses)
-                total += self.in_reporting(mine, system.currency)
+                mine = balances[0] if part is None else part * sum(balances)
+            total += self.in_reporting(mine, system.currency)
         return total
 
-    def _part_of_return(self, system, spouse: Optional["Person"]) -> float | None:
-        """This person's part (0 to 1) of last year's joint return with ``spouse`` in ``system``, None when they filed
-        none: their share of its tax, by each one's income. Simplifications: Treas. Reg. §20.2053-6(f) goes by the tax
-        each would have paid on a separate return, and takes off what each has paid already; here the payments, from
-        money the couple pool, count as made in the same proportion."""
+    def _joint_return_of_last_year(self, system, spouse: Optional["Person"]):
+        """The ``TaxResult`` of last year's return of this person and ``spouse`` in ``system``, None without one."""
         if spouse is None:
             return None
         year, returns = self.model.year - 1, self.model.tax_returns
-        ids = (self.unique_id, spouse.unique_id)
         for unit in returns.units_for_year(year):
-            if unit.system == system.country and set(ids) <= set(unit.member_ids):
-                split = returns.result((unit.system, year, unit.unit_id)).by_member
-                # A system that keeps its own records splits the tax in the members' stats.
-                taxes = [split.get(i, 0.0) for i in ids] if split else [p._tax_of_last_year for p in (self, spouse)]
-                mine, theirs = (max(0.0, tax) for tax in taxes)
-                return mine / (mine + theirs) if mine + theirs > 0 else 0.5
+            if unit.system == system.country and {self.unique_id, spouse.unique_id} <= set(unit.member_ids):
+                return returns.result((unit.system, year, unit.unit_id))
         return None
+
+    def _part_of_return(self, system, spouse: Optional["Person"]) -> float | None:
+        """This person's part (0 to 1) of last year's joint return with ``spouse`` in ``system``, None when they filed
+        none: their share of its tax, by each one's income. What each has paid, from money the couple pool, counts as paid
+        in the same proportion."""
+        result = self._joint_return_of_last_year(system, spouse)
+        if result is None:
+            return None
+        couple, split = (self, spouse), result.by_member
+        # A system that keeps its own records splits the tax in the members' stats.
+        taxes = [split.get(p.unique_id, 0.0) if split else p._tax_of_last_year for p in couple]
+        mine, theirs = (max(0.0, tax) for tax in taxes)
+        return mine / (mine + theirs) if mine + theirs > 0 else 0.5
 
     def _estate_value(self, value: float, holder) -> float:
         """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
