@@ -227,6 +227,10 @@ def settle_year(units: "list[PaymentUnit]") -> None:
 
 
 def _settle_year_together(units: "list[PaymentUnit]") -> None:
+    """Settle the tax year of ``units``, who settle it together: the returns of those that settle a December lump are figured
+    first, then of those that have paid during the year, each in the order of :func:`_in_order`. Benefits that go by the
+    income of both spouses (Canada's) are known with the last of the returns and paid to the spouse whose return that is,
+    whoever was built first."""
     in_order = _in_order(units)
     for unit in in_order:
         unit._prepare_year_end()
