@@ -161,8 +161,8 @@ class StockPrice:
             growth_pct: Annual percentage growth (the economy's equity return when None).
         """
         self.model = model
-        self.growth_pct = growth_pct
-        # The January index and the year it is for: brought up to date when it is read.
+        self._growth_pct = growth_pct
+        # The January index and the year it is for: brought up to date when it is read, and before the growth changes.
         self._january = 1.0
         self._year = model.year
 
@@ -171,12 +171,32 @@ class StockPrice:
         return self.model.economy.equity_return(year) if self.growth_pct is None else self.growth_pct
 
     @property
+    def growth_pct(self) -> float | None:
+        """Annual percentage growth (None: the economy's equity return). A new rate holds from January of the current
+        year; the years before it keep the growth they had."""
+        return self._growth_pct
+
+    @growth_pct.setter
+    def growth_pct(self, value: float | None) -> None:
+        self._bring_up_to_date()
+        self._growth_pct = value
+
+    @property
     def january(self) -> float:
-        """The index in January of the current year."""
+        """The index in January of the current year. Setting it moves the price this month and later by as much; what
+        was granted or bought before keeps the index it was made at."""
+        self._bring_up_to_date()
+        return self._january
+
+    @january.setter
+    def january(self, value: float) -> None:
+        self._january = value
+        self._year = self.model.year
+
+    def _bring_up_to_date(self) -> None:
         while self._year < self.model.year:
             self._january *= 1 + self.growth_in(self._year) / 100
             self._year += 1
-        return self._january
 
     @property
     def now(self) -> float:
@@ -394,10 +414,9 @@ class StockPlan(LifeModelAgent):
     def growth_rate(self, value: float | None) -> None:
         self.price.growth_pct = value
 
-    @property
-    def price_index(self) -> float:
-        """The stock's price index in January of this year (1.0 in the year the plan was made)."""
-        return self.price.january
+    #: The stock's price index in January of this year (1.0 in the year the plan was made). Set it to move the price: an
+    #: event that halves it halves what later vests and exercises are worth.
+    price_index = PartAttribute("price", "january")
 
     @property
     def unvested_value(self) -> float:
@@ -675,6 +694,7 @@ class ESPP(LifeModelAgent):
 
     #: The growth the plan was given (None: the economy's equity return).
     growth_pct = PartAttribute("price")
+    #: The stock's price index in January of this year.
     price_index = PartAttribute("price", "january")
     #: The stock's price index this month.
     current_price_index = PartAttribute("price", "now")

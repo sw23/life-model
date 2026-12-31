@@ -11,6 +11,7 @@ from unittest import mock
 
 from ..account.bank import BankAccount
 from ..economy import EconomyModel
+from ..lifeevents import LifeEvent, LifeEvents
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -90,6 +91,23 @@ class TestPurchasePlanLookback(unittest.TestCase):
             },
         )
 
+    def test_a_change_of_growth_leaves_the_years_before_it_alone(self):
+        plan = self._plan(_job())
+        change = lambda: setattr(plan, "growth_pct", 24.0)
+        LifeEvents(plan.model, [LifeEvent(2027, "The stock grows faster", change, month=2)])
+        found = _discounts(plan, 18)
+        june = _discount(6000, 1.12 ** (1 / 12) * 1.24 ** (5 / 12))  # a month of 2026 and five of 2027
+        self.assertAlmostEqual(june, 1793.98, places=2)
+        self.assertAlmostEqual(found[2027, 6], june, places=6)
+
+    def test_the_index_can_be_set(self):
+        plan = self._plan(_job())
+        plan.price_index *= 0.5
+        self.assertEqual(plan.price_index, 0.5)
+        for _ in range(12):
+            plan.model.step()
+        self.assertAlmostEqual(plan.price_index, 0.5 * 1.12)
+
 
 class TestStockPlanPrice(unittest.TestCase):
     """The stock grows 10% a year."""
@@ -102,6 +120,11 @@ class TestStockPlanPrice(unittest.TestCase):
             if plan.stat_stock_vested:
                 found[year] = plan.stat_stock_vested
         return found
+
+    @staticmethod
+    def _exercised(plan: StockPlan) -> dict[int, float]:
+        """What the plan's options paid, by year."""
+        return {e.year: e.amount for e in plan.model.ledger.entries if "exercise" in (e.cause or "")}
 
     def _assert_vests(self, plan: StockPlan, expected: dict[int, float]) -> None:
         found = self._vests(plan)
@@ -130,6 +153,21 @@ class TestStockPlanPrice(unittest.TestCase):
                 vests = [e for e in plan.model.ledger.entries if e.kind == "vest"]
                 self.assertEqual([e.year for e in vests], [year])
                 self.assertAlmostEqual(vests[0].amount, 50000 * growth - 10000)
+
+    def test_a_change_of_growth_leaves_an_options_earlier_years_alone(self):
+        # 50,000 grows 10% in 2026 and in 2027, and then not at all.
+        option = StockOption("nso", 2030, exercise_cost=0, value=50000, sell_at_exercise=True)
+        plan = StockPlan(_job(), growth_pct=10, options=[option])
+        change = lambda: setattr(plan, "growth_rate", 0.0)
+        LifeEvents(plan.model, [LifeEvent(2028, "The stock stops growing", change, month=1)])
+        plan.model.run()
+        self.assertAlmostEqual(self._exercised(plan)[2030], 60500)
+
+    def test_an_event_can_halve_the_price(self):
+        plan = StockPlan(_job(end_year=2027), signon_value=40000, growth_pct=0)
+        halve = lambda: setattr(plan, "price_index", plan.price_index * 0.5)
+        LifeEvents(plan.model, [LifeEvent(2026, "The stock halves", halve, month=6)])
+        self._assert_vests(plan, {2027: 5000})
 
     def test_a_job_that_starts_later_grants_when_it_starts(self):
         plan = StockPlan(_job(end_year=2032, job_start=2028), signon_value=40000, refresher_value=20000, growth_pct=10)
