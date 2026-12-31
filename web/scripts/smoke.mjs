@@ -2,8 +2,118 @@
 // start Pyodide, simulate an example and explain the year tapped on a chart, as on a phone. Its tools for AI agents
 // must work too, a reload must show the last results at once, a change must be compared with what was before,
 // undo must bring back what was typed over, in one step, and the household must be able to live in another country.
+// Then `typeInForm` types into fields a digit at a time, on a page whose simulator could not start at first.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
+
+const APP = "http://localhost:4319/life-model/";
+
+/** A household as the app saved it at first, with the state on the person. */
+const SAVED_EARLIER = {
+  spec_version: 1,
+  meta: { name: "Saved earlier", start_year: 2026, end_year: 2040 },
+  people: [
+    {
+      id: "person_1",
+      name: "Alex",
+      age: 45,
+      birth: "1981-01",
+      retirement_age: 65,
+      state: "NY",
+      spending: { amount_annual: 30000, growth_pct: "economy" },
+      jobs: [{ id: "person_1_job_1", company: "Employer", salary_annual: 70000, raise_pct: "economy" }],
+      accounts: [{ kind: "bank", balance: 200000 }],
+    },
+  ],
+};
+
+/** What is typed must come to the same as setting the field in one step, whatever its first digits would mean. */
+async function typeInForm() {
+  const page = await browser.newPage();
+  const equal = (what, actual, expected) => {
+    const [is, wanted] = [actual, expected].map((value) => JSON.stringify(value));
+    if (is !== wanted) throw new Error(`${what} is ${is}, not ${wanted}`);
+  };
+  const household = () => page.evaluate(() => JSON.parse(localStorage.getItem("life-model.household")));
+  const type = async (field, text) => {
+    await field.click();
+    await field.press("ControlOrMeta+A");
+    await field.pressSequentially(text);
+  };
+  const undo = page.getByRole("button", { name: "Undo" }).first();
+
+  await page.addInitScript((saved) => {
+    if (!localStorage.getItem("life-model.household")) localStorage.setItem("life-model.household", saved);
+  }, JSON.stringify(SAVED_EARLIER));
+  await page.route("https://cdn.jsdelivr.net/**", (route) => route.abort());
+  await page.goto(APP);
+  await page.getByText("The simulator could not start").waitFor({ timeout: 30_000 });
+
+  await page.getByLabel("Add an event").selectOption("buy_home");
+  await page.locator("summary", { hasText: "Buy a home" }).click();
+  const [price, rate] = [page.getByLabel("Price in 2031 money"), page.getByLabel("Mortgage rate")];
+  await type(rate, "4.5");
+  await type(page.getByLabel("Mortgage years"), "15");
+  const mortgage = async () => (await household()).events[0].home.mortgage;
+  await type(price, "400000"); // starts below the down payment, which leaves no loan
+  equal("The mortgage", await mortgage(), { original_amount: 340000, rate_pct: 4.5, term_years: 15 });
+  await type(price, "50000");
+  await price.press("Tab");
+  equal("A mortgage without a loan", await mortgage(), undefined);
+  await type(price, "360000");
+  equal("The next mortgage", await mortgage(), { original_amount: 300000, rate_pct: 4.5, term_years: 15 });
+  await type(rate, "6.125");
+  await rate.press("Tab");
+  equal("The rate shown", await rate.inputValue(), "6.125");
+  await type(rate, "6,5");
+  equal("The rate while 6,5 is typed", (await mortgage()).rate_pct, 6.125);
+  await rate.press("Tab");
+  await page.getByText("Use a point for decimals, as in 6.5. Still using 6.125.").waitFor();
+  equal("The rate after 6,5", (await mortgage()).rate_pct, 6.125);
+  await type(rate, "7"); // takes the message away
+
+  await page.unroute("https://cdn.jsdelivr.net/**");
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.locator(".tiles").waitFor({ timeout: 90_000 });
+  equal("What is wrong with a household saved earlier", await page.locator(".problem").allInnerTexts(), []);
+  equal("Its residence", (await household()).people[0].residency, [{ state: "NY" }]);
+
+  await page.getByLabel("Country").selectOption("CA");
+  const [age, years] = [page.getByLabel(/^Age in/), page.getByLabel("Years in Canada since 18")];
+  await type(years, "10");
+  await type(age, "46"); // starts with 4, an age with no years since 18
+  await age.press("Tab");
+  equal("The years in Canada", [await age.inputValue(), await years.inputValue()], ["46", "10"]);
+  await undo.click();
+  equal("The years in Canada after Undo", [await age.inputValue(), await years.inputValue()], ["45", "10"]);
+  await type(age, "4");
+  await age.evaluate((field) => {
+    // A visit to another window, which takes the focus from a page but not from its field.
+    document.hasFocus = () => false;
+    field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    delete document.hasFocus;
+    field.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+  });
+  await age.pressSequentially("7");
+  await age.press("Enter");
+  equal("The years in Canada after another window", [await age.inputValue(), await years.inputValue()], ["47", "10"]);
+  await undo.click(); // straight from the field
+  equal("The age after one more Undo", await age.inputValue(), "45");
+  await type(age, "200");
+  await age.press("Tab");
+  await page.getByText("Enter a whole number from 0 to 119. Still using 45.").waitFor();
+  equal("The years in Canada after an age that is refused", await years.inputValue(), "10");
+
+  page.on("dialog", (dialog) => dialog.accept());
+  const odd = { ...SAVED_EARLIER, meta: { ...SAVED_EARLIER.meta, name: "Nowhere", default_country: "toString" } };
+  const file = { name: "odd.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(odd)) };
+  await page.locator("input[type=file]").setInputFiles(file);
+  await page.getByRole("heading", { name: "Fix this to simulate the household" }).waitFor({ timeout: 30_000 });
+  equal("The page's errors", errors, []);
+  await page.close();
+}
 
 const server = await preview({ preview: { port: 4319, strictPort: true } });
 const browser = await chromium.launch({ channel: "chrome", args: ["--enable-features=WebMCP"] });
@@ -12,7 +122,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   const starting = page.locator(".status.over"); // shown with results while the simulator starts
-  await page.goto("http://localhost:4319/life-model/");
+  await page.goto(APP);
   await starting.waitFor({ timeout: 5_000 });
   const tiles = page.locator(".tiles");
   const early = await tiles.innerText();
@@ -76,6 +186,7 @@ try {
   const problems = await page.locator(".problem[role=alert], .crash").allInnerTexts();
   if (problems.length + errors.length > 0) throw new Error([...problems, ...errors].join("\n"));
   console.log((await page.locator(".tiles").innerText()).replace(/\n+/g, " "));
+  await typeInForm();
 } finally {
   await browser.close();
   await server.close();

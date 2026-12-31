@@ -26,12 +26,16 @@ Then open <http://localhost:5173/life-model/>. Pyodide and its packages come fro
 ```bash
 npm test                      # household edits and formatting
 npm run build                 # type check and production build, in web/dist
-npm run smoke                 # runs the build in your installed Chrome
+npm run smoke                 # runs the build in your installed Chrome, and types into the form
 python -m pytest web/tests    # the Python bridge, and every edit the form offers; from the repository root
 ```
 
 `web/tests/form_edits.mjs` applies each edit to a new household and to every example, and `test_form_edits.py` checks
 that the simulator accepts the results. When the form gains an edit, add it there.
+
+An edit can depend on what it changes: a new age moves the years someone has lived in Canada. So a `NumberField` makes each
+text typed in it an edit of the household as it was before the first one, and typing 46 over 45 never goes through an age
+of 4. `typeInForm` in `scripts/smoke.mjs` types a digit at a time to check it.
 
 ## AI agents
 
@@ -46,7 +50,8 @@ The page offers tools to an AI agent in the browser through [WebMCP](https://dev
 | `change_household` | Apply a JSON merge patch, and return the new results |
 | `replace_household` | Start from YAML, an example or a new household in any country the form knows |
 
-A change that the simulator would refuse is not made, and the page offers to undo one that is. The tools are only for
+A change that the simulator would refuse is not made, and the page offers to undo one that is, until it is closed or
+reloaded. The tools are only for
 agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
 
 WebMCP is experimental. On <https://sw23.github.io> Chrome has it through an origin trial, whose token is in `index.html`
