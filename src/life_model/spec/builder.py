@@ -10,7 +10,8 @@ stage priority, and several results depend on it (``bank_accounts[0]`` receives 
 family member heads the tax unit, same-priority agents run in insertion order). So the builder does not
 use the order the user wrote things in, with two exceptions: a person's homes, whose first is the main one, and their
 ``contribution_plans``, paid each month in the order listed while its cash and a yearly limit they share last (those of
-the first of a marriage's ``spouses`` before the other's). :func:`canonical` sorts every other list into a fixed order and the builder then constructs, for all people at each step:
+the first of a marriage's ``spouses`` before the other's). :func:`canonical` sorts every other list into a fixed order and
+the builder then constructs, for all people at each step:
 
 1. model (:func:`create_model`: seed, scenario, economy overrides) and the one ``Family`` (with the
    spec's household ``withdrawal_order`` and ``withdrawal_floors``);

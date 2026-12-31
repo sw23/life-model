@@ -12,8 +12,7 @@ the U.S. config only when the spec gives it something to check:
   U.S.) needs a state tax pack (``unknown_state``);
 * ``person:retirement_age``: the Social Security claim age is not below the earliest (``ss_claim_too_early``);
 * ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person, and a
-  bracket there is; an
-  IRA's plan, sweep or dated contribution has a year with compensation;
+  bracket that exists; an IRA's plan, sweep or dated contribution has a year with compensation;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
   to it;
 * ``person:pensions``: a pension's after-tax contributions with a start before December 1996; Social Security's earnings record (no year before 1978), birth-year full retirement age and
@@ -470,8 +469,8 @@ def _spouse_ids(checker: Any, p: Any) -> set[str]:
 
 
 def check_event(checker: Any, index: int, event: Any, path: str, year: int | None) -> None:
-    """A ``convert_to_roth`` event: a bracket fill with a day is in December, its bracket exists, and its accounts are the person's. A
-    Social Security claim: the person has an entry for it in ``public_pensions``, and the claim age is not below the earliest."""
+    """A ``convert_to_roth`` event: a bracket fill with a day is in December, its bracket exists, and its accounts are the
+    person's. A Social Security claim: the person has an entry for it in ``public_pensions``, and the claim age is not below the earliest."""
     from ...spec import schema as s
 
     if isinstance(event, s.ConvertToRothEvent):

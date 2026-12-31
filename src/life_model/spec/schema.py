@@ -13,9 +13,9 @@ the low-level API underneath.
 
 Conventions (enforced by the field types and :mod:`life_model.spec.validate`):
 
-* **Units.** Every rate field ends in ``_pct`` and is a percentage: ``4.5`` means 4.5%. A value in
-  ``(0, 1)`` on a field whose typical magnitude is above 1 produces a "did you mean 4.5?" warning (another limit where
-  smaller percents are real, or 1 is implausible too).
+* **Units.** Every rate field ends in ``_pct`` and is a percentage: ``4.5`` means 4.5%. A value
+  between -1 and 1 on a field whose typical magnitude is above 1 produces a "did you mean 4.5?" warning (another limit
+  where smaller percents are real, or 1 is implausible too).
 * **Periods.** Every flow states its period: ``*_annual`` (per year) or ``*_monthly`` (per month).
   Balances, prices and one-time amounts are plain amounts in the holder's currency at the as-of date.
 * **Signs.** Money is never negative: debts are entered as positive balances.
