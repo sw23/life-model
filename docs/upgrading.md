@@ -7,7 +7,8 @@ What to change in your code when a release moves, renames or removes something.
 ### Household specs are in format 2
 
 Spec files from 0.6.0 and earlier must be migrated: `life-model migrate FILE --write` does it, keeping comments and
-results. Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
+what the file says. It also lists what the file leaves to a [default that changed](migrating-specs.md#defaults-that-changed).
+Each field is now on what it describes: public pensions are entries of `people[].public_pensions`, tax
 elections (separate returns included) are in the household's `tax_elections` with the years they are in effect, a
 business is one of the `jobs`, mortgage insurance is on the mortgage, and the `people[].us` and `people[].canada` blocks
 are gone.
@@ -697,8 +698,14 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **`reconcile` of a 401(k)'s Form 1099-R.** Box 2a leaves out after-tax contributions and qualified Roth money. It
   repeated box 1: $10,000 of after-tax money, 80% of it contributions, showed $10,000 as taxable, and shows $2,000 now.
 
+(changed-social-security)=
 #### Social Security
 
+- **The spousal benefit and the full retirement age of the birth year** are the default, as they are the law (42 U.S.C.
+  402(b), (c), 416(l)). Both were off unless a household asked for them. A couple born in June 1958 and January 1959, with
+  $3,000 and $400 a month at full retirement age, who both claim at 67, get $4,579 a month in 2026 in place of $3,400:
+  $3,080 and $405, since they reached full retirement age at 66 and 8 months and at 66 and 10 months, and a spousal
+  benefit of $1,094 on top. `spousal_benefit: false` and `fra_from_birth_year: false` give the old figures.
 - **Earnings over the Social Security wage base** no longer count toward benefits. An `earnings_history` entry over its
   year's base counted in full, and `assumed_career_start_age` capped every year before 2022 at 2022's $147,000. Both now
   use each year's own base ($61,200 in 1995, $137,700 in 2020), so benefits of high earners are lower: by $1,036 a month
@@ -965,6 +972,10 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 
 #### Homes and mortgages
 
+- **Maintenance, improvements and HOA dues of a home** rise with inflation unless the household gives a rate, as property tax
+  and home insurance already did. They stayed the same for good, and nothing said so. A home with $6,000 of maintenance,
+  $2,000 of improvements and $200 a month of HOA dues costs $13,977 in 2036, not $10,400, at 3% inflation from 2026.
+  `maintenance_growth_pct: 0`, `improvement_growth_pct: 0` and `hoa_growth_pct: 0` give the old costs.
 - **A home bought at the start of a run** (`purchase: true`, now a `buy_home` event in the first month) is paid for from
   both spouses' accounts. It was bought before the spouse's accounts were set up, and could take the down payment from the
   buyer's retirement account, with tax and a penalty, while the spouse had cash.
@@ -1184,6 +1195,10 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 
 #### Savings, investments and the economy
 
+- **A donor-advised fund** without a `growth_pct` follows the economy's equity return, as other investments do. It grew by 7% a
+  year whatever the economy did, in Monte Carlo runs too. In an economy whose equity return is 5%, a fund of $100,000 is
+  $91,053 after eleven years of its 0.6% fee and 5% of grants, not $112,055. With the default economy, 7% a year, nothing
+  changes. `growth_pct: 7` keeps the fixed rate.
 - **Tax lots bought in the same year** are sold oldest first, by the month they were bought. A spec's lots of one year
   were sold lowest cost first, and `BrokerageAccount(lots=)` sold its lots in the order of the list. Of two $10,000 lots
   bought in February 2025 for $9,000 and in November 2025 for $6,000, a sale of $8,000 in June 2026 now has a long-term

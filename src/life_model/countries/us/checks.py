@@ -61,7 +61,6 @@ WARNING_CODES = (
     "pfic_simplified",
     "ss_earnings_over_wage_base",
     "ss_estimate_assumes_work",
-    "ss_fra_by_birth_year",
     "withholding_suggested",
 )
 
@@ -556,8 +555,8 @@ def check_pension_start(checker: Any, index: int, p: Any, path: str) -> None:
 
 
 def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
-    """Social Security: an earnings record from 1978 on and within each year's wage base, the birth-year full retirement
-    age for an older person, and a spousal benefit needs a spouse with Social Security, and an entry of one's own."""
+    """Social Security: an earnings record from 1978 on and within each year's wage base, and an entry for somebody whose
+    spouse has one."""
     from .spec_builders import FIRST_EARNINGS_YEAR
 
     ss = p.public_pension(SOCIAL_SECURITY)
@@ -591,24 +590,6 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             "use the statement's taxed Social Security earnings, not its Medicare earnings or gross pay.",
             "ss_earnings_over_wage_base",
         )
-    birth_year = int(p.birth.split("-")[0]) if p.birth is not None else checker.start - p.age
-    if not ss.fra_from_birth_year and birth_year < 1960:
-        checker.warn(
-            f"{ss_path}.fra_from_birth_year",
-            f"{p.name} was born in {birth_year}: the full retirement age for that birth year is below the "
-            "configured 67, so early reductions and delayed credits are off.",
-            "set fra_from_birth_year: true.",
-            "ss_fra_by_birth_year",
-        )
-    if ss.spousal_benefit:
-        spouse_ids = _spouse_ids(checker, p)
-        spouses = [q for q in checker.spec.people if q.id in spouse_ids]
-        if not spouses or all(q.public_pension(SOCIAL_SECURITY) is None for q in spouses):
-            checker.warn(
-                f"{ss_path}.spousal_benefit",
-                f"{p.name} has no spouse with Social Security, so there is no spousal benefit.",
-                code="unused_field",
-            )
 
 
 def check_no_entry(checker: Any, p: Any, path: str) -> None:
@@ -625,8 +606,8 @@ def check_no_entry(checker: Any, p: Any, path: str) -> None:
         f"{path}.public_pensions",
         f"{p.name} has no Social Security entry: no benefit of their own is modeled, nor the spousal benefit on "
         f"{spouses[0]}'s record. (A widow(er)'s benefit is paid without one.)",
-        "add {program: social_security, claim_age: ..., spousal_benefit: true} to the person's public_pensions, with an "
-        "earnings_history if they have one.",
+        "add {program: social_security, claim_age: ...} to the person's public_pensions, with an earnings_history "
+        "if they have one.",
         "no_spousal_benefit",
     )
 

@@ -1025,7 +1025,7 @@ class _Extractor:
                     id=self.item_id(daf),
                     name=daf.fund_name,
                     balance=daf.balance,
-                    growth_pct=daf.growth_rate,
+                    growth_pct=_growth(daf._growth_rate_override),
                     management_fee_pct=daf.management_fee,
                     distribution_pct=daf.distribution_rate,
                     **self.situs(daf),

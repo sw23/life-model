@@ -1446,8 +1446,9 @@ def rmd(balance: float, age: int) -> float:
 #: Social Security benefits (SSA-1099 box 5) of the retiree couple. INPUT, not tax law: the yearly
 #: benefit the engine's SSA formula pays for the spec's earnings records (that formula is verified
 #: against SSA's own worked examples in test_social_security). Each year's spec is a separate
-#: household (same ages, so different birth years and benefits). Pat's $30,000 is over the wage base in 1978-1981.
-RETIREE_BENEFITS = {2024: 52380.00, 2025: 53640.00, 2026: 55464.00, 2027: 58848.00}
+#: household (same ages, so different birth years and benefits). Pat's $30,000 is over the wage base in 1978-1981. Born
+#: 1949 to 1954, both have a full retirement age of 66 and claim at 67, with 12 months of delayed credits (8%).
+RETIREE_BENEFITS = {2024: 56568.00, 2025: 57936.00, 2026: 59892.00, 2027: 63564.00}
 
 
 def households(year: int) -> dict[str, dict]:

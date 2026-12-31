@@ -411,7 +411,7 @@ def marriage_fields(context: Any) -> dict[str, Any]:
     from .profile import us_record
 
     claims = [person.social_security for person in (context.person, context.item)]
-    spousal = [claim for claim in claims if claim is not None and claim.spousal_benefit]
+    spousal = [claim for claim in claims if claim is not None and claim.has_spousal_benefit]
     if spousal and all(claim.is_spousal_undated for claim in spousal):
         return {}
     records = [us_record(person) for person in (context.person, context.item)]

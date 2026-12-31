@@ -30,9 +30,10 @@ life-model validate my-models/household.yaml
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), or cannot
   tell whose a comment is (one above the dash of a home that becomes a `buy_home` event, beside other homes), it writes the
   file out again without comments, and says so.
-- The migration does not change results, with two exceptions, both under "Buying a home" below: a home with
-  `purchase: true`, and a purchase whose price was not all paid for. Every shipped example and golden household gives
-  identical output in both formats.
+- The migration does not change what a file says, with two exceptions, both under "Buying a home" below: a home with
+  `purchase: true`, and a purchase whose price was not all paid for.
+- What a file leaves to a default can change: some defaults are others than in 0.6.0. The migration lists the ones your file
+  leaves out, and writes none of them into it. See [Defaults that changed](#defaults-that-changed).
 - The validator is stricter than that of 0.6.0, so it can refuse a file that ran there, such as one with two plans for one
   account. [The codes and what to do](upgrading.md#the-validator-refuses-and-warns-of-more) are in Upgrading.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
@@ -107,6 +108,26 @@ list, `<<: [*a, *b]`.
 
 The same moves are made inside the events that hold a job, an account or a home (`change_job`, `add_account` and
 `buy_home`).
+
+(defaults-that-changed)=
+### Defaults that changed
+
+These fields have another default than in 0.6.0. A file that states a value keeps it. For one that leaves the field out, the
+results change, and the old value brings the old results back:
+
+| Field | In 0.6.0 | Now | To keep the old results |
+|---|---|---|---|
+| `spousal_benefit` of a `social_security` entry | `false` | `true` | `spousal_benefit: false` |
+| `fra_from_birth_year` of a `social_security` entry | `false` | `true` | `fra_from_birth_year: false` |
+| `maintenance_growth_pct`, `improvement_growth_pct` and `hoa_growth_pct` of a home's `expenses` | `0` | `economy` (inflation) | `0` for each |
+| `growth_pct` of a `daf` account | `7` | `economy` (the equity return) | `growth_pct: 7` |
+
+Social Security figures change for a couple in which one's own benefit is less than half the other's, and for people born
+before 1960, whose full retirement age is below 67 (for a widow(er)'s benefit, before 1962). Both rules are the law.
+[Upgrading](upgrading.md#changed-social-security) has an example. The costs of a home rise with inflation, 3% a year in the
+default economy, where they stayed the same. A donor-advised fund changes only where the equity return is not 7%, as in a
+Monte Carlo run. The warning `ss_fra_by_birth_year` is gone, and the migration takes
+its code out of `meta.accepted_warnings`.
 
 ### Public pensions
 

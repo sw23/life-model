@@ -128,7 +128,8 @@ events and **children's cost bands** (see the Child cost bands table in
 | `0` | No growth | No growth; this is the **core default** for `Spending` and `Salary` |
 
 Defaults differ between the spec and the core: the spec's spending `growth_pct` defaults to `0`
-(and the validator warns), its account growth to `"economy"`, its rent growth to `5`. See
+(and the validator warns), its account growth to `"economy"`, its rent growth to `5`. The costs of a home
+(property tax and insurance given in money, maintenance, improvements, HOA dues) follow inflation by default in both. See
 [constructor-cheatsheet.md](constructor-cheatsheet.md) for every silent default.
 
 ## What `None` means elsewhere
@@ -173,13 +174,15 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   rest of the first year, `age + 1` the year after). An event `at: {age: A}` fires in the month the
   person turns `A` (see [Ages](#ages) below).
 - `retirement_age` may be fractional (`59.5`); every job stops after the paycheck of the month it is
-  reached. Social Security claiming (`claim_age`, 62-70) defaults to the retirement age, and a claim before the
-  40th credit waits for the quarter of that credit. A widow(er)'s
-  benefit does not wait for that claim: it starts the month after the death, or at 60 (`survivor_claim_age` puts it
-  off), if the spouse who died had a `social_security` entry; the survivor needs none. The couple must have been married
-  for nine months, unless they have a child (`children[].other_parent` says so for one born before the wedding) or the
-  death was an accident (`accidental: true` on the `die` event; in the U.S. set it only for a death within three months
-  of the injury, of somebody who could be expected at the wedding to live nine months).
+  reached. Full retirement age goes by the year of birth (`fra_from_birth_year: false` takes 67 for
+  everyone). Social Security claiming (`claim_age`, 62-70) defaults to the retirement age, and a claim
+  before the 40th credit waits for the quarter of that credit. A widow(er)'s benefit does not wait for
+  that claim: it starts the month after the death, or at 60 (`survivor_claim_age` puts it off), if the
+  spouse who died had a `social_security` entry; the survivor needs none. The couple must have been
+  married for nine months, unless they have a child (`children[].other_parent` says so for one born
+  before the wedding) or the death was an accident (`accidental: true` on the `die` event; in the U.S.
+  set it only for a death within three months of the injury, of somebody who could be expected at the
+  wedding to live nine months).
 - Years are inclusive: a run covers `start_year` (from `meta.start`'s month, default January)
   through `end_year`'s December, `end_year - start_year + 1` reporting years. Output rows describe
   the year's flows and its year-end balances.

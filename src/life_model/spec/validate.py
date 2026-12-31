@@ -173,7 +173,8 @@ def _takes_cash(code: str) -> bool:
     return kind is not None and takes_cash_contributions(kind)
 
 
-#: Account kinds whose growth follows the economy when growth_pct is "economy".
+#: The household's own accounts whose growth follows the economy when growth_pct is "economy" (the money of a donor-advised
+#: fund is not the household's).
 _INVESTMENT_KINDS = (
     "brokerage",
     "401k",
@@ -1640,7 +1641,7 @@ class _SpecChecker:
             keys = [(f"{path}.allocation_pct", key) for key in (getattr(item, "allocation_pct", None) or {})]
             if isinstance(item, s.Trust):
                 keys.append((f"{path}.asset_class", item.asset_class))
-            if not keys and getattr(item, "allocation_pct", "") is None:
+            if not keys and (getattr(item, "allocation_pct", "") is None or isinstance(item, s.DonorAdvisedFund)):
                 keys.append((f"{path}.growth_pct", "equity"))  # no allocation: the home market's equity return
             home_checked = False
             for key_path, key in keys:

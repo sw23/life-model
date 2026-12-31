@@ -35,7 +35,7 @@ class TestSpreadOfAFundContribution(unittest.TestCase):
             BankAccount(abe, company="Bank", balance=balance, interest_pct=0, currency=currency)
             for currency, balance in banks
         ]
-        return model, DonorAdvisedFund(abe, "Fund", currency="USD"), accounts
+        return model, DonorAdvisedFund(abe, "Fund", growth_rate=7, currency="USD"), accounts
 
     def _posted(self, model) -> list[tuple[str, str, float]]:
         frame = model.ledger.to_frame()

@@ -179,8 +179,9 @@ def mortality_and_estate(seed: int = 7, start_year: int = 2026, years: int = 50)
     kid_job = Job(kid, company="Studio", role="Designer", salary=Salary(model, base_annual=110000, raise_pct=None))
     Job401kAccount(kid_job, pretax_contrib_pct=8, match_tiers=[(100, 4)])
     Pension(bob, company="Utility", vesting_years=5, benefit_annual=24000, cola_pct=2, survivor_pct=50)
-    SocialSecurity(bob, claim_age=70, earnings_history=EARNINGS_HISTORY)
-    SocialSecurity(sue, claim_age=67, earnings_history=EARNINGS_HISTORY[8:])
+    # One full retirement age for everyone, as in the reference run test_monthly_acceptance compares this one with.
+    SocialSecurity(bob, claim_age=70, earnings_history=EARNINGS_HISTORY, fra_from_birth_year=False)
+    SocialSecurity(sue, claim_age=67, earnings_history=EARNINGS_HISTORY[8:], fra_from_birth_year=False)
     LifeInsurance(bob, LifeInsuranceType.WHOLE, death_benefit=400000, premium_monthly=450)
     LifeInsurance(sue, LifeInsuranceType.TERM, death_benefit=250000, premium_monthly=90, term_years=15)
     Annuity(

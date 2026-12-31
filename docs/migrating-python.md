@@ -361,6 +361,13 @@ These keep their names and give something else:
   price, and 1.0 is the month the plan is made in. It can be set as before.
 - **`hsa.eligible_months(year)`** goes by the person the account was opened for, so an HSA inherited from a spouse gives
   the survivor no months.
+- **`SocialSecurity(...)`** pays the spousal benefit and goes by the full retirement age of the birth year:
+  `spousal_benefit` and `fra_from_birth_year` default to `True`, where they were `False`. Pass `False` for the old figures.
+- **`HomeExpenses(...)`** has maintenance, improvements and HOA dues grow with inflation: `maintenance_growth_pct`,
+  `improvement_growth_pct` and `hoa_growth_pct` default to `None`, where they were `0.0`. Pass `0` for costs that stay the
+  same.
+- **`DonorAdvisedFund(...)`** follows the economy's equity return: `growth_rate` defaults to `None`, where it was `7.0`. A
+  fund in another currency than the model's needs a series for it (`economy.currencies`), or a rate.
 - **`SocialSecurity.months_withheld`** is read-only.
 - **`roth_ira.receive_conversion(amount, taxable)`** returns the conversion's lot, where it returned nothing.
 - **`api.load_spec`, `run` and the other one-call functions** raise `SpecValidationError` for text that is not valid

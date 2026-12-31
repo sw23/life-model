@@ -2033,8 +2033,12 @@ class DonorAdvisedFund(SpecModel):
     id: Identifier | None = _id_field("account")
     name: str = spec_field("DAF", description="Fund name.", core="DonorAdvisedFund.fund_name")
     balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="DonorAdvisedFund.balance")
-    growth_pct: Percent = spec_field(
-        7.0, description="Annual return.", unit="percent", core="DonorAdvisedFund.growth_rate", fraction_up_to=0.25
+    growth_pct: GrowthPct = spec_field(
+        "economy",
+        description="Annual return; 'economy' follows the equity return.",
+        unit="percent",
+        core="DonorAdvisedFund.growth_rate",
+        fraction_up_to=0.25,
     )
     management_fee_pct: NonNegativePercent = spec_field(
         0.6, description="Annual fee.", unit="percent", core="DonorAdvisedFund.management_fee"
@@ -2705,7 +2709,7 @@ class HomeExpenses(SpecModel):
         0.0, description="Maintenance.", unit="money/year", core="HomeExpenses.maintenance_amount"
     )
     maintenance_growth_pct: GrowthPct = spec_field(
-        0.0,
+        "economy",
         description="Yearly increase of maintenance; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.maintenance_increase",
@@ -2718,7 +2722,7 @@ class HomeExpenses(SpecModel):
         core="HomeExpenses.improvement_amount",
     )
     improvement_growth_pct: GrowthPct = spec_field(
-        0.0,
+        "economy",
         description="Yearly increase of improvements; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.improvement_increase",
@@ -2731,7 +2735,7 @@ class HomeExpenses(SpecModel):
         core="HomeExpenses.hoa_amount",
     )
     hoa_growth_pct: GrowthPct = spec_field(
-        0.0,
+        "economy",
         description="Yearly increase of HOA dues; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.hoa_increase",
@@ -3187,16 +3191,16 @@ class SocialSecurity(SpecModel):
         core="SocialSecurity.pia_override",
     )
     spousal_benefit: bool = spec_field(
-        False,
+        True,
         description="Pay the spousal benefit once both spouses claim and a year after the wedding: half the spouse's PIA "
         "less the person's own (with its delayed credits), reduced for each month from its start to full retirement age. "
-        "A remarried widow(er) gets the larger of it and the survivor's benefit.",
+        "A remarried widow(er) gets the larger of it and the survivor's benefit. False leaves it out.",
         core="SocialSecurity.spousal_benefit",
     )
     fra_from_birth_year: bool = spec_field(
-        False,
-        description="Full retirement age by birth year (66 and 6 months for 1957, ...) instead of the configured "
-        "67 (the validator warns for births before 1960).",
+        True,
+        description="Full retirement age by birth year (66 and 6 months for 1957, ...; 67 from 1960 on). False: the "
+        "configured 67 for everyone.",
         core="SocialSecurity.fra_from_birth_year",
     )
     earnings_test: bool = spec_field(
