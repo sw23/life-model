@@ -122,6 +122,19 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         that depends on that tax cannot be asked in one."""
         return self.remaining_contribution_room()
 
+    def shares_room_with(self, other) -> bool:
+        """See :meth:`KindedAccount.shares_room_with`: by ``limit_group``."""
+        return self is other or (self.limit_group is not None and super().shares_room_with(other))
+
+    def planned_room(self, planned=()) -> float:
+        """See :meth:`KindedAccount.planned_room`: nothing for an IRA whose owner cannot have compensation."""
+        return super().planned_room(planned) if self._takes_household_money() else 0.0
+
+    def _takes_household_money(self) -> bool:
+        """Whether the account takes a contribution from a household account this year: an IRA only while its owner may have
+        compensation (:func:`~life_model.countries.us.compensation.may_have_compensation`)."""
+        return self.limit_group != US_IRA_LIMIT.limit_group or may_have_compensation(self.person)
+
     def sibling_contributions_ytd(self) -> float:
         """Contributions made this year to the owner's other accounts in the same ``limit_group``.
 
@@ -150,8 +163,7 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         """
         if amount <= 0:
             return 0.0
-        is_ira = self.limit_group == US_IRA_LIMIT.limit_group
-        if is_ira and from_account is not None and not may_have_compensation(self.person):
+        if from_account is not None and not self._takes_household_money():
             return 0.0
         ledger = self.model.ledger
         if ledger.converts(from_account, self):

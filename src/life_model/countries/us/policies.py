@@ -15,6 +15,7 @@
 ``life_model.policies`` answers these names too (their legacy import path).
 """
 
+import math
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -64,6 +65,11 @@ class RothConversionPolicy:
         self.target = target
         self.until_age = until_age
 
+    @property
+    def fills_bracket(self) -> bool:
+        """Whether the amount depends on the return's other income of the year, a spouse's conversion included."""
+        return self.fill_bracket_pct is not None
+
     def __repr__(self) -> str:
         what = (
             f"fill_bracket_pct={self.fill_bracket_pct:g}"
@@ -88,11 +94,13 @@ class RothConversionPolicy:
 
 def bracket_top(person: "Person", rate_pct: float) -> float:
     """The top of the ordinary bracket taxed at ``rate_pct`` for ``person``'s return this year (taxable
-    income dollars)."""
+    income dollars). The highest bracket has none (``ValueError``)."""
     from .tax.federal import get_federal_tax_brackets
 
     for low, high, rate in get_federal_tax_brackets(us_return_of(person).filing_status, person.model.year_config):
         if abs(rate - rate_pct) < 1e-9:
+            if math.isinf(high):
+                raise ValueError(f"the {rate_pct:g}% bracket is the top one, which has no top to fill to")
             return float(high)
     raise ValueError(f"no {rate_pct:g}% bracket for this return")
 

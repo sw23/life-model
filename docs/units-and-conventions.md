@@ -14,9 +14,21 @@ a spec, and say so when you present the assumptions.
 | Output rate columns (`Marginal Rate`) and `TaxReturn.marginal_rate` / `effective_rate` | Percent | `22.0` |
 | Stock vesting schedules in the spec (`vesting_schedule_pct`) | Percent per year (the builder divides by 100 for the core `VestingSchedule`, which takes fractions) | `[25, 25, 25, 25]` |
 
-The spec validator warns ("did you mean 4.5?") when a field whose real-world values are normally
-above 1 (growth, contribution and interest rates) gets a value between 0 and 1. A genuinely small
-rate (a 0.5% savings account) is fine: those fields are not flagged.
+The spec validator warns ("did you mean 4.5?") when a percent looks like a fraction, in a list too (`raises`, a
+year-by-year path when every year looks like one). The limit fits the field:
+
+- a yearly growth and a loan's rate (`raise_pct`, `growth_pct`, `hoa_growth_pct`, `rate_pct`, inflation), the width of a
+  match tier and the cost of selling a home: up to 0.25, so a real 0.5% is quiet;
+- one year's raise in `raises`, a card's rate, equity returns and home appreciation: up to 0.5 (a raise of 50%, a fall of 30%);
+- shares of pay (`pretax_contrib_pct`, `pay_pct`, `bonus_pct`) and a `change_pct`: anything below 1;
+- other shares (`benefit_pct`, `coinsurance_pct`, `survivor_pct`): 1 too; a multiple (a spending `schedule`, an employer's
+  `match_pct`): up to 2;
+- a percent that is often small in earnest: only well below its real values (`property_tax_pct` up to 0.05, a CD's
+  `rate_pct` below 0.1).
+
+Rates that are often tiny are not flagged: a bank's interest, fund and management fees. A small percent that is meant is kept
+by its place in `meta.accepted_warnings`, `- fraction_percent@people[alex].jobs[main].raise_pct`; without the place the code
+accepts every one, a later mistake included.
 
 ## Periods: annual vs monthly
 

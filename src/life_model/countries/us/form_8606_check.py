@@ -103,7 +103,8 @@ class _Books:
     #: By ``unique_id``: the contributions deducted since the age of 70½ that had not offset a gift at the year's start, and
     #: at its end.
     offsets: "tuple[dict[int, float], dict[int, float]]" = field(default_factory=lambda: ({}, {}))
-    #: The accounts whose basis came with a split of the late owner's among several forms, for which there is no rule.
+    #: The accounts whose basis came with a split of the late owner's among several forms (by the value of each IRA at the
+    #: death: :func:`~.person_rules.divide_ira_basis`), which is not figured here.
     split: "set[int]" = field(default_factory=set)
 
     def of(self, account: Any, since: float, until: float) -> "Iterator[tuple[Any, bool]]":
@@ -208,7 +209,7 @@ def _compare(
         left -= min(left, amount)
     basis = sum(in_each) - early
     if any(id(account) in books.split for account in accounts):
-        # Nothing says how it was divided: what the form had, when the accounts still show it.
+        # How it was divided is not figured here: what the form had, when the accounts still show it.
         if until < _END:
             if not own:
                 return []

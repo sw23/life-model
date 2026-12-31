@@ -13,21 +13,22 @@ so households written in Python get them as well.
 Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 
 Errors (the builder refuses to build): schema errors, a key given twice in the text of a file, unknown state pack,
-person without a bank account, negative balance, a tax basis above its balance, a home purchase whose price the mortgage
-and the down payment do not cover, event before the start year or before the event that adds what it names, a run, a job
-or a contribution plan that ends before it starts, ``retirement_age < age`` for a person who still has a job, Social
-Security claim age below 62, a ``not_yet_supported`` field set, duplicate ids and dangling references.
+person without a bank account, negative balance, a home purchase whose price the mortgage and the down payment do not
+cover, event before the start year or before the event that adds what it names, a run, a job or a contribution plan that
+ends before it starts, two contribution plans for one account, a wedding to oneself or of somebody with a living spouse,
+``retirement_age < age`` for a person who still has a job, Social Security claim age below 62, a ``not_yet_supported``
+field set, an accepted warning code that no warning has, duplicate ids and dangling references.
 
 Warnings: fraction-looking percent, two unmarried adults in one family, every investment account
 on fixed growth (Monte Carlo becomes a no-op for them), mortgage term/origination/balance
 inconsistent, rent left at the 5% core default, spending or salary with 0% growth, a bank account
 standing in for bonds/CDs/Treasuries, several bank accounts without a primary, an event after the
-end year, a dependent-care FSA with no child under 13, a child whose income is over the Form 8814
-limit (the child's own return is not modeled).
+end year, a field that another one makes useless, a dependent-care FSA with no child under 13, a child whose income is
+over the Form 8814 limit (the child's own return is not modeled). :data:`WARNING_CODES` has the code of each.
 """
 
+import difflib
 import functools
-import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -56,7 +57,8 @@ from ..currency import UnknownCurrencyError, format_amount, format_money, get_cu
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
-from .firing import ADDED, FiringOrder, account_targets, event_items, event_targets
+from .accepted import accepted_place
+from .firing import ADDED, FiringOrder, account_targets, along, event_items, event_targets
 from .residence import (
     SpecResidence,
     ambiguous_region,
@@ -66,6 +68,7 @@ from .residence import (
     residences,
 )
 from .text import DuplicateKeyError, read_text
+from .unused import unused_fields
 
 if TYPE_CHECKING:
     from ..debt.terms import LoanTerms
@@ -86,6 +89,64 @@ ASSUMPTION_CODES = frozenset(
         "no_end_of_life_costs",
         "cash_not_invested",
         "ss_estimate_assumes_work",
+    }
+)
+
+#: The constant of each economic rate, and the field that has its mean in stochastic mode.
+_MEANS = {
+    "inflation_pct": "inflation_mean_pct",
+    "wage_growth_pct": "wage_growth_mean_pct",
+    "equity_return_pct": "equity_mean_pct",
+    "bond_return_pct": "bond_mean_pct",
+    "cash_yield_pct": "cash_yield_mean_pct",
+    "home_appreciation_pct": "home_appreciation_mean_pct",
+}
+
+#: The codes of the validator's own warnings; a country's are its fragment's (``SpecFragment.warning_codes``). They are what
+#: ``meta.accepted_warnings`` can name (:func:`warning_codes`), so one that no warning has any more is renamed or dropped by
+#: ``life-model migrate``.
+WARNING_CODES = frozenset(
+    {
+        "allocation_ignored",
+        "birth_assumed",
+        "bonds_as_bank",
+        "bridge_without_repayment",
+        "cash_not_invested",
+        "child_birth_month_assumed",
+        "citizenship_unspecified",
+        "contribution_plan_never_runs",
+        "default_child_costs",
+        "default_rent_growth",
+        "event_after_end",
+        "event_home_purchase_year",
+        "financed_fee",
+        "fixed_growth",
+        "foreign_account_default_treatment",
+        "fraction_percent",
+        "health_coverage_gap",
+        "inherited_basis_over_balance",
+        "ltc_policy_without_care",
+        "marriage_after_death",
+        "marriage_while_married",
+        "missing_cash_yield",
+        "missing_fixed_income_series",
+        "mortgage_inconsistent",
+        "no_disability_policy",
+        "no_end_of_life_costs",
+        "no_mortality_table",
+        "no_primary_bank",
+        "no_property_rules",
+        "no_public_health_model",
+        "opening_room_not_used",
+        "prior_residence_too_long",
+        "release_after_run",
+        "spending_converted_on_move",
+        "unmarried_adults",
+        "unmatched_accepted_warning",
+        "unused_economy",
+        "unused_field",
+        "unused_withdrawal_floor",
+        "zero_growth",
     }
 )
 
@@ -159,6 +220,11 @@ def errors(findings: list[Finding]) -> list[Finding]:
     return [f for f in findings if f.level == ERROR]
 
 
+def warning_codes() -> frozenset[str]:
+    """Every code a warning can have: the validator's own and each registered country's."""
+    return WARNING_CODES.union(*(fragment.warning_codes for fragment in fragments.fragments()))
+
+
 def warnings_of(findings: list[Finding]) -> list[Finding]:
     """The warning-level findings."""
     return [f for f in findings if f.level == WARNING]
@@ -226,20 +292,41 @@ def not_yet_supported_findings(spec: s.HouseholdSpec) -> list[Finding]:
     return findings
 
 
+def _percents(value: Any, path: str) -> list[tuple[str, float]]:
+    """The percents in the value of a percent field, each with its path: a number, a range, or the second of each pair of a
+    list of them (``raises``, a spending ``schedule``)."""
+    if isinstance(value, (list, tuple)):
+        pairs = isinstance(value, list)
+        items = [(f"{path}[{k}][1]" if pairs else f"{path}[{k}]", x[1] if pairs else x) for k, x in enumerate(value)]
+    else:
+        items = [(path, value)]
+    return [(at, x) for at, x in items if isinstance(x, (int, float)) and not isinstance(x, bool)]
+
+
 def fraction_percent_findings(spec: s.HouseholdSpec) -> list[Finding]:
-    """Warn for ``_pct`` fields holding a fraction where the typical value is above 1, or 1 where all of something is
-    typical."""
+    """Warn for percents that look like fractions: a value within the limit of its field (``typical_above_one``, below 1;
+    ``fraction_up_to``), and a yearly path of an economic rate that never leaves the limit of the rate."""
     findings: list[Finding] = []
+
+    def looks(value: float, extra: dict) -> bool:
+        limit = extra.get(s.FRACTION_LIMIT_KEY)
+        if limit is not None:
+            return 0 < abs(value) <= limit
+        return bool(extra.get(s.ABOVE_ONE_KEY)) and 0 < abs(value) < 1
+
     for path, model in _walk(spec, ""):
-        for name, info in type(model).model_fields.items():
+        fields = type(model).model_fields
+        for name, info in fields.items():
             extra = _extra(info)
-            if not extra.get(s.ABOVE_ONE_KEY):
-                continue
-            value = getattr(model, name)
-            if not isinstance(value, (int, float)) or isinstance(value, bool):
-                continue
-            if 0 < value < 1 or (value == 1 and extra.get(s.DOUBTFUL_ONE_KEY)):
-                findings.append(_fraction_finding(f"{path}.{name}" if path else name, value))
+            if extra.get(s.ABOVE_ONE_KEY) or s.FRACTION_LIMIT_KEY in extra:
+                for at, value in _percents(getattr(model, name), f"{path}.{name}" if path else name):
+                    if looks(value, extra):
+                        findings.append(_fraction_finding(at, value))
+        if isinstance(model, s.Economy | s.CurrencyEconomy):
+            for rate, years in (model.paths or {}).items():
+                values = [value for value in years.values() if value]
+                if values and all(looks(value, _extra(fields[rate])) for value in values):
+                    findings.append(_fraction_finding(f"{path}.paths.{rate}", max(values, key=abs)))
     return findings
 
 
@@ -247,7 +334,8 @@ def _fraction_finding(path: str, value: float) -> Finding:
     return Finding(
         WARNING,
         path,
-        f"{value:g} looks like a fraction; percent fields take 4.5 for 4.5%, so this is {value:g}%.",
+        f"{value:g} looks like a {'fraction' if abs(value) <= 1 else 'multiple'}; percent fields take 4.5 for 4.5%, so this is "
+        f"{value:g}%.",
         f"did you mean {value * 100:g}?",
         "fraction_percent",
     )
@@ -256,20 +344,53 @@ def _fraction_finding(path: str, value: float) -> Finding:
 # --- Spec validation -----------------------------------------------------------------------------
 
 
+#: How Pydantic names a type of a field that takes several (``constrained-float``, ``literal['economy']``).
+_TYPE_NAME = re.compile(
+    r"(constrained|function|lax|is|json)-|(literal|list|tuple|dict|union|nullable)\[|(int|float|str|bool|date|none)$"
+)
+
+
+def _of_kinds(name: Any) -> bool:
+    """Whether the items of the list ``name`` are of several models: Pydantic then puts the one it chose after the index."""
+    if name in ("debts", "giving", "housing", "insurance", "jobs"):
+        return True
+    unions = {
+        "accounts": s.Account,
+        "documents": s.Document,
+        "events": s.Event,
+        "public_pensions": s.PublicPension,
+        "tax_elections": s.Election,
+    }
+    return name in unions and not isinstance(unions[name], type)  # (the packs' models: one alone is no union)
+
+
+def _location(parts: tuple, in_file: bool) -> str:
+    """The path in the file of the schema error at Pydantic's ``parts``: without the model it chose for an item
+    (``accounts, 0, bank, balance``) or the type it tried for a field (``interest_pct, constrained-float``), which are not keys
+    of the file. ``in_file``: whether the last part is a key that the file has (an unknown one)."""
+    path = ""
+    for i, part in enumerate(parts):
+        if isinstance(part, int):
+            path += f"[{part}]"
+            continue
+        if not (in_file and i == len(parts) - 1):
+            if i > 1 and isinstance(parts[i - 1], int) and _of_kinds(parts[i - 2]):
+                continue
+            if parts[i - 1] == "account" and "add_account" in parts[:i] or (i == 0 and part in s.EVENT_ACTIONS):
+                continue
+            if _TYPE_NAME.match(part) or isinstance(getattr(s, part, None), type):
+                continue
+        path += f".{part}" if path else part
+    return path or "(root)"
+
+
 def _schema_findings(error: ValidationError) -> list[Finding]:
-    findings = []
-    for err in error.errors():
-        loc = ""
-        parts = err["loc"]
-        for i, part in enumerate(parts):
-            if part == "job" and i > 1 and parts[i - 2] == "jobs":
-                continue  # the tag of an item of jobs without a kind: not a field of the file
-            if isinstance(part, int):
-                loc += f"[{part}]"
-            else:
-                loc += f".{part}" if loc else str(part)
-        findings.append(Finding(ERROR, loc or "(root)", err["msg"], None, f"schema.{err['type']}"))
-    return findings
+    return [
+        Finding(
+            ERROR, _location(err["loc"], err["type"] == "extra_forbidden"), err["msg"], None, f"schema.{err['type']}"
+        )
+        for err in error.errors()
+    ]
 
 
 def duplicate_key(error: DuplicateKeyError) -> Finding:
@@ -289,8 +410,8 @@ def validate_spec(
     """Validate a spec (a ``HouseholdSpec``, a dict, or JSON text); returns every finding.
 
     Raw data that fails the schema returns the schema errors (the semantic checks need a valid
-    spec). ``config`` supplies the state packs and Social Security ages (packaged defaults when
-    None). Warnings whose code is in ``meta.accepted_warnings`` are dropped unless
+    spec). ``config`` supplies the state packs, ages and limits (packaged defaults when None), with ``meta.scenario``
+    applied, as the run has them. Warnings whose code is in ``meta.accepted_warnings`` are dropped unless
     ``include_accepted``; the assumption warnings (:data:`ASSUMPTION_CODES`) are returned only with
     ``include_assumptions``. The last ``live_events`` of the events are those applied to a running model
     (:mod:`life_model.spec.live`): of the events of one day they fire last, in the order listed.
@@ -311,17 +432,74 @@ def validate_spec(
             )
         except ValidationError as error:
             return _schema_findings(error)
-    config = config or default_financial_config()
+    config, refused = _run_config(spec, config or default_financial_config())
     findings: list[Finding] = []
     findings += not_yet_supported_findings(spec)
     findings += fraction_percent_findings(spec)
     findings += _SpecChecker(spec, config, live_events).run()
+    if refused is not None and not any(f.path == "meta.scenario" for f in findings):
+        findings.append(Finding(ERROR, "meta.scenario", refused, "correct the scenario's file.", "invalid_scenario"))
+    findings += _unknown_codes(spec, {f.code for f in findings if f.level == WARNING})
+    findings += _unmatched_places(spec, [f for f in findings if f.level == WARNING])
     if not include_assumptions:
         findings = [f for f in findings if f.code not in ASSUMPTION_CODES]
     if not include_accepted:
-        accepted = set(spec.meta.accepted_warnings or ())
-        findings = [f for f in findings if not (f.level == WARNING and f.code in accepted)]
+        accepted = {accepted_place(entry, spec)[:2] for entry in spec.meta.accepted_warnings or ()}
+        findings = [f for f in findings if f.level != WARNING or accepted.isdisjoint({(f.code, ""), (f.code, f.path)})]
     return findings
+
+
+def _run_config(spec: s.HouseholdSpec, config: FinancialConfig) -> tuple[FinancialConfig, str | None]:
+    """The config a run of ``spec`` has: ``config`` with ``meta.scenario`` applied (a copy; the config of a model that is
+    built has it already), and why the scenario cannot be applied, if so. An unknown name leaves ``config`` as it is."""
+    scenario = spec.meta.scenario
+    if scenario is None or scenario == config.scenario:
+        return config, None
+    try:
+        return config.with_scenario(scenario), None
+    except (KeyError, FileNotFoundError):
+        return config, None  # life_model.api reports it
+    except ValueError as error:
+        return config, str(error)
+
+
+def _unknown_codes(spec: s.HouseholdSpec, found: set[str]) -> list[Finding]:
+    """An error for each of ``meta.accepted_warnings`` whose code is that of no warning (``found``: those of this spec's
+    warnings), which would accept nothing."""
+    known = warning_codes()
+    unknown = []
+    for code in dict.fromkeys(entry.partition("@")[0] for entry in spec.meta.accepted_warnings or ()):
+        if code in known or code in found:
+            continue
+        like = difflib.get_close_matches(code, sorted(known), n=1)
+        fix = f"did you mean {like[0]}?" if like else "remove it, or use a code 'life-model validate --json' shows."
+        message = f"no warning has the code {code!r} (an error cannot be accepted, only corrected)."
+        unknown.append(Finding(ERROR, "meta.accepted_warnings", message, fix, "unknown_warning_code"))
+    return unknown
+
+
+def _unmatched_places(spec: s.HouseholdSpec, warnings: list[Finding]) -> list[Finding]:
+    """A warning for each ``code@path`` of ``meta.accepted_warnings`` that accepts nothing: the household has no such place, or the
+    warning is of something further down the path. (One whose warning is gone is no mistake.)"""
+    unmatched = []
+    for entry in spec.meta.accepted_warnings or ():
+        place = accepted_place(entry, spec)
+        paths = [f.path for f in warnings if f.code == place.code]
+        within = [path for path in paths if path.startswith((f"{place.path}.", f"{place.path}["))]
+        if not place.path or place.path in paths or (place.exists and not within):
+            continue
+        why = (
+            "names only the start of a warning's path"
+            if place.exists
+            else "names a place that the household does not have"
+        )
+        near = within or paths
+        fix = (
+            f"give the whole path ({', '.join(near[:3])}), or remove it." if near else "correct the path, or remove it."
+        )
+        message = f"{entry!r} accepts no warning: it {why}."
+        unmatched.append(Finding(WARNING, "meta.accepted_warnings", message, fix, "unmatched_accepted_warning"))
+    return unmatched
 
 
 def _taxes_citizens_abroad(country: str) -> bool:
@@ -375,6 +553,12 @@ class _SpecChecker:
         self.person_index = {p.id: i for i, p in enumerate(spec.people)}
         #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
         self.missing_pairs: set[frozenset[str]] = set()
+        #: The month of each event asked for (by its ``id()``), of :meth:`event_month`.
+        #: What the events' dates resolve to, by their ``id()`` (:func:`~life_model.spec.firing.along`).
+        self._years: dict[int, int | None] = {}
+        self._months: dict[int, int | None] = {}
+        self._days: dict[int, int | None] = {}
+        self._depths: dict[int, int] = {}
 
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
@@ -419,6 +603,8 @@ class _SpecChecker:
         self.check_cost_levels()
         self.check_cash_sweep()
         self.check_withdrawal_floors()
+        self.check_unused_fields()
+        self.check_unused_economy()
         self.check_fragments()
         return self.findings
 
@@ -629,6 +815,131 @@ class _SpecChecker:
                     "unused_withdrawal_floor",
                 )
 
+    def check_unused_fields(self) -> None:
+        """Warn of each field that is given and changes nothing (``unused_field``; :mod:`life_model.spec.unused`)."""
+        for path, item in _walk(self.spec, ""):
+            for field, message, fix in unused_fields(item):
+                self.warn(path if field is None else f"{path}.{field}", message, fix, "unused_field")
+        for i, p in enumerate(self.spec.people):
+            care = p.healthcare
+            if care is None or not (care.medical_costs or care.medical_costs_annual is not None):
+                self.check_cost_sharing(p, f"people[{i}]")
+            for path, account, _ in self.accounts_of(p):
+                if isinstance(account, s.Job401k) and account.job is not None:
+                    self.check_401k_terms(account, p, path)
+                if isinstance(account, s.Pension) and account.payout_start is None and account.normal_retirement_age:
+                    starts = account.start_age
+                    if starts is None or not p.age < starts < account.normal_retirement_age:
+                        continue  # (one already paying can state it: benefit_annual is what it pays)
+                    if not account.early_retirement_reduction_pct:
+                        self.warn(
+                            f"{path}.normal_retirement_age",
+                            "normal_retirement_age is not used: without early_retirement_reduction_pct a benefit that starts "
+                            f"before it, at {starts:g}, is paid in full.",
+                            "give early_retirement_reduction_pct, or leave normal_retirement_age out when benefit_annual is "
+                            f"what the pension pays from {starts:g}.",
+                            "unused_field",
+                        )
+
+    def check_cost_sharing(self, p: s.Person, path: str) -> None:
+        """Warn of the cost sharing of the health policies of ``p``, whose medical costs are not simulated."""
+        for k, policy in enumerate(p.insurance):
+            if not isinstance(policy, s.HealthInsurance):
+                continue
+            for field in ("oop_max_annual", "coinsurance_pct"):
+                if getattr(policy, field) is not None:
+                    self.warn(
+                        f"{path}.insurance[{k}].{field}",
+                        f"{field} is not used: it limits {p.name}'s medical costs, and healthcare does not simulate them.",
+                        "set healthcare: {medical_costs: true}, or leave it out.",
+                        "unused_field",
+                    )
+
+    def check_401k_terms(self, account: s.Job401k, p: s.Person, path: str) -> None:
+        """Warn of the terms of ``p``'s 401(k) that nothing contributed, or no balance, makes useless."""
+
+        def contributed(*buckets: str) -> bool:
+            """Whether something goes into ``buckets``: by the account, a plan or an event to come."""
+            if any(getattr(account, f"{bucket}_contrib_pct") for bucket in buckets):
+                return True
+            changes = [event for event in self.spec.events if isinstance(event, s.ChangeContributionEvent)]
+            return account.id is not None and any(
+                one.account == account.id and (one.bucket or "pretax") in buckets
+                for one in (*(p.contribution_plans or ()), *changes)
+            )
+
+        found = []
+        if account.match_tiers and not contributed("pretax", "roth"):
+            fix = "give pretax_contrib_pct or roth_contrib_pct, or a contribution plan."
+            found.append(("match_tiers", "nothing is contributed, so the employer matches nothing", fix))
+        if account.match_vesting_years and not account.match_tiers:
+            found.append(("match_vesting_years", "the plan has no match_tiers", "give match_tiers, or leave it out."))
+        if account.in_plan_roth_conversion and not contributed("after_tax"):
+            fix = "give after_tax_contrib_pct, or leave it out."
+            found.append(("in_plan_roth_conversion", "nothing is contributed after tax", fix))
+        for name in ("roth", "after_tax"):
+            if getattr(account, f"{name}_basis") and not getattr(account, f"{name}_balance"):
+                fix = f"give {name}_balance, or leave it out."
+                found.append((f"{name}_basis", f"there is no {name}_balance that it is a part of", fix))
+        for k, plan in enumerate(p.contribution_plans or ()):
+            if account.id is not None and plan.account == account.id and plan.months not in (12, [*range(1, 13)]):
+                self.warn(
+                    f"people[{self.spec.people.index(p)}].contribution_plans[{k}].months",
+                    "months is not used: a 401(k)'s contribution is a percent of every paycheck.",
+                    "leave it out, or bound the plan with start and end.",
+                    "unused_field",
+                )
+        for field, why, fix in found:
+            self.warn(f"{path}.{field}", f"{field} is not used: {why}.", fix, "unused_field")
+
+    def check_unused_economy(self) -> None:
+        """Warn of a path or of the parameters of random draws in a run whose economy has another mode, and of constants
+        beside ``mode: stochastic`` (``unused_economy``)."""
+        economy = self.spec.economy
+        if economy is None:
+            return
+        base, scenario = self.config.base.economy, self._scenario_economy()
+        blocks: list[tuple[str, s.Economy | s.CurrencyEconomy, str]]
+        blocks = [("economy", economy, economy.mode or scenario.get("mode") or base.mode)]
+        overlays = scenario.get("currencies") or {}
+        for code, block in (economy.currencies or {}).items():
+            current = base.currencies.get(code) or CurrencyEconomyConfig()
+            mode = block.mode or (overlays.get(code) or {}).get("mode") or current.mode
+            blocks.append((f"economy.currencies.{code}", block, mode))
+        for path, block, mode in blocks:
+            if block.paths and mode != "path":
+                self._unused_economy(f"{path}.paths", mode, "path")
+            if mode != "stochastic":
+                if block.stochastic is not None and block.stochastic.model_dump(exclude_none=True):
+                    self._unused_economy(f"{path}.stochastic", mode, "stochastic")
+            elif block.mode is not None:
+                for name, mean in _MEANS.items():
+                    if getattr(block, name) is not None:
+                        self.warn(
+                            f"{path}.{name}",
+                            f"{name} is not used: with mode: stochastic the rate is drawn around {mean}.",
+                            f"give stochastic: {{{mean}: {getattr(block, name):g}}}.",
+                            "unused_economy",
+                        )
+        for key, pair in ((economy.fx.pairs or {}) if economy.fx is not None else {}).items():
+            current = base.fx.pairs.get(key)
+            mode = pair.mode or (current.mode if current is not None else "fixed")
+            path = f"economy.fx.pairs[{key!r}]"
+            if pair.paths and mode != "path":
+                self._unused_economy(f"{path}.paths", mode, "path")
+            for name in ("volatility_pct", "equity_correlation"):
+                if getattr(pair, name) and mode != "stochastic":
+                    self._unused_economy(f"{path}.{name}", mode, "stochastic")
+
+    def _unused_economy(self, path: str, mode: str, needed: str) -> None:
+        self.warn(
+            path,
+            f"{path.rsplit('.', 1)[-1]} is not used: the mode is {mode}.",
+            f"set mode: {needed} beside it, or leave it out"
+            + (" (a run with a scenario that draws the economy uses it)." if needed == "stochastic" else "."),
+            "unused_economy",
+        )
+
     def check_children(self) -> None:
         """Warn about every child-cost band a child gets by default (the parent's residence country's cost levels at
         the start; they come on top of the person's spending, which excludes modeled child costs), and about
@@ -778,7 +1089,7 @@ class _SpecChecker:
 
         for i, p in enumerate(self.spec.people):
             claim(p.id, f"people[{i}].id")
-            for collection in ("jobs", "accounts", "debts", "housing", "insurance", "giving", "children"):
+            for collection in ("jobs", "accounts", "debts", "housing", "insurance", "giving", "children", "dependents"):
                 for j, item in enumerate(getattr(p, collection)):
                     claim(item.id, f"people[{i}].{collection}[{j}].id")
         for i, event in enumerate(self.spec.events):
@@ -2002,7 +2313,6 @@ class _SpecChecker:
             for where, account, entered in self.accounts_of(p):
                 self.check_account_refs(account, where, job_ids, child_ids)
                 self.check_account_rules(account, where, entered)
-                self.check_basis(account, where, self.item_currency(account, p))
             self.check_policies(p, path)
             self.at("person:policies", i, p, path)
             for j, item in enumerate(p.housing):
@@ -2119,22 +2429,11 @@ class _SpecChecker:
         start, None without a marriage. The run skips a wedding with somebody who has died."""
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         found: list[tuple] = []
-
-        def weds(spouses: tuple[str, str], order: tuple) -> None:
-            other = spouses[1] if spouses[0] == p.id else spouses[0]
-            if not order or not self.dies_by(other, order[:2], by_id):
-                found.append(order)
-
-        for marriage in self.spec.relationships.marriages:
-            if p.id in marriage.spouses:
-                year = marriage.year
-                # (A later one is compiled as the first event of its year.)
-                weds(marriage.spouses, () if year is None or year <= self.start else (year, 1, 0))
-        for event in self.spec.events:
-            if isinstance(event, s.MarryEvent) and p.id in (event.person, event.spouse):
-                order = self.firing_order(event)
-                if order is not None:
-                    weds((event.person, event.spouse), order)
+        for order, _, spouses in self.weddings():
+            if p.id in spouses:
+                other = spouses[1] if spouses[0] == p.id else spouses[0]
+                if not order or not self.dies_by(other, order[:2], by_id):
+                    found.append(order)
         return min(found, default=None)
 
     def check_second_life(self, account: s.Annuity, p: s.Person, path: str, entered: tuple[int, int]) -> None:
@@ -2350,37 +2649,6 @@ class _SpecChecker:
                     "grant_without_value",
                 )
 
-    def check_basis(self, account, path: str, currency: str | None) -> None:
-        """The after-tax money in an account is part of its balance (``basis_over_balance``): the model keeps no loss."""
-        parts: list[tuple[str, float]] = []  # each basis field, and the most it can be
-        if isinstance(account, s.RothIRA):
-            converted = account.conversion_basis or 0.0
-            parts = [("conversion_basis", account.balance)]
-            if converted <= account.balance:
-                parts.append(("contribution_basis", account.balance - converted))
-        elif isinstance(account, s.TraditionalIRA):
-            parts = [("nondeductible_basis", account.balance)]
-        elif isinstance(account, s.Job401k):
-            parts = [("roth_basis", account.roth_balance), ("after_tax_basis", account.after_tax_balance or 0.0)]
-        elif isinstance(account, s.Plan529 | s.HealthSavingsAccount | s.RegisteredAccount):
-            parts = [("basis", account.balance)]
-        for field, most in parts:
-            basis = getattr(account, field)
-            if basis is None or basis <= most + 1e-9:
-                continue
-            whole = "the balance" if field != "contribution_basis" else "the balance less conversion_basis"
-            # Written to the cent and rounded down, so that what the fix says to enter is not above the balance.
-            scale = 10 ** (2 if currency is None else get_currency(currency).decimals)
-            enter = format_money(math.floor(most * scale + 1e-6) / scale, currency, cents=True)
-            self.error(
-                f"{path}.{field}",
-                f"{field} {format_money(basis, currency, cents=True)} is more than {whole}, {enter}: the model does not keep a "
-                "loss.",
-                f"after a loss enter {enter} (nothing in the account is then taxed as earnings); "
-                "otherwise check both against the statement.",
-                "basis_over_balance",
-            )
-
     def check_account_rules(self, account, path: str, entered: tuple[int, int]) -> None:
         """Account rules: a standalone 401k takes no contributions or match; an allocation sums to 100 and
         needs growth to follow the economy; earmarked cash is released after it is there, in the month ``entered``."""
@@ -2441,6 +2709,7 @@ class _SpecChecker:
         from ..account.rules import find_kind, has_room
 
         accounts = self._person_accounts(p)
+        first: dict[tuple[str, str | None], int] = {}
         for k, plan in enumerate(p.contribution_plans or ()):
             ppath = f"{path}.contribution_plans[{k}]"
             account = accounts.get(plan.account)
@@ -2460,6 +2729,15 @@ class _SpecChecker:
                         f"{p.name} has no business of their own to contribute from (a job with kind: self_employed).",
                     )
                 continue  # the plans a business can have are its country's: a pack's check
+            into = (plan.account, (plan.bucket or "pretax") if kind == "401k" else None)
+            if first.setdefault(into, k) != k:
+                self.error(
+                    ppath,
+                    f"{p.name} already has a plan for {plan.account!r} (contribution_plans[{first[into]}]): an account has one, "
+                    "and this one would replace it.",
+                    "join the two, with a change_contribution event for an amount that changes later.",
+                    "duplicate_contribution_plan",
+                )
             if kind in ("pension", "annuity", "inherited_pretax", "inherited_roth", "trust", "daf", "cash_reserve"):
                 self.error(f"{ppath}.account", f"recurring contributions to a {kind} account are not supported.")
             if kind == "401k":
@@ -2601,7 +2879,7 @@ class _SpecChecker:
         with them; amounts are written in ``currency`` (the mortgage's)."""
         from datetime import date
 
-        from ..debt.terms import mortgage_rate_on_monthly_basis
+        from ..debt.terms import amortizing_payment, mortgage_rate_on_monthly_basis
 
         if m.prepayment_privilege is not None:
             from .builder import prepayment_privilege
@@ -2619,7 +2897,7 @@ class _SpecChecker:
             return terms  # statement inputs: resolved (and checked) above
         rate_pct = mortgage_rate_on_monthly_basis(m.rate_pct, m.rate_compounding)
         # A new loan: its payment is the amortized one, unless the statement's includes escrow.
-        payment = _amortized_payment(m.original_amount, rate_pct, m.term_years)
+        payment = amortizing_payment(m.original_amount, rate_pct, m.term_years * 12)
         payment_off = m.payment_monthly is not None and payment > 0 and abs(m.payment_monthly - payment) / payment
         if m.escrow_monthly is None and payment_off and payment_off > MORTGAGE_PAYMENT_TOLERANCE:
             self.warn(
@@ -2734,6 +3012,18 @@ class _SpecChecker:
             "purchase_price_not_covered",
         )
 
+    def has_mortgage(self, home: s.Home) -> bool:
+        """Whether ``home`` has a mortgage: its own, or the one that a ``buy_home`` event with ``cash_funding`` takes out for
+        what the bank cash does not pay (which can be nothing, in a run with enough cash)."""
+        return home.mortgage is not None or any(
+            isinstance(event, s.BuyHomeEvent)
+            and event.home is home
+            and event.cash_funding is not None
+            and event.cash_funding.mortgage_limit > 0
+            and event.cash_funding.minimum_down_payment < home.purchase_price
+            for event in self.spec.events
+        )
+
     # --- marriages and events ---
 
     def start_spouses(self) -> dict[str, str]:
@@ -2747,24 +3037,86 @@ class _SpecChecker:
         return out
 
     def check_marriages(self) -> None:
-        married: dict[str, str] = {}
+        """Each wedding, of ``relationships.marriages`` and of the ``marry`` events, is of two people of the household who
+        have no living spouse by then, and what ``relationships.widowed`` says."""
         for i, marriage in enumerate(self.spec.relationships.marriages):
             path = f"relationships.marriages[{i}]"
-            a, b = marriage.spouses
             for k, pid in enumerate(marriage.spouses):
                 self.check_person_ref(pid, f"{path}.spouses[{k}]")
-            if a == b:
-                self.error(path, "a person cannot marry themselves")
             self.check_marriage_month(marriage, f"{path}.month")
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        spouses: dict[str, tuple[str, str]] = {}  # each married person's spouse, and the path of the wedding
+        for order, path, (a, b) in self.weddings():
+            if a == b:
+                self.error(path, "a person cannot marry themselves", "name the two spouses.", "marriage_to_self")
+                continue
+            if a not in self.people or b not in self.people or (order and order[0] > self.end):
+                continue
+            month = order[:2]
+            if order and (dead := [pid for pid in (a, b) if self.dies_by(pid, month, by_id)]):
+                self.warn(
+                    path,
+                    f"{self.people[dead[0]].name} has died by the wedding: it does not take place.",
+                    "correct its date, or remove it.",
+                    "marriage_after_death",
+                )
+                continue
+            taken: list[tuple[str, str]] = []  # each of the two who has a spouse by then, in words, and the spouse
             for pid in (a, b):
-                if pid in married:
-                    self.error(path, f"{pid!r} is already married at {married[pid]}", code="married_twice")
-                married[pid] = path
+                spouse, since = spouses.get(pid, (None, None))
+                if spouse is not None and not (order and self.dies_by(spouse, month, by_id)):
+                    taken.append((f"{pid!r} is already married (to {spouse!r}, at {since})", spouse))
+            waits = [spouse for _, spouse in taken if order and self._may_die(spouse)]
+            message = " and ".join(text for text, _ in taken)
+            if len(waits) < len(taken):
+                self.error(
+                    path,
+                    message,
+                    "remove one of the two, or date the second after the first spouse's death.",
+                    "married_twice",
+                )
+            elif taken:
+                self.warn(
+                    path,
+                    f"{message}: the wedding takes place only in a run in which {' and '.join(map(repr, waits))} "
+                    f"{'have' if len(waits) > 1 else 'has'} died by then.",
+                    "remove it, or accept the warning to keep a second marriage that waits for the death.",
+                    "marriage_while_married",
+                )
+            spouses[a], spouses[b] = (b, path), (a, path)
         for i, widowed in enumerate(self.spec.relationships.widowed or ()):
             path = f"relationships.widowed[{i}]"
             self.check_person_ref(widowed.person, f"{path}.person")
+            # (One in the first year, whatever its month, is a statement of the household as the run starts.)
+            if widowed.year > self.start:
+                self.error(
+                    f"{path}.year",
+                    f"the spouse died in {widowed.year}, and the run starts in {self.start}: it takes the spouse as gone from "
+                    "its first month, which a death after its first year is not.",
+                    "correct the year; for a death to come list the spouse in people, with a die event.",
+                    "widowed_after_start",
+                )
             if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
                 self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
+
+    def weddings(self) -> list[tuple[tuple, str, tuple[str, str]]]:
+        """Every wedding with a date that resolves, in the order they take place: when, as a :meth:`firing_order` (``()`` for
+        a marriage in effect at the start), its path and the two."""
+        found: list[tuple[tuple, str, tuple[str, str]]] = []
+        for i, marriage in enumerate(self.spec.relationships.marriages):
+            later = marriage.year is not None and marriage.year > self.start
+            # (A later one is compiled as the first event of its year.)
+            order = (cast(int, marriage.year), 1, 0) if later else ()
+            found.append((order, f"relationships.marriages[{i}]", marriage.spouses))
+        for i, event in enumerate(self.spec.events):
+            if isinstance(event, s.MarryEvent) and (order := self.firing_order(event)) is not None:
+                found.append((order, f"events[{i}]", (event.person, event.spouse)))
+        return sorted(found, key=lambda wedding: wedding[0])
+
+    def _may_die(self, person_id: str) -> bool:
+        """Whether the person can die in some runs and not in others (stochastic mortality, and no ``die`` event)."""
+        dies = any(isinstance(event, s.DieEvent) and event.person == person_id for event in self.spec.events)
+        return self.people[person_id].mortality == "stochastic" and not dies
 
     def check_marriage_month(self, marriage: Any, path: str) -> None:
         """Error on the ``month`` of a marriage without a year, or after the run's first month."""
@@ -2822,43 +3174,44 @@ class _SpecChecker:
             return int(person.birth.split("-")[0]) + age
         return self.start + (age - person.age)
 
-    def resolve(self, at: s.At, person_id: str, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
+    def resolve(self, at: s.At, person_id: str, by_id: Mapping[str, s.EventBase]) -> int | None:
+        """The year of ``at`` for an event or a date of ``person_id`` (None: it does not resolve)."""
+        if at.relative is not None:
+            anchor = by_id.get(at.relative.after)
+            year = None if anchor is None else along(anchor, by_id, self._years, self._year_after)
+            return None if year is None else year + at.relative.years
         if at.year is not None:
             return at.year
-        if at.age is not None:
-            person = self.people.get(at.person or person_id)
-            return None if person is None else self.year_at_age(person, at.age)
-        relative = cast(s.Relative, at.relative)
-        anchor = by_id.get(relative.after)
-        if anchor is None or relative.after in stack:
-            return None
-        base = self.resolve(anchor.at, anchor.person, by_id, (*stack, relative.after))
-        return None if base is None else base + relative.years
+        person = self.people.get(at.person or person_id)
+        return None if person is None else self.year_at_age(person, cast(int, at.age))
 
-    def event_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
+    def _year_after(self, event: s.EventBase, anchors_year: int | None) -> int | None:
+        if event.at.relative is None:
+            return self.resolve(event.at, event.person, {})
+        return None if anchors_year is None else anchors_year + event.at.relative.years
+
+    def event_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """The month the compiler dates ``event`` in (None: the first simulated month of its year)."""
         from .events import is_build_time
 
-        month = self._stated_month(event, by_id, stack)
-        if month is None and is_build_time(event) and (person := self.people.get(event.person)) is not None:
-            year, birth = self.resolve(event.at, event.person, by_id), self._birth(person)[1]
-            if year is not None and (year, birth) > (self.start, self.start_month):
-                return birth
-        return month
+        def month_after(each: s.EventBase, anchors_month: int | None) -> int | None:
+            stated = each.at.relative is None or each.at.month is not None
+            month = self._stated_month(each) if stated else anchors_month
+            if month is None and is_build_time(each) and (person := self.people.get(each.person)) is not None:
+                year, birth = self.resolve(each.at, each.person, by_id), self._birth(person)[1]
+                if year is not None and (year, birth) > (self.start, self.start_month):
+                    return birth
+            return month
 
-    def _stated_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple) -> int | None:
-        """``at.month``, the birth month for an age, or the anchor's month."""
+        return along(event, by_id, self._months, month_after)
+
+    def _stated_month(self, event: s.EventBase) -> int | None:
+        """``at.month``, or the birth month for an age."""
         at = event.at
-        if at.month is not None:
+        if at.month is not None or at.age is None:
             return at.month
-        if at.age is not None:
-            person = self.people.get(at.person or event.person)
-            return None if person is None or person.birth is None else int(person.birth.split("-")[1])
-        if at.relative is not None and at.relative.after not in stack:
-            anchor = by_id.get(at.relative.after)
-            if anchor is not None:
-                return self.event_month(anchor, by_id, (*stack, at.relative.after))
-        return None
+        person = self.people.get(at.person or event.person)
+        return None if person is None or person.birth is None else int(person.birth.split("-")[1])
 
     def claim_age(self, event: s.EventBase, year: int | None) -> float | None:
         """The exact age of the person of a claim ``event`` that resolves to ``year`` (whole without a month)."""
@@ -2877,17 +3230,16 @@ class _SpecChecker:
         years, months = divmod(round(age * 12), 12)
         return f"{years}" if months == 0 else f"{years} and {months} month{'s' if months > 1 else ''}"
 
-    def event_day(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
+    def event_day(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """An explicit day, or the day of a relative anchor in the same year and month."""
-        at = event.at
-        if at.day is not None:
-            return at.day
-        relative = at.relative
-        if relative is not None and relative.years == 0 and relative.after not in stack:
-            anchor = by_id.get(relative.after)
-            if anchor is not None and self.event_month(anchor, by_id) == self.event_month(event, by_id):
-                return self.event_day(anchor, by_id, (*stack, relative.after))
-        return None
+
+        def day_after(each: s.EventBase, anchors_day: int | None) -> int | None:
+            if each.at.relative is None or each.at.day is not None or anchors_day is None:
+                return each.at.day
+            same = self.event_month(by_id[each.at.relative.after], by_id) == self.event_month(each, by_id)
+            return anchors_day if same and each.at.relative.years == 0 else None
+
+        return along(event, by_id, self._days, day_after)
 
     @functools.cached_property
     def positions(self) -> dict[int, int]:
@@ -2920,10 +3272,9 @@ class _SpecChecker:
         if isinstance(event, s.ConvertToRothEvent) and event.fill_bracket_pct is not None and month != 12:
             month, day = 12, 1  # (it waits for the year's income)
         due = month if month is not None else (self.start_month if year == self.start else 1)
-        depth, at, seen = 0, event.at, set()
-        while at.relative is not None and at.relative.after in by_id and at.relative.after not in seen:
-            seen.add(at.relative.after)
-            depth, at = depth + 1, by_id[at.relative.after].at
+        depth = along(
+            event, by_id, self._depths, lambda _, anchors_depth: 0 if anchors_depth is None else anchors_depth + 1
+        )
         when = (year, due, LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events")), day)
         position = self.positions[id(event)]
         if id(event) in self.live:
@@ -3080,7 +3431,10 @@ class _SpecChecker:
                 )
             elif year is not None and year > self.end:
                 self.warn(
-                    f"{path}.at", f"'{event.action}' resolves to {year}, after end_year {self.end}; it never fires."
+                    f"{path}.at",
+                    f"'{event.action}' resolves to {year}, after end_year {self.end}; it never fires.",
+                    "extend meta.end_year, correct the date, or remove the event.",
+                    "event_after_end",
                 )
             if isinstance(event, s.MarryEvent):
                 self.check_person_ref(event.spouse, f"{path}.spouse")
@@ -3120,7 +3474,7 @@ class _SpecChecker:
                 target = item_ids.get(event.home)
                 if target is None or target[0] != event.person or not isinstance(target[2], s.Home):
                     self.error(f"{path}.home", "must be a home owned by the borrower", code="unknown_reference")
-                elif target[2].mortgage is None:
+                elif not self.has_mortgage(target[2]):
                     if isinstance(event, s.MortgageRenewalEvent):
                         action = "renew"
                     elif isinstance(event, s.MortgagePrepaymentEvent):
@@ -3131,6 +3485,7 @@ class _SpecChecker:
                 elif (
                     isinstance(event, s.MortgageRenewalEvent)
                     and isinstance(event.prepayment_privilege, s.MortgagePrepaymentPrivilege)
+                    and target[2].mortgage is not None
                     and target[2].mortgage.extra_principal_monthly
                 ):
                     self.error(
@@ -3145,7 +3500,7 @@ class _SpecChecker:
                         f"unknown home or loan {event.debt!r} (a home with a mortgage, or a car / student loan)",
                         code="unknown_reference",
                     )
-                elif isinstance(target, s.Home) and target.mortgage is None:
+                elif isinstance(target, s.Home) and not self.has_mortgage(target):
                     self.error(f"{path}.debt", f"home {event.debt!r} has no mortgage to refinance", code="invalid")
                 elif not isinstance(target, s.Home) and event.rate_compounding != "monthly":
                     self.error(f"{path}.rate_compounding", "Only a mortgage refinance can use a semiannual quote.")
@@ -3380,25 +3735,13 @@ def _opening_targets(person: s.Person) -> list[tuple[str, str]]:
     return [(path, target) for path, target in found if target is not None]
 
 
-def _amortized_payment(principal: float, rate_pct: float, years: int) -> float:
-    n = years * 12
-    i = rate_pct / 1200
-    if n <= 0:
-        return principal
-    if i == 0:
-        return principal / n
-    return principal * i * (1 + i) ** n / ((1 + i) ** n - 1)
-
-
 def _remaining_balance(principal: float, rate_pct: float, years: int, payments_made: int) -> float:
-    n = years * 12
-    i = rate_pct / 1200
-    if payments_made >= n:
+    """What ``payments_made`` payments leave of a new loan of ``years``."""
+    from ..debt.terms import amortizing_payment, scheduled_balance
+
+    if payments_made >= years * 12:
         return 0.0
-    if i == 0:
-        return principal * (1 - payments_made / n)
-    payment = _amortized_payment(principal, rate_pct, years)
-    return principal * (1 + i) ** payments_made - payment * ((1 + i) ** payments_made - 1) / i
+    return scheduled_balance(principal, rate_pct, amortizing_payment(principal, rate_pct, years * 12), payments_made)
 
 
 # --- Model validation ----------------------------------------------------------------------------
@@ -3570,6 +3913,8 @@ def validate_model(model) -> list[Finding]:
                         WARNING,
                         f"life_events[{life_event.name}]",
                         f"dated {life_event.year}, after end_year {model.end_year}.",
+                        None,
+                        "event_after_end",
                     )
 
     investments = [a for a in agents if isinstance(a, Investment)]

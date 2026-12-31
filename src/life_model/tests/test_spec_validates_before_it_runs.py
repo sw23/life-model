@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """A spec that could not be run is a validation error: a run that ends before it starts, a reference to something an event
-adds later, an item of an event that breaks the rules of an opening one, and a tax basis above its balance."""
+adds later, and an item of an event that breaks the rules of an opening one."""
 
 import copy
 import unittest
@@ -281,64 +281,6 @@ class TestTheItemsOfEvents(unittest.TestCase):
                 self.assertEqual(_errors(good), [])
                 _run(good)
         self.assertEqual(_errors(household("2031-01", 2020)), [])  # after the run: the job never starts
-
-
-#: An account of each kind with a tax basis, by its field (a space tells two fields of one name apart).
-BASES = {
-    "contribution_basis": {"kind": "roth_ira", "balance": 9000},
-    "conversion_basis": {"kind": "roth_ira", "balance": 9000},
-    "nondeductible_basis": {"kind": "traditional_ira", "balance": 9000},
-    "basis": {"kind": "529", "balance": 9000},
-    "basis ": {"kind": "hsa", "balance": 9000},
-    "roth_basis": {"kind": "401k", "roth_balance": 9000},
-    "after_tax_basis": {"kind": "401k", "after_tax_balance": 9000},
-}
-
-
-class TestABasisAboveTheBalance(unittest.TestCase):
-    def test_each_is_an_error_that_says_what_to_enter(self):
-        for name, account in BASES.items():
-            field = name.strip()
-            for data, path in (
-                (_household(accounts=({**account, field: 10000},)), f"people[0].accounts[1].{field}"),
-                (_household(_open({**account, field: 10000})), f"events[0].account.{field}"),
-            ):
-                with self.subTest(path=path, kind=account["kind"]):
-                    (finding,) = [f for f in validate_spec(data, config=fixture_config()) if f.level == "error"]
-                    self.assertEqual((finding.code, finding.path), ("basis_over_balance", path))
-                    self.assertIn("9,000", finding.fix or "")
-
-    def test_what_it_says_to_enter_is_accepted(self):
-        """To the cent, and never above the balance."""
-        for balance, basis, enter in ((8612.73, 10000, "8,612.73"), (8612.739, 10000, "8,612.73"), (0.3, 0.31, "0.30")):
-            account = {"kind": "roth_ira", "balance": balance, "contribution_basis": basis}
-            with self.subTest(balance=balance):
-                (finding,) = [f for f in validate_spec(_household(accounts=(account,))) if f.level == "error"]
-                self.assertIn(f"${enter}", finding.fix or "")
-                followed = {**account, "contribution_basis": float(enter.replace(",", ""))}
-                self.assertEqual(_errors(_household(accounts=(followed,))), [])
-
-    def test_beside_a_currency_that_does_not_exist(self):
-        account = {"kind": "roth_ira", "balance": 9000, "contribution_basis": 10000, "currency": "XXX"}
-        self.assertIn("unknown_currency", [code for code, _ in _errors(_household(accounts=(account,)))])
-
-    def test_the_two_parts_of_a_roth_ira_share_its_balance(self):
-        account = {"kind": "roth_ira", "balance": 9000, "contribution_basis": 6000, "conversion_basis": 4000}
-        (finding,) = [f for f in validate_spec(_household(accounts=(account,))) if f.level == "error"]
-        self.assertEqual(finding.path, "people[0].accounts[1].contribution_basis")
-        self.assertIn("5,000", finding.fix or "")
-
-    def test_a_registered_account(self):
-        account = {"kind": "tfsa", "country": "CA", "balance": 9000, "basis": 10000}
-        data = _household(accounts=(account,))
-        self.assertIn(("basis_over_balance", "people[0].accounts[1].basis"), _errors(data))
-
-    def test_the_whole_balance_is_right(self):
-        for name, account in BASES.items():
-            data = _household(accounts=({**account, name.strip(): 9000},), end=2026)
-            with self.subTest(name=name, kind=account["kind"]):
-                self.assertEqual(_errors(data), [])
-                _run(data)
 
 
 if __name__ == "__main__":

@@ -157,6 +157,10 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             return override_room(self, ask_bank=False)
         return max(0.0, hsa_limit(self.person, ask_bank=False) - contributed(self.person))
 
+    def shares_room_with(self, other) -> bool:
+        """The owner's other HSAs, unless the account has an override of its own."""
+        return self is other or (self.own_override is None and super().shares_room_with(other))
+
     @property
     def is_family(self) -> bool:
         """Whether the HDHP covers a family."""

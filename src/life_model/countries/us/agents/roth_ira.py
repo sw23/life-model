@@ -133,15 +133,17 @@ class RothIRA(TaxAdvantagedAccount):
             growth_pct: Expected annual growth rate percentage.
                 Defers to the economy's equity return when None.
             contribution_limit_annual: Override for the annual contribution limit; the year's IRA limit plus the age-50 catch-up when None.
-            contribution_basis: Regular contributions still in the account. When None the
+            contribution_basis: Regular contributions not yet withdrawn. When None the
                 whole balance less ``conversion_basis`` is treated as contributions (no earnings).
-            conversion_basis: Converted amounts still in the account (assumed more than five years old).
+            conversion_basis: Converted amounts not yet withdrawn (assumed more than five years old). After a loss the
+                two can be more than the balance: what is withdrawn is then free of tax, and the rest of them covers
+                later growth.
             allocation: Target allocation in percent by asset class, rebalanced yearly.
             expense_ratio_pct: Fund expense ratio (percent a year).
         """
-        if conversion_basis < 0 or conversion_basis > balance + 1e-9:
-            raise ValueError("conversion_basis must be between 0 and the balance")
-        contributions = opening_basis(balance - conversion_basis, contribution_basis, "contribution_basis")
+        if conversion_basis < 0:
+            raise ValueError("conversion_basis must not be negative")
+        contributions = opening_basis(max(0.0, balance - conversion_basis), contribution_basis, "contribution_basis")
         super().__init__(
             owner,
             balance,
