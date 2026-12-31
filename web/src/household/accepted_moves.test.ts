@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { followAccepted } from "./accepted";
-import { removeEvent, removeItem, removePerson, setMarried, updateItem } from "./edit";
+import { removeEvent, removeItem, removeMortgage, removePerson, setMarried, updateEvent, updateItem } from "./edit";
 import type { Account, Household, Person } from "./types";
 
 const roth = (growth_pct: number, more: Partial<Account> = {}): Account => ({ kind: "roth_ira", balance: 100, growth_pct, ...more });
@@ -56,6 +56,26 @@ it("tells accounts that are alike apart by their order", () => {
 it("stays with an item that is edited", () => {
   const start = accepting("people[0].accounts[1].growth_pct", [BANK, roth(0.05), roth(0.05)], [BANK]);
   expect(place(start, (household) => updateItem(household, 0, "accounts", 1, { balance: 7 }))).toBe("people[0].accounts[1].growth_pct");
+});
+
+it("goes with a mortgage, by position or by id", () => {
+  const home = { kind: "home", id: "house", mortgage: { rate_pct: 0.5 } };
+  const events = [{ id: "e", person: "pat", action: "buy_home", at: { year: 2030 }, home }];
+  for (const [path, edit] of [
+    ["people[0].housing[0].mortgage.rate_pct", (household: Household) => removeMortgage(household, 0, 0)],
+    ["people[pat].housing[house].mortgage.rate_pct", (household: Household) => removeMortgage(household, 0, 0)],
+    ["events[0].home.mortgage.rate_pct", (household: Household) => updateEvent(household, 0, { home: { kind: "home", id: "house" } })],
+  ] as const) {
+    const start = accepting(path, [BANK], [BANK]);
+    const owning = { ...start, people: [{ ...start.people[0], housing: [home] }, start.people[1]], events };
+    expect(place(owning, edit), path).toBeUndefined();
+    expect(place(owning, (household) => removeItem(household, 1, "accounts", 0)), path).toBe(path);
+  }
+  // A field without a value still has a place, and a place that never was one stays for the simulator to tell of.
+  const start = accepting("people[0].accounts[1].growth_pct", [BANK, roth(0.05)], [BANK]);
+  expect(place(start, (household) => updateItem(household, 0, "accounts", 1, { growth_pct: undefined }))).toBe("people[0].accounts[1].growth_pct");
+  const none = accepting("people[0].housing[0].mortgage.rate_pct", [BANK], [BANK]);
+  expect(place(none, (household) => updateItem(household, 0, "accounts", 0, { balance: 7 }))).toBe("people[0].housing[0].mortgage.rate_pct");
 });
 
 it("follows an event", () => {

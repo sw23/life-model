@@ -46,6 +46,7 @@ function followed(old: unknown, next: unknown, path: string): string | null {
   let isGone = false;
   const moved = path.replace(PARTS, (part, name: string | undefined, key: string | undefined) => {
     if (key === undefined) {
+      if (isItem(old) && !isItem(next)) isGone = true; // such as a home's mortgage
       [old, next] = [old, next].map((value) => (isItem(value) ? (value as Record<string, unknown>)[name ?? ""] : undefined));
       return part;
     }
