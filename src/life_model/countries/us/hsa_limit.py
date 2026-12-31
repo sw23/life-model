@@ -311,8 +311,8 @@ def _paid_in_last_month(person: Any, now: int, planned: list[float], needed: flo
     return min(needed, paid + cash)
 
 
-def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Claim:
-    """The person's :class:`_Claim` on the limit ``shared`` with ``spouse``."""
+def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any, ask_bank: bool) -> _Claim:
+    """The person's :class:`_Claim` on the limit ``shared`` with ``spouse`` (``ask_bank``: see :func:`hsa_limit`)."""
     model = person.model
     apart = _apart_from(person, spouse, year, law)
     left = shared - _overridden(spouse, person, year, shared, law)
@@ -323,7 +323,7 @@ def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Cla
     due, to_come = sum(planned[:now]), sum(planned[now:])
     pace = min(1.0, max(0.0, before / due)) if due > 0 else 1.0
     share = min(most, max(0.0, due + to_come - apart))
-    expected = _paid_in_last_month(person, now, planned, share + apart - before)
+    expected = _paid_in_last_month(person, now, planned, share + apart - before) if ask_bank else None
     if expected is None:
         expected = pace * to_come
     unused = share - min(share, max(0.0, before + expected - apart))
@@ -341,9 +341,12 @@ def _passed_on(giver: _Claim, taker: _Claim, shared: float) -> float:
     return min(giver.unused, max(0.0, taker.wants - (shared - giver.share)))
 
 
-def hsa_limit(person: Any) -> float:
+def hsa_limit(person: Any, *, ask_bank: bool = True) -> float:
     """The most that can go into the person's HSAs this year, whoever pays it: their own months' limit and catch-up, and of
-    the family limit shared with a spouse what the spouse has not used or keeps (see the module docstring)."""
+    the family limit shared with a spouse what the spouse has not used or keeps (see the module docstring).
+
+    What the bank has in the last month of a plan is what the tax the year still owes leaves of it. A projection of that
+    tax, which counts the contributions to come, asks without it (``ask_bank=False``): the plans go on at the pace so far."""
     model, year = person.model, person.model.year
     law = model.year_config.accounts.hsa
     spouse = person.spouse
@@ -351,7 +354,8 @@ def hsa_limit(person: Any) -> float:
     shared = 0.0 if spouse is None else hsa_months(person, year).shared_with(spouse, law)
     if not shared:
         return limit
-    mine, theirs = _claim(person, spouse, year, shared, law), _claim(spouse, person, year, shared, law)
+    mine = _claim(person, spouse, year, shared, law, ask_bank)
+    theirs = _claim(spouse, person, year, shared, law, ask_bank)
     received, given = _passed_on(theirs, mine, shared), _passed_on(mine, theirs, shared)
     divided = shared - theirs.share + received - given
     if given:
@@ -360,9 +364,10 @@ def hsa_limit(person: Any) -> float:
     return limit + max(0.0, min(divided, shared - theirs.used))
 
 
-def override_room(account: "HealthSavingsAccount") -> float:
+def override_room(account: "HealthSavingsAccount", *, ask_bank: bool = True) -> float:
     """What can still go into ``account``, which has an override of its limit: the rest of the override, but no more than
-    what the person and the spouse have left of their limits, or of their overrides when those are more."""
+    what the person and the spouse have left of their limits, or of their overrides when those are more (``ask_bank``: see
+    :func:`hsa_limit`)."""
     person, override = account.person, account.own_override or 0.0
     room = max(0.0, override - account.contributions_ytd)
     model, year = person.model, person.model.year
@@ -379,5 +384,5 @@ def override_room(account: "HealthSavingsAccount") -> float:
     left = max(limit + shared, given) - used
     if shared and given <= limit + shared and sum(planned_contributions(person, year, limit + shared, overridden=True)):
         # A plan pays in under the division, so that the month's contributions do not depend on whose comes first.
-        left = min(left, hsa_limit(person) - contributed(person))
+        left = min(left, hsa_limit(person, ask_bank=ask_bank) - contributed(person))
     return min(room, max(0.0, left))

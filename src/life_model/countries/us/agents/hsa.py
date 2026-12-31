@@ -150,6 +150,13 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             return override_room(self)
         return max(0.0, self.annual_contribution_limit() - self.counted_contributions())
 
+    def projected_contribution_room(self) -> float:
+        """The room left without asking what the bank has after tax, which depends on the projection that asks (``ask_bank``
+        of :func:`~life_model.countries.us.hsa_limit.hsa_limit`)."""
+        if self.own_override is not None:
+            return override_room(self, ask_bank=False)
+        return max(0.0, hsa_limit(self.person, ask_bank=False) - contributed(self.person))
+
     @property
     def is_family(self) -> bool:
         """Whether the HDHP covers a family."""

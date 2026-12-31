@@ -117,6 +117,11 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         used = self.contributions_ytd + self.sibling_contributions_ytd()
         return max(0.0, self.annual_contribution_limit() - used)
 
+    def projected_contribution_room(self) -> float:
+        """The room left for the rest of the year's contributions as a projection of the year's tax counts them: a question
+        that depends on that tax cannot be asked in one."""
+        return self.remaining_contribution_room()
+
     def sibling_contributions_ytd(self) -> float:
         """Contributions made this year to the owner's other accounts in the same ``limit_group``.
 

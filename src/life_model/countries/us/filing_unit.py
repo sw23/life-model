@@ -183,7 +183,7 @@ def _deductions_to_come(member: "Person", source: str) -> float:
         return 0.0
     to_come = monthly * (12 - month) + max(0.0, monthly - by_month.get(month, 0.0))
     room = max(
-        (a.remaining_contribution_room() for a in getattr(member, _CONTRIBUTION_DEDUCTIONS[source])), default=0.0
+        (a.projected_contribution_room() for a in getattr(member, _CONTRIBUTION_DEDUCTIONS[source])), default=0.0
     )
     return min(to_come, room)
 
