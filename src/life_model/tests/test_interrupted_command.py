@@ -21,6 +21,31 @@ from .test_montecarlo_outputs import descendants, pool_workers, still_running, w
 STUDY = ("--example", "single_renter", "--scenario", "stochastic", "--seed", "1")
 #: How a study starts its worker processes, when not the default way.
 START_METHOD = os.environ.get("LIFE_MODEL_TEST_START_METHOD")
+#: The command line in a child process. "ready" on stderr is the sign that it can be interrupted: the package is imported,
+#: and a study in the process itself (no worker processes) has run its first trial.
+SERVE = """
+import multiprocessing, sys
+from life_model import cli, montecarlo
+
+start_method, workers = sys.argv.pop(1), int(sys.argv.pop(1))
+if start_method:
+    multiprocessing.set_start_method(start_method)
+
+def ready():
+    print("ready", file=sys.stderr, flush=True)
+
+def first_trial(args, run=montecarlo._run_trial):
+    trial = run(args)
+    montecarlo._run_trial = run
+    ready()
+    return trial
+
+if workers:
+    ready()
+else:
+    montecarlo._run_trial = first_trial
+sys.exit(cli.main())
+"""
 
 
 class TestInterruptedCommand(unittest.TestCase):
@@ -46,13 +71,11 @@ class TestCtrlC(unittest.TestCase):
         self, *argv: str, workers: int, ready: int | None = None, settle: float = 0.0
     ) -> tuple[int, str, str]:
         """Start a command as a terminal does, in a process group of its own, and interrupt the group once ``ready``
-        (default ``workers``) of its worker processes have started and ``settle`` seconds have passed."""
-        serve = "import multiprocessing, sys; from life_model.cli import main"
-        if START_METHOD:
-            serve += f"; multiprocessing.set_start_method({START_METHOD!r})"
+        (default ``workers``) of its worker processes have started, or with none the first trial has run, and ``settle``
+        seconds have passed."""
         env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2]), "PYTHONUNBUFFERED": "1"}
         command = subprocess.Popen(
-            [sys.executable, "-c", f"{serve}; print('ready', file=sys.stderr); sys.exit(main())", *argv],
+            [sys.executable, "-c", SERVE, START_METHOD or "", str(workers), *argv],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -95,7 +118,7 @@ class TestCtrlC(unittest.TestCase):
                 self.assertEqual(payload["error"]["kind"], "interrupted")
 
     def test_a_study_in_this_process(self):
-        code, out, err = self._interrupt("montecarlo", *STUDY, "--n", "5000", "--workers", "1", workers=0, settle=3)
+        code, out, err = self._interrupt("montecarlo", *STUDY, "--n", "5000", "--workers", "1", workers=0)
         self.assertEqual((code, out, err), (130, "", "error: interrupted\n"))
 
 
