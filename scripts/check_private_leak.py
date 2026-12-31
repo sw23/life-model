@@ -13,9 +13,11 @@ tokens from every file there and reports where any of them appears in the files 
 * with no files, the staged files, read from the index,
 * with ``--all-tracked``, every tracked file, read from disk.
 
+From a linked worktree it reads the main worktree's ``my-models/`` as well as any of its own.
+
 It never prints a private token: a finding names the file, line and column and a short id (a
 keyed hash, random per run, that tells findings apart without revealing the value). It exits 0
-with a one-line note when the private directory does not exist (CI, other machines), 1 when it
+with a one-line note when no private directory exists (CI, other machines), 1 when it
 finds something and 2 on a usage error, and it writes nothing.
 
 Token rules
@@ -363,6 +365,19 @@ def _repo_root() -> Path | None:
         return None
 
 
+def _private_dirs(root: Path | None) -> list[Path]:
+    """Where private files may be: this worktree and, from a linked worktree, the main one too.
+
+    The private directory is git-ignored, so ``git worktree add`` does not bring it along.
+    """
+    if root is None:
+        return [Path(__file__).resolve().parent.parent / PRIVATE_DIR_NAME]
+    # The first entry is always the main worktree.
+    first = _git(root, "worktree", "list", "--porcelain").decode("utf-8", errors="surrogateescape").split("\n", 1)[0]
+    main_root = Path(first.removeprefix("worktree "))
+    return list(dict.fromkeys(base.resolve() / PRIVATE_DIR_NAME for base in (root, main_root)))
+
+
 def _read_blobs(root: Path, entries: list[tuple[str, str]]) -> dict[str, bytes]:
     """``{path: content}`` for ``(path, object id)`` pairs, through one ``git cat-file --batch``."""
     if not entries:
@@ -442,7 +457,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("files", nargs="*", help="files to check (default: the staged files)")
     parser.add_argument("--all-tracked", action="store_true", help="check every tracked file")
-    parser.add_argument("--private-dir", type=Path, help=f"private directory (default: <repo>/{PRIVATE_DIR_NAME})")
+    parser.add_argument(
+        "--private-dir",
+        type=Path,
+        help=f"private directory (default: {PRIVATE_DIR_NAME} in this worktree and in the main one)",
+    )
     parser.add_argument(
         "--common-min-files",
         type=int,
@@ -468,9 +487,10 @@ def _within(path: str, root: Path, private_dir: Path) -> bool:
 
 def run(args: argparse.Namespace) -> int:
     root = _repo_root()
-    private_dir = args.private_dir or (root or Path(__file__).resolve().parent.parent) / PRIVATE_DIR_NAME
-    if not private_dir.is_dir():
-        print(f"check_private_leak: no private directory at {private_dir}; nothing to check.")
+    candidates = [args.private_dir] if args.private_dir else _private_dirs(root)
+    private_dirs = [path for path in candidates if path.is_dir()]
+    if not private_dirs:
+        print(f"check_private_leak: no private directory at {' or '.join(map(str, candidates))}; nothing to check.")
         return 0
     if root is None and not args.files:
         print("check_private_leak: not in a git repository; name the files to check.", file=sys.stderr)
@@ -483,9 +503,9 @@ def run(args: argparse.Namespace) -> int:
         checked = _disk_files(root, [str(root / p) for p in tracked.split("\0") if p])
     else:
         checked = _staged_blobs(root)
-    checked = {path: data for path, data in checked.items() if not _within(path, base, private_dir)}
+    checked = {path: data for path, data in checked.items() if not any(_within(path, base, d) for d in private_dirs)}
 
-    tokens = private_tokens(private_dir, args.min_digits)
+    tokens = set().union(*(private_tokens(private_dir, args.min_digits) for private_dir in private_dirs))
     matcher = Matcher(tokens)
     raw_findings = []
     for path in sorted(checked):
@@ -526,7 +546,7 @@ def run(args: argparse.Namespace) -> int:
     files = len({f[0] for f in findings})
     print(
         f"check_private_leak: {len(findings)} finding(s) in {files} file(s); private values are never printed. "
-        f"Remove them, or list a value that is not private in {private_dir.name}/{ALLOW_FILE}."
+        f"Remove them, or list a value that is not private in {private_dirs[0].name}/{ALLOW_FILE}."
     )
     return 1
 

@@ -169,10 +169,10 @@ class _Fixture(unittest.TestCase):
         self.write(rel, text)
         _git(self.repo, "add", rel)
 
-    def run_check(self, *args):
+    def run_check(self, *args, cwd=None):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), *map(str, args)],
-            cwd=self.repo,
+            cwd=cwd or self.repo,
             env=_clean_env(),
             capture_output=True,
             text=True,
@@ -308,6 +308,57 @@ class AllTrackedTest(_Fixture):
         _git(self.repo, "commit", "-q", "-m", "drop")
         code, output = self.run_check("--all-tracked")
         self.assertEqual(code, 0, output)
+
+
+class LinkedWorktreeTest(_Fixture):
+    """The private directory is git-ignored, so a linked worktree does not have the main worktree's."""
+
+    def setUp(self):
+        super().setUp()
+        self.linked = self.repo.parent / "linked"
+        _git(self.repo, "worktree", "add", "-q", str(self.linked), "-b", "linked")
+        (self.linked / "docs/new.md").write_text("Prepared for Zephyrine.\n")
+        _git(self.linked, "add", "docs/new.md")
+
+    def test_the_main_worktrees_private_directory_is_used(self):
+        for args in ((), ("docs/new.md",), ("--all-tracked",)):
+            with self.subTest(args=args):
+                code, output = self.run_check(*args, cwd=self.linked)
+                self.assertEqual(code, 1, output)
+                self.assertIn("docs/new.md:1:14: matches a private string", output)
+
+    def test_a_private_directory_in_the_linked_worktree_adds_to_it(self):
+        private = self.linked / "my-models"
+        private.mkdir()
+        code, output = self.run_check(cwd=self.linked)
+        self.assertEqual(code, 1, output)
+        (private / "other.yaml").write_text("name: Isolde Wrenfield\n")
+        (self.linked / "docs/other.md").write_text("Prepared for Wrenfield.\n")
+        _git(self.linked, "add", "docs/other.md")
+        code, output = self.run_check(cwd=self.linked)
+        self.assertEqual(code, 1, output)
+        self.assertEqual({line.split(":")[0] for line in self.findings(output)}, {"docs/new.md", "docs/other.md"})
+
+    def test_a_named_private_directory_is_the_only_one_read(self):
+        empty = self.repo.parent / "empty"
+        empty.mkdir()
+        code, output = self.run_check("--private-dir", empty, cwd=self.linked)
+        self.assertEqual(code, 0, output)
+
+    def test_a_commit_hook_in_the_linked_worktree_blocks_the_commit(self):
+        # Git sets GIT_DIR and GIT_INDEX_FILE for a hook, which the direct runs above do not have.
+        hooks = self.repo.parent / "hooks"
+        hooks.mkdir()
+        hook = hooks / "pre-commit"
+        hook.write_text(f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" "{SCRIPT.as_posix()}"\n')
+        hook.chmod(0o755)
+        commit = ["-c", f"core.hooksPath={hooks.as_posix()}", "commit", "-q", "-m", "new"]
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            _git(self.linked, *commit)
+        self.assertIn(b"docs/new.md:1:14: matches a private string", caught.exception.stderr + caught.exception.stdout)
+        (self.linked / "docs/new.md").write_text("Prepared for nobody.\n")
+        _git(self.linked, "add", "docs/new.md")
+        _git(self.linked, *commit)
 
 
 class NoPrivateDirectoryTest(_Fixture):
