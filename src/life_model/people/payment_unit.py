@@ -50,6 +50,7 @@ from ..tax_system import TREATMENT_CLASSES
 from .country_profile import accepts_aliases
 
 if TYPE_CHECKING:
+    from ..cross_border.accounts import ProspectiveSale
     from .family import Family
     from .person import Person
 
@@ -926,21 +927,39 @@ class PaymentUnit:
         as long- and short-term gain entries and taxed through the coordinator
         (:meth:`~life_model.tax_coordinator.TaxCoordinator.tax_with`). The U.S. system nets the previewed gains
         as settlement will net them when that netting would change anything
-        (``USFilingUnit.taxes_with_sale``).
+        (``USFilingUnit.taxes_with_sale``). In a multi-currency model the gains are those of the parts the sale takes
+        (:meth:`_gains_of`), in the payment currency.
         """
         from ..cross_border.accounts import ProspectiveSale
 
+        multi = self.members[0].model.multi_currency
+        currency = self.currency if multi else None
         entries = []
         remaining = gross
         for member in self._members_for("taxable"):
             take = min(max(remaining, 0.0), self._sale_value(member))
-            long_term, short_term = member.preview_brokerage_gain(take, self.members) if take > 0 else (0.0, 0.0)
             # A system with its own record of basis figures the gain on the accounts sold from it.
             sale = ProspectiveSale(member, self._in_bank_currency(take, member))
-            entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, origin=sale)))
-            entries.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term)))
+            if multi:
+                long_term, short_term = self._gains_of(sale)
+            else:
+                long_term, short_term = member.preview_brokerage_gain(take, self.members) if take > 0 else (0.0, 0.0)
+            long_entry = IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, currency=currency, origin=sale)
+            entries.append((member, long_entry))
+            entries.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term, currency=currency)))
             remaining -= take
         return self.coordinator.tax_with(entries)
+
+    def _gains_of(self, sale: "ProspectiveSale") -> "tuple[float, float]":
+        """The members' ``(long_term, short_term)`` gains on ``sale``, in the payment currency: on each account's part, by
+        its own lots, converted from its currency (half of a joint account's when its other owner is not in the unit)."""
+        long_term = short_term = 0.0
+        for account, amount in sale.parts():
+            lot_long, lot_short = account.preview_gain(amount)
+            share = sum(part for owner, part in account.income_owners() if owner in self.members)
+            long_term += self._to_unit(lot_long * share, account.currency)
+            short_term += self._to_unit(lot_short * share, account.currency)
+        return long_term, short_term
 
     def _reimburse_medical(self, bills: float) -> None:
         """When bills exceed the bank, first let each involved country's health system pay this year's medical costs

@@ -137,5 +137,84 @@ class TestInTwoCurrencies(unittest.TestCase):
                 self.assertRaisedTheTaxAndNoMore(model)
 
 
+class TestAUSReturnInTwoCurrencies(unittest.TestCase):
+    """A return whose gain is that of the engine's first lots, with a bank account in U.S. dollars: an account in Canadian
+    dollars (1.40 for one U.S. dollar) is sold as the same account in U.S. dollars is."""
+
+    #: ``(value, cost)`` in U.S. dollars, the first bought first: 150,000 with a large gain, then 500,000 at a loss.
+    LOTS = ((150000, 7500), (500000, 1000000))
+
+    def held(self, key: str, currency: str, lots) -> dict:
+        rate = 1.4 if currency == "CAD" else 1
+        bought = [
+            {"value": value * rate, "cost_basis": cost * rate, "acquired_year": 2010 + 5 * i, "acquired_month": 1}
+            for i, (value, cost) in enumerate(lots)
+        ]
+        return fund(key, 0, 0, currency=currency, dividend_yield_pct=0) | {"lots": bought}
+
+    def ran(self, *accounts, spouses=(), spending: float):
+        place = [{"country": "US", "state": "NY"}]
+        cash = {**BANK, "balance": 1000, "currency": "USD"}
+        pat = {"id": "pat", "name": "Pat", "birth": "1970-03", "age": 55, "retirement_age": 50, "residency": place}
+        people = [{**pat, "spending": {"amount_annual": spending, "growth_pct": 0}, "accounts": [cash, *accounts]}]
+        spec = {
+            "meta": {
+                "name": "two currencies",
+                "start_year": 2026,
+                "end_year": 2026,
+                "default_country": "US",
+                "accepted_warnings": ["zero_growth", "fixed_growth", "cash_not_invested"],
+            },
+            "people": people,
+            "economy": {"currencies": {"CAD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.4}}}},
+        }
+        if spouses:
+            savings = {**cash, "id": "savings", "balance": 0}
+            robin = {**pat, "id": "robin", "name": "Robin", "accounts": [savings, *spouses]}
+            people.append({**robin, "spending": {"amount_annual": 0, "growth_pct": 0}})
+            spec["relationships"] = {"marriages": [{"spouses": ["pat", "robin"]}]}
+        model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+        result = model.run()
+        self.assertEqual([one for one in model.event_log.list if one.kind is EventKind.SHORTFALL_DEBT], [])
+        self.assertLess(sum(bank.balance for bank in model.registries.bank_accounts.get_all_items()), 0.05)
+        (filed,) = result.tax_returns.for_year(2026)
+        return filed
+
+    def assertSameReturn(self, one, other):
+        self.assertAlmostEqual(one.agi, other.agi, delta=0.05)
+        self.assertAlmostEqual(one.total_tax, other.total_tax, delta=0.05)
+
+    def test_the_sale_reaches_a_second_lot(self):
+        there = self.ran(self.held("fund", "CAD", self.LOTS), spending=135000)
+        here = self.ran(self.held("fund", "USD", self.LOTS), spending=135000)
+        self.assertSameReturn(there, here)
+
+    def test_the_account_in_the_banks_currency_is_sold_first(self):
+        """Whichever of the two is listed first."""
+        gainful, dear = ((400000, 20000),), ((120000, 110000),)
+        for in_cad, in_usd in ((gainful, dear), (dear, gainful)):
+            with self.subTest(cad_lots=in_cad):
+                one, other = (
+                    self.ran(self.held(cad, "CAD", in_cad), self.held(usd, "USD", in_usd), spending=110000)
+                    for cad, usd in (("a", "z"), ("z", "a"))
+                )
+                self.assertSameReturn(one, other)
+
+    def test_a_couples_joint_return(self):
+        """Pat's money runs out in December, and Robin's sale for the rest of the tax goes past the first lot."""
+        robins = ((2000, 100), (300000, 290000))
+        for value in (111000, 109500):
+            with self.subTest(pats=value):
+                there, here = (
+                    self.ran(
+                        self.held("u", currency, ((value, 20000),)),
+                        spouses=(self.held("v", currency, robins),),
+                        spending=110000,
+                    )
+                    for currency in ("CAD", "USD")
+                )
+                self.assertSameReturn(there, here)
+
+
 if __name__ == "__main__":
     unittest.main()
