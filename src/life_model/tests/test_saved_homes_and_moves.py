@@ -89,7 +89,7 @@ class TestHomes(SavedHouseholdCase):
             self.owner(home), end=2027, state="PA", events=[event("sell_home", "john", 2026, 5, home="house")]
         )
         saved = self.assert_goes_on(spec, 5, 9, 11)
-        self.assertEqual(saved[9].people[0].year_to_date.main_homes_sold, ["house"])
+        self.assertEqual(saved[9].people[0].year_to_date.us.main_homes_sold, ["house"])
 
 
 class TestAMove(SavedHouseholdCase):
@@ -109,15 +109,16 @@ class TestCreditsAndContributions(SavedHouseholdCase):
         john = person("John", "1975-06", [bank(80_000), plan], jobs=[job(75_000)], children=[kit])
         saved = self.assert_goes_on(household(john, end=2031), 5, 12, 30)
         self.assertEqual(saved[30].people[0].tax_history.american_opportunity_years, {"Kit": 2})
-        self.assertEqual(saved[5].people[0].year_to_date.education_kept_for_credit, {"Kit": 4_000})
+        self.assertEqual(saved[5].people[0].year_to_date.us.education_kept_for_credit, {"Kit": 4_000})
 
     def test_a_roth_contribution_over_the_limit_is_returned_with_its_earnings(self):
         accounts = [bank(150_000), {"kind": "roth_ira", "id": "roth", "balance": 1_000, "growth_pct": 12}]
         plans = [{"account": "roth", "max_out": True}]
         john = person("John", "1984-06", accounts, jobs=[job(160_500)], contribution_plans=plans)
         saved = self.assert_goes_on(household(john, end=2028), 1, 6, 11, 18)
-        months = saved[6].people[0].accounts[-1].year_to_date.by_month
-        self.assertEqual(sorted(months.contributed), [1, 2, 3, 4, 5, 6])
+        block = saved[6].people[0].accounts[-1].year_to_date
+        self.assertAlmostEqual(block.contributed, 3_750)  # an equal part in each month
+        self.assertEqual(sorted(block.by_month.earned), [1, 2, 3, 4, 5, 6])
 
 
 if __name__ == "__main__":

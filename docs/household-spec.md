@@ -82,7 +82,8 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `people[].year_to_date.withheld`, `people[].year_to_date.additional_medicare_withheld`, `people[].year_to_date.estimated_payments`, `people[].year_to_date.estimated_agi`, `people[].year_to_date.elective_deferrals`, `people[].year_to_date.roth_conversions`, `people[].year_to_date.hsa_reimbursed`, `people[].year_to_date.education_kept_for_credit`, `people[].year_to_date.main_homes_sold`, `people[].year_to_date.qualified_charitable_distributions`, `estimated_payments`.
+- Blocks: `us` of [PersonYearToDate](#personyeartodate).
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -355,7 +356,7 @@ Builds: `Job + Salary`.
 | `covered_by_agreement` | list[string] (optional) |  | — | `Job.covered_by_agreement` | Countries (ISO 3166-1 alpha-2) whose social security covers this job because the employer agreed to it with them, though the job is in another country. For the U.S.: a foreign affiliate of an American employer with a section 3121(l) agreement, whose U.S. citizens and residents pay FICA. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this job; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the job's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
-| `year_to_date` | [JobYearToDate](#jobyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what a job has paid this year before the start: the year-to-date column of its last pay stub. The taxes withheld are in the person's block, with those of jobs that have ended. |
+| `year_to_date` | [JobYearToDate](#jobyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what a job has paid this year before the start: the year-to-date column of its last pay stub. The person's income of it follows, evenly over the months, unless their income has entries for the job. The taxes withheld are in the person's block, with those of jobs that have ended. |
 | `canada` | [CanadaJob](#canadajob) (optional) |  | — |  | Canada (CA) fields of this job. |
 
 ## StockPlan
@@ -467,16 +468,16 @@ Builds: `W4`.
 
 ## JobYearToDate
 
-What a job has paid this year before the start: the year-to-date column of its last pay stub. The taxes withheld are in the person's block, with those of jobs that have ended.
+What a job has paid this year before the start: the year-to-date column of its last pay stub. The person's income of it follows, evenly over the months, unless their income has entries for the job. The taxes withheld are in the person's block, with those of jobs that have ended.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `gross_pay` | number (optional) | money | — | `Payroll.gross` | Gross pay, bonuses included. |
 | `bonus` | number (optional) | money | — | `Payroll.bonus` | The bonuses in gross_pay. |
-| `items` | map[string → number] (optional) | money | — | `Payroll.items` | What was taken out of the pay or added by the employer, by name: pretax, roth, after_tax and match (a 401(k)'s), hsa, hsa_employer, fsa, ... |
-| `plan_pay` | number (optional) | money | — | `Job.plan_pay_before_this_paycheck` | The pay that the retirement plan's percentages apply to (its December true-up reads it). |
-| `payroll_wages` | number (optional) | money | — | `EmployerPay.payroll_wages` | The pay that payroll taxes are figured on (Social Security and Medicare wages, before the wage base). |
-| `supplemental_wages` | number (optional) | money | — | `EmployerPay.supplemental` | Taxable wages paid as bonuses and stock vests, which have their own withholding. |
+| `items` | map[string → number] (optional) | money | — | `Payroll.items` | What was taken out of the pay or added by the employer, by name: pretax, roth, after_tax and match (a 401(k)'s deferrals, after-tax contributions and employer match), hsa and hsa_employer, premiums, health_fsa, fsa (dependent care) and commuter. |
+| `plan_pay` | number (optional) | money | — | `Job.plan_pay_before_this_paycheck` | The pay that the retirement plan's percentages apply to (its December true-up reads it). Unset: gross_pay, less the bonuses when the plan leaves them out. |
+| `payroll_wages` | number (optional) | money | — | `EmployerPay.payroll_wages` | The pay that payroll taxes are figured on (Social Security and Medicare wages, before the wage base). Unset: gross_pay less the pre-tax benefits of items, with the job's stock vests among the person's income. |
+| `supplemental_wages` | number (optional) | money | — | `EmployerPay.supplemental` | Taxable wages paid as bonuses and stock vests, which have their own withholding. Unset: the bonus, with those vests. |
 
 ## CanadaJob
 
@@ -677,10 +678,10 @@ The year's required minimum distribution of a 401(k) so far.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `opening_balance` | number (optional) | USD | — | `YearlyMinimum.balance` | The balance at the start of the year, from which the required minimum distribution is figured. |
-| `minimum_due` | number (optional) | USD | — | `YearlyMinimum.amount` | The year's required minimum distribution, less what a gift straight from the account met. |
-| `minimum_paid` | number (optional) | USD | — | `YearlyMinimum.taken` | What has been paid of it. |
-| `minimum_met_by_others` | number (optional) | USD | — | `YearlyMinimum.other` | Other withdrawals of the year from the account, which count toward the minimum. |
+| `opening_balance` | number (optional) | USD | — | `YearlyMinimum.balance` | The balance at the start of the year (the statement of December 31), from which the required minimum distribution is figured. Unset: today's, with what was withdrawn this year and without what was contributed. |
+| `minimum_due` | number (optional) | USD | — | `YearlyMinimum.amount` | The year's required minimum distribution, less what a gift straight from the account met. Unset: figured from opening_balance; 0 for none, as for somebody whose account came to them this year. |
+| `minimum_paid` | number (optional) | USD | — | `YearlyMinimum.taken` | What has been paid of it. Unset: what the person's income has of withdrawals from the account. The rest is paid in the months left. |
+| `minimum_met_by_others` | number (optional) | USD | — | `YearlyMinimum.other` | Other withdrawals of the year from the account, which count toward the minimum too. Unset: those above it. |
 | `minimum_paid_early` | boolean (optional) |  | — | `YearlyMinimum.taken_early` | The rest of the minimum was paid at once, before a conversion. |
 
 ## TraditionalIRA
@@ -709,23 +710,22 @@ The year of a traditional IRA before the start: its contributions, required mini
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `opening_balance` | number (optional) | USD | — | `YearlyMinimum.balance` | The balance at the start of the year, from which the required minimum distribution is figured. |
-| `minimum_due` | number (optional) | USD | — | `YearlyMinimum.amount` | The year's required minimum distribution, less what a gift straight from the account met. |
-| `minimum_paid` | number (optional) | USD | — | `YearlyMinimum.taken` | What has been paid of it. |
-| `minimum_met_by_others` | number (optional) | USD | — | `YearlyMinimum.other` | Other withdrawals of the year from the account, which count toward the minimum. |
+| `opening_balance` | number (optional) | USD | — | `YearlyMinimum.balance` | The balance at the start of the year (the statement of December 31), from which the required minimum distribution is figured. Unset: today's, with what was withdrawn this year and without what was contributed. |
+| `minimum_due` | number (optional) | USD | — | `YearlyMinimum.amount` | The year's required minimum distribution, less what a gift straight from the account met. Unset: figured from opening_balance; 0 for none, as for somebody whose account came to them this year. |
+| `minimum_paid` | number (optional) | USD | — | `YearlyMinimum.taken` | What has been paid of it. Unset: what the person's income has of withdrawals from the account. The rest is paid in the months left. |
+| `minimum_met_by_others` | number (optional) | USD | — | `YearlyMinimum.other` | Other withdrawals of the year from the account, which count toward the minimum too. Unset: those above it. |
 | `minimum_paid_early` | boolean (optional) |  | — | `YearlyMinimum.taken_early` | The rest of the minimum was paid at once, before a conversion. |
-| `contributed` | number (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
+| `contributed` | number \\| map[integer → number] (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts: the total, or by month ({2: 3000, 5: 1000}), which matters for a contribution that is returned. A deductible one is deducted on the year's return. |
 | `basis_at_year_start` | number (optional) | USD | — | `Form8606Basis.at_year_start` | The nondeductible basis at the start of the year (Form 8606 line 2); default: today's. |
 | `basis_recovered` | number (optional) | USD | — | `Form8606Basis.recovered` | The part of the year's distributions and conversions that was basis (line 13). |
 | `by_month` | [IraByMonth](#irabymonth) (optional) |  | — | `TaxAdvantagedAccount.moved_before` | Its months, for a contribution that is returned. |
 
 ## IraByMonth
 
-What an IRA took in and paid out in each month of the year before the start: a contribution over the year's limit is returned in December with what it earned since it went in.
+What an IRA with contributions earned and paid out in each month of the year before the start: a contribution over the year's limit is returned in December with what it earned since it went in.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `contributed` | map[integer → number] (optional) | USD | — |  | Contributions. |
 | `earned` | map[integer → number] (optional) | USD | — |  | Growth, interest and dividends. |
 | `withdrawn` | map[integer → number] (optional) | USD | — |  | Withdrawals and conversions. |
 
@@ -769,7 +769,7 @@ What has gone into a Roth IRA this year before the start.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `contributed` | number (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
+| `contributed` | number \\| map[integer → number] (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts: the total, or by month ({2: 3000, 5: 1000}), which matters for a contribution that is returned. A deductible one is deducted on the year's return. |
 | `by_month` | [IraByMonth](#irabymonth) (optional) |  | — | `TaxAdvantagedAccount.moved_before` | Its months, for a contribution that is returned. |
 
 ## HealthSavingsAccount
@@ -802,8 +802,7 @@ What has gone into a health savings account this year before the start, the empl
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `contributed` | number (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
-| `contributed_by_month` | map[integer → number] (optional) | USD | — | `HealthSavingsAccount.contributed_by` | The contributions by month, 0 for a yearly one of the employer: spouses who share a family limit divide it by them. |
+| `contributed` | number \\| map[integer → number] (optional) | USD | — | `HealthSavingsAccount.contributed_by` | Contributed for this year so far, which its limit counts: the total, or by month with 0 for a yearly contribution of the employer ({0: 1000, 3: 250}): spouses who share a family limit divide it by them. What did not come out of the pay of the person's jobs is deducted on the year's return. |
 
 ## Plan529
 
@@ -1009,10 +1008,10 @@ The year of a registered account before the start.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `opening_balance` | number (optional) | money | — | `YearlyMinimum.balance` | The balance at the start of the year, from which the required minimum distribution is figured. |
-| `minimum_due` | number (optional) | money | — | `YearlyMinimum.amount` | The year's required minimum distribution, less what a gift straight from the account met. |
-| `minimum_paid` | number (optional) | money | — | `YearlyMinimum.taken` | What has been paid of it. |
-| `minimum_met_by_others` | number (optional) | money | — | `YearlyMinimum.other` | Other withdrawals of the year from the account, which count toward the minimum. |
+| `opening_balance` | number (optional) | money | — | `YearlyMinimum.balance` | The balance at the start of the year (the statement of December 31), from which the required minimum distribution is figured. Unset: today's, with what was withdrawn this year and without what was contributed. |
+| `minimum_due` | number (optional) | money | — | `YearlyMinimum.amount` | The year's required minimum distribution, less what a gift straight from the account met. Unset: figured from opening_balance; 0 for none, as for somebody whose account came to them this year. |
+| `minimum_paid` | number (optional) | money | — | `YearlyMinimum.taken` | What has been paid of it. Unset: what the person's income has of withdrawals from the account. The rest is paid in the months left. |
+| `minimum_met_by_others` | number (optional) | money | — | `YearlyMinimum.other` | Other withdrawals of the year from the account, which count toward the minimum too. Unset: those above it. |
 | `minimum_paid_early` | boolean (optional) |  | — | `YearlyMinimum.taken_early` | The rest of the minimum was paid at once, before a conversion. |
 | `contributed` | number (optional) | money | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
 | `withdrawn` | number (optional) | money | — | `RegisteredAccount.withdrawals_ytd` | Withdrawn so far. |
@@ -1819,7 +1818,7 @@ What a contribution plan has put in this year before the start.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `contributed` | number (optional) | money | — | `ContributionPlan.contributed_ytd` | Contributed by this plan so far. |
+| `contributed` | number (optional) | money | — | `ContributionPlan.contributed_ytd` | Contributed by this plan so far: a yearly amount goes on with what is left of it. Unset: what the account's year_to_date has contributed, for the only plan that pays into it from a bank account; else nothing. |
 
 ## SavingsPolicy
 
@@ -1859,34 +1858,25 @@ The year so far of a person whose household starts part-way through it: their in
 | `homes_sold` | list[[HomeSoldSoFar](#homesoldsofar)] (optional) |  | — | `Person.paid_on_sold_homes` | Homes sold in the months before the start. |
 | `penalties` | map[string → number] (optional) | money | — | `IncomeLedger.penalties_by_source` | Additional taxes incurred, by what for (early_withdrawal, hsa_non_medical). |
 | `other_amounts` | map[string → number] (optional) | money | — | `IncomeLedger.memos` | Amounts that are not income but that the return reads, by name (dependent_care_benefits, iso_spread, untaxed_retirement_distributions, ...). |
-| `withheld` | list[[WithheldByEmployer](#withheldbyemployer)] (optional) |  | — | `TaxPayments` | U.S. taxes withheld from pay so far, by employer. |
-| `additional_medicare_withheld` | number (optional) | USD | — | `TaxPayments.additional_medicare_withheld` | The part of the Medicare tax withheld that is the Additional Medicare Tax (0.9% of pay over $200,000). |
-| `estimated_payments` | map[integer → number] (optional) | USD | — | `TaxPayments.estimated` | Federal estimated tax paid for the year so far, by installment (1: April, 2: June, 3: September). |
-| `estimated_agi` | number (optional) | USD | — | `USProfile.agi_estimate` | The year's adjusted gross income as estimated for Medicare's surcharges or a student loan plan, for somebody with no earlier return in tax_history. |
-| `elective_deferrals` | number (optional) | USD | — | `USProfile.elective_deferrals_ytd` | Pre-tax and Roth 401(k) deferrals so far, over all jobs of the year: the 402(g) limit is the person's. |
-| `roth_conversions` | number (optional) | USD | — | `USProfile.roth_conversions_ytd` | Converted to a Roth IRA so far. |
-| `hsa_reimbursed` | number (optional) | USD | — | `USProfile.hsa_medical_reimbursed` | Medical costs an HSA has reimbursed so far. |
-| `education_kept_for_credit` | map[string → number] (optional) | USD | — | `StudentRecord.aotc_reserve` | College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the child's name. |
-| `main_homes_sold` | list[string] (optional) |  | — | `USProfile.main_homes_sold` | The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain apart. |
-| `qualified_charitable_distributions` | number (optional) | USD | — | `USProfile.charitable_distributions_ytd` | Given straight from the person's IRAs so far. |
+| `us` | [USYearToDate](#usyeartodate) (optional) |  | — |  | United States (US) fields of this personyeartodate. |
 | `canada` | [CanadaYearToDate](#canadayeartodate) (optional) |  | — |  | Canada (CA) fields of this personyeartodate. |
 
 ## IncomeSoFar
 
-Income of one kind that one payer paid in a month of the year before the start.
+Income of one kind that one payer paid in the months of the year before the start, or in one of them. The pay of a job with a year_to_date of its own, and the profit of a business with one, need no entry.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `type` | `"wages"` \\| `"pretax_distribution"` \\| `"ss_benefit"` \\| `"pension"` \\| `"interest"` \\| `"treasury_interest"` \\| `"tax_exempt_interest"` \\| `"ordinary"` \\| `"short_term_capital_gain"` \\| `"long_term_capital_gain"` \\| `"qualified_dividend"` \\| `"self_employment"` |  | **required** | `IncomeEntry.income_type` | The kind of income. |
-| `month` | integer | month | **required** | `IncomeEntry.month` | The month it was paid in. |
+| `month` | integer (optional) | month | — | `IncomeEntry.month` | The month it was paid in. Unset: it was paid evenly over the months of the year before the start. The month matters for somebody who moved this year, for the earnings test of a pension, and for an exchange rate. |
 | `amount` | number (optional) | money | — | `IncomeEntry.amount` | The taxable amount: for wages, box 1 of the W-2 (the pay less pre-tax deductions). Negative for a deduction from income. |
-| `payroll_wages` | number (optional) | money | — | `IncomeEntry.fica_wages` | For wages, the pay that payroll taxes are figured on (boxes 3 and 5 of the W-2 before the wage base). |
+| `payroll_wages` | number (optional) | money | — | `IncomeEntry.fica_wages` | For wages, the pay that payroll taxes are figured on (boxes 3 and 5 of a W-2, before the wage base). |
 | `received` | number (optional) | money | — | `IncomeEntry.gross` | What was received, when not all of it is taxable: a public pension benefit, which the return taxes in part, or a gift straight from an IRA. |
-| `source` | string (optional) |  | — | `IncomeEntry.source` | What it was, for the line of the return it goes on: wages, bank_interest, rmd, ira, 401k, social_security, ira_deduction, ... |
+| `source` | string (optional) |  | — | `IncomeEntry.source` | What it was, for the line of the return it goes on: rmd, ira or 401k for a withdrawal, rsu_vest or espp for wages in stock, home_sale, annuity, disability_benefits, ... Unset: wages, schedule_c (a business's profit), bank_interest, pension or social_security, by type. |
 | `item` | string (optional) |  | — | `IncomeEntry.origin` | The id of the job, account or policy that paid it. |
 | `currency` | string (optional) |  | — | `IncomeEntry.currency` | Its currency (ISO 4217); default: the person's. |
 | `country` | string (optional) |  | — | `IncomeEntry.source_country` | The country it arises in (ISO 3166-1 alpha-2); default: that of item, else the person's. |
-| `details` | map[string → number \\| string \\| boolean \\| map[string → number]] (optional) |  | — | `IncomeEntry.attributes` | What a tax system reads of it besides: for wages the gross pay, the bonus in it and the pre-tax items. |
+| `details` | map[string → number \\| string \\| boolean \\| map[string → number]] (optional) |  | — | `IncomeEntry.attributes` | What a tax system reads of it besides, by name. Of wages: gross (the gross pay; default: payroll_wages), bonus (the bonus in it), deferral:401k (a pre-tax deferral), and the benefits left out of wages (section_125:premiums, section_125:hsa, section_125:health_fsa, section_125:dependent_care_fsa, section_132:commuter). Of a pension or a withdrawal: payment (periodic or lump_sum) and excluded (the part each country leaves untaxed, by its code). Of wages for work in another country: employer_country, posted and covered_by_agreement. |
 
 ## HomeSoldSoFar
 
@@ -1898,15 +1888,32 @@ A home sold in a month of the year before the start: its mortgage interest and p
 | `home` | [Home](#home) |  | **required** |  | The home as it stood at the sale, its mortgage still owed, each with its year_to_date. |
 | `lines` | list[[HomeEquityLine](#homeequityline) \\| [BridgeLine](#bridgeline)] (optional) |  | — |  | The lines of credit on it that the sale repaid, as they stood. |
 
+## USYearToDate
+
+What the U.S. return and limits of a year under way have of its months before the start (people[].year_to_date.us).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `withheld` | list[[WithheldByEmployer](#withheldbyemployer)] (optional) |  | — | `TaxPayments` | Taxes withheld from pay so far, by employer. |
+| `additional_medicare_withheld` | number (optional) | USD | — | `TaxPayments.additional_medicare_withheld` | The part of the Medicare tax withheld that is the Additional Medicare Tax. Unset: 0.9% of what each of the person's jobs has paid over $200,000 (jobs[].year_to_date); needed for a job that has ended. |
+| `estimated_payments` | map[integer → number] (optional) | USD | — | `TaxPayments.estimated` | Federal estimated tax paid for the year so far, by installment (1: April, 2: June, 3: September). |
+| `estimated_agi` | number (optional) | USD | — | `USProfile.agi_estimate` | The year's adjusted gross income as estimated for Medicare's surcharges or a student loan plan, for somebody with no earlier return in tax_history. |
+| `elective_deferrals` | number (optional) | USD | — | `USProfile.elective_deferrals_ytd` | Pre-tax and Roth 401(k) deferrals so far, over all jobs of the year: the 402(g) limit is the person's. Unset: those of the person's jobs (pretax and roth of jobs[].year_to_date.items); needed for a job that has ended. |
+| `roth_conversions` | number (optional) | USD | — | `USProfile.roth_conversions_ytd` | Converted to a Roth IRA so far. |
+| `hsa_reimbursed` | number (optional) | USD | — | `USProfile.hsa_medical_reimbursed` | Medical costs an HSA has reimbursed so far. |
+| `education_kept_for_credit` | map[string → number] (optional) | USD | — | `StudentRecord.aotc_reserve` | College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the child's name. |
+| `main_homes_sold` | list[string] (optional) |  | — | `USProfile.main_homes_sold` | The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain apart. |
+| `qualified_charitable_distributions` | number (optional) | USD | — | `USProfile.charitable_distributions_ytd` | Given straight from the person's IRAs so far. |
+
 ## WithheldByEmployer
 
 The U.S. taxes an employer has withheld this year (the year-to-date column of its last pay stub).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `employer` | string |  | **required** |  | The employer (jobs[].company). |
+| `employer` | string |  | **required** |  | The employer (jobs[].company); also one whose job has ended. |
 | `federal` | number (optional) | USD | — |  | Federal income tax. |
-| `federal_on_regular` | number (optional) | USD | — |  | The part of federal on regular wages: the rest is on bonuses and stock vests. |
+| `federal_on_regular` | number (optional) | USD | — |  | The part of federal on regular wages, for an employer that has withheld on bonuses or stock vests alone (0): the flat rate on those is for one that withholds from regular wages too. Unset: all of federal. |
 | `social_security` | number (optional) | USD | — |  | Social Security tax. |
 | `medicare` | number (optional) | USD | — |  | Medicare tax, with the Additional Medicare Tax. |
 | `state` | number (optional) | USD | — |  | State income tax. |

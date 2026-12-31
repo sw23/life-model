@@ -12,7 +12,8 @@ fragment's where they have always been (:data:`AFTER`), so the assembled unions,
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
 and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
 the treatment of a non-resident spouse as a resident, which the profile and
-:func:`~life_model.countries.us.cross_border.us_election` read.
+:func:`~life_model.countries.us.cross_border.us_election` read. Its block (``us``) is on a person's year under way
+(``people[].year_to_date.us``, :mod:`~life_model.countries.us.spec_models`).
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -32,7 +33,7 @@ EXPATRIATION_NOT_MODELED = (
 
 #: The U.S. fields placed outside a country block, by spec path (documentation and the docs section): at the top
 #: level of the spec or the person, or on a neutral model (the healthcare block's Medicare and Medicaid switches, a
-#: job's payroll, the taxes paid in a year under way).
+#: job's payroll).
 LEGACY_FIELDS = (
     "meta.default_state",
     "people[].residency[].state",
@@ -42,16 +43,6 @@ LEGACY_FIELDS = (
     "people[].jobs[].payroll",
     "people[].jobs[].sstb",
     "people[].tax_history",
-    "people[].year_to_date.withheld",
-    "people[].year_to_date.additional_medicare_withheld",
-    "people[].year_to_date.estimated_payments",
-    "people[].year_to_date.estimated_agi",
-    "people[].year_to_date.elective_deferrals",
-    "people[].year_to_date.roth_conversions",
-    "people[].year_to_date.hsa_reimbursed",
-    "people[].year_to_date.education_kept_for_credit",
-    "people[].year_to_date.main_homes_sold",
-    "people[].year_to_date.qualified_charitable_distributions",
     "estimated_payments",
 )
 
@@ -134,10 +125,13 @@ def fragment() -> Any:
     from .reconcile.actuals import models as documents
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
     from .spec_extract import EXTRACTORS
+    from .spec_models import year_to_date_block
 
     return SpecFragment(
         country="US",
         region_help=REGION_HELP,
+        block_field="us",
+        item_blocks={"PersonYearToDate": year_to_date_block()},
         accounts=(
             s.Job401k,
             s.TraditionalIRA,

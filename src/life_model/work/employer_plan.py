@@ -86,6 +86,11 @@ class PayPart:
         <life_model.work.job.Job.plan_pay_before_this_paycheck>`)."""
         return None
 
+    def plan_pay_so_far(self, paid: "Payroll") -> "float | None":
+        """The plan pay (:meth:`plan_pay`) of the paychecks of a year under way, added up in ``paid``, for a run that goes on
+        with the year; None for a part without one."""
+        return None
+
     def apply(self, job: "Job", delta: "Payroll", pay_to: Any) -> None:
         """Move ``delta``'s money (a paycheck, or the change to the month's booked paycheck): ``pay_to`` is where the
         pay was booked (the owner's bank, or the job's payroll clearing label when the bank holds another

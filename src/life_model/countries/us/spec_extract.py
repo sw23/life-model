@@ -27,6 +27,8 @@ import math
 from dataclasses import asdict
 from typing import Any
 
+from .year_so_far import year_to_date
+
 __all__ = ["EXTRACTORS"]
 
 
@@ -248,48 +250,6 @@ def social_security_entry(ss: Any, claim: "float | None", year: int, **fields: A
         return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
     history = {income.year: income.amount for income in ss.income_history}
     return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
-
-
-def year_to_date_fields(context: Any) -> dict[str, Any]:
-    """The U.S. part of the person's ``year_to_date``: the taxes withheld by employer and the estimated tax paid this year,
-    and what counts toward the year's limits."""
-    from .profile import us_record
-
-    record = us_record(context.person)
-    if record is None:
-        return {}
-    figures = {name: getattr(record, attribute) or None for name, attribute in record.YEAR_FIGURES.items()}
-    estimate = record.agi_estimate
-    if estimate is not None and estimate[0] == context.extractor.start:
-        figures["estimated_agi"] = estimate[1]
-    sold = [home for home, year in record.main_homes_sold if year == context.extractor.start]
-    figures["main_homes_sold"] = [one for home in sold if (one := context.item_id(home)) is not None] or None
-    students = {child.name: child.country_records.get("US") for child in context.person.children}
-    figures["education_kept_for_credit"] = {
-        name: student.aotc_reserve[1]
-        for name, student in students.items()
-        if student is not None and student.aotc_reserve[0] == context.extractor.start and student.aotc_reserve[1]
-    } or None
-    paid = record.tax_payments.get(context.extractor.start)
-    if paid is None:
-        return figures
-    books = {
-        "federal": paid.federal_by_employer,
-        "federal_on_regular": paid.federal_on_regular_by_employer,
-        "social_security": paid.ss_by_employer,
-        "medicare": paid.medicare_by_employer,
-        "state": paid.state_by_employer,
-    }
-    employers = dict.fromkeys(employer for book in books.values() for employer in book)
-    figures["withheld"] = [
-        {"employer": employer, **{name: book.get(employer) for name, book in books.items()}} for employer in employers
-    ] or None
-    figures["additional_medicare_withheld"] = paid.additional_medicare_withheld or None
-    estimated: dict[int, float] = {}
-    for installment, amount in paid.estimated:
-        estimated[installment + 1] = estimated.get(installment + 1, 0.0) + amount
-    figures["estimated_payments"] = estimated or None
-    return figures
 
 
 def widowed(context: Any) -> list[Any]:
@@ -628,7 +588,7 @@ EXTRACTORS = {
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
     "person": person_fields,
-    "year_to_date": year_to_date_fields,
+    "year_to_date": year_to_date,
     "marriage": marriage_fields,
     "widowed": widowed,
     "household": household_fields,

@@ -25,7 +25,7 @@ from ..person_rules import (
     withdraw_from_pretax_401ks,
     withdraw_from_roth_401ks,
 )
-from .base import RetirementAccount
+from .base import RetirementAccount, distributed_so_far
 
 if TYPE_CHECKING:
     from ....people.person import Person
@@ -209,6 +209,18 @@ class Job401kAccount(RetirementAccount):
 
     def resume_year(self, figures) -> None:
         self.minimum.resume(**figures)
+
+    def minimum_base(self) -> float:
+        """The pre-tax money: Roth money has no required minimum."""
+        return self.pretax_balance
+
+    def withdrawn_so_far(self) -> float:
+        return distributed_so_far(self)
+
+    def contributed_so_far(self) -> float:
+        """The pre-tax deferrals and the employer's money of the year."""
+        items = {} if self.job is None else self.job.year_to_date.items
+        return items.get("pretax", 0.0) + items.get("match", 0.0)
 
     @property
     def roth_basis(self) -> float | None:

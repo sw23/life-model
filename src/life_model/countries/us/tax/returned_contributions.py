@@ -21,6 +21,7 @@ Each return is two ledger entries: the contribution, with one of the :data:`RETU
 income (negative after a loss), with :data:`RETURNED_INCOME`.
 """
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ....ledger import FlowKind, account_label
@@ -175,6 +176,29 @@ def moved_so_far(ira: Any) -> "dict[str, dict[int, float]]":
             months = found.setdefault(name, {})
             months[entry.month] = months.get(entry.month, 0.0) + entry.amount
     return found if found.get("contributed") else {}
+
+
+def ira_year_so_far(ira: Any, figures: "dict[str, Any]") -> "dict[str, Any]":
+    """``figures`` of the year with the months of its contributions (``contributed``, unless they came evenly) and what the
+    IRA has earned and paid out in each (``by_month``)."""
+    from ..agents.base import contributions_to_say
+
+    moved = moved_so_far(ira)
+    if not moved or "contributed" not in figures:
+        return figures
+    contributed = contributions_to_say(ira.model, figures["contributed"], moved.pop("contributed"))
+    return {**figures, "contributed": contributed, **({"by_month": moved} if moved else {})}
+
+
+def resume_ira_months(ira: Any, figures: "Mapping[str, Any]") -> "dict[str, Any]":
+    """Take over the months of :func:`ira_year_so_far`'s ``figures`` and return the others, with the year's total."""
+    from ..agents.base import contributions_by_month
+
+    contributed = contributions_by_month(ira.model, figures.get("contributed", 0.0))
+    by_month = figures.get("by_month")
+    ira.moved_before = {"contributed": contributed, **({} if by_month is None else by_month.figures())}
+    kept = {name: value for name, value in figures.items() if name not in ("by_month", "contributed")}
+    return {**kept, "contributed": sum(contributed.values())} if contributed else kept
 
 
 def conversions_after_contributions(entries: "list[Any]", labels: "set[str | None]") -> "set[str | None]":

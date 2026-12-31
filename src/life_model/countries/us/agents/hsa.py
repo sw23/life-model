@@ -16,7 +16,7 @@ from ..hsa_limit import contributed, hsa_limit
 from ..income_rules import EMPLOYER_HSA_MEMO, add_deduction
 from ..person_rules import withdraw_from_hsas
 from ..profile import us_profile
-from .base import TaxAdvantagedAccount
+from .base import TaxAdvantagedAccount, contributions_by_month, contributions_to_say
 
 
 class HSAType(Enum):
@@ -128,14 +128,15 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         self.model.registries.hsa_accounts.register(person, self)
 
     def year_so_far(self) -> dict:
-        """The owner's contributions of the year by month, 0 for its start."""
+        """The owner's contributions of the year, by month (0 for its start) unless they came evenly."""
         months = self.contributed_by.get(self.person.unique_id, {})
-        return {**super().year_so_far(), **({"contributed_by_month": dict(months)} if months else {})}
+        said = contributions_to_say(self.model, self.contributions_ytd, months)
+        return {"contributed": said} if said else {}
 
     def resume_year(self, figures) -> None:
-        months = figures.get("contributed_by_month", {})
-        super().resume_year({"contributed": figures.get("contributed", sum(months.values()))})
-        self.contributed_by = {self.person.unique_id: dict(months)}
+        months = contributions_by_month(self.model, figures.get("contributed", 0.0))
+        super().resume_year({"contributed": sum(months.values())})
+        self.contributed_by = {self.person.unique_id: months}
         self.contributed_ytd_by = {self.person.unique_id: sum(months.values())}
 
     @property

@@ -43,6 +43,7 @@ from ..countries import default_country, get_country
 from ..healthcare.inflation import medical_inflation_factor
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..property_rules import is_community_property, property_rules_for
+from ..tax.income import IncomeEntry, IncomeType, added, like, same
 from . import fragments
 from . import schema as s
 from .builder import (
@@ -57,6 +58,18 @@ from .builder import (
     sorted_pensions,
 )
 from .residence import ambiguous_region, default_region_country
+from .year_to_date import DEFAULT_SOURCES, contributed_by_plan
+
+#: Less than any amount that is written.
+_RESIDUE = 1e-6
+
+#: The income that no rule reads by the month, for somebody who stays where they are.
+_PASSIVE = {
+    IncomeType.INTEREST,
+    IncomeType.TREASURY_INTEREST,
+    IncomeType.TAX_EXEMPT_INTEREST,
+    IncomeType.QUALIFIED_DIVIDEND,
+}
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -94,8 +107,9 @@ class PersonExtract:
     person: Any = None
     #: The person's spec id.
     pid: str | None = None
-    #: The stage's item: the job (``job``), the registered account (``account``), the policy (``insurance``) or the spouse
-    #: (``marriage``).
+    #: The stage's item: the job (``job``), the registered account (``account``), the policy (``insurance``), the spouse
+    #: (``marriage``), or the neutral figures of the person's ``year_to_date``, from which a fragment takes out what its
+    #: builder figures from the rest (``year_to_date``).
     item: Any = None
     #: The people written, at the ``household`` stage.
     people: tuple = ()
@@ -602,7 +616,7 @@ class _Extractor:
             self.child(c, f"{pid}_child{i + 1}" if id(c) in referenced else None) for i, c in enumerate(person.children)
         ]
         housing = self.housing(person)  # before debts: a home equity line references its home's id
-        return s.Person(
+        written = s.Person(
             id=pid,
             name=person.name,
             age=person.age,
@@ -647,6 +661,7 @@ class _Extractor:
             **self.fragment_fields("person", person, job_ids=job_ids),
             **self.person_year_to_date(person),
         )
+        return self.without_plans_of_accounts(written)
 
     def tax_balances(self, person) -> "list[s.TaxBalance] | None":
         """The balance due or the refund of the person's last return, in each country, not settled yet."""
@@ -669,33 +684,79 @@ class _Extractor:
             return {}
         income = person.income
         currency = person.currency
+        follows = {id(job) for job in person.jobs if not job.retired and job.income_follows()}
         entries = []
-        for entry in income.so_far():
+        for entry, month in self.income_so_far(person):
             payer = entry.origin
+            if id(payer) in follows and entry.source == payer.pay.source:
+                continue  # (the job's own year_to_date gives it)
             held = getattr(payer, "currency", None) or currency
-            place = getattr(payer, "jurisdiction", None) or person.residence_at(self.start, entry.month)
+            place = getattr(payer, "jurisdiction", None) or person.residence_at(
+                self.start, month or self.model.first_month_of_year
+            )
             entries.append(
                 {
                     "type": entry.income_type.value,
-                    "month": entry.month,
+                    "month": month,
                     "amount": entry.amount or None,
                     "payroll_wages": entry.fica_wages or None,
                     "received": entry.gross or None,
-                    "source": entry.source,
+                    "source": _none_if(entry.source, DEFAULT_SOURCES.get(entry.income_type)),
                     "item": None if payer is None else self.item_ids.get(id(payer)) or getattr(payer, "spec_id", None),
                     "currency": _none_if(entry.currency, held),
                     "country": _none_if(entry.source_country, place.country),
-                    "details": entry.attributes or None,
+                    "details": self.income_details(entry),
                 }
             )
         figures = {
-            "homes_sold": self.homes_sold(person) or None,
-            "income": entries or None,
-            "penalties": dict(income.penalties_by_source) or None,
-            "other_amounts": {name: amount for name, amount in income.memos.items() if amount} or None,
-            **self.fragment_fields("year_to_date", person),
+            "homes_sold": self.homes_sold(person),
+            "income": entries,
+            "penalties": dict(income.penalties_by_source),
+            "other_amounts": {name: amount for name, amount in income.memos.items() if amount},
         }
-        return {"year_to_date": figures}
+        blocks = self.fragment_fields("year_to_date", person, item=figures)
+        return {"year_to_date": {**{name: value or None for name, value in figures.items()}, **blocks}}
+
+    def income_so_far(self, person) -> "list[tuple[IncomeEntry, int | None]]":
+        """The person's income of the year: each payer's payments of a kind by month, or in one entry without a month where
+        they were even, or where the month says nothing (interest and dividends of somebody who stays where they are)."""
+        months = range(self.model.first_month_of_year, self.model.month)
+        alike: dict[tuple, list[IncomeEntry]] = {}
+        for entry in person.income.so_far():
+            # (What was done between two months, in Python code, is before the month that the household starts in.)
+            entry.month = min(entry.month or months[-1], months[-1])
+            alike.setdefault(like(entry), []).append(entry)
+        found: list[tuple[IncomeEntry, int | None]] = []
+        for entries in alike.values():
+            total = entries[0] if len(entries) == 1 else added(entries)
+            even = [entry.month for entry in entries] == list(months) and all(
+                same(entry, total, len(months)) for entry in entries
+            )
+            if even or (total.income_type in _PASSIVE and not self.moves_this_year()):
+                found.append((total, None))
+            else:
+                found += [(entry, entry.month) for entry in entries]
+        return found
+
+    def moves_this_year(self) -> bool:
+        """Whether where somebody lives, or an exchange rate, can tell one month of the year from another."""
+        if self.model.multi_currency:
+            return True
+        months = range(self.model.first_month_of_year, 13)
+        places = [{person.residence_at(self.start, month) for month in months} for person in self.people()]
+        coming = (event for event in self.pending_sources() if isinstance(event, s.MoveEvent))
+        return any(len(lived) > 1 for lived in places) or any(event.at.year == self.start for event in coming)
+
+    @staticmethod
+    def income_details(entry: IncomeEntry) -> dict[str, Any] | None:
+        """What an income entry says of itself, without what is nothing or what the entry gives."""
+        details = {name: value for name, value in (entry.attributes or {}).items() if value or isinstance(value, bool)}
+        paycheck = entry.income_type is IncomeType.WAGES and entry.source == DEFAULT_SOURCES[IncomeType.WAGES]
+        if paycheck and entry.origin is not None and not entry.origin.retired:
+            wages = entry.fica_wages or entry.amount
+            if abs(details.get("gross", 0.0) - wages) <= _RESIDUE:
+                details.pop("gross", None)
+        return details or None
 
     def name_payers(self, person, pid: str) -> None:
         """Give every job, account and policy that has paid the person this year an id, by which its income names it."""
@@ -880,9 +941,25 @@ class _Extractor:
         return out
 
     def plan_year_to_date(self, plan) -> dict[str, Any]:
-        """The ``year_to_date`` field of a contribution plan that has put something in this year."""
+        """The ``year_to_date`` field of a contribution plan that has put something in this year, or has all of a yearly amount
+        to come."""
+        from ..policies import MAX
+
         contributed = plan.contributed_ytd(self.start) if self.year_under_way else 0.0
-        return {"year_to_date": {"contributed": contributed}} if contributed else {}
+        yearly = self.year_under_way and not plan.elects and plan.amount_annual not in (None, MAX)
+        return {"year_to_date": {"contributed": contributed}} if contributed or yearly else {}
+
+    @staticmethod
+    def without_plans_of_accounts(person: s.Person) -> s.Person:
+        """``person`` without the ``year_to_date`` of the contribution plans that follows from their accounts'."""
+        for plan in person.contribution_plans or ():
+            given = plan.year_to_date
+            if given is not None:
+                plan.year_to_date = None
+                follows = contributed_by_plan(person, plan)
+                if abs(follows - given.contributed) > _RESIDUE or not follows:
+                    plan.year_to_date = given
+        return person
 
     def is_paid(self, person, plan) -> bool:
         """Whether a contribution plan still has something to pay it: one from payroll needs the job that offers the plan,

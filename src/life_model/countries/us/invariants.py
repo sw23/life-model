@@ -308,7 +308,8 @@ def pretax_balances(model: "LifeModel") -> dict[str, Any]:
     """The year-start snapshot ``rmd_minimum`` reads: ``{"pretax": {account label: (owner id, balance)}, "iras":
     {account label}, "spouses": {account label: age}}``, the prior year-end pre-tax balance of each living owner's
     401(k) and traditional IRA, which are IRAs, and the age this year of a spouse who is the account's beneficiary. For a run
-    that goes on with a year, ``"left"`` is what each one's minimum still lacks."""
+    that goes on with a year, ``"opening"`` is what each one held at the start of the year, ``"before"`` what was paid of its
+    minimum before the run, and ``"given"`` the minimum where the household states it."""
     from ...account.required import spouse_beneficiary
     from ...ledger import account_label
     from .agents.job401k import Job401kAccount
@@ -334,11 +335,15 @@ def pretax_balances(model: "LifeModel") -> dict[str, Any]:
                 spouses[account_label(agent)] = spouse.age_in(model.year)
     snapshot: dict[str, Any] = {"pretax": pretax, "iras": iras, "spouses": spouses}
     if model.year_in_progress and model.year == model.start_year:
-        # What the year's minimum still lacks: its first months are from before the run.
-        minimums = (agent for agent in model.agents if isinstance(agent, (Job401kAccount, TraditionalIRA)))
-        snapshot["left"] = {
-            account_label(agent): agent.minimum.amount - agent.minimum.taken - agent.minimum.other for agent in minimums
+        # The year's first months are from before the run: the balance it started with, and what was paid by now.
+        minimums = {
+            account_label(agent): agent.minimum
+            for agent in model.agents
+            if isinstance(agent, (Job401kAccount, TraditionalIRA))
         }
+        snapshot["opening"] = {label: minimum.balance for label, minimum in minimums.items()}
+        snapshot["before"] = {label: minimum.taken + minimum.other for label, minimum in minimums.items()}
+        snapshot["given"] = {label: minimum.amount for label, minimum in minimums.items() if minimum.due_as_given}
     return snapshot
 
 
@@ -362,7 +367,9 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
         ):
             paid[entry.from_account] = paid.get(entry.from_account, 0.0) + entry.amount
     people = ctx.people()
-    share = ctx.model.simulated_months_in(ctx.year) / 12
+    # A year under way is a whole one, of which the snapshot has the first months.
+    opening, given, before = (ctx.snapshot.get(name, {}) for name in ("opening", "given", "before"))
+    share = 1.0 if "opening" in ctx.snapshot else ctx.model.simulated_months_in(ctx.year) / 12
     # What each minimum covers: one 401(k), or all of an owner's IRAs.
     iras = ctx.snapshot.get("iras", ())
     spouses = ctx.snapshot.get("spouses", {})
@@ -379,12 +386,14 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
         age = person.age_in(ctx.year)
         start = rmd_start_age(ctx.year - age, config=ctx.model.config, year=ctx.year)
         required = share * sum(
-            required_min_distrib(age, balance, config=ctx.model.config, start_age=start, spouse_age=spouses.get(each))
+            given[each]
+            if each in given
+            else required_min_distrib(
+                age, opening.get(each, balance), config=ctx.model.config, start_age=start, spouse_age=spouses.get(each)
+            )
             for each, _, balance in accounts
         )
-        if "left" in ctx.snapshot:
-            required = sum(ctx.snapshot["left"].get(each, 0.0) for each, _, _ in accounts)
-        taken = sum(paid.get(each, 0.0) for each, _, _ in accounts)
+        taken = sum(paid.get(each, 0.0) + before.get(each, 0.0) for each, _, _ in accounts)
         names = " and ".join(ctx.model.ledger.describe(each) for each, _, _ in accounts)
         if required > 0 and taken < required - MONEY_TOLERANCE:
             violations.append(

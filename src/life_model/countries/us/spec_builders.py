@@ -19,12 +19,15 @@
   * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
   * ``policies``: the standing Roth conversion (``roth_conversion``) and the person's ``tax_history``;
-  * ``year_to_date``: the taxes paid so far in a first year under way, and what counts toward its limits;
+  * ``year_to_date``: the taxes paid so far in a first year under way, and what counts toward its limits
+    (:mod:`~life_model.countries.us.year_so_far`);
   * ``marriage``: the date of a marriage from before the run, for Social Security and the HSA limit.
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
 
 from typing import Any
+
+from .year_so_far import resume
 
 __all__ = [
     "ACCOUNT_BUILDERS",
@@ -461,42 +464,6 @@ def attach_roth_conversion(context: Any) -> None:
     )
 
 
-def resume_tax_year(context: Any) -> None:
-    """The U.S. part of the person's ``year_to_date``: the taxes paid so far, and what counts toward the year's limits."""
-    from .profile import student_record, us_profile
-    from .tax.payments import payments_for
-
-    block = context.spec.year_to_date
-    figures = {} if block is None else block.figures()
-    record = us_profile(context.person) if figures else None
-    for name, attribute in {} if record is None else record.YEAR_FIGURES.items():
-        setattr(record, attribute, figures.get(name, 0.0))
-    if "estimated_agi" in figures:
-        record.agi_estimate = (context.model.year, figures["estimated_agi"])
-    if record is not None:
-        items = context.builder.built.items
-        record.main_homes_sold += [(items[one], context.model.year) for one in figures.get("main_homes_sold", ())]
-    for child in context.person.children:
-        if child.name in figures.get("education_kept_for_credit", {}):
-            kept = figures["education_kept_for_credit"][child.name]
-            student_record(child).aotc_reserve = (context.model.year, kept)
-    if not any(name in figures for name in ("withheld", "estimated_payments")):
-        return
-    paid = payments_for(context.person, context.model.year)
-    additional = figures.get("additional_medicare_withheld", 0.0)
-    for one in figures.get("withheld", ()):
-        paid.add_withholding(
-            one.employer,
-            federal=one.federal or 0.0,
-            federal_on_regular=one.federal_on_regular or 0.0,
-            ss=one.social_security or 0.0,
-            medicare=one.medicare or 0.0,
-            state=one.state or 0.0,
-        )
-    paid.additional_medicare_withheld = additional
-    paid.estimated += [(number - 1, amount) for number, amount in sorted(figures.get("estimated_payments", {}).items())]
-
-
 def attach_policies(context: Any) -> None:
     """The person's standing Roth conversion and their tax history."""
     attach_roth_conversion(context)
@@ -513,7 +480,7 @@ PERSON_BUILDERS = {
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
     "policies": attach_policies,
-    "year_to_date": resume_tax_year,
+    "year_to_date": resume,
     "marriage": note_marriage_date,
 }
 

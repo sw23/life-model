@@ -672,6 +672,18 @@ class KindedAccount:
         if self.kind is not None:
             self.model.registries.accounts_by_kind.register(self)  # type: ignore[attr-defined]
 
+    def minimum_base(self) -> float:
+        """What the kind's required minimum withdrawal applies to, now."""
+        return self.balance  # type: ignore[attr-defined]
+
+    def withdrawn_so_far(self) -> float:
+        """What was withdrawn from the account this year as far as counts toward its minimum."""
+        return 0.0
+
+    def contributed_so_far(self) -> float:
+        """What went into the account this year."""
+        return getattr(self, "contributions_ytd", 0.0)
+
     def treatment(self, year: int | None = None) -> Any:
         """How the kind's country taxes this account for its owner in ``year`` (this year when None): an
         ``AccountTreatment``, or None when that system has no view of it. The waterfall class comes from every system

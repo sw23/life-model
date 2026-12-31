@@ -159,7 +159,8 @@ BUILD_STAGES = (
 #:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
 #: * ``year_to_date``: extra ``PersonYearToDate`` fields of a household saved part-way through a year (the taxes the person
-#:   has paid, what counts toward the year's limits);
+#:   has paid, what counts toward the year's limits; ``item``: the neutral fields, a dict whose ``income`` and
+#:   ``other_amounts`` the function takes out of what its builder of the stage figures itself);
 #: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
 #: * ``widowed``: the ``relationships.widowed`` entries of the person's late spouses whose records the country's programs
 #:   go by (a country without one leaves the latest death, which the extractor writes itself);

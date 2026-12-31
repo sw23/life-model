@@ -54,7 +54,7 @@ instead (a marriage in ``relationships``, a balance, an owned home).
 
 import json
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, cast
@@ -68,7 +68,7 @@ from ..people.family import Family
 from . import fragments
 from . import schema as s
 from .residence import default_region_country, residence_country, residences, residences_since
-from .year_to_date import blocks_of
+from .year_to_date import blocks_of, contributed_by_plan
 
 if TYPE_CHECKING:
     from ..housing.home import HomePurchase
@@ -570,6 +570,20 @@ def _situs(item: Any) -> dict[str, Any]:
     if getattr(item, "currency", None) is not None:
         out["currency"] = item.currency
     return out
+
+
+def _shared(details: Mapping[str, Any], share: float) -> dict[str, Any]:
+    """An income entry's ``details`` with ``share`` of each amount."""
+    if share == 1.0:
+        return dict(details)
+    return {
+        name: _shared(value, share)
+        if isinstance(value, Mapping)
+        else value
+        if isinstance(value, str | bool)
+        else value * share
+        for name, value in details.items()
+    }
 
 
 def _growth(value: float | str) -> float | None:
@@ -1433,21 +1447,12 @@ class _Builder:
                 home.sold_before_the_run(sold.month, [line for _, line in built[2:]])
             self.resume_income(person, figures(p))
         for p in self.spec.people:
+            for item, agent in self.agents_of(p, "jobs"):
+                agent.resume_year(figures(item))
+        for p in self.spec.people:
             person = self.person(p.id)
-            for collection in (
-                "jobs",
-                "accounts",
-                "debts",
-                "housing",
-                "insurance",
-                "children",
-                "giving",
-                "public_pensions",
-            ):
-                for index, item in enumerate(getattr(p, collection)):
-                    agent = self.built.items.get(getattr(item, "id", None) or f"{p.id}.{collection}[{index}]")
-                    if agent is None:
-                        continue
+            for collection in ("accounts", "debts", "housing", "insurance", "children", "giving", "public_pensions"):
+                for item, agent in self.agents_of(p, collection):
                     agent.resume_year(figures(item))
                     mortgage = getattr(agent, "mortgage", None)
                     if mortgage is not None:
@@ -1455,29 +1460,50 @@ class _Builder:
             self.resume_healthcare(person, figures(p.healthcare))
             written = (plan for plan in p.contribution_plans or () if plan.profit_pct is None)
             for spec_plan, plan in zip(written, person.contribution_plans, strict=True):
-                plan.resume_year(self.model.year, figures(spec_plan).get("contributed", 0.0))
+                plan.resume_year(self.model.year, contributed_by_plan(p, spec_plan))
         self.build_stage_for_all("year_to_date")
 
+    def agents_of(self, p: s.Person, collection: str) -> "Iterator[tuple[Any, Any]]":
+        """The items of a person's ``collection`` that have an agent, each with its."""
+        for index, item in enumerate(getattr(p, collection)):
+            agent = self.built.items.get(getattr(item, "id", None) or f"{p.id}.{collection}[{index}]")
+            if agent is not None:
+                yield item, agent
+
     def resume_income(self, person, figures: dict[str, Any]) -> None:
-        """The person's income of the year before the run, with what else its return reads from their ledger."""
+        """The person's income of the year before the run, with what else its return reads from their ledger. One without a
+        month was paid evenly over all of them."""
         from ..tax.income import IncomeEntry, IncomeType
+        from .year_to_date import DEFAULT_SOURCES
 
         income, year = person.income, self.model.year
-        for one in figures.get("income", ()):
+        months = range(self.model.first_month_of_year, self.model.month)
+        payments = [
+            (paid, month)
+            for paid in figures.get("income", ())
+            for month in (months if paid.month is None else (paid.month,))
+        ]
+        for one, month in payments:
+            share = 1.0 / len(months) if one.month is None else 1.0
             payer = None if one.item is None else self.built.items.get(one.item)  # (earmarked cash is built last)
             currency = one.currency or getattr(payer, "currency", None) or person.currency
-            place = getattr(payer, "jurisdiction", None) or person.residence_at(year, one.month)
+            place = getattr(payer, "jurisdiction", None) or person.residence_at(year, month)
+            kind = IncomeType(one.type)
+            source = one.source or DEFAULT_SOURCES.get(kind)
+            details = _shared(one.details or {}, share)
+            if source == DEFAULT_SOURCES[IncomeType.WAGES] and payer is not None:
+                details.setdefault("gross", (one.payroll_wages or one.amount or 0.0) * share)
             entry = IncomeEntry(
-                IncomeType(one.type),
-                one.amount or 0.0,
-                one.payroll_wages or 0.0,
-                one.received or 0.0,
-                source=one.source,
-                month=one.month,
+                kind,
+                (one.amount or 0.0) * share,
+                (one.payroll_wages or 0.0) * share,
+                (one.received or 0.0) * share,
+                source=source,
+                month=month,
                 currency=currency,
                 source_country=one.country or place.country,
                 year=None if currency == income.legacy_currency else year,
-                attributes=dict(one.details) if one.details else None,
+                attributes=details or None,
                 origin=payer,
             )
             income.append(entry)
@@ -1664,6 +1690,10 @@ class _Builder:
                 # state, not an event of the run; another one of the start year is logged as that year's event.
                 now = marriage.year == self.model.start_year and marriage.month in (None, self.model.start_month)
                 self.marry(head, spouse, marriage, log_event=now)
+        if self.model.year_in_progress:
+            for account in self.model.registries.accounts_by_kind.get_all_items():
+                if getattr(account, "minimum", None) is not None:
+                    account.minimum.complete()  # (it can go by the spouse)
         self.set_main_homes()
         self.build_final_returns(spec.relationships.final_returns or [])
         self.build_stage_for_all("household")

@@ -202,8 +202,8 @@ class RegisteredAccount(KindedAccount, Investment):
     def resume_year(self, figures) -> None:
         own = {name: value for name, value in figures.items() if name in self.YEAR_FIGURES}
         made = figures.get("withdrawals", ())
-        self.minimum.resume(**{name: value for name, value in figures.items() if name in self.minimum.FIGURES})
         super().resume_year({"opening_balance": self.balance, **own})
+        self.minimum.resume(**{name: value for name, value in figures.items() if name in self.minimum.FIGURES})
         self.distributions = [
             Distribution(one.month, one.amount, one.contributions or 0.0, bool(one.required), self.kind) for one in made
         ]
@@ -212,6 +212,9 @@ class RegisteredAccount(KindedAccount, Investment):
         if state is not None:
             state.resume(**room)
             state.excess_now = self.excess_contributions()
+
+    def withdrawn_so_far(self) -> float:
+        return self.withdrawals_ytd
 
     # --- room ---------------------------------------------------------------------------------------
 

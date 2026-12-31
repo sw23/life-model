@@ -28,7 +28,7 @@ ledger in its own currency (:attr:`IncomeLedger.legacy_currency`, dollars): :met
 entries converted into it, as that system's view lets it see them.
 """
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field, replace
@@ -243,6 +243,7 @@ class IncomeLedger:
         currency: str | None = None,
         source_country: str | None = None,
         attributes: "Mapping[str, Any] | None" = None,
+        month: int | None = None,
     ) -> None:
         """Append an income entry (``source`` labels it for the tax return; keyword-only).
 
@@ -251,10 +252,13 @@ class IncomeLedger:
         attributes that gives: where the work is performed). ``currency`` / ``source_country`` set them directly (an
         amount a tax system figures itself, such as a deduction, is in that system's currency).
         ``attributes`` is the producer's description of the income (:attr:`IncomeEntry.attributes`).
+        ``month`` is the month it was paid in, for income from before a run that goes on with a year (default: now).
         """
         entry = self._entry(income_type, amount, fica_wages, 0.0, source, origin, currency, source_country)
         if attributes is not None:
             entry.attributes = {**(entry.attributes or {}), **attributes}
+        if month is not None:
+            entry.month = month
         self.append(entry)
 
     def add_excluding(
@@ -393,23 +397,13 @@ class IncomeLedger:
             self.version += 1
 
     def so_far(self) -> "list[IncomeEntry]":
-        """The year's entries with those of one kind, month and payer added up, for a household saved during the year. A
-        public pension benefit has only what was received: each return figures how much of it is taxable."""
-        merged: dict[tuple, IncomeEntry] = {}
+        """The year's entries with those of one kind, month and payer added up (:func:`added`), for a household saved during
+        the year."""
+        alike: dict[tuple, list[IncomeEntry]] = {}
         for entry in self.entries:
-            amount = 0.0 if entry.income_type is IncomeType.SS_BENEFIT else entry.amount
-            attributes = dict(entry.attributes or {})
-            terms = tuple(sorted((k, v) for k, v in attributes.items() if isinstance(v, str | bool)))
-            key = (entry.income_type, entry.month, entry.source, id(entry.origin), entry.currency, entry.source_country)
-            known = merged.get((*key, terms, "excluded" in attributes))
-            if known is None:
-                merged[(*key, terms, "excluded" in attributes)] = replace(entry, amount=amount, attributes=attributes)
-                continue
-            known.amount += amount
-            known.fica_wages += entry.fica_wages
-            known.gross += entry.gross
-            known.attributes = _added(known.attributes, attributes)
-        return [e for e in merged.values() if any(abs(x) >= _NOTHING for x in (e.amount, e.fica_wages, e.gross))]
+            alike.setdefault((entry.month, *like(entry)), []).append(entry)
+        merged = [added(entries) for entries in alike.values()]
+        return [e for e in merged if any(abs(x) >= _NOTHING for x in (e.amount, e.fica_wages, e.gross))]
 
     def through(self, month: int) -> "IncomeLedger":
         """A ledger of the entries booked by ``month``, to read."""
@@ -479,6 +473,45 @@ class IncomeLedger:
 
 #: Less than any amount.
 _NOTHING = 1e-9
+#: Two amounts closer than this are the same.
+_RESIDUE = 1e-6
+
+
+def like(entry: IncomeEntry) -> tuple:
+    """What two entries have in common when they are the same payer's income of the same kind, whatever the month."""
+    attributes = entry.attributes or {}
+    terms = tuple(sorted((k, v) for k, v in attributes.items() if isinstance(v, str | bool)))
+    payer = (entry.source, id(entry.origin), entry.currency, entry.source_country)
+    return entry.income_type, *payer, terms, "excluded" in attributes
+
+
+def added(entries: "Sequence[IncomeEntry]") -> IncomeEntry:
+    """``entries`` of one kind (:func:`like`) as one, their amounts added up. A public pension benefit has only what was
+    received: each return figures how much of it is taxable."""
+    total = replace(entries[0], attributes=dict(entries[0].attributes or {}))
+    for entry in entries[1:]:
+        total.amount += entry.amount
+        total.fica_wages += entry.fica_wages
+        total.gross += entry.gross
+        total.attributes = _added(total.attributes or {}, entry.attributes or {})
+    if total.income_type is IncomeType.SS_BENEFIT:
+        total.amount = 0.0
+    return total
+
+
+def same(entry: IncomeEntry, total: IncomeEntry, months: int) -> bool:
+    """Whether each amount of ``entry`` is the ``months``-th part of ``total``'s."""
+
+    def amounts(one: IncomeEntry) -> dict[Any, float]:
+        found: dict[Any, float] = {"amount": one.amount, "wages": one.fica_wages, "gross": one.gross}
+        for name, value in (one.attributes or {}).items():
+            for part, number in value.items() if isinstance(value, Mapping) else (("", value),):
+                if not isinstance(number, str | bool):
+                    found[name, part] = number
+        return found
+
+    part, whole = amounts(entry), amounts(total)
+    return all(abs(part.get(name, 0.0) - amount / months) <= _RESIDUE for name, amount in whole.items())
 
 
 def _added(first: "Mapping[str, Any]", second: "Mapping[str, Any]") -> dict[str, Any]:

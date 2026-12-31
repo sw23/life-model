@@ -10,6 +10,7 @@ done once a year is not done twice. A household that is described in July can sa
 
 import unittest
 
+from ..countries.us.profile import us_profile
 from ..model import LifeModel
 from ..spec import HouseholdSpec, build_model, canonical, dumps, loads, spec_from_model
 from ..spec import year_to_date as blocks
@@ -28,18 +29,20 @@ class TestTheYearsTaxes(SavedHouseholdCase):
         life = {"kind": "life", "policy": "term", "death_benefit": 500_000, "premium_monthly": 300, "term_years": 20}
         john = person("John", "1984-06", [bank(80_000)], jobs=[job(120_000)], insurance=[life])
         saved = self.assert_goes_on(household(john, end=2028), 1, 6, 11, 18)
-        income = saved[6].people[0].year_to_date.income
-        self.assertEqual(
-            {(entry.type, entry.item) for entry in income}, {("wages", "job"), ("interest", "john_payer1")}
-        )
-        self.assertAlmostEqual(sum(entry.amount for entry in income if entry.type == "wages"), 60_000)
+        # The pay stub gives the wages, and the interest is one entry for the whole period.
+        (entry,), stub = saved[6].people[0].year_to_date.income, saved[6].people[0].jobs[0].year_to_date
+        self.assertEqual((entry.type, entry.item, entry.month, entry.details), ("interest", "john_payer1", None, None))
+        self.assertAlmostEqual(stub.gross_pay, 60_000)
+        self.assertEqual((stub.plan_pay, stub.payroll_wages, stub.supplemental_wages), (None, None, None))
 
     def test_withholding_and_an_additional_medicare_tax(self):
         john = person("John", "1984-06", jobs=[job(260_000, bonus_pct=10, payroll=W4)])
         saved = self.assert_goes_on(household(john, end=2028, state="CA"), 6, 11, 18)
-        ((withheld,), block) = saved[11].people[0].year_to_date.withheld, saved[11].people[0].year_to_date
-        self.assertEqual(withheld.employer, "Example Analytics")
-        self.assertGreater(block.additional_medicare_withheld, 0)
+        block = saved[11].people[0].year_to_date.us
+        self.assertEqual([one.employer for one in block.withheld], ["Example Analytics"])
+        self.assertIsNone(block.additional_medicare_withheld)  # it follows from the pay: 0.9% of 264,333 over 200,000
+        loaded = us_profile(build_model(saved[11]).household.people["john"]).tax_payments[2026]
+        self.assertAlmostEqual(loaded.additional_medicare_withheld, 0.009 * 64_333.33, places=2)
 
     def test_estimated_tax_of_a_business(self):
         business = {"kind": "self_employed", "id": "job", "business": "Example Analytics", "net_profit_annual": 120_000}
@@ -49,7 +52,7 @@ class TestTheYearsTaxes(SavedHouseholdCase):
         )
         paid = {"person": "john", "policy": "safe_harbor", "prior_year_tax": 24_000, "prior_year_agi": 110_000}
         saved = self.assert_goes_on(household(john, end=2028, state="CA", estimated_payments=[paid]), 5, 7, 18)
-        self.assertEqual(sorted(saved[7].people[0].year_to_date.estimated_payments), [1, 2])
+        self.assertEqual(sorted(saved[7].people[0].year_to_date.us.estimated_payments), [1, 2])
 
     def test_a_business_with_a_loss(self):
         """A business spends the year at a loss, and another person has one whose plan takes a part of its profit."""
@@ -126,8 +129,8 @@ class TestTheYearsLimits(SavedHouseholdCase):
         john = person("John", "1984-06", accounts, jobs=[job(140_000)], contribution_plans=plans)
         saved = self.assert_goes_on(household(john, end=2028), 5, 6, 7, 11)
         given = {one.account: one.year_to_date for one in saved[6].people[0].contribution_plans}
-        self.assertAlmostEqual(given["ira"].contributed, 1_200)
-        self.assertAlmostEqual(given["roth"].contributed, 3_750)
+        self.assertEqual((given["ira"], given["roth"]), (None, None))  # as the accounts have it
+        self.assertAlmostEqual(given["hsa"].contributed, 1_500)  # out of the pay, beside what an employer may give
 
     def test_an_ira_with_after_tax_money(self):
         """Form 8606 takes the whole year's distributions, conversions and nondeductible contributions together."""
@@ -171,7 +174,9 @@ class TestTheYearsLimits(SavedHouseholdCase):
         }
         john = person("John", "1984-06", [bank(), plan], jobs=[job(150_000, bonus_pct=10)])
         saved = self.assert_goes_on(household(john, end=2028), 4, 7, 11)
-        self.assertEqual(saved[11].people[0].year_to_date.elective_deferrals, 24_500)  # the 402(g) limit of 2026
+        self.assertEqual(saved[11].people[0].jobs[0].year_to_date.items["pretax"], 24_500)  # the 402(g) limit of 2026
+        loaded = us_profile(build_model(saved[11]).household.people["john"])
+        self.assertEqual(loaded.elective_deferrals_ytd, 24_500)
 
     def test_a_retiree_without_pay_contributes_nothing(self):
         """The compensation test of an IRA counts the months before the save (IRC §219(b)(1)(B))."""
@@ -192,7 +197,9 @@ class TestTheYearsLimits(SavedHouseholdCase):
         saved = self.assert_goes_on(household(john, end=2028, state="CA"), 1, 6, 11)
         ira = next(a for a in saved[6].people[0].accounts if a.kind == "traditional_ira")
         self.assertEqual(ira.year_to_date.opening_balance, 900_000)
-        self.assertAlmostEqual(ira.year_to_date.minimum_paid, ira.year_to_date.minimum_due / 2)
+        self.assertGreater(ira.year_to_date.minimum_due, 0)  # less than 900,000 gives: the gift met a part of it
+        plan = next(a for a in saved[6].people[0].accounts if a.kind == "401k")
+        self.assertEqual(set(plan.year_to_date.figures()), {"opening_balance"})  # the rest follows from the income
         loaded = build_model(saved[6])
         loaded.checks = "strict"  # (the check of the minimum counts what was paid before the save)
         loaded.run()
@@ -260,7 +267,7 @@ class TestAStartInJuly(SavedHouseholdCase):
     def test_saved_before_it_runs(self):
         """A household with the blocks reads back as it was given."""
         contributed = [{"kind": "roth_ira", "id": "roth", "balance": 9_000, "year_to_date": {"contributed": 3_000}}]
-        spec = self.worker(year_to_date={"withheld": [{"employer": "Example Analytics", "federal": 9_000}]})
+        spec = self.worker(year_to_date={"us": {"withheld": [{"employer": "Example Analytics", "federal": 9_000}]}})
         spec["people"][0]["accounts"] += contributed
         given = canonical(HouseholdSpec.model_validate(spec))
         self.assertEqual(dumps(spec_from_model(build_model(given))), dumps(loads(dumps(given))))

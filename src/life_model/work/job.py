@@ -168,6 +168,9 @@ class Payroll:
         return self._combined(other, subtract=True)
 
 
+#: Two figures of a year's pay closer than this are the same.
+_SAME = 1e-6
+
 #: The names ``Payroll`` itself uses (its fields and class attributes), which an item never shadows.
 _PAYROLL_NAMES = frozenset(dir(Payroll)) | {item.name for item in fields(Payroll)}
 
@@ -456,34 +459,49 @@ class Job(LifeModelAgent):
         return self._booked_year
 
     def year_so_far(self) -> dict[str, Any]:
-        """The year's paychecks: the gross pay and the bonus in it, each pay part's items by name, the pay the plans'
-        formulas apply to, and the payroll wages, of which some were paid beside the regular pay. For a business, its
-        ``net_profit``."""
+        """The year's paychecks: the gross pay and the bonus in it, each pay part's items by name, and as far as they do not
+        follow from those (:meth:`_follows`) the pay the plans' formulas apply to and the payroll wages, of which some were
+        paid beside the regular pay. For a business, its ``net_profit``."""
         if self._booked_year != self.model.year:
             return {}
-        if self.self_employed:
-            return {"net_profit": self.year_to_date.gross} if self.year_to_date.gross else {}
-        payments = [payment for payment in self.employer_pay.payments if payment.job is self]
         paid = self.year_to_date
+        if self.self_employed:
+            return {"net_profit": paid.gross} if paid.gross else {}
+        payments = [payment for payment in self.employer_pay.payments if payment.job is self]
+        items = {name: amount for name, amount in paid.items.items() if amount}
         figures = {
-            "gross_pay": paid.gross,
-            "bonus": paid.bonus,
-            "items": {name: amount for name, amount in paid.items.items() if amount},
             "plan_pay": self._ytd_compensation if self._ytd_year == self.model.year else 0.0,
             "payroll_wages": sum(payment.payroll_wages for payment in payments),
             "supplemental_wages": sum(payment.supplemental for payment in payments),
         }
-        return {name: value for name, value in figures.items() if value}
+        follows = self._follows(self._paid_so_far(paid.gross, paid.bonus, items))
+        said = {name: value for name, value in figures.items() if abs(value - follows[name]) > _SAME}
+        return {
+            **{name: value for name, value in (("gross_pay", paid.gross), ("bonus", paid.bonus)) if value},
+            **({"items": items} if items else {}),
+            **said,
+        }
 
     def resume_year(self, figures) -> None:
-        """Take over the year's paychecks. The employer's payments are those of the owner's income, by month."""
+        """Take over the year's paychecks. The employer's payments are those of the owner's income, by month: the income of
+        the paychecks is booked now, evenly over the months, when the ledger has none."""
         if "net_profit" in figures:
-            figures = dict.fromkeys(("gross_pay", "plan_pay", "payroll_wages"), figures["net_profit"])
+            figures = {"gross_pay": figures["net_profit"]}
         if not figures.get("gross_pay"):
             return
-        year, payroll_wages = self.model.year, figures.get("payroll_wages", 0.0)
-        self._ytd = Payroll(figures["gross_pay"], figures.get("bonus", 0.0), dict(figures.get("items", {})))
-        self._ytd_compensation = figures.get("plan_pay", 0.0)
+        year = self.model.year
+        self._ytd = paid = self._paid_so_far(
+            figures["gross_pay"], figures.get("bonus", 0.0), dict(figures.get("items", {}))
+        )
+        if not self._income_of_paychecks():
+            months = self._months_so_far()
+            for month in months:
+                self.owner.income.add(
+                    **self.pay.income_of(paid, len(months)), source=self.pay.source, origin=self, month=month
+                )
+        figures = {**self._follows(paid), **figures}
+        payroll_wages = figures["payroll_wages"]
+        self._ytd_compensation = figures["plan_pay"]
         self._ytd_year = self._booked_year = year
         self._payroll_wages[year] = payroll_wages
         now = self.model.month
@@ -494,11 +512,67 @@ class Job(LifeModelAgent):
         # What the income does not say, and the supplemental wages, count in the last month before now.
         by_month[now - 1] = by_month.get(now - 1, 0.0) + payroll_wages - sum(by_month.values())
         for month, wages in sorted(by_month.items()):
-            supplemental = figures.get("supplemental_wages", 0.0) if month == now - 1 else 0.0
+            supplemental = figures["supplemental_wages"] if month == now - 1 else 0.0
             self.employer_pay.add(EmployerPayment(self, month - now, 0.0, supplemental, wages))
         if self.stock_plan is not None:
             plan = self.stock_plan  # its yearly figure is January's
             plan.stat_stock_unvested = plan.unvested_value * plan.price.january / plan.price.now
+
+    def _paid_so_far(self, gross: float, bonus: float, items: dict[str, float]) -> "Payroll":
+        """The year's paychecks added up, with the job's pay parts as they are now."""
+        return Payroll(gross, bonus, items, parts=self.pay_parts())
+
+    def _months_so_far(self) -> "range":
+        """The months of the year before this one in which the job was the owner's."""
+        now, first = self.model.month, self.model.first_month_of_year
+        if self.start is not None and self.start[0] == self.model.year:
+            first = max(first, self.start[1])
+        return range(min(first, now - 1), now)
+
+    def _income_of_paychecks(self) -> list:
+        """The owner's income entries of the year that are the job's paychecks."""
+        return [e for e in self.owner.income.entries if e.origin is self and e.source == self.pay.source]
+
+    def _follows(self, paid: "Payroll") -> dict[str, float]:
+        """The figures of :meth:`year_so_far` that ``paid`` gives, with what the owner's income has of the job beside its
+        paychecks (stock vests)."""
+        beside = [e for e in self.owner.income.entries if e.origin is self and e.source != self.pay.source]
+        stock = sum(e.fica_wages for e in beside)
+        plan_pay = next((pay for plan in self._plans if (pay := plan.plan_pay_so_far(paid)) is not None), paid.gross)
+        return {
+            "plan_pay": plan_pay,
+            "payroll_wages": paid.payroll_wages + stock,
+            "supplemental_wages": self._regular_and_supplemental(paid)[1] + stock,
+        }
+
+    def income_follows(self) -> bool:
+        """Whether the owner's income of the year's paychecks is what :meth:`resume_year` books from :meth:`year_so_far`."""
+        figures, booked = self.year_so_far(), self._income_of_paychecks()
+        gross = figures.get("gross_pay", figures.get("net_profit"))
+        months = self._months_so_far()
+        if not gross or not booked or any(entry.month not in months for entry in booked):
+            return False
+        even = self.pay.income_of(
+            self._paid_so_far(gross, figures.get("bonus", 0.0), figures.get("items", {})), len(months)
+        )
+        terms = self.income_source()[1] or {}
+        for month in months:
+            found: dict[str, float] = {"amount": 0.0, "fica_wages": 0.0}
+            for entry in (entry for entry in booked if entry.month == month):
+                attributes = dict(entry.attributes or {})
+                if {name: value for name, value in attributes.items() if isinstance(value, str)} != terms:
+                    return False
+                for name, value in {**attributes, "amount": entry.amount, "fica_wages": entry.fica_wages}.items():
+                    if not isinstance(value, str):
+                        found[name] = found.get(name, 0.0) + value
+            expected = {
+                **even.get("attributes", {}),
+                "amount": even["amount"],
+                "fica_wages": even.get("fica_wages", 0.0),
+            }
+            if any(abs(found.get(name, 0.0) - expected.get(name, 0.0)) > _SAME for name in found.keys() | expected):
+                return False
+        return True
 
     def pay_this_year(self) -> "Payroll":
         """:attr:`year_to_date` plus this month's paycheck when it is not booked yet (a job still paying)."""

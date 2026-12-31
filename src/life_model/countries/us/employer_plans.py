@@ -126,6 +126,9 @@ class US401kPlan(EmployerPlan):
         """Plan pay: the base salary, plus the bonus when the plan counts it (``bonus_is_plan_pay``)."""
         return self.account.plan_compensation(job.salary.base / 12, paycheck.bonus)
 
+    def plan_pay_so_far(self, paid: Any) -> float:
+        return self.account.plan_compensation(paid.gross - paid.bonus, paid.bonus)
+
     def on_paycheck(self, job: Any, paycheck: Any, booked: Any) -> Any:
         account = self.account
         compensation = self.plan_pay(job, paycheck)

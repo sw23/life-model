@@ -16,7 +16,7 @@ which :mod:`~life_model.spec.extract` writes and :mod:`~life_model.spec.builder`
 :data:`BLOCKS` says which spec models take which block.
 """
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import Field
 from pydantic.fields import FieldInfo
@@ -34,7 +34,15 @@ from .schema import (
     spec_field,
 )
 
-__all__ = ["BLOCKS", "IncomeSoFar", "PersonYearToDate", "add_blocks", "blocks_of"]
+__all__ = [
+    "BLOCKS",
+    "DEFAULT_SOURCES",
+    "IncomeSoFar",
+    "PersonYearToDate",
+    "add_blocks",
+    "blocks_of",
+    "contributed_by_plan",
+]
 
 #: A month of the first year before the start (1-12).
 Month = Annotated[int, Field(ge=1, le=12)]
@@ -56,12 +64,19 @@ class YearToDate(SpecModel):
 
 
 class IncomeSoFar(YearToDate):
-    """Income of one kind that one payer paid in a month of the year before the start."""
+    """Income of one kind that one payer paid in the months of the year before the start, or in one of them. The pay of a job
+    with a year_to_date of its own, and the profit of a business with one, need no entry."""
 
     type: Literal[tuple(kind.value for kind in IncomeType)] = spec_field(  # type: ignore[valid-type]
         description="The kind of income.", core="IncomeEntry.income_type"
     )
-    month: Month = spec_field(description="The month it was paid in.", unit="month", core="IncomeEntry.month")
+    month: Month | None = spec_field(
+        None,
+        description="The month it was paid in. Unset: it was paid evenly over the months of the year before the start. The month "
+        "matters for somebody who moved this year, for the earnings test of a pension, and for an exchange rate.",
+        unit="month",
+        core="IncomeEntry.month",
+    )
     amount: Money | None = spec_field(
         None,
         description="The taxable amount: for wages, box 1 of the W-2 (the pay less pre-tax deductions). Negative for a "
@@ -71,7 +86,7 @@ class IncomeSoFar(YearToDate):
     )
     payroll_wages: Money | None = spec_field(
         None,
-        description="For wages, the pay that payroll taxes are figured on (boxes 3 and 5 of the W-2 before the wage base).",
+        description="For wages, the pay that payroll taxes are figured on (boxes 3 and 5 of a W-2, before the wage base).",
         unit="money",
         core="IncomeEntry.fica_wages",
     )
@@ -84,8 +99,9 @@ class IncomeSoFar(YearToDate):
     )
     source: str | None = spec_field(
         None,
-        description="What it was, for the line of the return it goes on: wages, bank_interest, rmd, ira, 401k, "
-        "social_security, ira_deduction, ...",
+        description="What it was, for the line of the return it goes on: rmd, ira or 401k for a withdrawal, rsu_vest or espp for "
+        "wages in stock, home_sale, annuity, disability_benefits, ... Unset: wages, schedule_c (a business's profit), "
+        "bank_interest, pension or social_security, by type.",
         core="IncomeEntry.source",
     )
     item: Identifier | None = spec_field(
@@ -101,24 +117,13 @@ class IncomeSoFar(YearToDate):
     )
     details: dict[str, float | str | bool | dict[str, float]] | None = spec_field(
         None,
-        description="What a tax system reads of it besides: for wages the gross pay, the bonus in it and the pre-tax items.",
+        description="What a tax system reads of it besides, by name. Of wages: gross (the gross pay; default: payroll_wages), bonus "
+        "(the bonus in it), deferral:401k (a pre-tax deferral), and the benefits left out of wages (section_125:premiums, "
+        "section_125:hsa, section_125:health_fsa, section_125:dependent_care_fsa, section_132:commuter). Of a pension or a "
+        "withdrawal: payment (periodic or lump_sum) and excluded (the part each country leaves untaxed, by its code). Of "
+        "wages for work in another country: employer_country, posted and covered_by_agreement.",
         core="IncomeEntry.attributes",
     )
-
-
-class WithheldByEmployer(YearToDate):
-    """The U.S. taxes an employer has withheld this year (the year-to-date column of its last pay stub)."""
-
-    employer: str = spec_field(description="The employer (jobs[].company).")
-    federal: NonNegativeMoney | None = spec_field(None, description="Federal income tax.", unit="money")
-    federal_on_regular: NonNegativeMoney | None = spec_field(
-        None, description="The part of federal on regular wages: the rest is on bonuses and stock vests.", unit="money"
-    )
-    social_security: NonNegativeMoney | None = spec_field(None, description="Social Security tax.", unit="money")
-    medicare: NonNegativeMoney | None = spec_field(
-        None, description="Medicare tax, with the Additional Medicare Tax.", unit="money"
-    )
-    state: NonNegativeMoney | None = spec_field(None, description="State income tax.", unit="money")
 
 
 class HomeSoldSoFar(YearToDate):
@@ -157,67 +162,12 @@ class PersonYearToDate(YearToDate):
         unit="money",
         core="IncomeLedger.memos",
     )
-    withheld: list[WithheldByEmployer] | None = spec_field(
-        None, description="U.S. taxes withheld from pay so far, by employer.", core="TaxPayments"
-    )
-    additional_medicare_withheld: NonNegativeMoney | None = spec_field(
-        None,
-        description="The part of the Medicare tax withheld that is the Additional Medicare Tax (0.9% of pay over "
-        "$200,000).",
-        unit="money",
-        core="TaxPayments.additional_medicare_withheld",
-    )
-    estimated_payments: dict[Annotated[int, Field(ge=1, le=4)], NonNegativeMoney] | None = spec_field(
-        None,
-        description="Federal estimated tax paid for the year so far, by installment (1: April, 2: June, 3: September).",
-        unit="money",
-        core="TaxPayments.estimated",
-    )
-    estimated_agi: Money | None = spec_field(
-        None,
-        description="The year's adjusted gross income as estimated for Medicare's surcharges or a student loan plan, for "
-        "somebody with no earlier return in tax_history.",
-        unit="money",
-        core="USProfile.agi_estimate",
-    )
-    elective_deferrals: NonNegativeMoney | None = spec_field(
-        None,
-        description="Pre-tax and Roth 401(k) deferrals so far, over all jobs of the year: the 402(g) limit is the person's.",
-        unit="money",
-        core="USProfile.elective_deferrals_ytd",
-    )
-    roth_conversions: NonNegativeMoney | None = spec_field(
-        None, description="Converted to a Roth IRA so far.", unit="money", core="USProfile.roth_conversions_ytd"
-    )
-    hsa_reimbursed: NonNegativeMoney | None = spec_field(
-        None,
-        description="Medical costs an HSA has reimbursed so far.",
-        unit="money",
-        core="USProfile.hsa_medical_reimbursed",
-    )
-    education_kept_for_credit: dict[str, NonNegativeMoney] | None = spec_field(
-        None,
-        description="College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the "
-        "child's name.",
-        unit="money",
-        core="StudentRecord.aotc_reserve",
-    )
-    main_homes_sold: list[Identifier] | None = spec_field(
-        None,
-        description="The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain apart.",
-        core="USProfile.main_homes_sold",
-    )
-    qualified_charitable_distributions: NonNegativeMoney | None = spec_field(
-        None,
-        description="Given straight from the person's IRAs so far.",
-        unit="money",
-        core="USProfile.charitable_distributions_ytd",
-    )
 
 
 class JobYearToDate(YearToDate):
-    """What a job has paid this year before the start: the year-to-date column of its last pay stub. The taxes withheld are
-    in the person's block, with those of jobs that have ended."""
+    """What a job has paid this year before the start: the year-to-date column of its last pay stub. The person's income of it
+    follows, evenly over the months, unless their income has entries for the job. The taxes withheld are in the person's
+    block, with those of jobs that have ended."""
 
     gross_pay: NonNegativeMoney | None = spec_field(
         None, description="Gross pay, bonuses included.", unit="money", core="Payroll.gross"
@@ -228,25 +178,29 @@ class JobYearToDate(YearToDate):
     items: dict[str, Money] | None = spec_field(
         None,
         description="What was taken out of the pay or added by the employer, by name: pretax, roth, after_tax and match (a "
-        "401(k)'s), hsa, hsa_employer, fsa, ...",
+        "401(k)'s deferrals, after-tax contributions and employer match), hsa and hsa_employer, premiums, health_fsa, fsa "
+        "(dependent care) and commuter.",
         unit="money",
         core="Payroll.items",
     )
     plan_pay: NonNegativeMoney | None = spec_field(
         None,
-        description="The pay that the retirement plan's percentages apply to (its December true-up reads it).",
+        description="The pay that the retirement plan's percentages apply to (its December true-up reads it). Unset: gross_pay, "
+        "less the bonuses when the plan leaves them out.",
         unit="money",
         core="Job.plan_pay_before_this_paycheck",
     )
     payroll_wages: NonNegativeMoney | None = spec_field(
         None,
-        description="The pay that payroll taxes are figured on (Social Security and Medicare wages, before the wage base).",
+        description="The pay that payroll taxes are figured on (Social Security and Medicare wages, before the wage base). "
+        "Unset: gross_pay less the pre-tax benefits of items, with the job's stock vests among the person's income.",
         unit="money",
         core="EmployerPay.payroll_wages",
     )
     supplemental_wages: NonNegativeMoney | None = spec_field(
         None,
-        description="Taxable wages paid as bonuses and stock vests, which have their own withholding.",
+        description="Taxable wages paid as bonuses and stock vests, which have their own withholding. Unset: the bonus, with "
+        "those vests.",
         unit="money",
         core="EmployerPay.supplemental",
     )
@@ -264,6 +218,9 @@ class BusinessYearToDate(YearToDate):
 
 
 class _Contributed(YearToDate):
+    #: Whether all that is contributed is the owner's (an employer pays into some accounts too).
+    BY_THE_OWNER: ClassVar[bool] = True
+
     contributed: NonNegativeMoney | None = spec_field(
         None,
         description="Contributed for this year so far, which its limit counts.",
@@ -277,17 +234,28 @@ class ContributedYearToDate(_Contributed):
 
 
 class IraByMonth(YearToDate):
-    """What an IRA took in and paid out in each month of the year before the start: a contribution over the year's limit is
-    returned in December with what it earned since it went in."""
+    """What an IRA with contributions earned and paid out in each month of the year before the start: a contribution over the
+    year's limit is returned in December with what it earned since it went in."""
 
-    contributed: dict[Month, NonNegativeMoney] | None = spec_field(None, description="Contributions.", unit="money")
     earned: dict[Month, Money] | None = spec_field(None, description="Growth, interest and dividends.", unit="money")
     withdrawn: dict[Month, NonNegativeMoney] | None = spec_field(
         None, description="Withdrawals and conversions.", unit="money"
     )
 
 
-class RothIraYearToDate(_Contributed):
+class _ContributedToIra(YearToDate):
+    BY_THE_OWNER: ClassVar[bool] = True
+
+    contributed: NonNegativeMoney | dict[Month, NonNegativeMoney] | None = spec_field(
+        None,
+        description="Contributed for this year so far, which its limit counts: the total, or by month ({2: 3000, 5: 1000}), which "
+        "matters for a contribution that is returned. A deductible one is deducted on the year's return.",
+        unit="money",
+        core="TaxAdvantagedAccount.contributions_ytd",
+    )
+
+
+class RothIraYearToDate(_ContributedToIra):
     """What has gone into a Roth IRA this year before the start."""
 
     by_month: IraByMonth | None = spec_field(
@@ -295,13 +263,14 @@ class RothIraYearToDate(_Contributed):
     )
 
 
-class HsaYearToDate(_Contributed):
+class HsaYearToDate(YearToDate):
     """What has gone into a health savings account this year before the start, the employer's money included."""
 
-    contributed_by_month: dict[Annotated[int, Field(ge=0, le=12)], NonNegativeMoney] | None = spec_field(
+    contributed: NonNegativeMoney | dict[Annotated[int, Field(ge=0, le=12)], NonNegativeMoney] | None = spec_field(
         None,
-        description="The contributions by month, 0 for a yearly one of the employer: spouses who share a family limit "
-        "divide it by them.",
+        description="Contributed for this year so far, which its limit counts: the total, or by month with 0 for a yearly "
+        "contribution of the employer ({0: 1000, 3: 250}): spouses who share a family limit divide it by them. What did not come "
+        "out of the pay of the person's jobs is deducted on the year's return.",
         unit="money",
         core="HealthSavingsAccount.contributed_by",
     )
@@ -310,22 +279,28 @@ class HsaYearToDate(_Contributed):
 class _Minimum(YearToDate):
     opening_balance: NonNegativeMoney | None = spec_field(
         None,
-        description="The balance at the start of the year, from which the required minimum distribution is figured.",
+        description="The balance at the start of the year (the statement of December 31), from which the required minimum "
+        "distribution is figured. Unset: today's, with what was withdrawn this year and without what was contributed.",
         unit="money",
         core="YearlyMinimum.balance",
     )
     minimum_due: NonNegativeMoney | None = spec_field(
         None,
-        description="The year's required minimum distribution, less what a gift straight from the account met.",
+        description="The year's required minimum distribution, less what a gift straight from the account met. Unset: figured from "
+        "opening_balance; 0 for none, as for somebody whose account came to them this year.",
         unit="money",
         core="YearlyMinimum.amount",
     )
     minimum_paid: NonNegativeMoney | None = spec_field(
-        None, description="What has been paid of it.", unit="money", core="YearlyMinimum.taken"
+        None,
+        description="What has been paid of it. Unset: what the person's income has of withdrawals from the account. The rest is "
+        "paid in the months left.",
+        unit="money",
+        core="YearlyMinimum.taken",
     )
     minimum_met_by_others: NonNegativeMoney | None = spec_field(
         None,
-        description="Other withdrawals of the year from the account, which count toward the minimum.",
+        description="Other withdrawals of the year from the account, which count toward the minimum too. Unset: those above it.",
         unit="money",
         core="YearlyMinimum.other",
     )
@@ -340,7 +315,7 @@ class EmployerPlanYearToDate(_Minimum):
     """The year's required minimum distribution of a 401(k) so far."""
 
 
-class IraYearToDate(_Contributed, _Minimum):
+class IraYearToDate(_ContributedToIra, _Minimum):
     """The year of a traditional IRA before the start: its contributions, required minimum distribution and Form 8606."""
 
     basis_at_year_start: NonNegativeMoney | None = spec_field(
@@ -620,9 +595,22 @@ class PlanYearToDate(YearToDate):
     """What a contribution plan has put in this year before the start."""
 
     contributed: NonNegativeMoney | None = spec_field(
-        None, description="Contributed by this plan so far.", unit="money", core="ContributionPlan.contributed_ytd"
+        None,
+        description="Contributed by this plan so far: a yearly amount goes on with what is left of it. Unset: what the account's "
+        "year_to_date has contributed, for the only plan that pays into it from a bank account; else nothing.",
+        unit="money",
+        core="ContributionPlan.contributed_ytd",
     )
 
+
+#: The ``source`` of income without one, by its type.
+DEFAULT_SOURCES = {
+    IncomeType.WAGES: "wages",
+    IncomeType.SELF_EMPLOYMENT: "schedule_c",
+    IncomeType.INTEREST: "bank_interest",
+    IncomeType.PENSION: "pension",
+    IncomeType.SS_BENEFIT: "social_security",
+}
 
 #: The block each spec model takes, by the model's name.
 BLOCKS: dict[str, type[YearToDate]] = {
@@ -652,6 +640,24 @@ BLOCKS: dict[str, type[YearToDate]] = {
     "SocialSecurity": PensionBenefitYearToDate,
     "ContributionPlan": PlanYearToDate,
 }
+
+
+def contributed_by_plan(person: Any, plan: Any) -> float:
+    """What the contribution ``plan`` of the spec ``person`` has put in this year: as given, or what its account has when no
+    other plan pays into it."""
+    if plan.year_to_date is not None and plan.year_to_date.contributed is not None:
+        return plan.year_to_date.contributed
+    others = [one for one in person.contribution_plans if one.account == plan.account and one is not plan]
+    account = next((one for one in person.accounts if one.id == plan.account), None)
+    block = getattr(account, "year_to_date", None)
+    if others or plan.source != "bank" or not getattr(block, "BY_THE_OWNER", False):
+        return 0.0
+    return total_of(block.contributed)
+
+
+def total_of(contributed: "float | dict[int, float] | None") -> float:
+    """An account's contributions of the year, given as a total or by month."""
+    return sum(contributed.values()) if isinstance(contributed, dict) else contributed or 0.0
 
 
 def blocks_of(spec: Any) -> bool:

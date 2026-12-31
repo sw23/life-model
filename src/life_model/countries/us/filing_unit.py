@@ -160,7 +160,7 @@ def regular_share(entry) -> float:
     attributes = entry.attributes or {}
     if entry.source == "schedule_c" or (entry.source == "wages" and "gross" in attributes):
         gross = attributes.get("gross", entry.amount)
-        if not gross or getattr(entry.origin, "retired", False):
+        if not gross or getattr(entry.origin, "retired", True):  # (a job that ended before the run is not there)
             return 0.0
         return 1 - attributes.get("bonus", 0.0) / gross
     if entry.source == "annuity":

@@ -2797,11 +2797,12 @@ class _SpecChecker:
                 )
                 continue
             for k, entry in enumerate(p.year_to_date.income or ()):
-                if not first <= entry.month <= start:
+                if entry.month is not None and not first <= entry.month < start:
                     self.error(
                         f"{path}.income[{k}].month",
-                        f"month {entry.month} is not one of the year's months so far.",
-                        f"use a month from {first} to {start}.",
+                        f"month {entry.month} is not one of the year's months before the start"
+                        + (": the run pays it." if entry.month >= start else "."),
+                        f"use a month from {first} to {start - 1}, or leave it out for income paid evenly over them.",
                         "year_to_date_month",
                     )
                 if entry.item is not None and entry.item not in written:
