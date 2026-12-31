@@ -92,6 +92,17 @@ class TestALastReturn(SavedHouseholdCase):
         late = saved[9].relationships.final_returns[0].person
         self.assertEqual((late.contribution_plans, late.savings_policy, late.roth_conversion), (None, None, None))
 
+    def test_a_health_savings_account_that_a_survivor_takes_over(self):
+        """What John put in until his death is his deduction, not Jane's, who has the account since."""
+        hsa = {"kind": "hsa", "id": "hsa", "balance": 5_000, "growth_pct": 4, "coverage": "family"}
+        plan = {"account": "hsa", "amount_annual": 1_800, "source": "bank"}
+        john = person("John", "1980-03", [bank(50_000), hsa], jobs=[job(120_000)], contribution_plans=[plan])
+        jane = person("Jane", "1981-05", jobs=[job(150_000, id="other", company="Bargain Ben")])
+        spec = household(john, jane, married=True, end=2027, events=[event("die", "john", 2026, 7)])
+        saved = self.assert_goes_on(spec, 7, 10)
+        (taken_over,) = (one for one in saved[7].people[0].accounts if one.kind == "hsa")
+        self.assertIsNone(taken_over.year_to_date)
+
     def test_two_deaths_in_one_year(self):
         john = person("John", "1950-03", [bank(50_000)], jobs=[job(90_000)], retire=80)
         jane = person("Jane", "1951-05", jobs=[job(60_000, id="other", company="Bargain Ben")], retire=80)

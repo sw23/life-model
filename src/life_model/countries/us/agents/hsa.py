@@ -128,9 +128,10 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         self.model.registries.hsa_accounts.register(person, self)
 
     def year_so_far(self) -> dict:
-        """The owner's contributions of the year, by month (0 for its start) unless they came evenly."""
+        """The owner's contributions of the year, by month (0 for its start) unless they came evenly. Those of a late spouse
+        count toward nobody's limit any more, and their deduction is on the last return."""
         months = self.contributed_by.get(self.person.unique_id, {})
-        said = contributions_to_say(self.model, self.contributions_ytd, months)
+        said = contributions_to_say(self.model, sum(months.values()), months)
         return {"contributed": said} if said else {}
 
     def resume_year(self, figures) -> None:
