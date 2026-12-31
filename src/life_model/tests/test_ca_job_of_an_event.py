@@ -4,7 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """The ``canada`` block of a job that a ``change_job`` event starts: its pension adjustment lowers the next year's RRSP room, as
-that of a job of ``jobs`` does (Income Tax Act, s.146(1) "RRSP deduction limit"; the CRA's Guide T4040, "RRSP deduction limit")."""
+that of a job of ``jobs`` does (the CRA's Guide T4040, "RRSP deduction limit")."""
 
 import unittest
 
