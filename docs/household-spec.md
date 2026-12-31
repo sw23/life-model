@@ -1494,7 +1494,7 @@ A marriage that ended with a spouse's death before the run (the spouse is not on
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | The surviving spouse. |
-| `year` | integer | year | **required** | `Person.spouse_death_year` | The year the spouse died. |
+| `year` | integer | year | **required** | `Person.spouse_death_year` | The year the spouse died: at the latest the run's first, which then starts without them whatever the month. |
 | `month` | integer (optional) | month | — | `Person.spouse_death_month` | The month the spouse died (1-12). In the U.S. the main home sold up to two years after the death still gets a couple's $500,000 exclusion; without the month the two years count from January. |
 
 ## ForeignEarnedIncomeExclusion

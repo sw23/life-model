@@ -3046,11 +3046,12 @@ class _SpecChecker:
         for i, widowed in enumerate(self.spec.relationships.widowed or ()):
             path = f"relationships.widowed[{i}]"
             self.check_person_ref(widowed.person, f"{path}.person")
-            died = (widowed.year, widowed.month or 1)
-            if died > (self.start, self.start_month):
+            # (One in the first year, whatever its month, is a statement of the household as the run starts.)
+            if widowed.year > self.start:
                 self.error(
                     f"{path}.year",
-                    f"the spouse died in {died[0]}-{died[1]:02d}, after the start of the run: widowed is for a death before it.",
+                    f"the spouse died in {widowed.year}, and the run starts in {self.start}: it takes the spouse as gone from "
+                    "its first month, which a death after its first year is not.",
                     "correct the year; for a death to come list the spouse in people, with a die event.",
                     "widowed_after_start",
                 )

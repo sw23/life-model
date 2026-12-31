@@ -3937,7 +3937,11 @@ class Widowed(SpecModel):
     _OMIT_WHEN_NONE = ("month",)
 
     person: Identifier = spec_field(description="The surviving spouse.")
-    year: Year = spec_field(description="The year the spouse died.", unit="year", core="Person.spouse_death_year")
+    year: Year = spec_field(
+        description="The year the spouse died: at the latest the run's first, which then starts without them whatever the month.",
+        unit="year",
+        core="Person.spouse_death_year",
+    )
     month: Annotated[int, Field(ge=1, le=12)] | None = spec_field(
         None,
         description="The month the spouse died (1-12). In the U.S. the main home sold up to two years after the death still "

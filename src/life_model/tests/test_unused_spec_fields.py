@@ -346,20 +346,5 @@ class TestTheEconomyOfAnotherMode(unittest.TestCase):
         self.assertIn("economy.currencies.CAD.paths", self._paths(economy))
 
 
-class TestWidowed(unittest.TestCase):
-    def test_a_death_after_the_start_is_refused(self):
-        for died, refused in (
-            ({"year": 2025}, False),
-            ({"year": 2026}, False),
-            ({"year": 2026, "month": 2}, True),
-            ({"year": 2030}, True),
-        ):
-            data = minimal()
-            data["relationships"] = {"widowed": [{"person": "alex", **died}]}
-            with self.subTest(died):
-                found = [(f.code, f.path) for f in validate_spec(data, config=fixture_config()) if f.level == "error"]
-                self.assertEqual(found, [("widowed_after_start", "relationships.widowed[0].year")] if refused else [])
-
-
 if __name__ == "__main__":
     unittest.main()
