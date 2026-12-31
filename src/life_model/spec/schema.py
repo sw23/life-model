@@ -3828,8 +3828,9 @@ class Person(SpecModel):
         None,
         description="Recurring contributions (person.add_contribution_plan), the most important first: each month those paid "
         "from the bank are made in the order listed, while the month's spendable cash lasts, and what is left of a yearly "
-        "limit that two of them share (a traditional and a Roth IRA). Of two spouses who share an account, the first of the "
-        "marriage's spouses goes first. One plan an account (and bucket of a 401k).",
+        "limit that two of them share (a traditional and a Roth IRA). Two spouses whose cash cannot pay for all their plans "
+        "each use their own money first and divide a joint account by what each still wants. One plan an account (and bucket "
+        "of a 401k).",
         core="ContributionPlan",
     )
     savings_policy: SavingsPolicy | None = spec_field(
