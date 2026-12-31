@@ -232,5 +232,57 @@ def _marriage(year, month):
     return {"spouses": ["b", "c"], "year": year, "month": month}
 
 
+class TestAMarriageBefore60(unittest.TestCase):
+    """A widow(er)'s benefit is not paid while a marriage made before 60 lasts (42 U.S.C. 402(e)(1)(A), (e)(3); 20 CFR
+    404.335(e)(1)). Afterwards it is reduced for the months from the first one of entitlement, or from the month of 60 if
+    that is later, to full retirement age (402(q)(6)(A)(iii))."""
+
+    AB = ({"spouses": ["a", "b"]},)
+
+    def _blake(self, birth, end_year, *events, **own):
+        people = [
+            _person("a", "1957-03", FRA_1957, pia=3000),
+            _person("b", birth, 67, **{"pia": 500, **own}),
+            _person("c", "1957-03", FRA_1957, pia=1000),
+        ]
+        paid = _paid(people, end_year, *events, marriages=self.AB)
+        return {key[1:]: amount for key, amount in paid.items() if key[0] == "b"}
+
+    def test_the_reduction_starts_when_the_marriage_has_ended(self):
+        # Blake is born July 15, 1968 (FRA 67, July 2035), and 60 in July 2028. June 2030 is 61 months before FRA:
+        # 61/84 of 28.5% = 20.70% off 3,000.
+        casey_dies = {"action": "die", "person": "c", "at": {"year": 2030, "month": 5}}
+        paid = self._blake("1968-07", 2030, _death(2026, 2), _wedding(2026, 8), casey_dies)
+        self.assertEqual((min(paid), set(paid.values())), ((2030, 6), {2379}))
+
+    def test_it_is_what_a_claim_in_that_month_gives(self):
+        paid = self._blake("1968-07", 2030, _death(2026, 2), survivor_claim_age=61 + 11 / 12)
+        self.assertEqual((min(paid), set(paid.values())), ((2030, 6), {2379}))
+
+    def test_a_marriage_that_ends_before_60_changes_nothing(self):
+        casey_dies = {"action": "die", "person": "c", "at": {"year": 2028, "month": 3}}
+        paid = self._blake("1968-07", 2028, _death(2026, 2), _wedding(2026, 8), casey_dies)
+        self.assertEqual((min(paid), set(paid.values())), ((2028, 7), {2145}))
+
+    def test_a_wedding_in_the_month_before_60_bars_the_benefit(self):
+        # Blake is born April 15, 1967, and 60 in April 2027.
+        for month, first in ((2, None), (3, None), (4, (2027, 4))):
+            with self.subTest(month=month):
+                paid = self._blake("1967-04", 2028, _death(2026, 2), _wedding(2027, month))
+                self.assertEqual(min(paid, default=None), first)
+
+    def test_a_birthday_on_the_first_is_60_the_day_before(self):
+        # 20 CFR 404.2(c)(4): born April 1, 1967, 60 on March 31, 2027.
+        for month, first in ((2, None), (3, (2027, 3))):
+            with self.subTest(month=month):
+                people = [
+                    _person("a", "1957-03", FRA_1957, pia=3000),
+                    _person("b", "1967-04", 67, pia=100) | {"birth_day": 1},
+                    _person("c", "1957-03", FRA_1957, pia=100),
+                ]
+                paid = _paid(people, 2028, _death(2026, 2), _wedding(2027, month), marriages=self.AB)
+                self.assertEqual(min((key[1:] for key in paid if key[0] == "b"), default=None), first)
+
+
 if __name__ == "__main__":
     unittest.main()

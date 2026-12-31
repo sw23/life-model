@@ -457,6 +457,9 @@ class SurvivorBenefit:
         start = max(
             _next_month(self.death_period), claim._attained_period(claim.model.config.social_security.survivor_min_age)
         )
+        if claim._barred_through is not None:
+            # Not entitled while a marriage made before 60 lasts (42 U.S.C. 402(e)(1)(A), (q)(6)(A)(iii)).
+            start = max(start, _next_month(claim._barred_through))
         if claim.survivor_claim_age is not None:
             start = max(start, claim.person.get_period_at_age(claim.survivor_claim_age))
         return start
@@ -649,6 +652,8 @@ class SocialSecurity(LifeModelAgent):
         self._widowed_before_marriage = False
         # The spouse the person had when last under the earliest age for a widow(er)'s benefit.
         self._early_spouse: Person | None = None
+        # The last month so far in a marriage to them, which bars that benefit.
+        self._barred_through: tuple[int, int] | None = None
         # The year's PIA, before the adjustment for the claim age (it changes only at year boundaries): {year: pia}.
         self._pia_by_year: dict[int, float] = {}
         # The own benefit's start, once it has started, and the last month claimed for in which it had not.
@@ -738,6 +743,8 @@ class SocialSecurity(LifeModelAgent):
     def note_marriage(self, month: tuple[int, int] | None) -> None:
         """The person marries in ``month``: this month, or one before the run (None: long before it)."""
         self.married_in = month
+        if month is not None and month < self._attained_period(self.model.config.social_security.survivor_min_age):
+            self._early_spouse = self.person.spouse
         self._widowed_before_marriage = month is not None and any(b.is_due_at_62 for b in self.survivor_benefits)
 
     @property
@@ -1292,6 +1299,8 @@ class SocialSecurity(LifeModelAgent):
             return
         if self.person.age_years_fractional < self.model.config.social_security.survivor_min_age:
             self._early_spouse = self.person.spouse
+        if self.remarried_early:
+            self._barred_through = (self.model.year, self.model.month)
         self._make_earnings_tests(year_end=False)
         self._note_entitlement()
         if self.is_claiming or any(b.is_payable for b in self.survivor_benefits):
