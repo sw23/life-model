@@ -342,7 +342,7 @@ class IncomeLedger:
         are without a legacy system). With a :attr:`view`, the entries it lets the legacy system's return see."""
         if self._steady and self.view is not None:
             shares = self._us_taxable_shares
-            given = [(e.amount, e.gross, e.fica_wages, shares.get(id(e), (None, None))[1]) for e in self.entries]
+            given = [(e.amount, e.gross, shares.get(id(e), (None, None))[1]) for e in self.entries]
             if self._seen is not None:
                 raw, before, seen = self._seen
                 same = len(raw) == len(self.entries) and all(a is b for a, b in zip(raw, self.entries, strict=True))

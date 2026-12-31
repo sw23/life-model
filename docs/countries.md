@@ -182,7 +182,7 @@ household in any simulated country already runs there, edited as text.
    (`person.country_record(cc)`; `make=False` only reads): the record is kept aside and becomes the profile on
    connection, and a person nothing asks about has none. A profile hears of a marriage (`on_marriage(spouse)`) and of
    the end of the year a spouse died (`on_widowhood_over()`), for elections that follow them (the U.S. filing
-   status). The rest of a run's state goes in `model.country_state(cc)` (**Per-run state**, below).
+   status), and of a child that `Person.add_child` adds (`on_child(child)`; Canada counts it in the benefits still to be paid). The rest of a run's state goes in `model.country_state(cc)` (**Per-run state**, below).
 9. **Frame columns** (`frame_columns=`): the country's own model-frame columns, as `FrameColumn`s: an agent stat
    placed after a column it names and reported by the agent classes it names, or a `capture` function (see
    [Outputs](#outputs)). A callable slot is called once per registration and its columns kept until the country
@@ -380,8 +380,8 @@ against gains; no other system's return has them, `life_model.cross_border.entri
 and `taxes_nonresident_estates` (read with a False default). The other protocols have defaults too:
 `HealthSystemDefaults` (no coverage, premium, curve, care program or subsidy, `reimburse_medical` 0, no waiting
 period, `covers_abroad` False), `PropertyRulesDefaults` (nothing charged, and `mortgage_insurance_ltv` None: mortgage
-insurance runs while the loan does), `PublicPensionDefaults` and `CountryProfile`'s `on_marriage` and
-`on_widowhood_over` (no-ops). The health system is the residence country's (`HealthSystem.advance_premium_credit`
+insurance runs while the loan does), `PublicPensionDefaults` and `CountryProfile`'s `on_marriage`,
+`on_widowhood_over` and `on_child` (no-ops). The health system is the residence country's (`HealthSystem.advance_premium_credit`
 is the policy's country's and `reimburse_medical` is asked of every country the model involves); the property rules
 are the home's country's.
 
@@ -1294,8 +1294,7 @@ records hold (`SpecFragment.documents`; the household's default country when the
 - **Sizing a tax-deferred draw** walks each member's sources up to the member's balance added in the accounts' own
   currencies; a registered account's part is converted into its currency at this month's rate. A member whose
   accounts are in several currencies can be drained in the walk before or after the real draw drains them. An account
-  with tax withheld that the draw empties is counted at its whole balance, so the next account pays out more than was
-  sized for, and the tax on that is unpaid until the next month. The U.S.
+  with tax withheld that the draw empties is counted at what it brings, and the next account is sized for the rest. The U.S.
   return figures a prospective penalty on a registered account at its own country's rate as a U.S. penalty
   (`Person.prospective_penalty`), so a household on a joint U.S. return sizes a foreign plan's penalty there too.
   Withdrawal withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills)
@@ -1673,9 +1672,8 @@ both can pay for the same one.
 - *When.* The home is bought from the month before the withdrawal to the end of September of the next year. Money that is to pay
   for it must be withdrawn first: in an earlier month or on an earlier `at.day` (the order of the events in the
   spec does not count). It is then in the bank at the closing, and a down payment by `cash_funding` uses it. The
-  validator warns of a withdrawal that comes after the purchase. The cash check of `cash_funding` leaves out the land
-  transfer tax refund (up to 4,000) and Toronto's tax, so a first-time buyer borrows a little more than they need, and one
-  in Toronto may be a little short.
+  validator warns of a withdrawal that comes after the purchase. It is sized after the land transfer tax, with Toronto's
+  and a first-time buyer's refund.
 - *The 89-day rule.* An RRSP contribution less than 90 days before a Home Buyers' Plan withdrawal is not deductible, as far
   as the withdrawal took it out. The oldest money leaves first, so that is what the recent contributions are more than what
   is left in that RRSP. Events happen at the start of a month and a contribution plan pays at its end, so the rule reaches

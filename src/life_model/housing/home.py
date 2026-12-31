@@ -169,7 +169,9 @@ class Home(LifeModelAgent):
                 principal=mortgage.principal if mortgage is not None else 0,
                 closing_costs=round_money(purchase.closing_costs(owner.model, purchase_price)),
                 current_value=current_value,
-                transfer_tax=closing_transfer_tax(owner, purchase_price, jurisdiction=jurisdiction),
+                transfer_tax=closing_transfer_tax(
+                    owner, purchase_price, jurisdiction=jurisdiction, currency=currency, purchase=purchase
+                ),
             )
         super().__init__(person.model)
         assign_situs(self, person, jurisdiction=jurisdiction, currency=currency)

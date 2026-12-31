@@ -359,10 +359,12 @@ def taxable_withdrawal(account: Any, amount: float) -> float:
     from ...ledger import FlowKind
     from .tax_system import CA_TAX_SYSTEM
 
-    gross = account.distribute(min(amount, account.balance))
+    gross = max(0.0, min(amount, account.balance))
+    # (Before the money is out: what a RRIF pays toward the year's minimum has nothing withheld.)
+    items = [item for item in account.withholding_on(gross) if item.employee > 0]
+    gross = account.distribute(gross)
     if gross <= 0:
         return 0.0
-    items = [item for item in account.withholding_on(gross) if item.employee > 0]
     for item in items:
         account.model.ledger.post_transfer(
             item.employee, account, None, FlowKind.TAX, sink=item.paid_to, cause=item.cause, agent=account.person

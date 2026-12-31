@@ -68,6 +68,7 @@ __all__ = [
     "prospective_entries",
     "prospective_taxable",
     "sizes_as_one_entry",
+    "steps_arriving",
     "steps_balance",
     "taxing_systems",
     "withdraw_from_class",
@@ -215,6 +216,14 @@ class DrawSource(NamedTuple):
     penalty: float
     entries: "Callable[[float], list] | None" = None
     currency: str | None = None
+    #: ``arriving(amount)``: what a draw asked for ``amount`` brings, for a source that may have tax withheld from it (None: the
+    #: amount, up to the ``balance``). The next source is asked for the rest.
+    arriving: "Callable[[float], float] | None" = None
+
+    def brings(self, amount: float) -> float:
+        """What a draw asked for ``amount`` brings."""
+        most = min(amount, self.balance)
+        return most if self.arriving is None else min(most, self.arriving(most))
 
 
 @dataclass
@@ -299,6 +308,18 @@ def steps_balance(steps: "list[ClassDraw]") -> float:
     return sum([balance for step in steps for balance in step.balances()])
 
 
+def steps_arriving(steps: "list[ClassDraw]", amount: float) -> float:
+    """What a draw of ``amount`` by the ``tax_deferred`` ``steps`` brings, in each account's currency: at most their balance, less
+    any tax withheld from it (:meth:`DrawSource.brings`)."""
+    sources = [source for step in steps for source in step.sources()]
+    if all(source.arriving is None for source in sources):
+        return min(amount, steps_balance(steps))
+    remaining = amount
+    for source in sources:
+        remaining -= source.brings(remaining)
+    return amount - remaining
+
+
 def withdraw_from_class(
     person: Any, treatment_class: str, amount: float, *, steps: "list[ClassDraw] | None" = None
 ) -> float:
@@ -374,7 +395,8 @@ def prospective_entries(
     from ..tax.income import IncomeEntry, IncomeType
 
     taxable = 0.0
-    remaining = amount
+    # What the later sources are asked for, and what no balance has: a source brings less than its balance when tax is withheld.
+    remaining = beyond = amount
     booked: list = []
     for step in class_draws(person, "tax_deferred") if steps is None else steps:
         for source in step.sources():
@@ -387,8 +409,9 @@ def prospective_entries(
                 booked.extend(source.entries(take))
             else:
                 booked.extend(source.entries(person.model.fx.convert(take, currency, source.currency)))
-            remaining -= take
-    plain = taxable + max(0.0, remaining)
+            remaining -= source.brings(remaining)
+            beyond -= take
+    plain = taxable + max(0.0, beyond)
     if booked and plain == 0:
         return booked
     return [(person, IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, plain, currency=currency)), *booked]

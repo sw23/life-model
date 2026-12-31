@@ -445,10 +445,12 @@ class RegisteredAccount(KindedAccount, Investment):
         """Distribute what leaves ``net`` (in the account's currency) after the withholding, pay the withholding to its
         sinks and record it with the withholding system. Returns what is left for the owner (at most ``net``); the
         caller moves and posts it into the owner's bank."""
-        gross = self.distribute(self.gross_for(net, required=required) if net > 0 else 0.0, required=required)
+        gross = self.gross_for(net, required=required) if net > 0 else 0.0
+        # Before the money is out: the withholding can depend on what the year's minimum still lacks.
+        items = self.withholding_on(gross, required=required)
+        gross = self.distribute(gross, required=required)
         if gross <= 0:
             return 0.0
-        items = self.withholding_on(gross, required=required)
         withheld = 0.0
         if items:
             from ..countries import get_country
@@ -542,20 +544,26 @@ class RegisteredAccount(KindedAccount, Investment):
     def draw_source(self, year: int):
         """The account as a ``tax_deferred`` sizing source (:class:`~life_model.account.classes.DrawSource`): its
         balance, the taxable fraction and penalty rate by its own country's treatment (the whole balance taxable when
-        the basis is; else the earnings share), and the entries a draw books (:meth:`prospective_entries`)."""
+        the basis is; else the earnings share), the entries a draw books (:meth:`prospective_entries`), and what it brings after
+        the tax withheld from it."""
         from ..tax_system import EXEMPT
         from .classes import DrawSource
 
         balance = self.balance
         treatment = self.treatment(year)
+
+        def arriving(net: float) -> float:
+            gross = self.gross_for(net)
+            return gross - sum(item.employee for item in self.withholding_on(gross))
+
         if treatment is None:
-            return DrawSource(balance, 1.0, 0.0, self.prospective_entries, self.currency)
+            return DrawSource(balance, 1.0, 0.0, self.prospective_entries, self.currency, arriving)
         if treatment.withdrawal.basis == EXEMPT:
             fraction = self.earnings / balance if balance > 0 else 0.0
         else:
             fraction = 1.0
         penalty = treatment.penalty_rate_pct(self.person, year)
-        return DrawSource(balance, fraction, penalty, self.prospective_entries, self.currency)
+        return DrawSource(balance, fraction, penalty, self.prospective_entries, self.currency, arriving)
 
     def prospective_entries(self, net: float) -> list:
         """The ``(person, IncomeEntry)`` pairs a waterfall draw leaving ``net`` after withholding would book, as

@@ -733,10 +733,8 @@ class TestEngineGaps(unittest.TestCase):
         self.assertGreater(sum(entry.amount for entry in irs), 0)
         self.assertEqual([v for v in model.invariant_violations if "conservation" in str(v)], [])
 
-    @unittest.expectedFailure
     def test_nothing_is_withheld_from_a_withdrawal_within_a_rrifs_minimum(self):
-        """No tax is withheld from what a RRIF pays toward the year's minimum, asked for or not. ``pay_out`` figures the
-        withholding after the withdrawal has counted toward the minimum, so the rule cannot tell what was left of it."""
+        """No tax is withheld from what a RRIF pays toward the year's minimum, asked for or not."""
         fill(self, *MINIMAL_FEATURES)
         rrif = {"kind": "rrif", "country": "CA", "id": "rrif", "balance": 100000, "growth_pct": 0}
         accounts = [*yaml.safe_load(MINIMAL_SPEC)["people"][0]["accounts"], rrif]
@@ -744,13 +742,11 @@ class TestEngineGaps(unittest.TestCase):
         model.step()
         rae = model.household.people["rae"]
         model.household.items["rrif"].pay_out(1000)  # the minimum is 5,000
-        self.assertEqual(rae.profile("CA").payments[2026].withheld, 0)
+        self.assertEqual(rae.profile("CA").payments_for(2026).withheld, 0)
 
-    @unittest.expectedFailure
     def test_a_december_withdrawal_that_empties_an_account_pays_the_tax(self):
-        """The withdrawals that pay the year's tax cover it when the first account runs out. ``prospective_entries`` counts
-        that one at its balance, but the tax withheld from it never reaches the bank: the next account is asked for more
-        than was sized, and the tax on it is not covered."""
+        """The withdrawals that pay the year's tax cover it when the first account runs out: the tax withheld from it never
+        reaches the bank, so the next account is sized for that too."""
         from .test_ca_accounts import account
         from .test_ca_december_tax import interest, lived, penniless
 
@@ -758,39 +754,53 @@ class TestEngineGaps(unittest.TestCase):
         model = lived(spec, {(2026, 5): interest(60000), (2026, 6): interest(90000, "robin")})
         self.assertAlmostEqual(sum(person.debt for person in model.household.people.values()), 0, places=2)
 
-    @unittest.expectedFailure
     def test_the_closing_cash_check_knows_the_purchase(self):
-        """The land transfer tax a cash-funded purchase is checked against is the one it pays. ``closing_transfer_tax``
-        asks without the home or the purchase, so Toronto's tax and a first-time buyer's refund are not in it."""
+        """The land transfer tax a cash-funded purchase is checked against is the one it pays: with Toronto's, and less a
+        first-time buyer's refund."""
         from ..account.bank import BankAccount
         from ..housing.closing import closing_transfer_tax
         from ..housing.home import Home, HomeExpenses, HomePurchase
         from ..jurisdiction import Jurisdiction
 
-        model = LifeModel(start_year=2026, end_year=2026)
-        family = Family(model)
-        ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
-        person = Person(family, "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
-        BankAccount(person, "Community Bank", balance=600000)
-        purchase = HomePurchase(down_payment=500000)
-        purchase.country_blocks = {"CA": SimpleNamespace(municipality="Toronto", first_time_buyer=None)}
-        home = Home(person, "Flat", 500000, expenses=HomeExpenses(), purchase=purchase)
-        self.assertEqual(closing_transfer_tax(person, 500000), CA_PROPERTY_RULES.transfer_tax(home, 500000).amount)
-
-    @unittest.expectedFailure
-    def test_a_child_added_in_the_run_has_the_benefits_left_of_the_year(self):
-        """``Person.add_child`` tells no country's record, so the payments already scheduled do not count the child until the
-        next July. A birth the spec plans (``children[]`` with a later ``birth_year``) is counted from its month."""
-        from ..jurisdiction import Jurisdiction
-
-        model = LifeModel(start_year=2026, end_year=2026)
+        model = LifeModel(start_year=2026, end_year=2026, default_country="CA")
         ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
         person = Person(Family(model), "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
-        for year in (2024, 2025):
-            person.connect_country("CA").add_earlier_return(year, 0)
-        model.step()
-        person.add_child("Kit")
-        self.assertTrue([one for _, one, _ in model.scheduled_benefits[(2026, 7)] if one.kind == "ccb"])
+        BankAccount(person, company="Community Bank", balance=1200000)
+        # Ontario's tax on 500,000 is 6,475, and Toronto's the same (test_ca_housing.py).
+        for municipality, first_time_buyer, tax in ((None, None, 6475), ("Toronto", None, 12950), (None, True, 2475)):
+            purchase = HomePurchase(down_payment=500000)
+            block = SimpleNamespace(municipality=municipality, first_time_buyer=first_time_buyer)
+            purchase.country_blocks = {"CA": block}
+            self.assertEqual(closing_transfer_tax(person, 500000, purchase=purchase), tax)
+            home = Home(person, "Flat", 500000, expenses=HomeExpenses(model), purchase=purchase)
+            self.assertEqual(CA_PROPERTY_RULES.transfer_tax(home, 500000).amount, tax)
+
+    def test_a_child_added_in_the_run_has_the_benefits_left_of_the_year(self):
+        """``Person.add_child`` tells each country's record, so the payments still to come count the child from the next month,
+        as they do for a birth that the spec plans (``children[]`` with a later ``birth_year``)."""
+        from ..jurisdiction import Jurisdiction
+
+        def scheduled(add: bool) -> dict:
+            model = LifeModel(start_year=2026, end_year=2027, default_country="CA")
+            ontario = {"jurisdiction": Jurisdiction("CA", "ON")}
+            person = Person(Family(model), "Rae", age=40, retirement_age=65, spending=Spending(model, 0), **ontario)
+            for year in (2024, 2025):
+                person.connect_country("CA").add_earlier_return(year, 0)
+            model.step()
+            if add:
+                person.add_child("Kit")
+            due: dict = {}
+            for when, payments in model.scheduled_benefits.items():
+                for _, one, _ in payments:
+                    due[one.kind, when] = due.get((one.kind, when), 0.0) + one.amount
+            return due
+
+        without, found = scheduled(False), scheduled(True)
+        self.assertEqual([when for kind, when in without if kind == "ccb"], [])
+        self.assertEqual(
+            sorted(when for kind, when in found if kind == "ccb"),
+            [(2026, m) for m in range(3, 13)] + [(2027, m) for m in range(1, 7)],
+        )
 
     def test_a_canadian_event_names_an_rrsp_of_its_person(self):
         event = {"action": "hbp_withdrawal", "person": "rae", "at": {"year": 2026}, "account": "bank", "amount": 1000}

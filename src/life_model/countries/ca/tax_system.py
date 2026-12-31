@@ -721,11 +721,10 @@ class CATaxSystem(TaxSystemDefaults):
 
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> list[PayrollItem]:
         """What is withheld from a withdrawal from a Canadian registered account: the lump-sum rate for the amount from an
-        RRSP, an FHSA and a RRIF, except from the RRIF's minimum (``required``); nothing from a TFSA.
-
-        A RRIF withdrawal made before the year's minimum is paid counts toward it, but has tax withheld here: the engine
-        asks about a withdrawal both before and after making it, so what is left of the minimum has no one answer.
-        The year's return is the same either way.
+        RRSP, an FHSA and a RRIF, except from the RRIF's minimum; nothing from a TFSA. The minimum is what the fund pays by itself
+        (``required``) and what a withdrawal that is asked for pays of what the year's minimum still lacks, so this is asked before
+        the withdrawal: "No withholding is required on minimum amounts", and "income tax must be withheld at source on amounts in
+        excess of the minimum using the lump-sum withholding tax rates" (CRA, "Frequently asked questions (RRSPs/RRIFs)").
 
         Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` for a kind that is not filled in
         (:data:`~life_model.countries.ca.accounts.KIND_FEATURES`), and for a non-resident (``cross_border``)."""
@@ -737,7 +736,10 @@ class CATaxSystem(TaxSystemDefaults):
             raise missing("cross_border")
         if code == "tfsa" or required:
             return []
-        return self._lump_sum_items(account, person, amount, year_law(person, model.year), record=False)
+        above = amount - account.minimum.remaining()
+        if above <= 0:
+            return []
+        return self._lump_sum_items(account, person, above, year_law(person, model.year), record=False)
 
     def payroll_checks(self, model: Any, year: int) -> list[PayrollCheck]:
         """Each employer's CPP, CPP2 and EI on a worker's pay for ``year``: exactly the rate on the wages up to the

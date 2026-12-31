@@ -1771,7 +1771,10 @@ class Person(LifeModelAgent):
 
         if birth_year is None:
             birth_year = self.model.year
-        return Child(self, name, birth_year)
+        child = Child(self, name, birth_year)
+        for profile in list(self.profiles.values()):
+            profile.on_child(child)
+        return child
 
     @property
     def months_old(self) -> int:

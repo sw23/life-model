@@ -40,6 +40,7 @@ from ..account.classes import (
     prospective_entries,
     prospective_taxable,
     sizes_as_one_entry,
+    steps_arriving,
     steps_balance,
     withdraw_from_class,
 )
@@ -2066,16 +2067,17 @@ class PaymentUnit:
         (:func:`~life_model.account.classes.prospective_entries`)."""
         currency = self.currency if self.members[0].model.multi_currency else None
         entries = []
-        remaining = gross
+        remaining = beyond = gross  # (a member's accounts bring less than their balance when tax is withheld)
         for member, steps in self._turns("tax_deferred"):
             if remaining <= 0:
                 break
             kept = self._kept_of_draw(member, steps)
             take = min(remaining, steps_balance(steps) * kept)
             entries.extend(prospective_entries(member, take / kept, currency=currency, steps=steps))
-            remaining -= take
-        if remaining > 0:
-            entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, remaining, currency=currency)))
+            remaining -= min(take, steps_arriving(steps, take / kept) * kept)
+            beyond -= take
+        if beyond > 0:
+            entries.append((self.members[0], IncomeEntry(IncomeType.PRETAX_DISTRIBUTION, beyond, currency=currency)))
         return entries
 
     def _kept_of_draw(self, member: "Person", steps: list) -> float:
