@@ -451,9 +451,12 @@ def ira_basis(ctx: YearContext) -> list[Violation]:
         record = us_record(person)
         if record is None:
             continue
-        year, noted = (ctx.year, record.ira_year) if person.is_deceased else (record.last_ira_year or (None, None))
-        if person.is_deceased and (person.death_period is None or person.death_period[0] != ctx.year):
-            continue  # an earlier year's death, or one from before the run
+        if person.is_deceased:
+            if person.death_period is None or person.death_period[0] < ctx.year:
+                continue  # an earlier year's death, or one from before the run
+            year, noted = person.death_period[0], record.ira_year
+        else:
+            year, noted = record.last_ira_year or (None, None)
         if noted is None or year != ctx.year:
             return []
         for held, form, added in _basis_added(noted):

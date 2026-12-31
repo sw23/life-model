@@ -57,6 +57,17 @@ class TestTheCheck(_Case):
         self.finish()
         self.assertEqual(self.agi("Bo"), 0)
 
+    def test_a_run_that_nobody_survives(self):
+        # Checked after the run: what 2026 noted of Alex's IRA is gone by the death in 2028.
+        self.start(2030)
+        alex, bo = self.person("Alex"), self.person("Bo", age=62)
+        TraditionalIRA(alex, balance=40_000, nondeductible_basis=20_000, growth_pct=0)
+        TraditionalIRA(bo, balance=10_000, nondeductible_basis=1_000, growth_pct=0)
+        self.at(6, bo.die, 2026)
+        self.at(6, lambda: withdraw_from_traditional_iras(alex, 10_000), 2026)
+        self.at(3, alex.die, 2028)
+        self.finish()
+
     def test_withdrawals_between_two_years(self):
         # Made after December's month and before January's: they are the new year's.
         self.start(2027)
