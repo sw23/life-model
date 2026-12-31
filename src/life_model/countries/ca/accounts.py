@@ -116,13 +116,16 @@ def earned_income(person: Any, year: int) -> float:
 
 
 def pension_adjustment(person: Any, year: int) -> float:
-    """The pension adjustments of the jobs that paid ``person`` in ``year`` (``jobs[].canada``), in CAD."""
+    """The pension adjustments of the jobs that paid ``person`` in ``year`` (``jobs[].canada``), in CAD: those in the
+    person's own payment records, not a job that was a spouse's who died."""
     from .. import item_block
 
+    payments = person.profile("CA").payments.get(year)
+    paid_by = {id(one.job) for one in payments.by_employer} if payments is not None else set()
     total = 0.0
     for job in person.jobs:
         block = item_block(job, "CA")
-        if block is not None and block.pension_adjustment and job.payroll_wages_in(year) > 0:
+        if block is not None and block.pension_adjustment and id(job) in paid_by:
             total += block.pension_adjustment
     return total
 

@@ -111,6 +111,28 @@ class TestTheSurvivor(Lines):
         self.check(robin, T1_10100=60000, T1_30800=2796.75, T1_31200=978.00, T1_44800=0, T1_45000=0)
 
 
+class TestThePensionAdjustment(unittest.TestCase):
+    """The room for the next year is 18% of the person's earned income less their own pension adjustment (CRA, "How
+    contributions affect your RRSP deduction limit")."""
+
+    def room(self, *events: dict) -> float:
+        """Robin's RRSP room for 2027, after a year at 60,000; Pat's job has a pension adjustment of 10,000."""
+        rrsp = {"kind": "rrsp", "country": "CA", "id": "rrsp", "balance": 1000, "growth_pct": 0, "opening_room": 0}
+        pats = {**job(120000), "canada": {"pension_adjustment": 10000}}
+        spec = with_robin([pats], [job(60000, "robins", "Example Consulting LLC")], married=True)
+        spec["people"][1]["accounts"] = [*spec["people"][1]["accounts"], rrsp]
+        spec["events"] = list(events)
+        spec["meta"]["end_year"] = 2027
+        spec["meta"]["accepted_warnings"] += ["opening_room_not_given", "earlier_returns_not_given"]
+        return ran(spec)["robin"].profile("CA").rooms["rrsp"].accrued
+
+    def test_a_spouses_adjustment_is_their_own(self):
+        self.assertAlmostEqual(self.room(), 10800, places=6)
+
+    def test_nor_does_the_survivor_have_it(self):
+        self.assertAlmostEqual(self.room({"action": "die", "person": "pat", "at": JUNE}), 10800, places=6)
+
+
 class TestTheAges(Lines):
     def turning_70(self, **person) -> dict:
         return employee(birth="1956-06", age=69, retirement_age=80, **person)
