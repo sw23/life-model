@@ -54,6 +54,12 @@ following, so a household that is saved and loaded goes on without them, and not
   gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
   and minimum tax);
 - the balance due or the refund of last year's return, until it is settled in April;
+- a widow(er)'s Social Security benefit on the late spouse's record, also once it is being paid: the loaded household has
+  the survivor's own benefit alone;
+- when the save is in the middle of a year: the year's income, tax withheld and contributions so far. The return of that
+  year counts only what comes after the load, and yearly limits, such as a 401(k)'s, start over;
+- the offering under way of an employee stock purchase plan: a new one starts, without the pay set aside since the last
+  purchase;
 - what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
   of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
   credit and the estate tax exemption used by gifts;
