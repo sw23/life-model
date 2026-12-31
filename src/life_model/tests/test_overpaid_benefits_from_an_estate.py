@@ -22,10 +22,12 @@ COUPLE = ({"spouses": ["a", "b"]},)
 
 
 class TestTheEstateOwesIt(unittest.TestCase):
-    def run_with(self, *, marriages, events=(), survivor=None, **alex):
+    def run_with(self, *, marriages, events=(), survivor=None, record=True, **alex):
         worker = _person("a", "1963-07", 63, pia=3000, job=120_000, earnings_test=True)
         worker.update(alex)
         other = _person("b", "1957-03", FRA_1957, **(survivor or {"pia": 1000}))
+        if not record:
+            del other["public_pensions"]
         self.model = _built([worker, other], 2028, *events, _death(2027, 6), marriages=marriages)
         self.model.checks = "strict"
         self.result = self.model.run()
@@ -58,6 +60,20 @@ class TestTheEstateOwesIt(unittest.TestCase):
         )
         self.assertAlmostEqual(self.repaid()["amount"].sum(), self.due)
         self.assertEqual(checks["b", 2027, 7], 1000)
+
+    def test_a_survivor_without_a_social_security_record(self):
+        # Blake never worked: there is no claim to ask, and no widow(er)'s benefit after five months of marriage.
+        wedding = {"action": "marry", "person": "a", "spouse": "b", "at": {"year": 2027, "month": 1}}
+        checks = self.run_with(marriages=(), events=[wedding], record=False)
+        self.assertAlmostEqual(self.repaid()["amount"].sum(), self.due)
+        self.assertNotIn(("b", 2027, 7), checks)
+
+    def test_a_widow_er_without_a_social_security_record_is_paid_less(self):
+        # Married long enough: what was overpaid is withheld from the widow(er)'s benefit, not repaid by the estate.
+        checks = self.run_with(marriages=COUPLE, record=False)
+        self.assertEqual(self.repaid()["amount"].sum(), 0)
+        self.assertGreater(checks["b", 2028, 12], 0)
+        self.assertNotIn(("b", 2027, 7), checks)
 
     def test_an_estate_without_the_cash(self):
         # Everything Alex earns is spent, and the estate is 200,000 of investments: Blake, who inherits it, has the debt.

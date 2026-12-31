@@ -802,17 +802,22 @@ class SocialSecurity(LifeModelAgent):
         then: married at least nine months, or the parents of a child, or somebody who could have had a widow(er)'s benefit
         the month before the wedding (42 U.S.C. 416(c)(1)(A)-(F), (g)(1); 20 CFR 404.335(a)). The waiver for an accidental
         death (416(k)) is not modeled: a death has no cause."""
-        married = self.married_in
-        for spouse, month in us_profile(self.person).marriages:
-            if spouse is deceased.person and month is not None:
+        return self._widowed_before_marriage or deceased.counts_as_married_to(self.person, self.married_in)
+
+    def counts_as_married_to(self, survivor: Person, married: tuple[int, int] | None = None) -> bool:
+        """Whether ``survivor``, with or without a claim, was the spouse of this claim's owner, who dies or died this month, for
+        nine months, or has a child with them (:meth:`is_widowed_of`). ``married``: the wedding, when the survivor's U.S.
+        record has none."""
+        for spouse, month in us_profile(survivor).marriages:
+            if spouse is self.person and month is not None:
                 married = month
-        married = married or deceased.married_in
-        if married is None or self._widowed_before_marriage:
+        married = married or self.married_in
+        if married is None:
             return True
         year, month = self.model.year, self.model.month
         if (year - married[0]) * 12 + month - married[1] >= MONTHS_OF_MARRIAGE_FOR_A_WIDOW:
             return True
-        return any(birth <= (year, month) for birth in _births_to(self.person, deceased.person, married))
+        return any(birth <= (year, month) for birth in _births_to(survivor, self.person, married))
 
     @property
     def is_spousal_undated(self) -> bool:
@@ -1418,7 +1423,7 @@ class SocialSecurity(LifeModelAgent):
             return False
         claim = spouse.social_security
         if claim is None:
-            return True  # USSocialSecurity.survivor_claim
+            return self.counts_as_married_to(spouse)  # USSocialSecurity.survivor_claim makes the claim
         if not claim.is_widowed_of(self):
             return False
         own = claim.own_benefit() if claim.is_entitled else 0.0
