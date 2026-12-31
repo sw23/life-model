@@ -83,6 +83,9 @@ class USProfile(CountryProfile):
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
         self.agi_estimate: tuple[int, float] | None = None
+        #: The year under way in whose months before the run the person was in the plan of a job (``workplace_plan`` of the
+        #: household spec), which can have ended.
+        self.workplace_plan_year: int | None = None
         #: The filing status of the returns from before the run (``tax_history.returns`` of the household spec).
         self.earlier_filing_status: dict[int, FilingStatus] = {}
         #: The return the person was on each year (shared by both spouses of a joint return).

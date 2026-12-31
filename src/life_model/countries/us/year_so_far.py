@@ -122,6 +122,8 @@ def resume(context: Any) -> None:
     for name, amount in known.memos.items():
         if name not in other_amounts:
             person.income.add_memo(name, amount)
+    if figures.get("workplace_plan"):
+        record.workplace_plan_year = model.year
     if "estimated_agi" in figures:
         record.agi_estimate = (model.year, figures["estimated_agi"])
     items = context.builder.built.items
@@ -186,6 +188,7 @@ def _leave_out_what_follows(context: Any, known: YearSoFar) -> None:
 def _figures(context: Any, record: Any, known: YearSoFar) -> dict[str, Any]:
     """The ``us`` block's figures: the taxes withheld by employer and the estimated tax paid this year, and what counts toward
     the year's limits."""
+    from .tax.household import active_participant
     from .tax.payments import payments_of
 
     person, start = context.person, context.extractor.start
@@ -194,6 +197,8 @@ def _figures(context: Any, record: Any, known: YearSoFar) -> dict[str, Any]:
         figures["elective_deferrals"] = None
     elif not record.elective_deferrals_ytd:
         figures["elective_deferrals"] = 0.0
+    if active_participant(person) and not active_participant(person, by_ended_jobs=False):
+        figures["workplace_plan"] = True
     estimate = record.agi_estimate
     if estimate is not None and estimate[0] == start:
         figures["estimated_agi"] = estimate[1]

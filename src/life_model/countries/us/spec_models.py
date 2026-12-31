@@ -77,6 +77,13 @@ def year_to_date_block() -> Any:
             unit="money",
             core="USProfile.elective_deferrals_ytd",
         )
+        workplace_plan: bool | None = s.spec_field(
+            None,
+            description="They or an employer put money in a workplace retirement plan of theirs this year (box 13 of a W-2), which "
+            "limits the deduction of IRA contributions. Unset: as the pay stubs of the person's jobs say; needed for a job that "
+            "has ended.",
+            core="USProfile.workplace_plan_year",
+        )
         roth_conversions: s.NonNegativeMoney | None = s.spec_field(
             None, description="Converted to a Roth IRA so far.", unit="money", core="USProfile.roth_conversions_ytd"
         )

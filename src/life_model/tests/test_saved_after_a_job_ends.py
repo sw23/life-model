@@ -77,6 +77,23 @@ class TestAJobThatHasEnded(SavedHouseholdCase):
         self.assertEqual(sorted(e.action for e in saved[36].events), ["change_job", "one_time_expense"])
 
 
+class TestAPlanAtWork(SavedHouseholdCase):
+    def test_it_limits_the_deduction_of_an_ira(self):
+        """John is an active participant for the year of his deferrals (IRC §219(g)(5)), also when the job ends in May or the
+        limit is reached: at this income his IRA contributions are not deducted."""
+        plan = {"kind": "401k", "id": "plan", "job": "job", "pretax_balance": 90_000, "pretax_contrib_pct": 30}
+        ira = {"kind": "traditional_ira", "id": "ira", "balance": 9_000, "growth_pct": 5}
+        for ends in ("2027-05", None):
+            john = person(
+                "John", "1980-06", [bank(), plan | {"growth_pct": 5}, ira], jobs=[job(240_000, end_year=ends)]
+            )
+            john["contribution_plans"] = [{"account": "ira", "max_out": True}]
+            with self.subTest(job_ends=ends):
+                saved = self.assert_goes_on(household(john, end=2029), 6, 11, 17, 18, 23)
+                block = saved[18].people[0].year_to_date.us
+                self.assertEqual(None if block is None else block.workplace_plan, None if ends is None else True)
+
+
 class TestAJobAfterRetirement(SavedHouseholdCase):
     def test_it_goes_on(self):
         """John retires at 62 and takes a job at 64, which no retirement age ends."""

@@ -45,7 +45,7 @@ from ..income_rules import (
     ledger_taxable_social_security,
     ledger_wages,
 )
-from ..profile import student_record, us_profile
+from ..profile import student_record, us_profile, us_record
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
 from .deductions import itemized_limitation, settle_property_carryforwards
@@ -680,21 +680,26 @@ def _round_ira_limit(amount: float, *, floor_200: bool = True) -> float:
     return max(rounded, 200.0) if floor_200 else rounded
 
 
-def active_participant(member: "Person") -> bool:
+def active_participant(member: "Person", *, by_ended_jobs: bool = True) -> bool:
     """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5); Pub.
     590-A, "For Which Year(s) Are You Covered?").
 
     * Defined contribution plans: a job or business, also one that has ended in the year, that put money in its 401(k)
       or self-employed plan. A plan that takes nothing in the year covers nobody.
     * Defined benefit plans: a pension whose job paid them in the year, vested or not, since whoever is eligible to
-      participate is covered."""
-    if any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in member.jobs)):
+      participate is covered.
+
+    ``by_ended_jobs=False`` leaves out what only a job that has ended, or the household's word for the months before the run
+    (``USProfile.workplace_plan_year``), tells."""
+    year, record = member.model.year, us_record(member)
+    if by_ended_jobs and record is not None and record.workplace_plan_year == year:
         return True
-    year = member.model.year
-    return any(
-        pension.accrues_service and getattr(pension.sponsoring_job(), "_booked_year", None) == year
-        for pension in member.pensions
-    )
+    jobs = [job for job in member.jobs if by_ended_jobs or not job.retired]
+    if any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in jobs)):
+        return True
+    sponsors = [pension.sponsoring_job() for pension in member.pensions if pension.accrues_service]
+    paying = [job for job in sponsors if job is not None and job.last_paid_year == year]
+    return any(by_ended_jobs or not job.retired for job in paying)
 
 
 def _ira_contributions(member: "Person", kind: str) -> float:
