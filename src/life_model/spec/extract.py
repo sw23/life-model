@@ -805,6 +805,8 @@ class _Extractor:
 
     def name_policy_accounts(self, person, pid: str) -> None:
         """Give every account a policy references an id (so the policy can name it)."""
+        if person.is_deceased:
+            return  # (their policies are over, and the accounts are the heir's)
         referenced = [plan.account for plan in person.contribution_plans]
         referenced += [account for account, _ in self.business_plans(person)]
         policy = person.savings_policy
@@ -828,6 +830,9 @@ class _Extractor:
 
     def policies(self, person) -> dict:
         from ..policies import MAX
+
+        if person.is_deceased:
+            return {}
 
         def window(plan) -> dict[str, Any]:
             written = getattr(plan, "spec_window", None)

@@ -49,6 +49,25 @@ class TestALastReturn(SavedHouseholdCase):
             [one.filing_status for one in model.tax_returns.values() if one.year == 2027], ["MARRIED_FILING_JOINTLY"]
         )
 
+    def test_somebody_with_standing_policies(self):
+        """A plan, a yearly sweep and a Roth conversion are on accounts that the heir has now."""
+        accounts = [
+            bank(50_000, id="cash"),
+            {"kind": "brokerage", "id": "fund", "balance": 20_000, "growth_pct": 5},
+            {"kind": "traditional_ira", "id": "ira", "balance": 80_000, "growth_pct": 5},
+            {"kind": "roth_ira", "id": "roth", "balance": 10_000, "growth_pct": 5},
+        ]
+        john = person("John", "1958-03", accounts, jobs=[job(120_000)], retire=70) | {
+            "contribution_plans": [{"account": "roth", "amount_annual": 2_400}],
+            "savings_policy": {"cash_floor": 20_000, "sweep_to": "fund"},
+            "roth_conversion": {"amount_annual": 5_000, "source": "ira", "target": "roth"},
+        }
+        jane = person("Jane", "1960-05", spend=20_000)
+        spec = household(john, jane, married=True, end=2028, events=[event("die", "john", 2026, 9)])
+        saved = self.assert_goes_on(spec, 8, 9, 11)
+        late = saved[9].relationships.final_returns[0].person
+        self.assertEqual((late.contribution_plans, late.savings_policy, late.roth_conversion), (None, None, None))
+
     def test_two_deaths_in_one_year(self):
         john = person("John", "1950-03", [bank(50_000)], jobs=[job(90_000)], retire=80)
         jane = person("Jane", "1951-05", jobs=[job(60_000, id="other", company="Bargain Ben")], retire=80)

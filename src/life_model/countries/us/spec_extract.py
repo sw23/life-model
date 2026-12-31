@@ -23,6 +23,7 @@
 * ``events``: the changes to what goes into a 401(k) whose job has ended, which do nothing.
 """
 
+import math
 from dataclasses import asdict
 from typing import Any
 
@@ -74,7 +75,7 @@ def person_fields(context: Any) -> dict[str, Any]:
     history = tax_history(context)
     fields = {} if history is None else {"tax_history": history}
     rc = context.person.roth_conversion_policy
-    if rc is None:
+    if rc is None or context.person.is_deceased:
         return fields
     return {
         **fields,
@@ -281,10 +282,10 @@ def widowed(context: Any) -> list[Any]:
     for benefit in () if claim is None else claim.survivor_benefits:
         deceased, died = benefit.deceased, benefit.death_period
         spouse = deceased.person
-        ss = social_security_entry(deceased, deceased.withdrawal_start_age, died[0])
         # A claim still to come at the death counts for nothing, and what was to be withheld is the survivor's now.
-        claimed = None if deceased.entitlement_period > died else ss.claim_age
-        ss = ss.model_copy(update={"claim_age": claimed, "withholding_due": benefit.withholding_due or None})
+        age = deceased.withdrawal_start_age
+        claimed = None if math.isinf(age) or deceased.entitlement_period > died else age
+        ss = social_security_entry(deceased, claimed, died[0], withholding_due=benefit.withholding_due or None)
         entries.append(
             s.Widowed(
                 person=context.pid,

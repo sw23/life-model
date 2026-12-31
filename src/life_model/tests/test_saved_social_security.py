@@ -60,6 +60,16 @@ class TestASurvivorsBenefit(SavedHouseholdCase):
         saved = self.assert_goes_on(couple(social_security(67, 3000), None), 24)
         self.assertEqual(saved[24].people[0].public_pensions, [])
 
+    def test_after_a_worker_who_had_not_claimed(self):
+        """The benefit is on their record all the same, for a survivor with an entry of their own or without, and the loaded
+        household can be saved again."""
+        for jane in (None, social_security(67, 500)):
+            with self.subTest(own_entry=jane is not None):
+                spec = couple(social_security(67, 3000), jane, born=("1970-03", "1968-05"), end=2034)
+                saved = self.assert_goes_on(spec, 24, 40)
+                self.assertIsNone(saved[24].relationships.widowed[0].public_pensions[0].claim_age)
+                self.assert_goes_on(saved[24].model_dump(mode="json", by_alias=True, exclude_none=True), 6, 18)
+
     def test_what_is_still_to_be_withheld_from_it(self):
         """John's last earnings test leaves benefits to withhold from Jane's benefit on his record (20 CFR 404.502(b))."""
         spec = couple(
