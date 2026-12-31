@@ -13,7 +13,7 @@ so households written in Python get them as well.
 Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 
 Errors (the builder refuses to build): schema errors, a key given twice in the text of a file, unknown state pack,
-person without a bank account, negative balance, a tax basis above its balance, a home purchase whose price the mortgage
+person without a bank account, negative balance, a home purchase whose price the mortgage
 and the down payment do not cover, event before the start year or before the event that adds what it names, a run, a job
 or a contribution plan that ends before it starts, ``retirement_age < age`` for a person who still has a job, Social
 Security claim age below 62, a ``not_yet_supported`` field set, duplicate ids and dangling references.
@@ -27,7 +27,6 @@ limit (the child's own return is not modeled).
 """
 
 import functools
-import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -1996,7 +1995,6 @@ class _SpecChecker:
             for where, account, entered in self.accounts_of(p):
                 self.check_account_refs(account, where, job_ids, child_ids)
                 self.check_account_rules(account, where, entered)
-                self.check_basis(account, where, self.item_currency(account, p))
             self.check_policies(p, path)
             self.at("person:policies", i, p, path)
             for j, item in enumerate(p.housing):
@@ -2332,37 +2330,6 @@ class _SpecChecker:
                     else "enter what they are worth, or remove the grant when nothing is left to vest.",
                     "grant_without_value",
                 )
-
-    def check_basis(self, account, path: str, currency: str | None) -> None:
-        """The after-tax money in an account is part of its balance (``basis_over_balance``): the model keeps no loss."""
-        parts: list[tuple[str, float]] = []  # each basis field, and the most it can be
-        if isinstance(account, s.RothIRA):
-            converted = account.conversion_basis or 0.0
-            parts = [("conversion_basis", account.balance)]
-            if converted <= account.balance:
-                parts.append(("contribution_basis", account.balance - converted))
-        elif isinstance(account, s.TraditionalIRA):
-            parts = [("nondeductible_basis", account.balance)]
-        elif isinstance(account, s.Job401k):
-            parts = [("roth_basis", account.roth_balance), ("after_tax_basis", account.after_tax_balance or 0.0)]
-        elif isinstance(account, s.Plan529 | s.HealthSavingsAccount | s.RegisteredAccount):
-            parts = [("basis", account.balance)]
-        for field, most in parts:
-            basis = getattr(account, field)
-            if basis is None or basis <= most + 1e-9:
-                continue
-            whole = "the balance" if field != "contribution_basis" else "the balance less conversion_basis"
-            # Written to the cent and rounded down, so that what the fix says to enter is not above the balance.
-            scale = 10 ** (2 if currency is None else get_currency(currency).decimals)
-            enter = format_money(math.floor(most * scale + 1e-6) / scale, currency, cents=True)
-            self.error(
-                f"{path}.{field}",
-                f"{field} {format_money(basis, currency, cents=True)} is more than {whole}, {enter}: the model does not keep a "
-                "loss.",
-                f"after a loss enter {enter} (nothing in the account is then taxed as earnings); "
-                "otherwise check both against the statement.",
-                "basis_over_balance",
-            )
 
     def check_account_rules(self, account, path: str, entered: tuple[int, int]) -> None:
         """Account rules: a standalone 401k takes no contributions or match; an allocation sums to 100 and

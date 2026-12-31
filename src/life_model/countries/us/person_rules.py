@@ -1096,6 +1096,13 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
     from .agents.roth_ira import RothIRA
     from .agents.traditional_ira import TraditionalIRA
 
+    # An IRA with nothing left in it can still have Form 8606 basis, which comes back with the money of the owner's others.
+    iras = decedent.traditional_iras
+    others = [ira for ira in iras if ira.balance > 0]
+    for ira in iras:
+        if others and ira.balance <= 0:
+            others[0].nondeductible_basis += ira.nondeductible_basis
+            ira.nondeductible_basis = 0.0
     pretax: list[Bequest] = []
     roth: list[Bequest] = []
     for account in accounts:

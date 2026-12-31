@@ -132,7 +132,7 @@ class RegisteredAccount(KindedAccount, Investment):
         Raises:
             UnknownAccountKindError: ``kind`` is not a kind of its country.
             ValueError: the jurisdiction is another country than the kind's, the currency is not one the kind may
-                hold, or ``basis`` is outside 0 to the balance.
+                hold, or ``basis`` is negative.
         """
         kind = _resolve_kind(owner, kind, country, jurisdiction)
         situs_country = jurisdiction if isinstance(jurisdiction, str) else getattr(jurisdiction, "country", None)

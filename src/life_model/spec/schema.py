@@ -1336,7 +1336,7 @@ class Job401k(SpecModel):
     )
     after_tax_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="After-tax contributions in after_tax_balance (defaults to all of it).",
+        description="After-tax contributions in after_tax_balance (defaults to all of it; more than it after a loss).",
         unit="money",
         core="Job401kAccount.after_tax_basis",
     )
@@ -1355,7 +1355,7 @@ class Job401k(SpecModel):
     roth_basis: NonNegativeMoney | None = spec_field(
         None,
         description="Roth contributions in roth_balance: a Roth distribution before 59.5 is taxed and penalized on "
-        "its earnings share. Unset treats the whole Roth balance as basis.",
+        "its earnings share. After a loss it can be more than roth_balance. Unset treats the whole Roth balance as basis.",
         unit="money",
         core="Job401kAccount.roth_basis",
     )
@@ -1392,7 +1392,7 @@ class TraditionalIRA(SpecModel):
     nondeductible_basis: NonNegativeMoney | None = spec_field(
         None,
         description="Form 8606 basis (line 14 of the last filed 8606): distributions and conversions recover it pro "
-        "rata across the person's traditional IRAs.",
+        "rata across the person's traditional IRAs. After a loss it can be more than the balance.",
         unit="money",
         core="TraditionalIRA.nondeductible_basis",
     )
@@ -1428,14 +1428,16 @@ class RothIRA(SpecModel):
     )
     contribution_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Regular contributions in the balance (withdrawable tax- and penalty-free any time). Unset: the "
-        "whole balance less conversion_basis (no earnings).",
+        description="Regular contributions not yet withdrawn (withdrawable tax- and penalty-free any time). After a loss "
+        "they can be more than the balance: enter them as they are. Unset: the whole balance less conversion_basis (no "
+        "earnings).",
         unit="money",
         core="RothIRA.contribution_basis",
     )
     conversion_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Converted amounts in the balance (assumed more than five years old: tax- and penalty-free).",
+        description="Converted amounts not yet withdrawn (assumed more than five years old: tax- and penalty-free). After "
+        "a loss they can be more than the balance.",
         unit="money",
         core="RothIRA.conversion_basis",
     )
@@ -1503,7 +1505,8 @@ class HealthSavingsAccount(SpecModel):
     )
     basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Contribution basis (informational: HSA distributions are tax-free for medical costs).",
+        description="Contribution basis (informational: HSA distributions are tax-free for medical costs). After a loss it "
+        "can be more than the balance.",
         unit="money",
         core="HealthSavingsAccount.basis",
     )
@@ -1544,7 +1547,7 @@ class Plan529(SpecModel):
     basis: NonNegativeMoney | None = spec_field(
         None,
         description="Contributions in the balance; the rest is earnings, taxed and penalized pro rata on a "
-        "non-qualified withdrawal. Unset: the whole balance.",
+        "non-qualified withdrawal. After a loss it can be more than the balance. Unset: the whole balance.",
         unit="money",
         core="Plan529.basis",
     )
@@ -2009,7 +2012,7 @@ class RegisteredAccount(SpecModel):
     )
     basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Contributions in the balance. Unset: the whole balance.",
+        description="Contributions in the balance (more than it after a loss). Unset: the whole balance.",
         unit="money",
         core="RegisteredAccount.contribution_basis",
     )
