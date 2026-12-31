@@ -151,6 +151,8 @@ class CoupleTerms:
     #: The spouse's net income, for a test on the couple's (Ontario's low-income and child care credits); None for a single
     #: person, and for both of a couple in the year one of them dies.
     spouse_net_income: float | None = None
+    #: The OAS pension that spouse repays (line 23500), which the child care credit's test adds to their net income.
+    spouse_repayment: float = 0.0
     #: Whether this person may claim the dependants of the Ontario tax reduction (the higher net income of a couple; one of
     #: the two in the year of a death).
     claims_dependants: bool = True

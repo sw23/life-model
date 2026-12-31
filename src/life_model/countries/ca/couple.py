@@ -131,6 +131,7 @@ def _with_the_rest(
         replace(
             split[i],
             spouse_net_income=None if ended else first[1 - i].net_income,
+            spouse_repayment=0.0 if ended else first[1 - i].recovery_tax,
             claims_dependants=i == higher,
         )
         for i in (0, 1)
