@@ -2146,7 +2146,7 @@ class Person(LifeModelAgent):
             coverage.settle_at_death()
 
         end_of_life = self.model.cost_level(self, "end_of_life")
-        cost = end_of_life.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
+        cost = end_of_life.funeral_cost * self.model.economy.table_price_level(self.model.year)
         for medical in self.medical_costs:
             cost += medical.final_year_cost(end_of_life.final_year_medical_multiplier)
         unpaid = self.deduct_from_bank_accounts(

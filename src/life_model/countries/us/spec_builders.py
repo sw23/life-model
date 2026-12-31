@@ -51,7 +51,7 @@ def build_401k(context: Any) -> Any:
 
     account = context.account
     job = context.builder.job_agent(context.spec, account.job)
-    return Job401kAccount(
+    built = Job401kAccount(
         job,
         owner=context.person,
         pretax_balance=account.pretax_balance,
@@ -72,6 +72,8 @@ def build_401k(context: Any) -> Any:
         **context.investment,
         **context.situs(account),
     )
+    built.unvested_match = account.unvested_match or 0.0
+    return built
 
 
 def build_traditional_ira(context: Any) -> Any:

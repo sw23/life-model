@@ -187,14 +187,7 @@ class _Extractor:
         return amount if factor == 1.0 else round(amount * factor, 2)
 
     def child(self, child, referenced_id: str | None) -> s.Child:
-        """``child``, with the yearly costs in today's money. A child past the childcare years who goes by the costs of the
-        country gets those written out too: the saved household's price level starts at 1 again."""
-        cost, college = child.cost_annual, child.college_cost_annual
-        priced = self.stepped and self.model.economy.cumulative_inflation(self.start) != 1.0
-        levels = self.model.cost_levels(child.person).children if priced else None
-        if levels is not None and child.age_now >= child.CHILDCARE_END_AGE and not self.moves_abroad(child.person):
-            cost = levels.school_age_annual_cost if cost is None else cost
-            college = levels.college_annual_cost if college is None else college
+        """``child``, with the yearly costs that were entered in today's money."""
         return s.Child(
             id=self.item_id(child, referenced_id),
             name=child.name,
@@ -203,17 +196,10 @@ class _Extractor:
             care_expenses_annual=self.in_todays_money(child.care_expenses_annual),
             interest_annual=child.interest_annual,
             dividends_annual=child.dividends_annual,
-            cost_override_annual=self.in_todays_money(cost),
-            college_cost_annual=self.in_todays_money(college),
+            cost_override_annual=self.in_todays_money(child.cost_annual),
+            college_cost_annual=self.in_todays_money(child.college_cost_annual),
             **self.year_to_date(child),
         )
-
-    def moves_abroad(self, person) -> bool:
-        """Whether ``person`` has a move to another country ahead."""
-        from ..model import month_index
-
-        now = month_index(*self._first_period())
-        return any(when > now and place.country != person.residence.country for when, place in person._residency)
 
     def _first_period(self) -> tuple[int, int]:
         return self.start, self.model.month
@@ -463,6 +449,9 @@ class _Extractor:
         values = self._series(current, baseline)
         if earlier := self.earlier_years(current, None):
             values["earlier_years"] = earlier
+        tables = self.model.economy.cost_tables_year
+        if tables < self.start:
+            values["cost_tables_year"] = tables
         # Other currencies' series and the exchange rates, where they differ from the config's.
         currencies = {}
         for code, block in current.currencies.items():
@@ -886,6 +875,7 @@ class _Extractor:
                     else None,
                     end_year=_year_or_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
+                    years_of_service=self.years_of_service(job),
                     espp=self.stock_purchase_plan(job.espp),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
@@ -899,7 +889,12 @@ class _Extractor:
         return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
 
     @staticmethod
-    def stock_purchase_plan(espp) -> s.EmployeeStockPurchasePlan | None:
+    def years_of_service(job) -> int | None:
+        """The years a job with a plan that vests its employer's money has paid so far."""
+        match = getattr(job.retirement_account, "match", None)
+        return job.years_of_service or None if match is not None and match.vesting_years else None
+
+    def stock_purchase_plan(self, espp) -> s.EmployeeStockPurchasePlan | None:
         if espp is None:
             return None
         return s.EmployeeStockPurchasePlan(
@@ -908,6 +903,9 @@ class _Extractor:
             purchase_months=list(espp.purchase_months),
             lookback=espp.lookback,
             disposition=cast(Any, espp.disposition),
+            set_aside=espp.set_aside or None,
+            offering_price_pct=espp.offering_price_pct,
+            bought_this_year=espp.bought_this_year or None,
         )
 
     def stock_plan(self, plan) -> s.StockPlan:
@@ -1563,10 +1561,18 @@ class _Extractor:
             coverage = policy.coverage
             terms = {name: getattr(coverage, name) for name in COVERAGE_TERMS if name in model.model_fields}
             amount = policy.coverage_amount
-            if self.stepped and kind == "ltc":  # the inflation rider's growth so far, and what is left of the pool
+            if self.stepped and kind == "ltc":  # with the inflation rider's growth so far
                 amount *= coverage.benefit_growth_factor
                 if coverage.lifetime_benefit_max is not None:
-                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
+                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_max * coverage.benefit_growth_factor
+            if kind == "ltc":
+                terms["lifetime_benefit_paid"] = policy.stat_claims_paid_out or None
+            if kind == "disability" and coverage.claim is not None:
+                paid_from, benefit = coverage.claim
+                terms["claim"] = {
+                    "benefit_monthly": benefit,
+                    "paid_from": f"{paid_from // 12}-{paid_from % 12 + 1:02d}",
+                }
             out.append(
                 model(
                     kind=cast(Any, kind),
@@ -1581,6 +1587,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
+                    began_in=_none_if(policy.policy_start_year, self.start),
                     **terms,
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
@@ -1606,11 +1613,24 @@ class _Extractor:
                 ),
                 None,
             ),
+            care=next((self.care_need(care) for care in person.long_term_care), None),
             **extra,
             **self.healthcare_year_to_date(person),
         )
         active = flags.medical_costs or flags.long_term_care or override is not None or any(extra.values())
         return flags if active else None
+
+    @staticmethod
+    def care_need(care) -> "s.CareNeed | None":
+        """The long-term care the person is in or has had."""
+        if not care.care_months_total:
+            return None
+        return s.CareNeed(
+            setting=care.setting.name if care.in_care else None,
+            months_left=care.care_months_remaining if care.in_care else 0,
+            months_so_far=care.care_months_total,
+            program_records=care.program_state or None,
+        )
 
     def healthcare_year_to_date(self, person) -> dict[str, Any]:
         """The ``healthcare.year_to_date`` field: what the person's care has cost them this year."""
@@ -1619,11 +1639,15 @@ class _Extractor:
         if not self.year_under_way:
             return {}
         care = next((agent.year_so_far() for agent in person.medical_costs), {})
+        need = next((agent.year_so_far() for agent in person.long_term_care), {})
         covered = (a for a in self.model.agents if isinstance(a, PublicHealthCoverage) and a.person is person)
         figures = {
             "medical_costs": care.get("costs"),
             "gross_medical_costs": care.get("gross_costs"),
             "costs_under_policy": care.get("under_policy"),
+            "care_months": need.get("charged"),
+            "care_costs": need.get("costs"),
+            "care_paid_by_program": need.get("program_paid"),
             "public_premiums": next((agent.year_so_far().get("costs") for agent in covered), None),
         }
         return {"year_to_date": figures} if any(figures.values()) else {}

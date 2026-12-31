@@ -125,7 +125,8 @@ class Child(LifeModelAgent):
         return cfg.college_start_age <= self.age_now < cfg.college_start_age + cfg.college_years
 
     def nominal_cost_for_age(self, age: int) -> float:
-        """Start-year-dollar cost of the child at ``age`` (before inflation indexing).
+        """The cost of the child at ``age`` before inflation indexing: an entered one in start-year money, a band's in the
+        money of the year the cost tables are in.
 
         Age bands (:attr:`bands`, the residence country's): childcare (0 .. CHILDCARE_END_AGE-1), school-age
         (CHILDCARE_END_AGE .. adult_age-1), and college (college_start_age .. +college_years).
@@ -149,13 +150,16 @@ class Child(LifeModelAgent):
         """The yearly rate of the child's cost this month, in current (nominal) dollars (by the exact age,
         :attr:`age_now`).
 
-        The nominal band cost is grown by cumulative inflation from the start year so a child born
-        later costs later-year dollars.
+        The nominal cost is grown by cumulative inflation so a child born later costs later-year dollars: an entered one
+        from the start year, a band's from the year the cost tables are in.
         """
-        nominal = self.nominal_cost_for_age(self.age_now)
+        age, economy, year = self.age_now, self.model.economy, self.model.year
+        nominal = self.nominal_cost_for_age(age)
         if nominal <= 0:
             return 0.0
-        return nominal * self.model.economy.cumulative_inflation(self.model.year)
+        entered = self.cost_annual if age < self.bands.adult_age else self.college_cost_annual
+        level = economy.table_price_level(year) if entered is None else economy.cumulative_inflation(year)
+        return nominal * level
 
     def grow_up(self, *, retirement_age: float = 65, spending: "Spending | None" = None) -> "Person":
         """Promote this child to an independent ``Person`` in the same family and stop modeling

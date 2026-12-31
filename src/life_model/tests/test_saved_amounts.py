@@ -330,6 +330,7 @@ NOT_INDEXED = {
         for model in ("TraditionalIRA", "RothIRA", "HealthSavingsAccount", "Plan529")
     },
     "income that stays the same": {
+        ("DisabilityClaim", "benefit_monthly"),
         ("Child", "interest_annual"),
         ("Child", "dividends_annual"),
         ("Annuity", "payout_monthly"),
@@ -500,9 +501,11 @@ class TestTheAmountsOfASavedHousehold(unittest.TestCase):
         (policy,) = [a for a in model.agents if type(a).__name__ == "Insurance"]
         policy.stat_claims_paid_out = 50_000.0
         (written,) = _saved(model).people[0].insurance
-        # Five years of the rider at 3%, on the benefit and on the pool, less what the policy has paid.
+        # Five years of the rider at 3%, on the benefit and on the pool. What the policy has paid is apart: the pool goes on
+        # growing whole.
         self.assertAlmostEqual(written.coverage_amount, 60_000 * 1.03**5, places=2)
-        self.assertAlmostEqual(written.lifetime_benefit_max, 200_000 * 1.03**5 - 50_000, places=2)
+        self.assertAlmostEqual(written.lifetime_benefit_max, 200_000 * 1.03**5, places=2)
+        self.assertEqual(written.lifetime_benefit_paid, 50_000)
 
     def test_the_refresher_of_a_year_that_has_begun_is_not_given_again(self):
         # 4,000 from the second year on, 5% more each: June 2031 is after the fifth year's, so 2032's is next.

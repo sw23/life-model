@@ -116,7 +116,10 @@ class Insurance(LifeModelAgent):
         self.premium_paid_year: tuple[int | None, float] = (None, 0.0)
         # The last premium charged, as ``(period, amount)``.
         self._month_charge: tuple[int | None, float] = (None, 0.0)
+        #: The year the policy began: its premium rises after the first whole one.
         self.policy_start_year = self.model.year
+        #: The year the coverage amount and the coverage's own amounts were stated in.
+        self.terms_year = self.model.year
         self.claims_history: list[InsuranceClaim] = []
         self.claims_this_year = 0
 

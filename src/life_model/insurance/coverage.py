@@ -317,8 +317,8 @@ class LongTermCareCoverage(InsuranceCoverage):
 
     @property
     def benefit_growth_factor(self) -> float:
-        """The inflation rider's growth of the benefit since the policy's first year (1 without a rider)."""
-        return (1 + self.benefit_growth_pct / 100) ** max(0, self.policy.years_active)
+        """The inflation rider's growth of the benefit since the year its amounts are in (1 without a rider)."""
+        return (1 + self.benefit_growth_pct / 100) ** max(0, self.policy.model.year - self.policy.terms_year)
 
     @property
     def claim_limit(self) -> float:

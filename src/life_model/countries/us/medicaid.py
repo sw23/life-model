@@ -113,7 +113,7 @@ def patient_share(care: Any, cost: float, *, monthly_income: float, spouse_month
     rules = medicaid_rules(care)
     share = monthly_income - rules.personal_needs_allowance_monthly
     if spouse_monthly_income is not None:
-        cpi = care.model.economy.cumulative_inflation(care.model.year)
+        cpi = care.model.economy.table_price_level(care.model.year)
         share -= max(0.0, rules.minimum_monthly_maintenance_needs_allowance * cpi - spouse_monthly_income)
     return min(cost, max(0.0, share))
 
@@ -133,7 +133,7 @@ class USMedicaid:
         assets = countable_assets(model, care.person)
         spouse = community_spouse(care)
         if spouse is not None:
-            cpi = model.economy.cumulative_inflation(model.year)
+            cpi = model.economy.table_price_level(model.year)
             assets += countable_assets(model, spouse) - rules.community_spouse_resource_allowance * cpi
         return assets <= rules.asset_limit
 

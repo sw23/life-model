@@ -371,6 +371,7 @@ def elections_and_match(account: Any) -> dict[str, Any]:
         "match_tiers": match_tiers(account),
         "bonus_is_plan_pay": account.bonus_is_plan_pay,
         "match_vesting_years": account.match_vesting_years,
+        "unvested_match": account.unvested_match or None,
     }
 
 

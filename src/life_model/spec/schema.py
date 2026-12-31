@@ -446,7 +446,16 @@ class Economy(_EconomySeries):
     )
     fx: Fx | None = spec_field(None, description="Exchange rates between the model's currencies.")
 
-    _OMIT_WHEN_NONE = ("earlier_years", "currencies", "fx")
+    _OMIT_WHEN_NONE = ("earlier_years", "currencies", "fx", "cost_tables_year")
+
+    cost_tables_year: Year | None = spec_field(
+        None,
+        description="The year whose money the model's own cost tables are in: a child's cost bands, medical costs by age, "
+        "long-term care, funerals, and the amounts of public coverage after the last published ones. They grow with the prices "
+        "from then on (earlier_years, else the long-run assumption). Default: start_year.",
+        unit="year",
+        core="EconomyModel.cost_tables_year",
+    )
 
 
 # --- Timing -------------------------------------------------------------------------------------
@@ -874,6 +883,7 @@ class EmployeeStockPurchasePlan(SpecModel):
     ``stock_plan.growth_pct`` says (the economy's equity return without a stock plan)."""
 
     CORE_CLASS = "ESPP"
+    _OMIT_WHEN_NONE = ("set_aside", "offering_price_pct", "bought_this_year")
 
     contribution_pct: Annotated[Percent, Field(gt=0)] = spec_field(
         description="Contribution, percent of gross pay (after tax).",
@@ -901,6 +911,27 @@ class EmployeeStockPurchasePlan(SpecModel):
         description="Sell the shares at purchase, or hold them in the first brokerage account.",
         core="ESPP.disposition",
     )
+    set_aside: NonNegativeMoney | None = spec_field(
+        None,
+        description="Pay set aside since the last purchase, for the next one.",
+        unit="money",
+        core="ESPP.set_aside",
+    )
+    offering_price_pct: NonNegativePercent | None = spec_field(
+        None,
+        description="The stock's price when the offering under way began, percent of its price at the start, for an offering that "
+        "began before it (lookback, and the $25,000 limit, go by that price). Default: the offering begins with the start.",
+        unit="percent",
+        core="ESPP.offering_price_pct",
+        typical_above_one=True,
+    )
+    bought_this_year: NonNegativeMoney | None = spec_field(
+        None,
+        description="Stock bought in the start's calendar year before it, at the price its offering began with: the $25,000 "
+        "limit counts it.",
+        unit="money",
+        core="ESPP.bought_this_year",
+    )
 
 
 @situs_fields("job")
@@ -908,7 +939,7 @@ class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
-    _OMIT_WHEN_NONE = ("espp", "remote_from", "detached", "covered_by_agreement")
+    _OMIT_WHEN_NONE = ("espp", "remote_from", "detached", "covered_by_agreement", "years_of_service")
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(
@@ -930,6 +961,13 @@ class Job(SpecModel):
         0.0, description="Yearly bonus as a percent of base salary.", unit="percent", core="Salary.yearly_bonus"
     )
     stock_plan: StockPlan | None = spec_field(None, description="RSU plan attached to this job.")
+    years_of_service: Annotated[int, Field(ge=0)] | None = spec_field(
+        None,
+        description="Calendar years the person has been paid by this job before the start, for the vesting of the employer's "
+        "money (match_vesting_years); a first year with a year_to_date counts. Default: none.",
+        unit="years",
+        core="Job.years_of_service",
+    )
     espp: EmployeeStockPurchasePlan | None = spec_field(
         None, description="Employee stock purchase plan of this job.", core="StockPlan.espp"
     )
@@ -1284,6 +1322,7 @@ class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
     CORE_CLASS = "Job401kAccount"
+    _OMIT_WHEN_NONE = ("unvested_match",)
 
     kind: Literal["401k"]
     id: Identifier | None = _id_field("account")
@@ -1342,6 +1381,13 @@ class Job401k(SpecModel):
         unit="years",
         core="Job401kAccount.match_vesting_years",
         ge=0,
+    )
+    unvested_match: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of pretax_balance that is employer money not vested yet (the statement's vested balance leaves it "
+        "out).",
+        unit="money",
+        core="EmployerMatch.unvested",
     )
     after_tax_balance: NonNegativeMoney | None = spec_field(
         None,
@@ -2868,6 +2914,7 @@ class InsurancePolicy(SpecModel):
     """What every policy but life insurance has."""
 
     CORE_CLASS = "Insurance"
+    _OMIT_WHEN_NONE = ("began_in",)
 
     kind: str
     id: Identifier | None = _id_field("policy")
@@ -2895,6 +2942,13 @@ class InsurancePolicy(SpecModel):
     )
     max_claims_per_year: int | None = spec_field(
         None, description="Claims allowed per year.", core="Insurance.max_claims_per_year", ge=0
+    )
+    began_in: Year | None = spec_field(
+        None,
+        description="The year the policy began: its premium rises (premium_increase_pct) from the second January after. Default: "
+        "the start year, so the premium stays level for the first two.",
+        unit="year",
+        core="Insurance.policy_start_year",
     )
 
 
@@ -2927,11 +2981,23 @@ class HealthInsurance(InsurancePolicy):
     )
 
 
+class DisabilityClaim(SpecModel):
+    """A disability claim open at the start."""
+
+    CORE_CLASS = "DisabilityCoverage.claim"
+
+    benefit_monthly: NonNegativeMoney = spec_field(description="The benefit.", unit="money/month")
+    paid_from: YearMonth = spec_field(
+        description="The first month it is paid for (YYYY-MM): the month after the elimination period."
+    )
+
+
 @situs_fields("policy")
 class DisabilityInsurance(InsurancePolicy):
     """A disability policy: it replaces pay after a ``disability`` event."""
 
     CORE_CLASS = "Insurance + DisabilityCoverage"
+    _OMIT_WHEN_NONE = ("began_in", "claim")
 
     kind: Literal["disability"]
     benefit_pct: NonNegativePercent | None = spec_field(
@@ -2963,6 +3029,12 @@ class DisabilityInsurance(InsurancePolicy):
         "tax-free).",
         core="DisabilityCoverage.premiums_pretax",
     )
+    claim: DisabilityClaim | None = spec_field(
+        None,
+        description="The claim of somebody who was disabled before the start: the benefit goes on to benefit_end_age, and no "
+        "premium is due.",
+        core="DisabilityCoverage.claim",
+    )
 
 
 @situs_fields("policy")
@@ -2971,6 +3043,7 @@ class LongTermCareInsurance(InsurancePolicy):
     (``healthcare.long_term_care``)."""
 
     CORE_CLASS = "Insurance + LongTermCareCoverage"
+    _OMIT_WHEN_NONE = ("began_in", "lifetime_benefit_paid")
 
     kind: Literal["ltc"]
     elimination_months: int = spec_field(
@@ -2992,6 +3065,12 @@ class LongTermCareInsurance(InsurancePolicy):
         description="The policy's lifetime benefit pool (unlimited when unset).",
         unit="money",
         core="LongTermCareCoverage.lifetime_benefit_max",
+    )
+    lifetime_benefit_paid: NonNegativeMoney | None = spec_field(
+        None,
+        description="What the policy has paid of lifetime_benefit_max before the start.",
+        unit="money",
+        core="Insurance.stat_claims_paid_out",
     )
     waive_premium_in_claim: bool = spec_field(
         True,
@@ -3173,8 +3252,44 @@ class ElectionBase(SpecModel):
         return True if self.VALUE_FIELD is None else getattr(self, self.VALUE_FIELD)
 
 
+class CareNeed(SpecModel):
+    """The long-term care a person has had by the start."""
+
+    CORE_CLASS = "LongTermCare"
+    _OMIT_WHEN_NONE = ("setting", "program_records")
+
+    setting: str | None = spec_field(
+        None,
+        description="Where they are cared for at the start: home_care, assisted_living or nursing_home (the settings of the "
+        "country's cost levels). Unset: they are not in care.",
+        core="LongTermCare.setting",
+    )
+    months_left: int = spec_field(
+        0,
+        description="The months the care still lasts.",
+        unit="months",
+        core="LongTermCare.care_months_remaining",
+        ge=0,
+    )
+    months_so_far: int = spec_field(
+        0,
+        description="The care months before the start, over every episode: a policy's elimination_months count them.",
+        unit="months",
+        core="LongTermCare.care_months_total",
+        ge=0,
+    )
+    program_records: dict[str, dict[str, float]] | None = spec_field(
+        None,
+        description="What a means-tested program goes by from month to month, by the program's name (Medicaid: last month's "
+        "income and spouse_income).",
+        core="LongTermCare.program_state",
+    )
+
+
 class Healthcare(SpecModel):
     """Opt-in healthcare cost agents."""
+
+    _OMIT_WHEN_NONE = ("care",)
 
     medical_costs: bool = spec_field(False, description="Age-banded out-of-pocket medical costs.", core="MedicalCosts")
     medical_costs_annual: NonNegativeMoney | None = spec_field(
@@ -3210,6 +3325,11 @@ class Healthcare(SpecModel):
         unit="percent",
         core="LongTermCare.facility_spending_offset_pct",
     )
+    care: CareNeed | None = spec_field(
+        None,
+        description="The long-term care the person is in, or has had, at the start. Needs long_term_care.",
+        core="LongTermCare",
+    )
 
     @model_validator(mode="after")
     def _medicaid_needs_care(self) -> "Healthcare":
@@ -3217,6 +3337,8 @@ class Healthcare(SpecModel):
             raise ValueError("medicaid needs long_term_care: true (Medicaid here pays long-term care)")
         if self.facility_spending_offset_pct is not None and not self.long_term_care:
             raise ValueError("facility_spending_offset_pct needs long_term_care: true")
+        if self.care is not None and not self.long_term_care:
+            raise ValueError("care needs long_term_care: true")
         return self
 
 

@@ -429,6 +429,25 @@ class HealthcareYearToDate(YearToDate):
         unit="money",
         core="MedicalCosts.oop_ytd",
     )
+    care_months: dict[Annotated[int, Field(ge=1)], NonNegativeMoney] | None = spec_field(
+        None,
+        description="What the person was charged for each long-term care month of the year, by its number over every episode "
+        "(healthcare.care.months_so_far is the last one): claimed against an ltc policy in December.",
+        unit="money",
+        core="LongTermCare.year_so_far",
+    )
+    care_costs: dict[str, NonNegativeMoney] | None = spec_field(
+        None,
+        description="Long-term care costs, by currency (ISO 4217).",
+        unit="money",
+        core="LongTermCare.costs_by_currency",
+    )
+    care_paid_by_program: NonNegativeMoney | None = spec_field(
+        None,
+        description="What a means-tested program (Medicaid) paid for long-term care.",
+        unit="money",
+        core="LongTermCare.program_paid_this_year",
+    )
     public_premiums: dict[str, NonNegativeMoney] | None = spec_field(
         None,
         description="Premiums for public coverage (Medicare), by currency (ISO 4217).",

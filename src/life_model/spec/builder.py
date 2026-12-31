@@ -345,6 +345,8 @@ def economy_overrides(economy: s.Economy | None) -> dict[str, Any]:
     if economy is None:
         return {}
     out = _series_overrides(economy)
+    if economy.cost_tables_year is not None:
+        out["cost_tables_year"] = economy.cost_tables_year
     if economy.currencies:
         out["currencies"] = {code: _series_overrides(block) for code, block in economy.currencies.items()}
     if economy.fx is not None:
@@ -824,7 +826,7 @@ class _Builder:
             else None,
             raises=job.raises,
         )
-        return Job(
+        built = Job(
             person,
             company=job.company,
             role=job.role,
@@ -837,6 +839,8 @@ class _Builder:
             covered_by_agreement=job.covered_by_agreement,
             **_situs(job),
         )
+        built.years_of_service = job.years_of_service or 0
+        return built
 
     def build_stock_compensation(self, job_agent, job: s.Job) -> None:
         """The job's stock compensation: its ``stock_plan`` and its ``espp``, whose stock grows alike."""
@@ -854,6 +858,10 @@ class _Builder:
                 lookback=espp.lookback,
                 disposition=espp.disposition,
                 growth_pct=None if job.stock_plan is None else _growth(job.stock_plan.growth_pct),
+            ).resume_offering(
+                set_aside=espp.set_aside or 0.0,
+                offering_price_pct=espp.offering_price_pct,
+                bought_this_year=espp.bought_this_year or 0.0,
             )
 
     def build_stock_plan(self, job_agent, plan: s.StockPlan):
@@ -1305,7 +1313,7 @@ class _Builder:
         terms = {name: getattr(policy, name) for name in COVERAGE_TERMS if name in type(policy).model_fields}
         terms |= self.build_stage("insurance", self.spec.person(person.spec_id), person, item=policy)
         insurance_type = InsuranceType["LONG_TERM_CARE" if policy.kind == "ltc" else policy.kind.upper()]
-        return Insurance(
+        built = Insurance(
             owner=person,
             coverage=coverage_for(insurance_type, **terms),
             company=policy.company,
@@ -1318,6 +1326,14 @@ class _Builder:
             max_claims_per_year=policy.max_claims_per_year,
             **_situs(policy),
         )
+        if policy.began_in is not None:
+            built.policy_start_year = policy.began_in
+        built.stat_claims_paid_out = getattr(policy, "lifetime_benefit_paid", None) or 0.0
+        claim = getattr(policy, "claim", None)
+        if claim is not None:
+            year, month = (int(part) for part in claim.paid_from.split("-"))
+            built.coverage.claim = (year * 12 + month - 1, claim.benefit_monthly)
+        return built
 
     # --- SS, healthcare, giving ---
 
@@ -1458,6 +1474,14 @@ class _Builder:
         names = {"medical_costs": "costs", "gross_medical_costs": "gross_costs", "costs_under_policy": "under_policy"}
         for care in person.medical_costs:
             care.resume_year({names[name]: value for name, value in figures.items() if name in names})
+        for need in person.long_term_care:
+            need.resume_year(
+                {
+                    "charged": figures.get("care_months", {}),
+                    "costs": figures.get("care_costs", {}),
+                    "program_paid": figures.get("care_paid_by_program", 0.0),
+                }
+            )
         for coverage in list(self.model.agents):
             if isinstance(coverage, PublicHealthCoverage) and coverage.person is person:
                 coverage.resume_year({"costs": figures.get("public_premiums", {})})
@@ -1573,11 +1597,18 @@ class _Builder:
                 MedicalCosts(person, annual_cost=care.medical_costs_annual)
             self.build_stage("healthcare", p, person)
             if care is not None and care.long_term_care:
-                LongTermCare(
+                need = LongTermCare(
                     person,
                     medicaid=care.medicaid,
                     facility_spending_offset_pct=care.facility_spending_offset_pct,
                 )
+                if care.care is not None:
+                    need.resume_care(
+                        care.care.setting,
+                        months_left=care.care.months_left,
+                        months_so_far=care.care.months_so_far,
+                        program_records=care.care.program_records,
+                    )
 
         # Build-time events (claiming age, fixed death age) adjust constructor inputs; resolve
         # them now that every Person exists (their ages anchor get_year_at_age).

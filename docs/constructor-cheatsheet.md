@@ -92,9 +92,11 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | HealthInsurance (`kind: health`) | `Insurance + HealthCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
 | DisabilityInsurance (`kind: disability`) | `Insurance + DisabilityCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
+| DisabilityClaim | `DisabilityCoverage.claim` | `benefit_monthly`, `paid_from` | — |
 | LongTermCareInsurance (`kind: ltc`) | `Insurance + LongTermCareCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
 | GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
+| CareNeed | `LongTermCare` | — | `months_left=0`, `months_so_far=0` |
 | Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `qualified_charity=True`, `frequency_years=1` |
 | Child | `Child` | `name`, `birth_year` | `care_expenses_annual=0.0`, `interest_annual=0.0`, `dividends_annual=0.0` |
 | Dependent | `Dependent` | `name` | `relationship='parent'`, `gross_income_annual=0.0`, `support_annual=0.0`, `lives_with=False` |

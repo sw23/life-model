@@ -37,7 +37,7 @@ Documented simplifications:
 
 import math
 
-from ....healthcare.inflation import medical_inflation_factor
+from ....healthcare.inflation import medical_table_factor
 from ....healthcare.public_coverage import PublicHealthCoverage
 from ....people.person import Person
 from ..earlier_income import agi_by_year, estimated_agi
@@ -97,15 +97,16 @@ def medicare_lookback_status(person: Person, year: int | None = None) -> FilingS
 
 def medicare_amounts(model, year: int):
     """``(amounts, base)``: the latest Medicare amounts published by ``year``, and the year they are projected from: the
-    year they were published for or, when that is before the run, its start year."""
+    year they were published for or, when that is before the run, the year its cost tables are in."""
     amounts, published = model.config.healthcare.medicare.published(year)
-    return amounts, model.start_year if published is None else max(published, model.start_year)
+    first = model.economy.cost_tables_year
+    return amounts, first if published is None else max(published, first)
 
 
 def medicare_price_factor(model, year: int) -> float:
     """What the premiums of :func:`medicare_amounts` are multiplied by in ``year``: medical prices since their year."""
     _, base = medicare_amounts(model, year)
-    return medical_inflation_factor(model, year) / medical_inflation_factor(model, base)
+    return medical_table_factor(model, year) / medical_table_factor(model, base)
 
 
 def _indexed(threshold: float, factor: float) -> float:
@@ -125,7 +126,7 @@ def irmaa_thresholds(model, status: FilingStatus, year: int | None = None) -> li
     tiers = amounts.irmaa_tiers[1:]
     if not tiers:
         return []
-    inflation = model.economy.cumulative_inflation
+    inflation = model.economy.table_price_level
     cpi = inflation(year) / inflation(base)
     top_cpi = inflation(year) / inflation(max(base, min(year, TOP_TIER_INDEXED_FROM - 1)))
     single = [_indexed(tier.magi_min_single, cpi) for tier in tiers[:-1]]
@@ -197,8 +198,8 @@ class Medicare(PublicHealthCoverage):
         return medicare_tier(self.person, magi)
 
     def _medical_inflation_factor(self) -> float:
-        """Cumulative medical price level (CPI + premium) from the start year (cached per model)."""
-        return medical_inflation_factor(self.model, self.model.year)
+        """Cumulative medical price level (CPI + premium) from the year the cost tables are in."""
+        return medical_table_factor(self.model, self.model.year)
 
     def annual_premium(self) -> float:
         """This year's total Medicare premium (:func:`medicare_annual_premium`)."""

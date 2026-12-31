@@ -519,6 +519,29 @@ class EconomyModel(LifeModelAgent):
                 factor *= 1 + rate / 100
         return factor
 
+    @property
+    def cost_tables_year(self) -> int:
+        """The year whose money the model's own cost tables are in: the run's first, or the one before it that
+        ``economy.cost_tables_year`` gives."""
+        given = self.config.cost_tables_year
+        return self.model.start_year if given is None else min(given, self.model.start_year)
+
+    def table_inflation(self, year: int) -> float:
+        """The reporting currency's inflation of ``year`` for :meth:`table_price_level`: one before the run that
+        ``earlier_years`` does not give is the long-run assumption."""
+        if year >= self.model.start_year or self.is_known("inflation", year):
+            return self.inflation(year)
+        config = self.config
+        return config.stochastic.inflation_mean if config.mode == "stochastic" else config.inflation
+
+    def table_price_level(self, year: int) -> float:
+        """What an amount of the model's own cost tables is multiplied by in ``year``: :meth:`cumulative_inflation`, from the
+        year the tables are in (:attr:`cost_tables_year`)."""
+        factor = 1.0
+        for y in range(self.cost_tables_year, year):
+            factor *= 1 + self.table_inflation(y) / 100
+        return factor
+
     def pre_step(self):
         # Draw / look up this year's rates before any consumer reads them.
         self._ensure_year(self.model.year)

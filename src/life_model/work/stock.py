@@ -706,6 +706,29 @@ class ESPP(LifeModelAgent):
         self.stat_gross_income = 0.0
         job.espp = self
 
+    @property
+    def set_aside(self) -> float:
+        """The pay set aside since the last purchase."""
+        return self._set_aside
+
+    @property
+    def offering_price_pct(self) -> float | None:
+        """The price the offering under way began with, percent of this month's; None before the first offering."""
+        return None if self._offering_index is None else 100 * self._offering_index / self.current_price_index
+
+    @property
+    def bought_this_year(self) -> float:
+        """The stock bought this year, valued at the price its offering began with."""
+        year, used = self._year_usage
+        return used if year == self.model.year else 0.0
+
+    def resume_offering(self, *, set_aside: float, offering_price_pct: float | None, bought_this_year: float) -> None:
+        """Go on with an offering from before the run."""
+        self._set_aside = set_aside
+        if offering_price_pct is not None:
+            self._offering_index = self.current_price_index * offering_price_pct / 100
+        self._year_usage = (self.model.year, bought_this_year)
+
     #: The growth the plan was given (None: the economy's equity return).
     growth_pct = PartAttribute("price")
     #: The stock's price index in January of this year.

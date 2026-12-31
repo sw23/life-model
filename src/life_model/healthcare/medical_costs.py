@@ -23,7 +23,7 @@ from typing import ClassVar, cast
 from ..health_system import active_health_system
 from ..model import LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
-from .inflation import medical_inflation_factor
+from .inflation import medical_inflation_factor, medical_table_factor
 
 
 class MedicalCosts(LifeModelAgent):
@@ -75,7 +75,8 @@ class MedicalCosts(LifeModelAgent):
         self.stat_medical_costs = sum(self.costs_by_currency.values())
 
     def _band_cost(self, age: int) -> float:
-        """Real (start-year-dollar) annual cost for a person of the given age."""
+        """The annual cost for a person of the given age: their own, in start-year money, else the health system's band, in the
+        money of the year the cost tables are in."""
         if self.annual_cost_override is not None:
             return self.annual_cost_override
         bands = active_health_system(self.person).out_of_pocket_bands(self.model)
@@ -102,7 +103,9 @@ class MedicalCosts(LifeModelAgent):
         Computed (not charged): the age-band base cost indexed by cumulative medical inflation.
         """
         year = self.model.year if year is None else year
-        return self._band_cost(self.person.age) * self._medical_inflation_factor(year)
+        own = self.annual_cost_override is not None
+        factor = self._medical_inflation_factor(year) if own else medical_table_factor(self.model, year)
+        return self._band_cost(self.person.age) * factor
 
     def health_coverage(self):
         """The coverage of the person's active health policy with cost sharing, if any."""

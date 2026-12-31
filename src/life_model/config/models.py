@@ -474,6 +474,9 @@ class EconomyConfig(CurrencyEconomyConfig):
     between them.
     """
 
+    # The year whose money the model's own cost tables are in (what a child, care, medical costs or a funeral cost by the
+    # country's levels), None for the run's first: a year before it, for a household that goes on from an earlier run.
+    cost_tables_year: int | None = None
     currencies: dict[str, CurrencyEconomyConfig] = Field(default_factory=dict)
     fx: FxConfig = Field(default_factory=FxConfig)
 

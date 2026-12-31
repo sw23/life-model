@@ -164,6 +164,7 @@ Builds: `config.economy`.
 | `earlier_years` | map[`"inflation_pct"` \\| `"wage_growth_pct"` → map[integer → number]] (optional) |  | — |  | What prices and wages did in years before start_year, percent by year, e.g. {inflation_pct: {2027: 2.9}}: for what is indexed from the last published year on (tax brackets, Social Security). A year without one takes the long-run assumption of what is indexed. |
 | `currencies` | map[string → [CurrencyEconomy](#currencyeconomy)] (optional) |  | — |  | Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in that currency grows with and its home market returns. |
 | `fx` | [Fx](#fx) (optional) |  | — |  | Exchange rates between the model's currencies. |
+| `cost_tables_year` | integer (optional) | year | — | `EconomyModel.cost_tables_year` | The year whose money the model's own cost tables are in: a child's cost bands, medical costs by age, long-term care, funerals, and the amounts of public coverage after the last published ones. They grow with the prices from then on (earlier_years, else the long-run assumption). Default: start_year. |
 
 ## StochasticEconomy
 
@@ -343,6 +344,7 @@ Builds: `Job + Salary`.
 | `raise_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Salary.yearly_increase` | Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never rises (the validator warns). |
 | `bonus_pct` | number | percent | `0.0` | `Salary.yearly_bonus` | Yearly bonus as a percent of base salary. |
 | `stock_plan` | [StockPlan](#stockplan) (optional) |  | — |  | RSU plan attached to this job. |
+| `years_of_service` | integer (optional) | years | — | `Job.years_of_service` | Calendar years the person has been paid by this job before the start, for the vesting of the employer's money (match_vesting_years); a first year with a year_to_date counts. Default: none. |
 | `espp` | [EmployeeStockPurchasePlan](#employeestockpurchaseplan) (optional) |  | — | `StockPlan.espp` | Employee stock purchase plan of this job. |
 | `start_year` | integer \\| string (optional) | year | — | `Job.start_year` | First year (or YYYY-MM month) the job pays; unset: from the start. |
 | `end_year` | integer \\| string (optional) | year | — | `Job.end_year` | Last year (its December, or the YYYY-MM month) the job pays; then the job ends (no more pay, match or vests; unvested match is forfeited). |
@@ -418,6 +420,9 @@ Builds: `ESPP`.
 | `purchase_months` | list[integer] |  | `[6, 12]` | `ESPP.purchase_months` | Months the plan buys in. |
 | `lookback` | boolean |  | `False` | `ESPP.lookback` | The price uses the lower of the offering-start and purchase prices. |
 | `disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `ESPP.disposition` | Sell the shares at purchase, or hold them in the first brokerage account. |
+| `set_aside` | number (optional) | money | — | `ESPP.set_aside` | Pay set aside since the last purchase, for the next one. |
+| `offering_price_pct` | number (optional) | percent (typically > 1) | — | `ESPP.offering_price_pct` | The stock's price when the offering under way began, percent of its price at the start, for an offering that began before it (lookback, and the $25,000 limit, go by that price). Default: the offering begins with the start. |
+| `bought_this_year` | number (optional) | money | — | `ESPP.bought_this_year` | Stock bought in the start's calendar year before it, at the price its offering began with: the $25,000 limit counts it. |
 
 ## Payroll
 
@@ -640,6 +645,7 @@ Builds: `Job401kAccount`.
 | `match_tiers` | list[[MatchTier](#matchtier)] (optional) |  | — | `Job401kAccount.match_tiers` | The employer match as the plan states it, tier by tier over the deferral rate: [{match_pct: 100, up_to_pay_pct: 3}, {match_pct: 50, up_to_pay_pct: 2}] is 100% of the first 3% of pay deferred plus 50% of the next 2%. |
 | `bonus_is_plan_pay` | boolean |  | `False` | `Job401kAccount.bonus_is_plan_pay` | The plan's compensation (plan pay) includes the bonus. A plan document defines compensation once, for both the deferral election and the match: true withholds the deferral percentages from the bonus too and applies the match tiers to salary + bonus; false (default) applies both to base salary only. Check the plan's definition of compensation (many include bonuses). |
 | `match_vesting_years` | integer | years | `0` | `Job401kAccount.match_vesting_years` | Cliff vesting of employer money (0 = immediately vested); unvested match is forfeited if the job ends first. |
+| `unvested_match` | number (optional) | USD | — | `EmployerMatch.unvested` | The part of pretax_balance that is employer money not vested yet (the statement's vested balance leaves it out). |
 | `after_tax_balance` | number (optional) | USD | — | `Job401kAccount.after_tax_balance` | After-tax (non-Roth) bucket: contributions plus their earnings (pre-tax money). |
 | `after_tax_basis` | number (optional) | USD | — | `Job401kAccount.after_tax_basis` | After-tax contributions in after_tax_balance (defaults to all of it). |
 | `after_tax_contrib_pct` | number | percent | `0.0` | `Job401kAccount.after_tax_contrib_pct` | After-tax (non-Roth) contributions, percent of plan pay (outside 402(g); inside 415(c), after the deferrals and the match). |
@@ -1356,6 +1362,7 @@ Builds: `Insurance + HealthCoverage`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `began_in` | integer (optional) | year | — | `Insurance.policy_start_year` | The year the policy began: its premium rises (premium_increase_pct) from the second January after. Default: the start year, so the premium stays level for the first two. |
 | `oop_max_annual` | number (optional) | money/year | — | `HealthCoverage.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
 | `coinsurance_pct` | number (optional) | percent | — | `HealthCoverage.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
 | `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `HealthCoverage.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
@@ -1402,14 +1409,27 @@ Builds: `Insurance + DisabilityCoverage`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `began_in` | integer (optional) | year | — | `Insurance.policy_start_year` | The year the policy began: its premium rises (premium_increase_pct) from the second January after. Default: the start year, so the premium stays level for the first two. |
 | `benefit_pct` | number (optional) | percent | — | `DisabilityCoverage.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
 | `benefit_max_monthly` | number (optional) | money/month | — | `DisabilityCoverage.benefit_max_monthly` | Monthly benefit cap. |
 | `elimination_months` | integer | months | `3` | `DisabilityCoverage.elimination_months` | Months before benefits start. |
 | `benefit_end_age` | number (optional) | age | — | `DisabilityCoverage.benefit_end_age` | Age benefits stop (coverage_end_age, else 65, when unset). |
 | `premiums_pretax` | boolean |  | `False` | `DisabilityCoverage.premiums_pretax` | The premiums were paid by the employer or with pre-tax pay, so the benefits are taxable (else tax-free). |
+| `claim` | [DisabilityClaim](#disabilityclaim) (optional) |  | — | `DisabilityCoverage.claim` | The claim of somebody who was disabled before the start: the benefit goes on to benefit_end_age, and no premium is due. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `year_to_date` | [PolicyYearToDate](#policyyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid for a policy this year before the start. |
+
+## DisabilityClaim
+
+A disability claim open at the start.
+
+Builds: `DisabilityCoverage.claim`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `benefit_monthly` | number | money/month | **required** |  | The benefit. |
+| `paid_from` | string |  | **required** |  | The first month it is paid for (YYYY-MM): the month after the elimination period. |
 
 ## PolicyYearToDate
 
@@ -1437,9 +1457,11 @@ Builds: `Insurance + LongTermCareCoverage`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `began_in` | integer (optional) | year | — | `Insurance.policy_start_year` | The year the policy began: its premium rises (premium_increase_pct) from the second January after. Default: the start year, so the premium stays level for the first two. |
 | `elimination_months` | integer | months | `3` | `LongTermCareCoverage.elimination_months` | Care months before benefits start (met once). |
 | `benefit_growth_pct` | number | percent | `0.0` | `LongTermCareCoverage.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
 | `lifetime_benefit_max` | number (optional) | money | — | `LongTermCareCoverage.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
+| `lifetime_benefit_paid` | number (optional) | money | — | `Insurance.stat_claims_paid_out` | What the policy has paid of lifetime_benefit_max before the start. |
 | `waive_premium_in_claim` | boolean |  | `True` | `LongTermCareCoverage.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
@@ -1463,6 +1485,7 @@ Builds: `Insurance`.
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `began_in` | integer (optional) | year | — | `Insurance.policy_start_year` | The year the policy began: its premium rises (premium_increase_pct) from the second January after. Default: the start year, so the premium stays level for the first two. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `year_to_date` | [PolicyYearToDate](#policyyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid for a policy this year before the start. |
@@ -1537,7 +1560,21 @@ Opt-in healthcare cost agents.
 | `long_term_care` | boolean |  | `False` | `LongTermCare` | Long-term-care need: a monthly onset hazard from the configured start age, an episode in home care, assisted living or a nursing home (each with its cost and a higher death hazard), claimed against any ltc insurance. |
 | `medicaid` | boolean |  | `False` | `LongTermCare.medicaid` | Medicaid pays long-term care once countable assets are spent down to the limit (a spouse at home keeps the resource allowance); the person pays their income above the personal needs allowance. Without it an unpaid care cost becomes debt. Needs long_term_care. |
 | `facility_spending_offset_pct` | number (optional) | percent | — | `LongTermCare.facility_spending_offset_pct` | Percent of the person's living spending (the base and essential spending lines) an assisted living or nursing home fee replaces, cut for each month there, instead of each facility's configured offset (assisted living 55.1%, nursing home 70.5%; home care is never cut). A spouse at home keeps their own spending. Needs long_term_care. |
+| `care` | [CareNeed](#careneed) (optional) |  | — | `LongTermCare` | The long-term care the person is in, or has had, at the start. Needs long_term_care. |
 | `year_to_date` | [HealthcareYearToDate](#healthcareyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what a person has paid for their health this year before the start. |
+
+## CareNeed
+
+The long-term care a person has had by the start.
+
+Builds: `LongTermCare`.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `setting` | string (optional) |  | — | `LongTermCare.setting` | Where they are cared for at the start: home_care, assisted_living or nursing_home (the settings of the country's cost levels). Unset: they are not in care. |
+| `months_left` | integer | months | `0` | `LongTermCare.care_months_remaining` | The months the care still lasts. |
+| `months_so_far` | integer | months | `0` | `LongTermCare.care_months_total` | The care months before the start, over every episode: a policy's elimination_months count them. |
+| `program_records` | map[string → map[string → number]] (optional) |  | — | `LongTermCare.program_state` | What a means-tested program goes by from month to month, by the program's name (Medicaid: last month's income and spouse_income). |
 
 ## HealthcareYearToDate
 
@@ -1548,6 +1585,9 @@ What a person has paid for their health this year before the start.
 | `medical_costs` | map[string → number] (optional) | money | — | `MedicalCosts.costs_by_currency` | Out-of-pocket medical costs, by currency (ISO 4217). |
 | `gross_medical_costs` | number (optional) | money | — | `MedicalCosts.gross_costs_ytd` | Medical costs before a health policy's cost sharing, which its deductible and out-of-pocket maximum count. |
 | `costs_under_policy` | number (optional) | money | — | `MedicalCosts.oop_ytd` | The person's share of them under a policy with cost sharing. |
+| `care_months` | map[integer → number] (optional) | money | — | `LongTermCare.year_so_far` | What the person was charged for each long-term care month of the year, by its number over every episode (healthcare.care.months_so_far is the last one): claimed against an ltc policy in December. |
+| `care_costs` | map[string → number] (optional) | money | — | `LongTermCare.costs_by_currency` | Long-term care costs, by currency (ISO 4217). |
+| `care_paid_by_program` | number (optional) | money | — | `LongTermCare.program_paid_this_year` | What a means-tested program (Medicaid) paid for long-term care. |
 | `public_premiums` | map[string → number] (optional) | money | — | `PublicHealthCoverage.costs_by_currency` | Premiums for public coverage (Medicare), by currency (ISO 4217). |
 
 ## Donation

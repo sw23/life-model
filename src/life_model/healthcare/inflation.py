@@ -19,6 +19,17 @@ if TYPE_CHECKING:
 _CACHE_ATTR = "_medical_inflation_factors"
 
 
+def medical_table_factor(model: "LifeModel", year: int) -> float:
+    """What an amount of the model's own medical cost tables is multiplied by in ``year``:
+    :func:`medical_inflation_factor`, from the year the tables are in (``Economy.cost_tables_year``)."""
+    economy = model.economy
+    before = 1.0
+    premium = model.base_config.healthcare.medical_inflation_premium
+    for earlier in range(economy.cost_tables_year, min(year, model.start_year)):
+        before *= 1 + (economy.table_inflation(earlier) + premium) / 100
+    return before if year <= model.start_year else before * medical_inflation_factor(model, year)
+
+
 def medical_inflation_factor(model: "LifeModel", year: int) -> float:
     """Cumulative medical price level from the model start year through ``year``.
 
