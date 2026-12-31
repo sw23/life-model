@@ -75,7 +75,6 @@ function namesAny(value: unknown, ids: Set<string>): boolean {
 
 /** The fields of a household that say something of a person or an account: what to call it when it goes. */
 const RECORDS: Record<string, string> = {
-  relationships: "marriage",
   tax_elections: "tax elections",
   estimated_payments: "estimated tax payments",
   actuals: "tax documents",
