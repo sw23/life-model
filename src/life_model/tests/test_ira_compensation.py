@@ -303,6 +303,80 @@ class TestValidator(unittest.TestCase):
         self.assertEqual(self.findings(self.spec(events=[event])), ["events[0]"])
         self.assertEqual(self.findings(self.spec(events=[event], job=True)), [])
 
+    def business(self, person: int = 0) -> dict:
+        """The spec of a couple in which ``person`` has a business and nobody a job."""
+        data = self.spec(plan={"max_out": True}, spouse_works=True)
+        for other in data["people"]:
+            other.pop("jobs", None)
+        data["people"][person]["jobs"] = [
+            {"kind": "self_employed", "id": "studio", "business": "Studio", "net_profit_annual": 60_000}
+        ]
+        return data
+
+    def test_a_business(self):
+        for person, whose in enumerate(("their own", "the spouse's")):
+            with self.subTest(business=whose):
+                data = self.business(person)
+                self.assertEqual(self.findings(data), [])
+                self.assertGreater(self.contributions(data).get(2026, 0), 8_000)
+
+    def test_a_business_ends_at_the_retirement(self):
+        data = self.business()
+        data["people"][0]["contribution_plans"][0]["start"] = "2030-01"
+        self.assertEqual(self.findings(data), ["people[0].contribution_plans[0]"])
+        self.assertEqual(self.contributions(data), {})
+
+    def contributions(self, data) -> "dict[int, float]":
+        """What the household of ``data`` puts in Alex's Roth IRA, by year, in a strict run to 2031."""
+        data = {**data, "meta": {**data["meta"], "end_year": 2031}}
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            built = build_household(HouseholdSpec.model_validate(data))
+            built.model.checks = "strict"
+            built.model.run()
+        label = account_label(built.items["roth"])
+        out: dict[int, float] = {}
+        for entry in built.model.ledger.entries:
+            if entry.kind == FlowKind.CONTRIBUTION.value and entry.to_account == label:
+                out[entry.year] = out.get(entry.year, 0.0) + entry.amount
+        return out
+
+    def test_the_year_of_the_retirement(self):
+        # January 2029, the month Alex turns 65, is still paid.
+        data = self.spec(plan={"amount_annual": 7_000, "start": "2029-01"}, job=True)
+        self.assertEqual(self.findings(data), [])
+        self.assertEqual(list(self.contributions(data)), [2029])
+
+    def test_a_job_that_starts_after_the_retirement(self):
+        # Alex is 65, and retired from the jobs of the time, in January 2029; a job started later pays on.
+        plan = {"amount_annual": 7_000, "start": "2030-01"}
+        job = {"company": "Co", "salary_annual": 60_000}
+        for at in ({"year": 2029, "month": 7}, {"year": 2029, "month": 2}, {"age": 66}):
+            with self.subTest(at=at):
+                event = {"action": "change_job", "person": "alex", "at": at, "new_job": job}
+                data = self.spec(plan=plan, events=[event])
+                self.assertEqual(self.findings(data), [])
+                self.assertAlmostEqual(self.contributions(data)[2030], 7_000)
+
+    def test_a_job_that_starts_by_the_retirement(self):
+        plan = {"amount_annual": 7_000, "start": "2030-01"}
+        job = {"company": "Co", "salary_annual": 60_000}
+        for at in ({"year": 2028, "month": 7}, {"year": 2029, "month": 1}):
+            with self.subTest(at=at):
+                event = {"action": "change_job", "person": "alex", "at": at, "new_job": job}
+                data = self.spec(plan=plan, events=[event])
+                self.assertEqual(self.findings(data), ["people[0].contribution_plans[0]"])
+                self.assertEqual(self.contributions(data), {})
+
+    def test_a_contribution_dated_by_age(self):
+        event = {"action": "contribute", "person": "alex", "account": "roth", "amount": 5_000, "at": {"age": 63}}
+        self.assertEqual(self.findings(self.spec(events=[event])), ["events[0]"])
+        self.assertEqual(self.findings(self.spec(events=[event], job=True)), [])
+        job = {"company": "Co", "salary_annual": 60_000}
+        start = {"action": "change_job", "person": "alex", "at": {"age": 66}, "new_job": job}
+        late = {**event, "at": {"age": 67}}
+        self.assertEqual(self.findings(self.spec(events=[start, late])), [])
+
     def test_the_household_runs(self):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

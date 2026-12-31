@@ -154,20 +154,32 @@ def _year_of(value: Any, default: int) -> int:
 
 
 def _work_spans(checker: Any, p: Any) -> "list[tuple[int, int]]":
-    """The years, first and last, in which ``p`` can have pay from each job: up to the last one before the retirement, and
-    from an event that starts a job on. A job that an event stops counts to its own end."""
+    """The years, first and last, in which ``p`` can have pay from each job or business: up to the retirement, and from an
+    event that starts one on (to the end of the run when it starts after the retirement, which ends only the jobs of the
+    time). A job that an event stops counts to its own end."""
     from ...spec import schema as s
 
     birth_year, birth_month = checker._birth(p)
-    # The last month of pay is the one before the retirement age is reached.
-    last = (birth_year * 12 + birth_month - 2 + round(p.retirement_age * 12)) // 12
-    spans = [
-        (_year_of(job.start_year, checker.start), min(last, _year_of(job.end_year, checker.end))) for job in p.jobs
-    ]
+    retirement = checker._month(birth_year, birth_month) + round(p.retirement_age * 12)
+    last = retirement // 12  # the month the retirement age is reached is still paid
+
+    def span(job: Any, first: int, latest: int) -> tuple[int, int]:
+        # A business has no first and last month of its own.
+        start = _year_of(getattr(job, "start_year", None), first)
+        return max(first, start), min(latest, _year_of(getattr(job, "end_year", None), latest))
+
+    spans = [span(job, checker.start, last) for job in p.jobs]
+    by_id = _events_by_id(checker)
     for event in checker.spec.events:
         if isinstance(event, s.ChangeJobEvent) and event.person == p.id and event.new_job is not None:
-            spans.append((_year_of(event.at.year, checker.start), last))
+            starts = checker._event_index(event, by_id)
+            if starts is not None:
+                spans.append(span(event.new_job, starts // 12, checker.end if starts > retirement else last))
     return spans
+
+
+def _events_by_id(checker: Any) -> dict:
+    return {event.id: event for event in checker.spec.events if event.id is not None}
 
 
 def _joint_partners(checker: Any, p: Any) -> list:
@@ -205,9 +217,10 @@ def check_ira_compensation(checker: Any, p: Any, path: str) -> None:
     if p.savings_policy is not None and is_ira(p.savings_policy.sweep_to):
         found.append((f"{path}.savings_policy.sweep_to", "the sweep", checker.start, checker.end))
     for k, event in enumerate(checker.spec.events):
-        dated = isinstance(event, s.ContributeEvent) and event.person == p.id and event.at.year is not None
-        if dated and is_ira(event.account):
-            found.append((f"events[{k}]", "the contribution", event.at.year, event.at.year))
+        if isinstance(event, s.ContributeEvent) and event.person == p.id and is_ira(event.account):
+            year = checker.resolve(event.at, event.person, _events_by_id(checker))
+            if year is not None:
+                found.append((f"events[{k}]", "the contribution", year, year))
     if not found:
         return
     spans = [span for who in (p, *_joint_partners(checker, p)) for span in _work_spans(checker, who)]
