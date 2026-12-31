@@ -10,6 +10,7 @@ joint one takes the filer's share of the joint tax, which is the tax they would 
 the two together (Treas. Reg. §1.6654-2(e)(1); Pub. 505, chapter 2)."""
 
 import unittest
+from dataclasses import replace
 
 from ..account.bank import BankAccount
 from ..config.financial_config import FinancialConfig
@@ -67,8 +68,8 @@ def _taxes_alone(profits) -> list[float]:
 
 class TestAJointReturnAfterSeparateOnes(unittest.TestCase):
     def test_a_marriage_adds_both_taxes(self):
-        # Each had an AGI under $150,000 in 2025, and the two together more: 110% of both taxes. 90% of the first joint
-        # tax is less when the profits stay the same, and far more when they triple.
+        # Each had an AGI under $150,000 in 2025, so 100% of both taxes, though the two together had more. 90% of the first
+        # joint tax is less when the profits stay the same, and far more when they triple.
         for raises in (0, 200):
             with self.subTest(raises=raises):
                 couple = _Couple((90_000, 90_000), raises=raises, married=False, end_year=2026)
@@ -77,7 +78,7 @@ class TestAJointReturnAfterSeparateOnes(unittest.TestCase):
                 before = [couple.filed(person, 2025) for person in (couple.kim, couple.lee)]
                 joint = couple.filed(couple.kim, 2026)
                 self.assertGreater(sum(r.agi for r in before), 150_000)
-                harbor = 1.1 * sum(r.tax_for_estimates for r in before)
+                harbor = sum(r.tax_for_estimates for r in before)
                 self.assertAlmostEqual(
                     joint.required_annual_payment, min(harbor, 0.9 * joint.tax_for_estimates), places=2
                 )
@@ -88,8 +89,35 @@ class TestAJointReturnAfterSeparateOnes(unittest.TestCase):
         couple = _Couple((200_000, 90_000), married=False, end_year=2025, prior=(9_000, 5_000))
         couple.at(2025, couple.kim.get_married, couple.lee, month=3)
         couple.model.run()
-        # The incomes given are 100,000 each, over 150,000 together.
-        self.assertAlmostEqual(couple.filed(couple.kim, 2025).required_annual_payment, 1.1 * 14_000, places=2)
+        # The incomes given are 100,000 each: neither is over 150,000.
+        self.assertAlmostEqual(couple.filed(couple.kim, 2025).required_annual_payment, 14_000, places=2)
+
+    def test_each_earlier_return_has_its_own_110_percent(self):
+        """The test reads "the adjusted gross income shown on the return" (IRC §6654(d)(1)(C)(i)), and what is added is each
+        one's tax "as figured earlier" (Instructions for Form 2210, line 8)."""
+        couple = _Couple((250_000, 90_000), raises=200, married=False, end_year=2026)
+        couple.at(2026, couple.kim.get_married, couple.lee)
+        for _ in range(12):
+            couple.model.step()
+        kim, lee = (couple.filed(person, 2025) for person in (couple.kim, couple.lee))
+        self.assertTrue(lee.agi < 150_000 < kim.agi)
+        harbor = 1.1 * kim.tax_for_estimates + lee.tax_for_estimates
+        couple.model.step_year()
+        joint = couple.filed(couple.kim, 2026)
+        self.assertAlmostEqual(joint.required_annual_payment, harbor, places=2)
+        self.assertAlmostEqual(joint.estimated_tax_payments, harbor, places=2)
+        # A household saved in the new year states one return for the couple, which asks for the same payment.
+        tax, agi = us_profile(couple.kim).last_year_for_estimates(2026)
+        self.assertAlmostEqual(tax * (1.1 if agi > 150_000 else 1.0), harbor, places=2)
+
+    def test_two_incomes_given_before_a_wedding(self):
+        couple = _Couple((400_000, 300_000), married=False, end_year=2025, prior=(9_000, 5_000))
+        record = us_profile(couple.kim)
+        record.estimated_payments = replace(record.estimated_payments, prior_year_agi=160_000)
+        couple.at(2025, couple.kim.get_married, couple.lee, month=3)
+        couple.model.run()
+        required = couple.filed(couple.kim, 2025).required_annual_payment
+        self.assertAlmostEqual(required, 1.1 * 9_000 + 5_000, places=2)
 
     def test_a_couple_from_before_the_run_gave_one_returns_tax_twice(self):
         couple = _Couple((200_000, 90_000), end_year=2025, prior=(14_000, 14_000))

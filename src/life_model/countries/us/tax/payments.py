@@ -33,7 +33,7 @@
 """
 
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -444,6 +444,23 @@ class Form2210:
     penalty: float = 0.0
 
 
+def required_for_last_year(
+    returns: "Sequence[tuple[float, float | None]]", *, separate: bool, config: "FinancialConfig"
+) -> float:
+    """The payment for the year that last year's tax asks for (IRC §6654(d)(1)(B)(ii) and (C)): of the tax on each of last
+    year's ``returns`` (tax, AGI), 100%, or 110% when its own AGI is over $150,000 ($75,000 when this year's return is
+    ``separate``). Two people who were on separate returns and now file jointly have two."""
+    rules = config.tax.federal.estimated_tax
+    threshold = rules.high_income_agi / (2 if separate else 1)
+    return sum(
+        (
+            tax * (rules.required_prior_high_income_pct if (agi or 0.0) > threshold else rules.required_prior_pct) / 100
+            for tax, agi in returns
+        ),
+        0.0,
+    )
+
+
 def underpayment_penalty(
     year: int,
     current_year_tax: float,
@@ -454,6 +471,7 @@ def underpayment_penalty(
     prior_year_agi: float | None,
     separate: bool,
     config: "FinancialConfig",
+    other_prior_returns: "Sequence[tuple[float, float | None]]" = (),
     first_installment: int = 0,
     died: datetime.date | None = None,
 ) -> Form2210:
@@ -469,6 +487,9 @@ def underpayment_penalty(
     (oldest first) or April 15 of the next year. A year simulated from part way through has no installments before
     ``first_installment``: the required payment and the withholding are spread over the rest.
 
+    ``other_prior_returns``: the tax and AGI of last year's other return, when two people who were on separate ones file
+    jointly this year (:func:`required_for_last_year`).
+
     ``died``: the date of death of a decedent's return (the later one, when both spouses of a joint return have died). Only
     the installments due before it are charged, each still a quarter of the required payment, and their interest ends
     with it (IRM 20.1.3.3.1.1.5).
@@ -476,13 +497,14 @@ def underpayment_penalty(
     rules = config.tax.federal.estimated_tax
     if current_year_tax < rules.minimum_balance_due or current_year_tax - withholding < rules.minimum_balance_due:
         return Form2210(current_year_tax, withholding)
-    if prior_year_tax is None or prior_year_tax <= 0:
+    if prior_year_tax is None:
         return Form2210(current_year_tax, withholding)
-    threshold = rules.high_income_agi / (2 if separate else 1)
-    prior_pct = (
-        rules.required_prior_high_income_pct if (prior_year_agi or 0.0) > threshold else rules.required_prior_pct
+    last_year = required_for_last_year(
+        [(prior_year_tax, prior_year_agi), *other_prior_returns], separate=separate, config=config
     )
-    required = min(current_year_tax * rules.required_current_pct / 100, prior_year_tax * prior_pct / 100)
+    if last_year <= 0:
+        return Form2210(current_year_tax, withholding)
+    required = min(current_year_tax * rules.required_current_pct / 100, last_year)
     if required <= withholding:
         return Form2210(current_year_tax, withholding, required)
     dates = US_TAX_CALENDAR.instalment_due_dates(year)

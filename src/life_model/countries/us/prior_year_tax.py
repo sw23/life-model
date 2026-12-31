@@ -9,10 +9,14 @@ It is the tax on the return for the year before when the same people file this y
 §1.6654-2(e); 2025 Instructions for Form 2210, line 8; Pub. 505, chapter 2, "Married Taxpayers"):
 
 * **A joint return after separate ones** (a marriage, or a year without the election of separate returns) goes by both
-  spouses' taxes added together. Their incomes are added too for the $150,000 test of the 110% rule.
+  spouses' taxes added together. The $150,000 test of the 110% rule reads the income "shown on the return"
+  (§6654(d)(1)(C)(i)), and what the regulation and the instructions add is the taxes "as figured earlier", so 100% or 110%
+  applies to each earlier return by its own income (:func:`~life_model.countries.us.tax.payments.required_for_last_year`).
 * **A return without the spouse after a joint one** (after the spouse's death, or with separate returns elected) goes by the
   filer's part of the joint tax: what they would have paid on a separate return, over what the two would have paid. The
-  $150,000 test reads the income on the joint return (§6654(d)(1)(C)(i)).
+  $150,000 test reads the income on the joint return. A qualifying surviving spouse goes by their part as well: the
+  instructions name only single, head of household and married filing separately for the rule, but the regulation applies it
+  to "a taxpayer filing a separate return", which the surviving spouse's is.
 
 The part is figured when the joint return is settled (:func:`parts_of_joint_tax`), while the year's income is at hand,
 if next year's returns will be separate by a death or an election already made and somebody on it pays during the year. A
@@ -26,13 +30,14 @@ from typing import TYPE_CHECKING
 from ...tax.income import preserved_income
 from .profile import SEPARATE_RETURNS, us_profile
 from .tax.federal import FilingStatus
+from .tax.payments import required_for_last_year
 
 if TYPE_CHECKING:
     from ...people.person import Person
     from .filing_unit import USFilingUnit
     from .tax.return_record import TaxReturn
 
-__all__ = ["last_year_for_estimates", "parts_of_joint_tax"]
+__all__ = ["last_year_for_estimates", "last_years_returns", "parts_of_joint_tax"]
 
 
 def _own_part(person: "Person", last: "TaxReturn", filers: "Sequence[Person]", with_them: "Sequence[Person]") -> float:
@@ -51,9 +56,9 @@ def _own_part(person: "Person", last: "TaxReturn", filers: "Sequence[Person]", w
     return 1.0 if part is None else part
 
 
-def last_year_for_estimates(filers: "Sequence[Person]", year: int) -> tuple[float, float] | None:
-    """The Form 2210 tax and the AGI that the estimated tax of ``year``'s return of ``filers`` goes by, a full year's for a
-    return that covers fewer months. None when nobody filed for the year before."""
+def last_years_returns(filers: "Sequence[Person]", year: int) -> list[tuple[float, float]]:
+    """The Form 2210 tax and the AGI of each return of the year before that the estimated tax of ``year``'s return of
+    ``filers`` goes by, a full year's for a return that covers fewer months. Empty when nobody filed for that year."""
     returns: list[tuple[float, float]] = []
     seen: list[TaxReturn] = []
     for person in filers:
@@ -66,9 +71,22 @@ def last_year_for_estimates(filers: "Sequence[Person]", year: int) -> tuple[floa
         part = 1.0 if household is None else _own_part(person, last, household.filers, filers)
         tax = record.full_year_tax.get(last.year, last.tax_for_estimates)
         returns.append((tax * part, record.full_year_agi.get(last.year, last.agi)))
+    return returns if len(returns) < 2 else [(max(0.0, tax), agi) for tax, agi in returns]
+
+
+def last_year_for_estimates(filers: "Sequence[Person]", year: int) -> tuple[float, float] | None:
+    """:func:`last_years_returns` as the tax and the AGI of one return, which a saved household states
+    (``EstimatedPayments.prior_year_tax`` and ``prior_year_agi``). For two returns it is the one with the higher AGI of the
+    two that asks for the same payment: their taxes added, but when only one of them is over the $150,000 of the 110% rule,
+    the other's tax counts for less (1/1.1). None when nobody filed for the year before."""
+    returns = last_years_returns(filers, year)
     if len(returns) < 2:
         return returns[0] if returns else None
-    return sum(max(0.0, tax) for tax, _ in returns), sum(agi for _, agi in returns)
+    config = filers[0].model.config
+    tax, agi = sum(tax for tax, _ in returns), max(agi for _, agi in returns)
+    required = required_for_last_year(returns, separate=False, config=config)
+    as_one = required_for_last_year([(tax, agi)], separate=False, config=config)
+    return (tax * required / as_one if required < as_one else tax), agi
 
 
 def _status_next_year(unit: "USFilingUnit") -> FilingStatus | None:

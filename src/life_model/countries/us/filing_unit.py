@@ -58,7 +58,7 @@ from .income_rules import (
     set_taxable_social_security,
     special_distributions,
 )
-from .prior_year_tax import last_year_for_estimates, parts_of_joint_tax
+from .prior_year_tax import last_years_returns, parts_of_joint_tax
 from .profile import us_profile, us_record
 from .tax.deductions import (
     additional_standard_deduction,
@@ -1452,39 +1452,35 @@ class USFilingUnit:
 
     def _required_annual_payment(self, policy, *, projected: bool, taxes=None) -> float:
         """What ``policy`` aims to pay for the year (withholding included): last year's tax (100%, 110% over
-        the AGI threshold) or 90% of this year's tax (projected from the year so far, or ``taxes``)."""
+        the AGI threshold; :func:`~life_model.countries.us.tax.payments.required_for_last_year`) or 90% of this year's tax
+        (projected from the year so far, or ``taxes``)."""
+        from .tax.payments import required_for_last_year
+
         rules = self.config.tax.federal.estimated_tax
         if policy.policy == "safe_harbor":
-            prior_tax, prior_agi = self._prior_year()
-            if prior_tax is None:
-                return 0.0
-            threshold = rules.high_income_agi / (2 if self.filing_status.name == "MARRIED_FILING_SEPARATELY" else 1)
-            pct = rules.required_prior_high_income_pct if (prior_agi or 0.0) > threshold else rules.required_prior_pct
-            return prior_tax * pct / 100
+            separate = self.filing_status.name == "MARRIED_FILING_SEPARATELY"
+            return required_for_last_year(self._prior_returns(), separate=separate, config=self.config)
         current = (
             tax_for_estimates(taxes) if taxes is not None else self.projected_tax_for_estimates(refresh_ledger=True)
         )
         return current * rules.required_current_pct / 100
 
-    def _prior_year(self) -> "tuple[float | None, float | None]":
-        """Last year's Form 2210 tax and AGI for this return: from last year's returns
-        (:func:`~life_model.countries.us.prior_year_tax.last_year_for_estimates`), else the policies' inputs (of both
+    def _prior_returns(self) -> "list[tuple[float, float | None]]":
+        """The Form 2210 tax and AGI of each of last year's returns that this one goes by: from the run
+        (:func:`~life_model.countries.us.prior_year_tax.last_years_returns`), else the policies' inputs (of both
         spouses, when each filed their own before a wedding this year). In a part-year first year, the tax for the months
-        simulated."""
+        simulated. Empty when it is not known."""
         model = self.members[0].model
-        prior = last_year_for_estimates(self.members, model.year)
-        if prior is not None:
-            return prior
+        prior = last_years_returns(self.members, model.year)
+        if prior:
+            return list(prior)
         policies = [getattr(us_record(m), "estimated_payments", None) for m in self.members]
         given = [
             (p.prior_year_tax, p.prior_year_agi) for p in policies if p is not None and p.prior_year_tax is not None
         ]
-        if not given:
-            return None, None
-        tax, agi = given[0]
-        if len(given) > 1 and self._married_this_year():
-            tax, agi = sum(tax for tax, _ in given), sum(agi or 0.0 for _, agi in given)
-        return tax * model.months_in_year(model.year) / 12, agi
+        if not self._married_this_year():
+            given = given[:1]
+        return [(tax * model.months_in_year(model.year) / 12, agi) for tax, agi in given]
 
     def _married_this_year(self) -> bool:
         """Whether the two members married in this year of the run."""
@@ -1779,7 +1775,7 @@ class USFilingUnit:
         estimated = [item for r in records for item in r.estimated]
         if estimated_q4:
             estimated.append((3, estimated_q4))
-        prior_tax, prior_agi = self._prior_year()
+        (prior_tax, prior_agi), *others = self._prior_returns() or [(None, None)]
         self.form_2210 = partial(
             underpayment_penalty,
             year,
@@ -1790,6 +1786,7 @@ class USFilingUnit:
             estimated,
             prior_year_tax=prior_tax,
             prior_year_agi=prior_agi,
+            other_prior_returns=others,
             separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
             config=self.config,
             first_installment=self._first_installment(),
