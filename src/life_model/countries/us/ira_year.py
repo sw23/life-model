@@ -24,6 +24,7 @@
   :meth:`Form8606.tax_gifts`, :func:`gifts_to_deduct`.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -137,11 +138,15 @@ def add_basis(ira: Any, amount: float) -> None:
 def add_nondeductible(person: "Person", amount: float) -> None:
     """Record ``amount`` dollars of ``person``'s traditional IRA contributions of the year as nondeductible (Form 8606 line 1):
     basis in the IRAs they went to, or in whatever has their money, and in what a spouse had who took them over and died this
-    year too."""
+    year too. The basis of somebody who died is divided among their IRAs by value (:meth:`IRAsAtDeath.share_of`)."""
     from .profile import us_profile
 
     record = us_profile(person).ira_year
     remaining = amount
+    if record.at_death is not None and sum(record.at_death.values) > 0:
+        for ira in record.at_death.iras:
+            add_basis(ira, amount * record.at_death.share_of([ira]))
+        remaining = 0.0
     for ira in contributed_iras(person, "traditional"):
         take = min(remaining, in_dollars(ira.model, ira.contributions_of(person), ira.currency))
         if take > 0:
@@ -314,9 +319,19 @@ class IRAsAtDeath:
     basis: float
     #: The position of the death in the model's money ledger.
     seq: int
+    #: What each of them was worth, in dollars.
+    values: "list[float]"
     #: Whether the year-end adjustments of the last return were made ahead of its turn, for the returns of whoever has the
     #: IRAs now (:func:`~life_model.countries.us.tax.household.post_year_end_adjustments`).
     adjusted: bool = False
+
+    def share_of(self, iras: Iterable[Any]) -> float:
+        """The part of what the year adds to the basis that is ``iras``': by their value, as the basis itself is divided at the
+        death (:func:`~life_model.countries.us.person_rules.divide_ira_basis`)."""
+        chosen, whole = {id(ira) for ira in iras}, sum(self.values)
+        if len(self.iras) < 2 or whole <= 0:
+            return float(any(id(ira) in chosen for ira in self.iras))
+        return sum(value for ira, value in zip(self.iras, self.values, strict=True) if id(ira) in chosen) / whole
 
 
 @dataclass(eq=False)
@@ -431,7 +446,8 @@ class IRAYear:
                 account.left_by.append(person)
         iras = own_iras(person)
         basis = sum(in_dollars(ira.model, ira.nondeductible_basis, ira.currency) for ira in iras)
-        self.at_death = IRAsAtDeath(iras, _value(iras), basis, len(person.model.ledger.entries))
+        values = [in_dollars(ira.model, ira.balance, ira.currency) for ira in iras]
+        self.at_death = IRAsAtDeath(iras, sum(values), basis, len(person.model.ledger.entries), values)
 
 
 def _value(iras: "list[Any]") -> float:

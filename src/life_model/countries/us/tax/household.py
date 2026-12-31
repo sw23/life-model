@@ -1144,8 +1144,10 @@ def _post_ira_income(
         form.tax_gifts(ira_deducted_after_70_half(person), nondeductible=nondeductible)
         untaxed = form.untaxed(contributed=contributed, nondeductible=nondeductible, more=more)
         if person.is_deceased:
-            for ira_owner in {ira.person for ira in form.iras if not ira.left_to_heir}:
-                arriving[ira_owner.unique_id] = form.leaves(untaxed, nondeductible)
+            survivors = [ira for ira in form.iras if not ira.left_to_heir]
+            for ira_owner in {ira.person for ira in survivors}:
+                share = form.record.at_death.share_of(survivors)
+                arriving[ira_owner.unique_id] = form.leaves(untaxed, nondeductible) * share
         income = out - untaxed
         source = "roth_conversion" if more > 0 else "ira"
         change = income - posted[person.unique_id]
