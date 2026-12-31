@@ -168,6 +168,60 @@ class TestTheYearEndValue(_Case):
         self.assertEqual(self.filed().agi, 11_000)
 
 
+class TestMoreBasisThanMoney(_Case):
+    """Line 10 is at most 1: with more basis than the IRAs are worth at the year end with the year's distributions, nothing
+    of what comes out is taxed, and the rest of the basis stays (line 14)."""
+
+    def year(self, ira):
+        roth = RothIRA(self.alex, growth_pct=0)
+        self.months(3)
+        convert_to_roth(self.alex, 10_000, source=ira, target=roth)
+        self.months(3)
+        withdraw_from_traditional_iras(self.alex, 20_000)
+        self.finish()
+        self.assertAlmostEqual(self.filed().agi, 0)
+        self.assertEqual(self.filed().total_penalties, 0)
+        self.assertEqual([lot.taxable for lot in roth.conversions.lots], [0])
+
+    def test_from_the_start(self):
+        self.start(0)
+        ira = self.ira(balance=50_000)
+        ira.nondeductible_basis = 60_000
+        self.year(ira)
+        self.assertAlmostEqual(ira.balance, 20_000)
+        self.assertAlmostEqual(self.basis(), 60_000 - 30_000)
+
+    def test_after_a_loss_in_the_year(self):
+        # When the money comes out, 80,000 of basis is a share of what the IRA holds; by December it is all of it.
+        self.start(0)
+        ira = self.ira(balance=100_000, nondeductible_basis=80_000, growth_pct=-60)
+        self.year(ira)
+        self.assertLess(ira.balance + 30_000, 80_000)
+        self.assertAlmostEqual(self.basis(), 80_000 - 30_000)
+
+    def test_with_contributions_of_the_year(self):
+        # 300,000 of wages in a workplace plan: the 7,500 are basis too.
+        self.start(300_000)
+        ira = self.ira(balance=50_000)
+        ira.nondeductible_basis = 60_000
+        ira.contribute(7_500)
+        roth = RothIRA(self.alex, growth_pct=0)
+        convert_to_roth(self.alex, 10_000, source=ira, target=roth)
+        self.finish()
+        self.assertAlmostEqual(self.filed().agi, 300_000)
+        self.assertAlmostEqual(self.basis(), 60_000 + 7_500 - 10_000)
+
+    def test_a_conversion_to_the_top_of_a_bracket(self):
+        self.start(0)
+        ira = self.ira(balance=50_000)
+        ira.nondeductible_basis = 60_000
+        self.alex.roth_conversion_policy = RothConversionPolicy(fill_bracket_pct=12)
+        self.finish()
+        self.assertEqual(ira.balance, 0)
+        self.assertAlmostEqual(self.filed().agi, 0)
+        self.assertAlmostEqual(self.basis(), 10_000)
+
+
 class TestAContributionDeductibleInPart(_Case):
     def converted(self, wages, amount):
         """Alex has 42,500 in an IRA, puts in 7,500 and converts ``amount``."""
