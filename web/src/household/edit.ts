@@ -449,7 +449,8 @@ export const RATES = {
 } as const;
 export type Rate = keyof typeof RATES;
 
-const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
+/** The field with the average of a rate that varies from year to year. */
+export const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
 
 /** The usual growth rates, in percent a year, and what each named scenario sets instead, as a household's `economy` does. */
 export interface UsualRates extends Partial<Record<Rate, number>> {
@@ -653,6 +654,12 @@ export const EVENT_ACTIONS = {
   move: "Move",
 } as const;
 export type EventAction = keyof typeof EVENT_ACTIONS;
+
+export const isEditableEvent = (action: string): action is EventAction => Object.hasOwn(EVENT_ACTIONS, action);
+
+/** What the form calls a kind of event. */
+export const actionName = (action: string) =>
+  isEditableEvent(action) ? EVENT_ACTIONS[action] : action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
 
 /** The regions that can be simulated, by country. */
 export type Regions = Record<string, string[] | undefined>;

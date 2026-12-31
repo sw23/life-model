@@ -10,7 +10,7 @@ const shown = (one: Finding) => Object.values(textOf(one)).filter(Boolean).join(
 
 describe("what the page says of a finding", () => {
   it("is the simulator's text and advice where the page has none", () => {
-    expect(shown(finding("x", { fix: "Do this." }))).toBe("Raw text Do this. events[0].at");
+    expect(shown(finding("x", { fix: "Do this." }))).toBe("Raw text. Do this. events[0].at");
   });
 
   it("names what the finding is about", () => {
@@ -37,13 +37,13 @@ describe("what the page says of a finding", () => {
 
   it("is the simulator's when that has changed and no longer gives what the page's text names", () => {
     expect(shown(finding("no_bank_account", { path: "people[0].accounts" }))).toBe(
-      "Raw text Add a bank account under Accounts, for pay to go into and bills to come out of.",
+      "Raw text. Add a bank account under Accounts, for pay to go into and bills to come out of.",
     );
-    expect(shown(finding("ss_claim_too_early", { message: "claim_age is low", fix: "raise it", path: "x" }))).toBe("claim_age is low Raise it x");
+    expect(shown(finding("ss_claim_too_early", { message: "claim_age is low", fix: "raise it", path: "x" }))).toBe("claim_age is low. Raise it. x");
   });
 
   it("names the field that a percentage is in", () => {
-    const low = finding("fraction_percent", { path: "economy.equity_return_pct", details: { value: "0.5" } });
-    expect(shown(low)).toBe("A percentage, the “equity return”, is only 0.5%. Enter 4.5 for 4.5%, not 0.045. If 0.5% is right, leave it.");
+    const low = finding("fraction_percent", { path: "economy.equity_return_pct", details: { value: "0.5", meant: "50" } });
+    expect(shown(low)).toBe("A percentage, “Investments”, is only 0.5%. If you meant 50%, enter 50. If 0.5% is right, leave it.");
   });
 });

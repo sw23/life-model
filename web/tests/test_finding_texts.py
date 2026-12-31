@@ -42,9 +42,26 @@ TYPED = [
     ("new in CA: unchanged", "meta.start_year", 2020),
     ("new in CA: unchanged", "people.0.public_pensions.0.statement_at_65_monthly", 3000),
     ("new in CA: unchanged", "people.0.prior_residence.0.years", 40),
+    ("new in CA: Alex: new in Canada", "meta.end_year", 2030),
     ("new in CA: add buy_home", "events.0.down_payment", 1000),
     ("new in CA: Alex: add rrsp", "people.0.age", 73),
 ]
+
+
+def page_texts(findings: list[dict]) -> list[dict]:
+    """What the page says of each finding."""
+    command = ["node", "--input-type=module", "-e", PRINT, TEXTS.as_uri()]
+    done = subprocess.run(command, input=json.dumps(findings), capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)
+
+
+def unfit_words(text: dict) -> str | None:
+    """What is not for a visitor in what the page says of a finding."""
+    if text["path"] or not text["advice"]:
+        return "no advice of the page's own"
+    shown = re.sub("“[^”]*” to", "", f"{text['message']} {text['advice']}")  # what to add with “Edit as text”
+    found = re.search(r"\w_\w|\[\d|\bmeta\b|\bspec\b|\bcore\b|\bNone\b", shown)
+    return found and found[0]
 
 
 def with_value(household: dict, path: str, value) -> dict:
@@ -75,15 +92,10 @@ class TestFindingTexts(unittest.TestCase):
 
     def test_they_have_the_page_s_words(self):
         # For another code, add a text to findingText.ts, and to _CODES in bridge.py what it names from the message.
-        given = json.dumps([finding for _, finding in self.findings])
-        command = ["node", "--input-type=module", "-e", PRINT, TEXTS.as_uri()]
-        done = subprocess.run(command, input=given, capture_output=True, text=True, check=True)
-        for (name, finding), text in zip(self.findings, json.loads(done.stdout), strict=True):
+        texts = page_texts([finding for _, finding in self.findings])
+        for (name, finding), text in zip(self.findings, texts, strict=True):
             with self.subTest(name, code=finding["code"]):
-                self.assertEqual(text["path"], "", f"no advice of the page's own: {text}")
-                shown = f"{text['message']} {text['advice']}"
-                shown = re.sub("“[^”]*” to", "", shown)  # what to add with “Edit as text”
-                self.assertNotRegex(shown, r"\w_\w|\[\d|\bmeta\b|\bspec\b|\bcore\b|\bNone\b")
+                self.assertIsNone(unfit_words(text), text)
 
     def test_a_last_year_before_the_first_is_one_finding(self):
         findings = self.typed["new in US: unchanged, meta.end_year 2020"]

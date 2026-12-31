@@ -33,7 +33,7 @@ DEFAULT_SEED = 1
 _RATES = ("equity_return", "inflation", "wage_growth", "home_appreciation", "cash_yield")
 
 #: Messages of the package that the page has its own text for: the page's code, and the names that the text needs. A message
-#: that has changed matches nothing, and is then shown as it is.
+#: that has changed matches nothing, and is then shown as it is. ``_DETAILS`` has the codes whose names do not depend on it.
 _CODES = {
     "years": r"end_year (?P<end>\d+) is before start_year (?P<start>\d+): the run has no months\.",
     "event_after_end": r"'\w+' resolves to (?P<year>\d+), after end_year (?P<end>\d+); it never fires\.",
@@ -61,7 +61,6 @@ _CODES = {
     r"\((?P<full>\S+)\), but they retire at (?P<retires>\S+): .*",
     "ira_without_compensation": r".* puts nothing in the IRA.*: an IRA takes no more than .*, and (?P<name>.*) has none in "
     r"those years\.",
-    "fraction_percent": r"(?P<value>\S+) looks like a fraction; .*",
     "financed_fee": r".* (?P<more>\S+) more than the price of (?P<price>\S+): taken as a fee that the loan pays .*",
     "country_data_partial": r"(?P<country>.*?)'s '\w+' feature \(.*?\) is only partly filled in: (?P<what>.*)\. Used by: .*",
     "country_data_incomplete": r"(?P<country>.*?)'s '\w+' feature \(.*?\) is not filled in yet, and this household needs it: "
@@ -69,14 +68,68 @@ _CODES = {
     "earlier_returns_not_given": r".*, and some are not given \((?P<whose>.*)\): what they set is not paid\.",
     "opening_room_not_given": r"(?P<account>.*) has no opening_room, so (?P<known>.*) can be contributed in the first .*",
     "oas_residence_not_given": r"(?P<name>.*) has no prior_residence in Canada, so .*",
+    "oas_residence_too_short": r"(?P<name>.*) does not reach the (?P<years>\S+) years in Canada .*",
     "prior_residence_too_long": r"(?P<years>\S+) years lived after age 18 is more than (?P<name>.*) has had at (?P<age>\d+)\.",
+}
+
+
+def _at(household: Any, path: str) -> Any:
+    """What a household has at a finding's path, such as ``people[0].accounts[1].kind``; None when there is nothing."""
+    value = household
+    for name, position in re.findall(r"([^.\[\]]+)|\[(\d+)\]", path):
+        try:
+            value = value[int(position)] if position else value[name]
+        except (KeyError, IndexError, TypeError):
+            return None
+    return value
+
+
+def _of_percent(household: Any, path: str) -> dict[str, str]:
+    """A percentage that may have been meant as a fraction or a multiple: the percent, and what it would be then."""
+    found = _at(household, path)
+    values = found.values() if isinstance(found, dict) else (found,)  # one, or one for each year
+    value = max((each for each in values if isinstance(each, (int, float))), key=abs, default=None)
+    if value is None:
+        return {}
+    return {"value": f"{value:g}", "meant": f"{value * 100:g}"}
+
+
+def _of_order(household: Any, path: str) -> dict[str, str]:
+    """An event about what a later one brings: the ``name`` or ``action`` of both."""
+    match = re.match(r"events\[\d+\]", path)
+    event, target = _at(household, match[0]) if match else None, _at(household, path)
+    if not isinstance(event, dict) or not isinstance(target, str):
+        return {}
+    for other in household.get("events") or ():
+        if any(isinstance(part, dict) and part.get("id") == target for part in other.values()):
+            return {"event": event.get("name") or event["action"], "source": other.get("name") or other["action"]}
+    return {}
+
+
+def _of_plan(household: Any, path: str) -> dict[str, str]:
+    """A contribution plan: whose it is, and the kind of account it is for."""
+    match = re.match(r"(people\[\d+\])\.contribution_plans\[\d+\]", path)
+    if match is None:
+        return {}
+    person, plan = _at(household, match[1]), _at(household, match[0])
+    kinds = [item["kind"] for item in person.get("accounts") or () if item.get("id") == plan["account"]]
+    return {"name": person["name"], "account_kind": kinds[0]} if kinds else {}
+
+
+#: What the page's text for a code of the validator's names, from the household itself.
+_DETAILS = {
+    "fraction_percent": _of_percent,
+    "event_order": _of_order,
+    "contribution_plan_never_runs": _of_plan,
 }
 
 _last_result: Any = None
 
 
-def _coded(finding: dict[str, Any]) -> dict[str, Any]:
+def _coded(finding: dict[str, Any], household: Any = None) -> dict[str, Any]:
     """The finding with a code for the page to have its own text, and the ``details`` that the text names."""
+    if details := _DETAILS.get(finding["code"]):
+        return {**finding, "details": details(household, finding["path"])}
     for code, pattern in _CODES.items():
         if match := re.fullmatch(pattern, finding["message"], re.DOTALL):
             # Only its advice tells a fee at the rate of a loan program, which can lower taxes.
@@ -87,7 +140,7 @@ def _coded(finding: dict[str, Any]) -> dict[str, Any]:
 
 
 def _findings(household: Any) -> list[dict[str, Any]]:
-    return [_coded(api.finding_dict(finding)) for finding in api.validate(household)]
+    return [_coded(api.finding_dict(finding), household) for finding in api.validate(household)]
 
 
 def _found_running(caught: list[warnings.WarningMessage]) -> list[dict[str, Any]]:

@@ -1,10 +1,11 @@
 import {
+  actionName,
   addEvent,
-  EVENT_ACTIONS,
   type EventAction,
   eventChoices,
   eventYear,
   housingChoices,
+  isEditableEvent,
   jobChoices,
   type Named,
   priceGrowth,
@@ -52,11 +53,6 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
   );
 }
 
-const isEditable = (action: string): action is EventAction => Object.hasOwn(EVENT_ACTIONS, action);
-
-const actionName = (action: string) =>
-  isEditable(action) ? EVENT_ACTIONS[action] : action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
-
 function eventTitle(event: LifeEvent): string {
   if (event.name) return event.name;
   if (event.action === "change_job" && !event.new_job) return event.stop ? "Job ends" : "Salary changes";
@@ -81,7 +77,7 @@ interface FieldsProps {
 }
 
 function EventFields({ household, catalog, event, onChange, onEditText }: FieldsProps) {
-  if (!isEditable(event.action))
+  if (!isEditableEvent(event.action))
     return (
       <p className="note">
         {actionName(event.action)}.{" "}
