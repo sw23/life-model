@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
+import { readNumber, showNumber } from "../numbers";
 
 /**
  * Keeps browsers and password managers from offering to fill a field: the household's names and numbers are not the
@@ -24,14 +25,6 @@ export function useMoney(): (value: number) => string {
   return (value) => symbol + Math.round(value).toLocaleString("en-US");
 }
 
-const format = (value: number | undefined) =>
-  value === undefined ? "" : value.toLocaleString("en-US", { maximumFractionDigits: 2 });
-
-function read(text: string): number | null {
-  const cleaned = text.replace(/[,%\s\p{Sc}]/gu, "");
-  return cleaned !== "" && Number.isFinite(Number(cleaned)) ? Number(cleaned) : null;
-}
-
 interface NumberFieldProps {
   label: string;
   value: number | undefined;
@@ -48,11 +41,13 @@ interface NumberFieldProps {
   onClear?(): void;
 }
 
-/** What a field takes, for the message about a number it does not. */
-function describeRange({ whole, min = 0, max = Infinity }: Pick<NumberFieldProps, "whole" | "min" | "max">): string {
+/** What a field takes, for the message about a text it does not. */
+function describeProblem(text: string, { money, whole, min = 0, max = Infinity }: NumberFieldProps): string {
+  if (money && text.includes(",")) return "Use commas only between thousands, as in 10,000.";
+  if (!whole && text.includes(",")) return "Use a point for decimals, as in 6.5.";
   const number = whole ? "a whole number" : "a number";
-  if (max !== Infinity) return `Enter ${number} from ${min} to ${max}`;
-  return min >= 0 && min < 1 ? `Enter ${number}, ${min === 0 ? "0 or more" : "more than 0"}` : `Enter ${number}, ${min} or more`;
+  if (max !== Infinity) return `Enter ${number} from ${min} to ${max}.`;
+  return min >= 0 && min < 1 ? `Enter ${number}, ${min === 0 ? "0 or more" : "more than 0"}.` : `Enter ${number}, ${min} or more.`;
 }
 
 /**
@@ -67,8 +62,8 @@ export function NumberField(props: NumberFieldProps) {
   const id = useId();
   const accepts = (number: number | null) =>
     number !== null && number >= min && number <= max && (!whole || Number.isInteger(number));
-  const isInvalid = (text: string) => !(onClear !== undefined && text.trim() === "") && !accepts(read(text));
-  const shown = whole ? String(value ?? "") : format(value);
+  const isInvalid = (text: string) => !(onClear !== undefined && text.trim() === "") && !accepts(readNumber(text, money));
+  const shown = showNumber(value, money);
   // A change from elsewhere, such as opening another household, takes the refused text away.
   const left = draft === null && refused !== null && refused.value === value ? refused.text : null;
   return (
@@ -87,7 +82,7 @@ export function NumberField(props: NumberFieldProps) {
             setDraft(target.value);
             setRefused(null);
             if (onClear !== undefined && target.value.trim() === "") return onClear();
-            const number = read(target.value);
+            const number = readNumber(target.value, money);
             if (number !== null && accepts(number) && number !== value) onChange(number);
           }}
           onBlur={() => {
@@ -99,7 +94,8 @@ export function NumberField(props: NumberFieldProps) {
       </span>
       {left !== null && (
         <small id={`${id}-problem`} className="refused" role="alert">
-          {describeRange(props)}.{value !== undefined && ` Still using ${shown}.`}
+          {describeProblem(left, props)}
+          {value !== undefined && ` Still using ${shown}.`}
         </small>
       )}
     </Labeled>

@@ -79,7 +79,7 @@ export function OwnedHomeFields({ item, fees, onChange }: Props) {
           {mortgage.remaining_months !== undefined && (
             <NumberField
               label="Years left"
-              value={mortgage.remaining_months / 12}
+              value={Math.round((mortgage.remaining_months / 12) * 100) / 100}
               min={1 / 12}
               onChange={(years) => setMortgage({ remaining_months: Math.max(1, Math.round(years * 12)) })}
             />
