@@ -669,14 +669,30 @@ class Form8606:
                         inherited.give_back()
 
 
+def in_order_of_their_forms(people: "Iterable[Person]") -> "list[Person]":
+    """``people`` in the order in which their Forms 8606 are figured: those who died first, by when they did, and the living
+    last, since whoever has somebody's IRAs, or an account they inherited, has the basis that their form leaves. Everything
+    that figures, finishes or adds to the forms of several people goes through them in this order."""
+
+    def turn(person: "Person") -> int:
+        dead = person.model.deceased_people
+        # Somebody who leaves nobody to inherit is not on that list yet when their last return is figured: they are the last.
+        return dead.index(person) if person in dead else len(dead) + (not person.is_deceased)
+
+    return sorted(people, key=turn)
+
+
 def later_owners(person: "Person", iras: "list[Any]") -> "list[Person]":
     """Whoever had ``iras``, ``person``'s at their death, after them and died this year too: the spouse."""
     from .profile import us_profile
 
-    mine, dead = {id(ira) for ira in iras}, person.model.deceased_people  # in the order of their deaths
-    late = (
-        [p for p in dead[dead.index(person) + 1 :] if p.death_period[0] == person.model.year] if person in dead else []
-    )
+    if not person.is_deceased:
+        return []
+    mine, year = {id(ira) for ira in iras}, person.model.year
+    dying = {ira.person for ira in iras if ira.person.is_deceased}
+    died = [p for p in person.model.deceased_people if p.death_period[0] == year]
+    order = in_order_of_their_forms({*died, *dying, person})
+    late = order[order.index(person) + 1 :]
     deaths = [(p, us_profile(p).ira_year.at_death) for p in late]
     return [p for p, death in deaths if death is not None and any(id(ira) in mine for ira in death.iras)]
 

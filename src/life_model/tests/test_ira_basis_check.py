@@ -158,7 +158,7 @@ class TestTheForms(_Case):
             return sorted(members, key=lambda member: member.is_deceased)
 
         self.household()
-        with mock.patch.object(household, "_by_death", living_first):
+        with mock.patch.object(household, "in_order_of_their_forms", living_first):
             self.assertEqual(self.found(), {"Bo"})
 
     def test_a_limited_deduction_without_the_worksheet(self):
