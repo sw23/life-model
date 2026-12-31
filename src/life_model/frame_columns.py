@@ -20,8 +20,8 @@
 
 Tax amounts convert at the year's average exchange rate, balances at December's. The columns are figured from what
 :func:`capture_year_end` records at each year end and the returns in ``model.tax_returns``, so every model has them in
-memory (:func:`neutral_frame`). They are written to the model frame unless every country the model involves sets
-``Country.frame_replaces_neutral``, and always when the model holds more than one currency
+memory (:func:`neutral_frame`). They are written to the model frame unless every country in ``LifeModel.money_countries``
+sets ``Country.frame_replaces_neutral``, and always when the model holds more than one currency
 (:func:`writes_neutral_columns`): a model whose only country is the U.S. writes the U.S. columns instead.
 
 **Country columns.** Each country registers its own columns as ``Country.frame_columns``: a tuple (or a zero-argument
@@ -194,14 +194,14 @@ def frame_countries(model: "LifeModel") -> tuple[str, ...]:
 
 
 def writes_neutral_columns(model: "LifeModel") -> bool:
-    """Whether the model frame carries the neutral and captured country columns: unless every country the model
-    involves sets ``Country.frame_replaces_neutral`` (a U.S.-only model), and always when it holds more than one
-    currency."""
+    """Whether the model frame carries the neutral and captured country columns: unless every country that may tax or
+    hold money in the model (``LifeModel.money_countries``) sets ``Country.frame_replaces_neutral`` (a U.S.-only model), and
+    always when it holds more than one currency."""
     if model.multi_currency:
         return True
     from .countries import UnknownCountryError, get_country
 
-    for code in model.countries:
+    for code in model.money_countries:
         try:
             if not get_country(code).frame_replaces_neutral:
                 return True

@@ -287,7 +287,7 @@ class Person(LifeModelAgent):
             self.model.register_country(place.country)
         for citizenship in held:
             self.connect_country(citizenship.country)
-            self.model.register_country(citizenship.country)
+            self.model.register_country(citizenship.country, citizenship=True)
         #: Years lived in each country after age 18 and before the run, by country code (a residence-based pension
         #: counts them, :class:`~life_model.public_pension.ResidenceRecord`'s ``prior_years``).
         self.prior_residence: dict[str, float] = dict(prior_residence or {})

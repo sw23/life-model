@@ -150,7 +150,7 @@ def render() -> str:
         "Every model figures these (`life_model.frame_columns`), in the reporting currency:",
         "`RunResult.neutral_frame` has them, with `Year`. The model frame (and its JSON, CSV and Parquet)",
         "carries them after the columns above and before any country's captured `FrameColumn`s, unless every",
-        "country the model involves sets `Country.frame_replaces_neutral`, and always when the model holds more",
+        "country that may tax or hold money in the model sets `Country.frame_replaces_neutral`, and always when it holds more",
         "than one currency. The U.S. sets it, so a model whose only country is the U.S. writes exactly the",
         "columns above. A model in another country alone (a Canadian household) writes the core columns and",
         "these, and none of the U.S. columns; a model that involves the U.S. and another country writes both.",

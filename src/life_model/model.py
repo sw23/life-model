@@ -780,6 +780,9 @@ class LifeModel(mesa.Model):
         self.multi_currency = False
         #: The countries the model involves (residences, citizenships, agents' jurisdictions), in first-use order.
         self.countries: dict[str, None] = {}
+        #: Those of :attr:`countries` that may tax or hold money: all but one that somebody is only a citizen of and that does not tax
+        #: its citizens abroad.
+        self.money_countries: dict[str, None] = {}
         #: True once the model involves more than one country: with :attr:`multi_currency`, the model frame then
         #: gains the neutral columns (:mod:`life_model.frame_columns`).
         self.multi_country = False
@@ -1164,17 +1167,25 @@ class LifeModel(mesa.Model):
             code = code or getattr(getattr(agent, name, None), "currency", None)
         return code or self.reporting_currency
 
-    def register_country(self, code: str) -> None:
-        """Record that the model involves country ``code`` (called when a person connects to a country and when an
-        agent gets its jurisdiction); a second country sets :attr:`multi_country`. The taxes of each are then in its own
-        currency, whatever the accounts are in, so the model holds money in them all (:attr:`multi_currency`)."""
+    def register_country(self, code: str, *, citizenship: bool = False) -> None:
+        """Record that the model involves country ``code`` (called when a person connects to a country, with ``citizenship`` when
+        by that alone, and when an agent gets its jurisdiction); a second country sets :attr:`multi_country`.
+
+        The taxes of each of :attr:`money_countries` are in its own currency, whatever the accounts are in, so with two of them
+        the model holds money in them all (:attr:`multi_currency`)."""
         if code not in self.countries:
             self.countries[code] = None
-            if len(self.countries) > 1:
-                self.multi_country = True
-                for country in map(get_country, self.countries):
-                    if country.tax_system is not None:
-                        self.register_currency(country.currency.code)
+            self.multi_country = len(self.countries) > 1
+        if code in self.money_countries:
+            return
+        system = get_country(code).tax_system
+        if citizenship and not getattr(system, "taxes_citizens_abroad", False):
+            return
+        self.money_countries[code] = None
+        if len(self.money_countries) > 1:
+            for country in map(get_country, self.money_countries):
+                if country.tax_system is not None:
+                    self.register_currency(country.currency.code)
 
     def schedule_benefit(self, system: Any, payment: Any, recipient: Any) -> None:
         """Pay ``payment`` (a :class:`~life_model.tax_system.ScheduledPayment` of ``system``, in its currency) to

@@ -289,7 +289,10 @@ residence, a citizenship, or something of theirs situated there (income sourced 
 countries of `person.profiles`: every residence on their timeline, every citizenship and every agent given an
 explicit jurisdiction connects its country (an agent without one sits in its owner's residence), and so do the
 person's public pension entries and tax elections in the spec and a record the country's own code keeps for them (a public pension record).
-Every country a person is tied to is one the model involves (`model.countries`).
+Every country a person is tied to is one the model involves (`model.countries`). All of these but one that somebody is only a
+citizen of, and that does not tax its citizens abroad (`TaxSystem.taxes_citizens_abroad`), may tax or hold money
+(`model.money_countries`): with two of them the model holds money in the currency of each (`model.multi_currency`). A U.S.
+resident who is also a Canadian citizen, with nothing in Canada, has the output of any U.S. household.
 
 **Who is asked.**
 
@@ -1176,7 +1179,7 @@ Balance` and `Tax-Free Balance` in the reporting currency (`life_model.frame_col
 the tax columns from every system's `TaxResult` (at the year's average rate), the payroll contributions withheld for
 a system that does not settle them on its return (`TaxSystemDefaults.payroll_on_return`), and the year-end balances
 of kinded accounts by the classification rule (at December's rate). The model frame carries them unless every
-country the model involves sets `Country.frame_replaces_neutral` (its own columns stand in for them), and always when
+country in `model.money_countries` sets `Country.frame_replaces_neutral` (its own columns stand in for them), and always when
 the model holds more than one currency. The U.S. sets it, so a U.S. household's outputs are unchanged; a household in
 any other country alone (a Canadian one) gets the neutral columns.
 
