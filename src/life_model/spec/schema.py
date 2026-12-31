@@ -185,6 +185,7 @@ def situs_fields(what: str, *, foreign_currency_ok: bool = False):
 
     def decorate(model: type[BaseModel]) -> type[BaseModel]:
         model.FOREIGN_CURRENCY_OK = foreign_currency_ok  # type: ignore[attr-defined]
+        model.SITUS_NOUN = what  # type: ignore[attr-defined]
         currency_rule = (
             "may be another currency than the country's (an account held abroad or in a foreign-currency deposit)"
             if foreign_currency_ok
@@ -2749,7 +2750,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from", "municipality")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2817,6 +2818,12 @@ class Home(SpecModel):
         "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
         "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
         core="Home.inherited_from",
+    )
+    municipality: str | None = spec_field(
+        None,
+        description="The city or town the home is in, for a transfer tax of its own when an event buys the home (Toronto's, in "
+        "Canada). For a home that is owned already it is a record.",
+        core="Home.municipality",
     )
 
     @model_validator(mode="after")
@@ -4162,6 +4169,8 @@ class BuyHomeEvent(EventBase):
     """Buy a home: the down payment and closing costs are paid from the household's accounts. The mortgage's first
     payment is in the month after."""
 
+    _OMIT_WHEN_NONE = ("first_time_buyer",)
+
     action: Literal["buy_home"]
     home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
     down_payment: NonNegativeMoney | None = spec_field(
@@ -4179,6 +4188,13 @@ class BuyHomeEvent(EventBase):
         unit="percent",
         core="HomePurchase.closing_cost_pct",
         fraction_up_to=0.1,
+    )
+    first_time_buyer: bool | None = spec_field(
+        None,
+        description="Whether the buyer is a first-time buyer, by the test of the home's country for what it takes off the taxes of the "
+        "purchase (in Canada the refunds of the land transfer tax, for somebody who never owned a home anywhere). Unset: nothing "
+        "is taken off.",
+        core="HomePurchase.first_time_buyer",
     )
     cash_funding: HomeCashFunding | None = spec_field(
         None, description="Optional rule that sets the down payment, closing costs and mortgage from bank cash."

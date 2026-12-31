@@ -31,7 +31,6 @@ events:
     at: {year: 2026, month: 5, day: 20}
     down_payment: 90000
     closing_cost_pct: 0
-    canada: {first_time_buyer: true}
     home:
       kind: home
       id: condo
@@ -40,3 +39,4 @@ events:
       value_growth_pct: 0
       expenses: {property_tax_pct: 0, insurance_pct: 0}
       mortgage: {original_amount: 310000, rate_pct: 4, term_years: 25}
+    first_time_buyer: true

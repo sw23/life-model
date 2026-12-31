@@ -112,18 +112,16 @@ class CAPropertyRules(PropertyRulesDefaults):
 
     def transfer_tax(self, home: Any, price: float) -> "Charge | None":
         """Ontario land transfer tax, with Toronto's municipal tax and the first-time-buyer refunds
-        (:func:`~life_model.countries.ca.property.land_transfer_tax`). The purchase's ``canada`` block has the
-        ``municipality`` and ``first_time_buyer``, and Toronto's rates are those of the month."""
+        (:func:`~life_model.countries.ca.property.land_transfer_tax`). They go by the home's
+        ``municipality`` and the purchase's ``first_time_buyer``, and Toronto's rates are those of the month."""
         from ...death import Charge
-        from .. import item_block
 
         require_pack(home.jurisdiction.region)
-        block = item_block(home.purchase, "CA")
         tax = land_transfer_tax(
             price if home.currency == "CAD" else home.model.fx.convert(price, home.currency, "CAD"),
             year_law(home, home.model.year).housing,
-            toronto=is_toronto(getattr(block, "municipality", None)),
-            first_time=bool(getattr(block, "first_time_buyer", None)),
+            toronto=is_toronto(home.municipality),
+            first_time=home.purchase is not None and bool(home.purchase.first_time_buyer),
             month=home.model.month,
         )
         return Charge(tax, "CAD", _ONTARIO, "land transfer tax")

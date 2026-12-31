@@ -128,10 +128,12 @@ household in any simulated country already runs there, edited as text.
    `profile.election(name, year, default)`). Both connect the country to the person. What a person's returns from before the run
    leave for it is the country's block of their `tax_history` (below).
    A fragment can also put a block on neutral items (`item_blocks`, `{"Home": model, "Job": model}`): it is the
-   item's field `<block_field>` (`jobs[].canada`, a `buy_home` event's `canada`), written
+   item's field `<block_field>` (`jobs[].canada`), written
    only when set, delivered to the built agent (`agent.country_blocks`, read with `countries.item_block(agent, cc)`)
-   and written back by the extractor. A block on `BuyHomeEvent` is a fact about the purchase, such as a first-time
-   buyer, and goes to the home's `purchase` before it is paid. A block on `TaxHistory` (`people[].tax_history.us`, `.canada`: earlier
+   and written back by the extractor. A block on `BuyHomeEvent` is a fact about the purchase, and
+   goes to the home's `purchase` before it is paid. A block is for what is unique to the country: a fact that people in any country
+   have is a field of the neutral model (a home's `municipality`, a purchase's `first_time_buyer`), whose meaning the country's
+   rules give, and the pack lists it among its `fields` (`CountryField`), so that the validator says where nobody reads it. A block on `TaxHistory` (`people[].tax_history.us`, `.canada`: earlier
    returns, amounts carried forward, what a rule looks back at) goes to no agent: the pack's `policies` builder reads it from the
    spec person, and its `tax_history` extractor writes it from the profile. Each event needs a builder (`SpecFragment.event_builders`, by action): given a `FragmentEventContext` (the
    event, its person's agent, its year, lookups of built agents by spec id), it returns the `LifeEvent`s that carry
@@ -275,6 +277,7 @@ is empty by default.
 | `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
+| `fields` | The fields of the neutral models that the country's rules read and not every country's do, each a `CountryField` with its spec path, the values it is about (all, when none is given), whether it is a term of the country's own law (then it is one of the `legacy_fields` without being listed there) and for whom or what it is read (`FIELD_READ_FOR`): an `item` in the country, a `resident` of it, somebody it has `taxed`, or somebody `tied` to it. Where no country that reads a field is concerned, the validator warns that the field is not used (`unused_field`), or refuses it with the code in `refused`: a term of one country's law is never silently ignored, or applied, in a household of another. Canada's: `housing[].municipality` and a purchase's `first_time_buyer`. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
 | `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `tax_history` (the country's block of the person's), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
@@ -1641,7 +1644,8 @@ of both spouses:
   saved after it. A home without a `purchase_year` counts from the first year of the run, also of one saved and run on. Homes that
   pass together at a death to someone other than the spouse, or to nobody, have the years where they exempt the most gain.
   A home sold within twelve months of its purchase is taxed in full whatever the reason for the sale. The land
-  transfer tax on a purchase is in the event's `canada` block: `{municipality: Toronto, first_time_buyer: true}`.
+  transfer tax on a purchase goes by the home's `municipality` (`Toronto` has a tax of its own) and the event's
+  `first_time_buyer` (its refunds).
   That tax and the closing costs (`closing_cost_pct`, or its default) join the home's cost, unless the event gives a
   `cost_basis` or the U.S. taxes the buyer too: a home has one cost, and for a U.S. citizen in Canada it is the price, so
   Canada's gain is too large by those costs. Prepaid property tax and the costs of the mortgage are no cost of the home, so
@@ -1668,7 +1672,7 @@ both can pay for the same one.
   too, and not the last 30 days. A spouse's homes count from the marriage on. After a spouse's death a home the couple owned
   together still counts, since it was the survivor's too, also when they marry again; one that only the late spouse owned does
   not (the CRA asks about the spouse at the time of the withdrawal or the opening). For the land transfer tax refund: never to have owned a home anywhere, which the
-  spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
+  spec cannot tell, so the purchase says it (`first_time_buyer: true` on the event). The validator warns when it is not said beside a first-home
   withdrawal, or when the spec contradicts it. A home sold before the run is a field of
   its owner's `tax_history.canada`, with or without a registered account: `last_lived_in_own_home: 2023`, the last year
   they lived in it, for each owner of a joint home.
@@ -1744,7 +1748,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `ccb` (Canada Child Benefit) | done | The benefit per child by age band, phased out on adjusted family net income by the number of children, and the Ontario Child Benefit paid with it, monthly over the July-to-June benefit year, for the children of each month; figured again when the parents marry or one dies. The child disability benefit and shared custody are left out. | A Canadian resident household with a child. |
 | `gst_credit` (GST/HST credit) | done | The credit on adjusted family net income, with the single supplement, paid quarterly over the July-to-June benefit year. From July 2026 it is the Canada Groceries and Essentials Benefit, 25% higher to the 2029 return, with a one-time payment in June 2026. | Every Canadian resident household. |
 | `trillium` (Ontario Trillium Benefit) | done | The Ontario sales tax credit, and the Ontario energy and property tax credit on the year's rent and property tax, on adjusted family net income, paid monthly over the July-to-June benefit year (a small one at once). The Northern Ontario energy credit and the seniors' homeowners' property tax grant are left out. | Every Ontario resident household. |
-| `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; a buy_home event's canada. |
+| `housing` (Housing) | partial: Ontario's sales tax on a mortgage insurance premium, paid in cash at closing, is not charged. | CMHC mortgage-default insurance added to the principal, Ontario land transfer tax with Toronto's municipal tax and the first-time-buyer refunds, no mortgage-interest deduction, and the principal residence exemption on a sale. | A home a Canadian resident owns or buys; a buy_home event's home.municipality and first_time_buyer. |
 | `death` (Death and estates) | done | The deemed disposition of capital property at death with the spousal rollover, registered accounts on the final return unless they roll over, the TFSA successor holder, and the Ontario Estate Administration Tax. | A death in the run: a death_age it reaches, a die event, or stochastic mortality. |
 | `health` (Health) | missing | OHIP, the Ontario Drug Benefit, out-of-pocket cost bands, long-term care co-payments and the medical expense credit's inputs. | Health costs for a Canadian resident (people[].healthcare). |
 | `cost_levels` (Cost levels) | partial: The long-term care costs and hazards, the funeral cost and the final-year medical multiplier are missing. | What a household in Canada costs unless the spec enters its own, in CAD: the ages of a child's cost bands (their costs are the spec's to enter: no official figure follows the bands), the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |

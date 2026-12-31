@@ -34,8 +34,10 @@ Format 1 (``people[]``)                                   Format 2
 ``housing[].mortgage.start_year``                         ``origination``, where it had an effect
 ``housing[]`` with ``purchase: true``                     a ``buy_home`` event in the first month
 ``home.down_payment``, ``home.closing_cost_pct``          the same field of the ``buy_home`` event
-``home.canada`` (``first_time_buyer``, ``municipality``)  the ``canada`` block of the ``buy_home`` event
-``housing[].canada``                                      dropped (it set nothing)
+``home.canada.municipality``                              ``municipality`` of the home
+``home.canada.first_time_buyer``                          ``first_time_buyer`` of the ``buy_home`` event
+``housing[].canada.municipality``                         ``municipality`` of the home
+``housing[].canada.first_time_buyer``                     dropped (it set nothing)
 ``cash_funding.down_payment_fraction``                    ``cash_pct``, a percent
 ``prepay_mortgage`` event's ``cash_fraction``             ``cash_pct``, a percent
 ``accounts[].company_match_pct``                          ``match_tiers``
@@ -76,6 +78,8 @@ An earlier spelling of format 2                          Now
 ``canada.child_benefit_recipients[]``                    ``tax_elections[]``, ``child_benefit_recipient``
 ``people[].tax_history.ira_deducted_after_70_half``      the same field of ``people[].tax_history.us``
 ``canada.home_purchases[]``                              the month in the home's ``purchase_year``
+``canada.municipality`` of a ``buy_home`` event          ``home.municipality`` of the event
+``canada.first_time_buyer`` of a ``buy_home`` event      ``first_time_buyer`` of the event
 ``tax_elections[].share`` of a ``pension_split``         ``share_pct``
 ``estimated_payments[].prior_year_tax``                  ``people[].tax_history.us.returns[]``, ``tax``, last year's
 ``estimated_payments[].prior_year_agi``                  the same item's ``agi``
@@ -230,8 +234,17 @@ def outdated(data: Any) -> str | None:
     for stage in _STAGES:
         move = _first(lambda stage=stage: stage(data))
         if move is not None:
-            return f"{move.old} is not a field of format {CURRENT}: {move.new}. {_RUN_IT}"
+            return f"{move.old} is not a field of format {CURRENT}: {_ends_at(data, move)}. {_RUN_IT}"
     return None
+
+
+def _ends_at(data: Any, move: "_Move") -> str:
+    """Where a migration of raw ``data`` puts what ``move``, its first, moves (a later one can move it on)."""
+    try:
+        changes = migrate_data(data)[1]
+    except (MigrationError, TypeError, AttributeError, KeyError, IndexError):
+        return move.new
+    return next((change.new for change in changes if change.old == move.old), move.new)
 
 
 def outdated_records(records: Any) -> str | None:
@@ -1399,11 +1412,14 @@ def _plan_purchase_block(data: Mapping, path: _Path, block: Any) -> "Iterator[_M
     event = path[:-1]
     given = data["events"][path[1]].get("canada") if bought else None
     given = given if isinstance(given, Mapping) else None
-    moved, moves = {}, []
+    moved, here, moves = {}, {}, []
     for key, value in fields.items():
         old, new = _text((*where, key)), _text((*event, "canada", key))
         if value is None:
             moves.append((old, "dropped: it is unset"))
+        elif not bought and key == "municipality":
+            here[key] = value
+            moves.append((old, _text((*path, key))))
         elif not bought:
             moves.append((old, "dropped: the home was bought before the run"))
         elif key == "municipality" and given is not None and given.get(key) is not None:
@@ -1419,9 +1435,43 @@ def _plan_purchase_block(data: Mapping, path: _Path, block: Any) -> "Iterator[_M
         steps = [
             _Add((*event, "canada"), key, value, () if k else (where,)) for k, (key, value) in enumerate(moved.items())
         ]
-    steps.append(_Remove(path, "canada", dropped=not moved))
+    steps += [_Add(path, key, value, (where,)) for key, value in here.items()]
+    steps.append(_Remove(path, "canada", dropped=not (moved or here)))
     for k, (old, new) in enumerate(moves or [(_text(where), "dropped: it is empty")]):
         yield _Move(old, new, tuple(steps) if k == 0 else ())
+
+
+#: The fields of a ``buy_home`` event's ``canada`` block, facts of a purchase in any country: whether the home has it, or the
+#: event.
+_PURCHASE_FACTS = {"municipality": True, "first_time_buyer": False}
+
+
+def _plan_purchase_facts(data: Mapping) -> "Iterator[_Move]":
+    """The ``canada`` block of a ``buy_home`` event: its municipality is the home's, and whether it is a first purchase the
+    event's."""
+    for i, event in _items(data, "events"):
+        if event.get("action") != "buy_home" or "canada" not in event:
+            continue
+        path: _Path = ("events", i)
+        block = event["canada"]
+        if not block:
+            yield _drop(path, "canada", "it is empty")
+            continue
+        known = [key for key in _PURCHASE_FACTS if isinstance(block, Mapping) and key in block]
+        if not isinstance(event.get("home"), Mapping):
+            continue  # the schema's to refuse
+        for k, key in enumerate(known, 1):
+            whole = k == len(known) == len(block)  # (else what is left of it is the schema's to refuse)
+            source = (*path, "canada", key)
+            new = (*path, "home") if _PURCHASE_FACTS[key] else path
+            unset = block[key] is None
+            steps: list[Any] = (
+                [] if unset else [_Add(new, key, block[key], (source[:-1] if len(block) == 1 else source,))]
+            )
+            if k == len(known):
+                gone = [_Remove(path, "canada")] if whole else [_Remove(source[:-1], name) for name in known]
+                steps += [replace(step, dropped=unset and len(known) == 1) for step in gone]
+            yield _Move(_text(source), "dropped: it is unset" if unset else _text((*new, key)), tuple(steps))
 
 
 def _plan_start_purchases(data: Mapping) -> "Iterator[_Move]":
@@ -1549,6 +1599,7 @@ _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
     _plan_last_returns,
     _plan_purchases,
     _plan_start_purchases,
+    _plan_purchase_facts,
     _plan_business_plans,
     _plan_residency,
     _plan_actuals,

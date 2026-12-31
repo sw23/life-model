@@ -23,7 +23,7 @@ Warnings: fraction-looking percent, two unmarried adults in one family, every in
 on fixed growth (Monte Carlo becomes a no-op for them), mortgage term/origination/balance
 inconsistent, rent left at the 5% core default, spending or salary with 0% growth, a bank account
 standing in for bonds/CDs/Treasuries, several bank accounts without a primary, an event after the
-end year, a field that another one makes useless, a dependent-care FSA with no child under 13, a child whose income is
+end year, a field that another one makes useless or that the rules of no country concerned read, a dependent-care FSA with no child under 13, a child whose income is
 over the Form 8814 limit (the child's own return is not modeled). :data:`WARNING_CODES` has the code of each.
 """
 
@@ -58,6 +58,7 @@ from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
 from .accepted import accepted_place
+from .country_fields import check_country_fields
 from .firing import ADDED, FiringOrder, account_targets, along, event_items, event_targets
 from .residence import (
     SpecResidence,
@@ -636,6 +637,7 @@ class _SpecChecker:
         self.check_cash_sweep()
         self.check_withdrawal_floors()
         self.check_unused_fields()
+        check_country_fields(self)
         self.check_unused_economy()
         self.check_fragments()
         return self.findings
@@ -696,6 +698,39 @@ class _SpecChecker:
                 if country is not None:
                     countries.append(country)
         return list(dict.fromkeys(countries))
+
+    def couple_of(self, person: s.Person) -> list[s.Person]:
+        """``person`` and everyone they are married to at the start or marry in the run."""
+        pairs = [tuple(m.spouses) for m in self.spec.relationships.marriages]
+        pairs += [(e.person, e.spouse) for e in self.spec.events if isinstance(e, s.MarryEvent)]
+        spouses = {other for pair in pairs if person.id in pair for other in pair} - {person.id}
+        return [person, *(p for p in self.spec.people if p.id in spouses)]
+
+    def taxed_by(self, country: str, person: s.Person) -> bool:
+        """Whether ``country`` taxes ``person`` on all their income: they live there at some time in the run or, for a country
+        that taxes its citizens abroad, list its citizenship (without a list it is that of their first residence)."""
+        if country in self.lived_in(person):
+            return True
+        held = [entry if isinstance(entry, str) else entry.country for entry in person.citizenship or ()]
+        return country in held and _taxes_citizens_abroad(country)
+
+    def have_items(self, country: str) -> set[str]:
+        """The ids of the people with a job, an account or another item in ``country``, of the start or of an event. An account of
+        one of its kinds is there without saying so."""
+        from ..account.rules import account_kinds
+
+        owners = {f"people[{i}]": p.id for i, p in enumerate(self.spec.people)}
+        owners |= {f"events[{i}]": event.person for i, event in enumerate(self.spec.events)}
+        codes = {kind.code for kind in account_kinds(country)}
+        return {
+            owners[path.split(".")[0]]
+            for path, item, _ in self._situs_items()
+            if item.country == country or (item.country is None and getattr(item, "kind", None) in codes)
+        }
+
+    def month_of(self, event: s.EventBase) -> int | None:
+        """The month ``event`` fires in (``model.month_index``), None when its date cannot be resolved."""
+        return self._event_index(event, {e.id: e for e in self.spec.events if e.id is not None})
 
     def check_cost_levels(self) -> None:
         """A household that relies on a country's cost levels needs that country to publish them
@@ -2136,7 +2171,7 @@ class _SpecChecker:
 
     def event_date(self, event: s.EventBase) -> tuple[int, int] | None:
         """The year and month ``event`` fires in (None when its timing cannot be resolved)."""
-        index = self._event_index(event, {e.id: e for e in self.spec.events if e.id is not None})
+        index = self.month_of(event)
         return None if index is None else (index // 12, index % 12 + 1)
 
     def _event_index(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:

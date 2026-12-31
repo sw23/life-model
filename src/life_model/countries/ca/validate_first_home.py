@@ -531,15 +531,15 @@ class _Checks:
         for i, event in enumerate(self.spec.events):
             if not isinstance(event, s.BuyHomeEvent) or event.person not in self.people:
                 continue
-            said = getattr(event.canada, "first_time_buyer", None)
-            path = f"events[{i}].canada.first_time_buyer"
+            said = event.first_time_buyer
+            path = f"events[{i}].first_time_buyer"
             if said is None and event.home.id is not None and event.home.id in plans:
                 yield Finding(
                     WARNING,
                     path,
                     "a first-home withdrawal pays for this home, but the purchase does not say whether the buyer gets the "
                     "land transfer tax refund, so none is taken. Its test is another: never to have owned a home anywhere.",
-                    "give canada.first_time_buyer: true or false.",
+                    "give first_time_buyer: true or false.",
                     "first_time_buyer_not_given",
                 )
             month = self.months[i]
@@ -554,6 +554,6 @@ class _Checks:
                     path,
                     "the purchase asks for the first-time buyer's land transfer tax refund, but the buyer or their spouse "
                     "owned a home before.",
-                    "set canada.first_time_buyer to false: the refund is for somebody who never owned a home.",
+                    "set first_time_buyer to false: the refund is for somebody who never owned a home.",
                     "first_time_buyer_contradicted",
                 )

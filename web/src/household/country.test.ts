@@ -92,16 +92,16 @@ describe("changing the country", () => {
 
   it("leaves no Canadian fields behind", () => {
     const { people, ...rest } = addAccount(canadian, 0, "tfsa");
-    const housing = [{ kind: "home", id: "h" }];
+    const housing = [{ kind: "home", id: "h", municipality: "Toronto" }];
     const household: Household = {
       ...updatePerson({ people, ...rest }, 0, { housing, tax_history: { canada: { last_lived_in_own_home: 2024 } } }),
       tax_elections: [{ election: "rrif_spouse_age", person: "person_1" }],
       events: [
-        { action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...housing[0], id: "n" }, canada: { municipality: "Toronto", first_time_buyer: true } },
+        { action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...housing[0], id: "n", municipality: "Toronto" }, first_time_buyer: true },
       ],
     };
     const text = JSON.stringify(setCountry(household, "US").household);
-    for (const word of ["canada", "CA", "tfsa", "tax_history", "tax_elections"]) expect(text).not.toContain(word);
+    for (const word of ["canada", "CA", "tfsa", "tax_history", "tax_elections", "municipality", "first_time_buyer"]) expect(text).not.toContain(word);
   });
 
   it("keeps what someone's returns from before leave for the new country only", () => {

@@ -1267,6 +1267,7 @@ class _Builder:
             joint=home.joint,
             community_property=home.community_property,
             inherited_from=home.inherited_from,
+            municipality=home.municipality,
             **_situs(home),
         )
 

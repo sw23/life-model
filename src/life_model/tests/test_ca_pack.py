@@ -301,19 +301,9 @@ class TestCountryDataIncomplete(unittest.TestCase):
         ]
         self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
 
-    def test_canadian_fields_of_a_non_residents_home_purchase_need_cross_border(self):
-        home = {"kind": "home", "id": "flat", "purchase_price": 500000, "expenses": {}}
-        event = {"action": "buy_home", "person": "alex", "at": {"year": 2026}, "home": home, "down_payment": 500000}
-        for block in ({"first_time_buyer": True}, {"municipality": "Toronto"}):
-            with self.subTest(block=block):
-                data = minimal()
-                data["events"] = [{**event, "canada": block}]
-                self.assertEqual(set(incomplete(validate_spec(data))), {"cross_border"})
-
-    def test_a_purchases_block_reaches_the_purchase(self):
-        """A ``buy_home`` event's ``canada`` is delivered to the home's purchase, where the housing feature reads it."""
-        from ..countries import item_block
-
+    def test_the_facts_of_a_purchase_reach_it(self):
+        """The municipality of the home a ``buy_home`` event buys is the home's, and ``first_time_buyer`` its purchase's, where the
+        housing feature reads them."""
         fill(self, *MINIMAL_FEATURES, "housing")
         home = {
             "kind": "home",
@@ -323,14 +313,16 @@ class TestCountryDataIncomplete(unittest.TestCase):
             "expenses": {"property_tax_pct": 0, "insurance_pct": 0},
         }
         event = {"action": "buy_home", "person": "rae", "at": {"year": 2026}, "home": home, "down_payment": 500000}
-        spec = loads(_minimal(events=[{**event, "canada": {"municipality": "Toronto"}}]))
+        spec = loads(
+            _minimal(events=[{**event, "home": {**home, "municipality": "Toronto"}, "first_time_buyer": True}])
+        )
         self.assertNotIn("country_data_incomplete", codes(validate_spec(spec)))
         from ..spec.builder import build_model
 
         model = build_model(spec, seed=1, check=False)
         model.step()
         flat = model.household.items["flat"]
-        self.assertEqual(item_block(flat.purchase, "CA").municipality, "Toronto")
+        self.assertEqual((flat.municipality, flat.purchase.first_time_buyer), ("Toronto", True))
 
     def test_a_non_resident_with_a_canadian_account_needs_cross_border(self):
         data = minimal()
@@ -467,7 +459,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
     def test_what_canada_withholds_at_payment(self):
         """Canada is asked about a pension's payment and Old Age Security, not the Canada Pension Plan; what it
         withholds from a payment to a non-resident is the cross_border feature's."""
-        from types import SimpleNamespace
 
         self.assertTrue(CA_TAX_SYSTEM.withholds_at_payment(None, None, "pension"))
         self.assertTrue(CA_TAX_SYSTEM.withholds_at_payment(SimpleNamespace(program="ca_oas"), None, "public_pension"))
@@ -478,7 +469,6 @@ class TestTheCodeRaisesUntilFilled(unittest.TestCase):
 
     def test_withholding_is_recorded_for_the_payee_of_any_payer(self):
         """A payer without an ``owner`` (a public pension claim, a pension) records toward its ``person``'s return."""
-        from types import SimpleNamespace
 
         from ..tax_system import PayrollItem
 
@@ -697,7 +687,7 @@ class TestEngineGaps(unittest.TestCase):
         condo = {"kind": "home", "id": "condo", "name": "Condo", "purchase_price": 20000, "value_growth_pct": 0}
         condo["expenses"] = {"property_tax_pct": 0, "insurance_pct": 0}
         purchase = {"action": "buy_home", "person": "rae", "at": {"year": 2026, "month": 4}, "down_payment": 20000}
-        purchase |= {"home": condo, "canada": {"first_time_buyer": False}}
+        purchase |= {"home": condo, "first_time_buyer": False}
         model = build(_minimal(person={"accounts": accounts}, events=[event, purchase]), seed=1, checks="strict")
         life_event = model.household.life_events.life_events[0]
         self.assertEqual(life_event.spec_source.action, "hbp_withdrawal")
@@ -768,11 +758,10 @@ class TestEngineGaps(unittest.TestCase):
         BankAccount(person, company="Community Bank", balance=1200000)
         # Ontario's tax on 500,000 is 6,475, and Toronto's the same (test_ca_housing.py).
         for municipality, first_time_buyer, tax in ((None, None, 6475), ("Toronto", None, 12950), (None, True, 2475)):
-            purchase = HomePurchase(down_payment=500000)
-            block = SimpleNamespace(municipality=municipality, first_time_buyer=first_time_buyer)
-            purchase.country_blocks = {"CA": block}
-            self.assertEqual(closing_transfer_tax(person, 500000, purchase=purchase), tax)
-            home = Home(person, "Flat", 500000, expenses=HomeExpenses(model), purchase=purchase)
+            purchase = HomePurchase(down_payment=500000, first_time_buyer=first_time_buyer)
+            place = {"municipality": municipality}
+            self.assertEqual(closing_transfer_tax(person, 500000, purchase=purchase, **place), tax)
+            home = Home(person, "Flat", 500000, expenses=HomeExpenses(model), purchase=purchase, **place)
             self.assertEqual(CA_PROPERTY_RULES.transfer_tax(home, 500000).amount, tax)
 
     def test_a_child_added_in_the_run_has_the_benefits_left_of_the_year(self):

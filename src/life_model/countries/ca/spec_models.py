@@ -3,8 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the public pension entries, the tax elections, the blocks on a person's tax history, home
-purchases, jobs and accounts, and the Canadian events.
+"""The Canadian spec models: the public pension entries, the tax elections, the blocks on a person's tax history, jobs and accounts, and the Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
 validator refuses a spec that uses a field or event whose feature is not filled in (``country_data_incomplete``).
@@ -39,7 +38,6 @@ class CASpecModels(NamedTuple):
     ChildBenefitRecipientElection: Any
     EarlierReturn: Any
     CanadaTaxHistory: Any
-    CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
     CanadaBrokerage: Any
@@ -251,19 +249,6 @@ def models() -> CASpecModels:
             unit="year",
         )
 
-    class CanadaHomePurchase(s.SpecModel):
-        """Canadian fields of a home purchase (a buy_home event's canada)."""
-
-        municipality: str | None = s.spec_field(
-            None,
-            description="The municipality the home is in, for a municipal land transfer tax (Toronto's).",
-        )
-
-        first_time_buyer: bool | None = s.spec_field(
-            None,
-            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds).",
-        )
-
     class CanadaJob(s.SpecModel):
         """Canadian fields of a job (jobs[].canada). Read by the feature each names; a spec that sets one is refused
         (country_data_incomplete) until that feature is filled in."""
@@ -432,7 +417,6 @@ def models() -> CASpecModels:
         ChildBenefitRecipientElection,
         EarlierReturn,
         CanadaTaxHistory,
-        CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,
         CanadaBrokerage,

@@ -15,12 +15,11 @@ Canada contributes:
 * what a person's returns from before the run leave (``people[].tax_history.canada``, ``CanadaTaxHistory``: the returns, which
   the benefits of the first months are figured on, and what the rules on homes need of those sold before it), recorded in the
   person's profile (:func:`build_tax_history`) and written back from it (:func:`tax_history`);
-* the blocks on a home purchase (a ``buy_home`` event's ``canada``, ``CanadaHomePurchase``: the municipality and
-  first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
-  pension adjustment), on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
-  first-home plans before the run, and a RRIF taken over from a spouse) and on a brokerage account (``CanadaBrokerage``: the
-  adjusted cost base), delivered to the built home, its purchase, the job or the account. An account's is
-  written back as it is now (:func:`~life_model.countries.ca.spec_extract.account_fields`), as are the CPP and OAS entries;
+* the blocks on a job (``jobs[].canada``, ``CanadaJob``: the pension adjustment), on a registered account
+  (``accounts[].canada``, ``CanadaAccount``: what the owner had under the first-home plans before the run, and a RRIF taken over
+  from a spouse) and on a brokerage account (``CanadaBrokerage``: the adjusted cost base), delivered to the built job or
+  account. An account's is written back as it is now (:func:`~life_model.countries.ca.spec_extract.account_fields`), as are the CPP and OAS entries;
+* the facts of the neutral models that its rules read and not every country's do (:func:`fields`);
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
@@ -43,6 +42,18 @@ REGION_HELP = (
     "Any of the 13 province and territory codes validates, but a Canadian residence needs a province with a tax pack: "
     "Ontario (ON)."
 )
+
+
+def fields() -> tuple[Any, ...]:
+    """The facts of the neutral models that Canada's rules read and not every country's do: the municipality of a home and whether
+    its buyer is a first-time buyer, for the land transfer taxes
+    (:meth:`~life_model.countries.ca.hooks.CAPropertyRules.transfer_tax`)."""
+    from ...spec.fragments import CountryField
+
+    return (
+        CountryField("people[].housing[].municipality", "item", own=False),
+        CountryField("events[].first_time_buyer", "item", own=False),
+    )
 
 
 def build_tax_history(build: Any) -> None:
@@ -169,7 +180,6 @@ def fragment() -> Any:
         block_field="canada",
         item_blocks={
             "TaxHistory": m.CanadaTaxHistory,
-            "BuyHomeEvent": m.CanadaHomePurchase,
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
             "BrokerageAccount": m.CanadaBrokerage,
@@ -197,4 +207,5 @@ def fragment() -> Any:
         checks=(check_spec,),
         check_points={"run:countries": check_run},
         warning_codes=WARNING_CODES,
+        fields=fields(),
     )

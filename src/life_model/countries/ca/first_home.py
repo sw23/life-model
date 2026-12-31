@@ -19,7 +19,7 @@ Refund of the land transfer tax           own and the spouse's   ever, anywhere 
 
 The first three are figured here from one record of the homes a person and their spouse owned (:class:`Owned`), so that
 a run and the validator answer alike. The fourth asks about a whole life, which a household spec does not give:
-the ``buy_home`` event's ``canada.first_time_buyer`` states it, and the validator only checks that it does not
+the ``buy_home`` event's ``first_time_buyer`` states it, and the validator only checks that it does not
 contradict the homes in the spec.
 
 A home that is owned is taken to be lived in, as in :mod:`~life_model.countries.ca.property`, and one the spouse owned counts

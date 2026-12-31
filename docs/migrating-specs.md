@@ -85,8 +85,9 @@ list, `<<: [*a, *b]`.
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
 | `housing[]` with `purchase: true` | A `buy_home` event in the first month |
 | `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |
-| `home.canada` of a `buy_home` event (`first_time_buyer`, `municipality`) | The same fields in the `canada` block of the event |
-| `housing[].canada` of a home already owned | Gone: it set nothing |
+| `home.canada.municipality` of a `buy_home` event, `housing[].canada.municipality` | `municipality` of the home |
+| `home.canada.first_time_buyer` of a `buy_home` event | `first_time_buyer` of the event |
+| `housing[].canada.first_time_buyer` of a home already owned | Gone: it set nothing |
 | `cash_funding.down_payment_fraction: 0.5` of a `buy_home` event | `cash_funding.cash_pct: 50` |
 | `cash_fraction: 0.5` of a `prepay_mortgage` event | `cash_pct: 50` |
 | `down_payment`, `closing_cost_pct` and `purchase: false` of a home already owned | Gone: they set nothing |
@@ -370,7 +371,19 @@ events:
   - {action: prepay_mortgage, ..., cash_floor: 5000, cash_pct: 50}
 ```
 
-**A municipality** (`canada.municipality: Toronto`) is on the purchase, whose land transfer tax it decides.
+**A municipality** (`municipality: Toronto`) is a field of the home, and whether its buyer is a first-time buyer one of the
+event, in every country: the rules of the home's country say what they decide (in Canada the land transfer taxes and their
+refunds). In a country whose rules read neither, the validator warns that they are not used (`unused_field`).
+
+```yaml
+# Format 1
+events:
+  - {action: buy_home, ..., home: {kind: home, id: condo, ..., canada: {municipality: Toronto, first_time_buyer: true}}}
+
+# Format 2
+events:
+  - {action: buy_home, ..., first_time_buyer: true, home: {kind: home, id: condo, ..., municipality: Toronto}}
+```
 
 **Results can change for a home with `purchase: true`.** Format 1 paid for it while the household was still being set
 up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
@@ -563,8 +576,9 @@ household, from a file or as it was saved in the browser.
 | `canada.child_benefit_recipients[]` with `person` | `tax_elections[]` with `election: child_benefit_recipient` and the `person` |
 | `people[].tax_history.ira_deducted_after_70_half` | The same field in `people[].tax_history.us` |
 | `estimated_payments[].prior_year_tax`, `prior_year_agi` | `tax` and `agi` of an item of the person's `tax_history.us.returns[]`, as for [format 1](#a-business-its-tax-payments-and-a-spouse-who-died) |
-| `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
-| `housing[].canada` | Gone: it set nothing |
+| `home.canada.municipality` or `canada.municipality` of a `buy_home` event | `municipality` of its `home` |
+| `home.canada.first_time_buyer` or `canada.first_time_buyer` of a `buy_home` event | `first_time_buyer` of the event |
+| `housing[].canada.municipality` | `housing[].municipality` |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
 | `share` of a `pension_split` election | `share_pct` |
 | `municipal_tax_not_in_closing_cash` in `meta.accepted_warnings` | Gone: no warning has this code |

@@ -414,6 +414,13 @@ def _countries_section() -> list[str]:
             items.append(
                 "Fields of the neutral models: " + ", ".join(f"`{path}`" for path in fragment.legacy_fields) + "."
             )
+        for label, chosen in (
+            ("Values of neutral fields that are its own", [one for one in fragment.fields if one.values and one.own]),
+            ("Fields that its rules read, and not every country's", [one for one in fragment.fields if not one.own]),
+        ):
+            named = [f"`{one.path}{': ' if value else ''}{value}`" for one in chosen for value in one.values or ("",)]
+            if named:
+                items.append(f"{label}: {', '.join(named)}.")
         for label, models, key in (
             ("Account kinds", fragment.accounts, "kind"),
             ("Public pensions (`people[].public_pensions`)", fragment.public_pensions, "program"),

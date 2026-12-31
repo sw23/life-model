@@ -61,9 +61,9 @@ def take(amount: float, key: str = "fhsa"):
     return lambda model: taxable_withdrawal(built(model, key), amount)
 
 
-def buy(**canada) -> dict:
+def buy(**more) -> dict:
     """Pat's condo: 200,000 in May 2026, with 50,000 down and no land transfer tax refund."""
-    return purchase(200000, 50000, month=5, **{"first_time_buyer": False, **canada})
+    return purchase(200000, 50000, month=5, **{"first_time_buyer": False, **more})
 
 
 def room(person, year: int, key: str = "fhsa"):
@@ -609,7 +609,7 @@ class TestTheHomeQualifies(unittest.TestCase):
 
     def test_a_home_abroad_does_not(self):
         bought = buy()
-        del bought["canada"]
+        del bought["first_time_buyer"]
         bought["home"] = bought["home"] | {"country": "US"}
         spec = saver(account("rrsp", balance=70000), OLD_FHSA, events=[hbp(4, 60000), qualifying(4), bought])
         spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}

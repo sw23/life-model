@@ -43,11 +43,12 @@ def home(key: str, price: float, **fields) -> dict:
     } | fields
 
 
-def purchase(price: float, down: float, *, years: int = 25, month: int = 3, **canada) -> dict:
+def purchase(price: float, down: float, *, years: int = 25, month: int = 3, municipality=None, **more) -> dict:
     mortgage = {"original_amount": price - down, "rate_pct": 4, "term_years": years}
     event = {"action": "buy_home", "person": "pat", "at": {"year": 2026, "month": month}, "down_payment": down}
-    event |= {"closing_cost_pct": 0, "home": home("condo", price, **({"mortgage": mortgage} if down < price else {}))}
-    return event | ({"canada": canada} if canada else {})
+    fields = {"mortgage": mortgage} if down < price else {}
+    fields |= {"municipality": municipality} if municipality else {}
+    return event | {"closing_cost_pct": 0, "home": home("condo", price, **fields), **more}
 
 
 class TestTheAmounts(unittest.TestCase):
