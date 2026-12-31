@@ -2104,18 +2104,25 @@ class _SpecChecker:
 
     def spouse_since(self, p: s.Person) -> tuple | None:
         """When ``p`` first has a spouse in the run, as a :meth:`firing_order`: ``()`` for a marriage in effect at the
-        start, None without a marriage."""
+        start, None without a marriage. The run skips a wedding with somebody who has died."""
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
         found: list[tuple] = []
+
+        def weds(spouses: tuple[str, str], order: tuple) -> None:
+            other = spouses[1] if spouses[0] == p.id else spouses[0]
+            if not order or not self.dies_by(other, order[:2], by_id):
+                found.append(order)
+
         for marriage in self.spec.relationships.marriages:
             if p.id in marriage.spouses:
                 year = marriage.year
                 # (A later one is compiled as the first event of its year.)
-                found.append(() if year is None or year <= self.start else (year, 1, 0))
+                weds(marriage.spouses, () if year is None or year <= self.start else (year, 1, 0))
         for event in self.spec.events:
             if isinstance(event, s.MarryEvent) and p.id in (event.person, event.spouse):
                 order = self.firing_order(event)
                 if order is not None:
-                    found.append(order)
+                    weds((event.person, event.spouse), order)
         return min(found, default=None)
 
     def check_second_life(self, account: s.Annuity, p: s.Person, path: str, entered: tuple[int, int]) -> None:
@@ -2898,7 +2905,8 @@ class _SpecChecker:
         person = self.people.get(person_id)
         if person is None or person.mortality != "fixed_age" or person.death_age is None:
             return False
-        return self._year_at(person, person.death_age) < month[0]
+        born, birth_month = self._birth(person)
+        return (born + person.death_age, birth_month) <= month
 
     def check_event_order(self, by_id: Mapping[str, s.EventBase]) -> None:
         """An event acting on a home, an account or a job that another event adds must fire after it, and what a person

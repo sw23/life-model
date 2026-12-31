@@ -175,6 +175,23 @@ class TestTheSecondLife(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self._annuity(data).payout_type, AnnuityPayoutType.LIFE_ONLY)
 
+    def test_a_wedding_after_the_other_has_died(self):
+        """The run skips it, so there is no second life."""
+        weds = _event("marry", "2028-06", spouse="sam")
+        later = {"marriages": [{"spouses": ["alex", "sam"], "year": 2028}]}
+        opens = _event("add_account", 2029, account=PAYING)
+        for name, data in {
+            "die": _household(opens, weds, _event("die", "2028-06", "sam")),
+            "die, married in a year": _household(opens, _event("die", 2027, "sam"), relationships=later),
+        }.items():
+            with self.subTest(name):
+                self._refused(data, "events[0].account", "never has a spouse")
+        for death_age, refused in ((42, True), (43, False)):  # Sam turns 42 in 2028-03
+            data = _household(opens, weds)
+            data["people"][1].update(birth="1986-03", age=39, mortality="fixed_age", death_age=death_age)
+            with self.subTest(death_age=death_age):
+                self.assertEqual([f.code for f in _errors(data)], ["no_joint_annuitant"] if refused else [])
+
     def test_a_contract_in_payout_without_a_second_life(self):
         opens, weds = _event("add_account", 2027, account=PAYING), _event("marry", 2028, spouse="sam")
         for name, path, data, words in (
