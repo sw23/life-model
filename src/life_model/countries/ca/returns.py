@@ -139,7 +139,7 @@ class CAReturn:
         money = _cad
         out = [
             f"- Federal tax {money(self.federal.total)}; {self.province} tax {money(self.provincial.total)}"
-            + (f"; payroll on the return {money(self.payroll.total)}" if self.payroll is not NO_PART else "")
+            + (f"; payroll on the return {money(self.payroll.total)}" if self.payroll.lines else "")
             + (f"; over-contributions {money(self.registered.total)}" if self.registered is not NO_PART else "")
         ]
         out += [f"- {key}: {money(value)}" for key, value in self.lines.items()]
@@ -163,4 +163,5 @@ class CAReturn:
 
 
 def _cad(value: float) -> str:
-    return format_money(value, "CAD", cents=True)
+    """``value`` to the cent, without the sign of a negative amount that rounds to nothing."""
+    return format_money(round(value, 2) or 0.0, "CAD", cents=True)

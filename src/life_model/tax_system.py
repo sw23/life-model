@@ -262,6 +262,7 @@ class TaxResult:
     system: str
     year: int
     currency: str
+    #: Income tax before the credits below.
     income_tax_national: float = 0.0
     income_tax_regional: float = 0.0
     #: Payroll contributions settled on the return (not those withheld from pay).

@@ -559,7 +559,7 @@ A `TaxResult` is one filing unit's return in one system, in that system's `curre
 
 | Field | Meaning |
 |---|---|
-| `income_tax_national`, `income_tax_regional` | Income tax (the U.S.: federal less penalties; state). |
+| `income_tax_national`, `income_tax_regional` | Income tax before the credits below (the U.S.: federal less penalties; state). |
 | `payroll_employee` | Payroll contributions settled on the return rather than withheld. |
 | `credits_nonrefundable_used`, `credits_refundable`, `foreign_tax_credit` | Credits. |
 | `other_taxes` | Penalties and surtaxes that are not income tax. |

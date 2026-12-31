@@ -41,6 +41,8 @@ __all__ = [
 ]
 
 MONTHS = 12
+#: A refund of less than this is the rounding of the arithmetic.
+_HALF_CENT = 0.005
 #: The names of the contributions withheld from pay.
 CPP, CPP2, EI = "cpp", "cpp2", "ei"
 
@@ -170,7 +172,7 @@ def settle_contributions(
     wages = max(0.0, pensionable - second_wages - exemption)
     required = (wages * base_rate, wages * additional_rate, second_wages * second_rate)
     actual = (cpp * base_rate / both, cpp * additional_rate / both, cpp2)
-    refund = max(0.0, sum(actual) - sum(required))
+    refund = _owed_back(sum(actual) - sum(required))
     base, additional, second = required if refund else actual
 
     # Part 5 (Part 4 when there is no employment): self-employment, on the earnings employment left
@@ -189,7 +191,7 @@ def settle_contributions(
     insured = min(law.ei_max_insurable_earnings, sum(slips) if insurable is None else insurable)
     ei_required = insured * pct(law.ei_employee_rate_pct)
     # Form T2204: what is above the required premium, or above the earnings over the refund level if that is more.
-    ei_refund = min(ei, max(0.0, ei - ei_required, ei - max(0.0, insured - law.ei_refund_earnings)))
+    ei_refund = min(ei, _owed_back(max(ei - ei_required, ei - max(0.0, insured - law.ei_refund_earnings))))
     return ReturnContributions(
         cpp_credit_base=base,
         ei_credit_base=ei - ei_refund,
@@ -200,6 +202,11 @@ def settle_contributions(
         self_employed_credit_base=own_base / 2,
         self_employed_deduction=own_base / 2 + own_enhanced,
     )
+
+
+def _owed_back(over: float) -> float:
+    """What comes back of contributions that are ``over`` the required ones by so much (negative: under them)."""
+    return over if over >= _HALF_CENT else 0.0
 
 
 # --------------------------------------------------------------------------------------------------
