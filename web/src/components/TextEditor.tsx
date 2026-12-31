@@ -21,9 +21,13 @@ export function TextEditor({ engine, text, onApply, onClose }: Props) {
   }, []);
 
   const apply = async () => {
-    const parsed = await engine.parse(draft);
-    if (parsed.household) onApply(parsed.household);
-    else setFindings(parsed.findings);
+    try {
+      const { household, findings } = await engine.parse(draft);
+      if (household) onApply(household);
+      else setFindings(findings);
+    } catch (error) {
+      setFindings([{ level: "error", path: "", message: (error as Error).message, fix: null, code: "text" }]);
+    }
   };
   return (
     <dialog ref={dialog} onClose={onClose} aria-label="Household as text">

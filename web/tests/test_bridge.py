@@ -127,9 +127,23 @@ class TestBridge(unittest.TestCase):
     def test_a_canadian_household_has_its_pensions_and_currency(self):
         household = json.loads(json.dumps(CANADIAN))
         outcome = self.call("run", household)["value"]
-        self.assertEqual(outcome["findings"], [])
+        self.assertEqual([finding["code"] for finding in outcome["findings"]], ["run"])  # the supplement not paid
         self.assertEqual(outcome["real"]["currency"], "CAD")
         self.assertGreater(outcome["real"]["yearly"][-1]["Benefits"], 12 * 900)
+
+    def test_what_the_simulator_warns_of_while_it_runs_is_a_finding(self):
+        (finding,) = self.call("run", CANADIAN)["value"]["findings"]
+        self.assertEqual(finding["level"], "warning")
+        self.assertIn("Pat's income is low enough in at least one year for the Guaranteed Income", finding["message"])
+        well_off = json.loads(json.dumps(CANADIAN))
+        well_off["people"][0]["public_pensions"][0]["pension_paid_monthly"] = 3000
+        self.assertEqual(self.call("run", well_off)["value"]["findings"], [])
+
+    def test_a_warning_from_the_validator_is_a_finding_once(self):
+        household = json.loads(json.dumps(CANADIAN))
+        household["people"][0]["accounts"].append({"kind": "bank", "balance": 1})
+        messages = [finding["message"] for finding in self.call("run", household)["value"]["findings"]]
+        self.assertEqual(sum("2 bank accounts" in message for message in messages), 1)
 
     def test_canadian_taxes_are_those_of_the_golden_household(self):
         golden = BRIDGE.parents[3] / "src/life_model/tests/goldens/households/ca_employee_2026"
@@ -174,7 +188,7 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(outcome["findings"][-1]["path"], "meta.end_year")
 
     def test_unreadable_text(self):
-        for text in ("a: [1", "just words", "", "people: 3"):
+        for text in ("a: [1", "just words", "", "people: 3", "meta: text", "meta: [1]\npeople: []"):
             with self.subTest(text):
                 parsed = self.call("parse", text)["value"]
                 self.assertIsNone(parsed["household"])

@@ -7,10 +7,12 @@
 
 import json
 import warnings
+from pathlib import Path
 from typing import Any
 
 import yaml
 
+import life_model
 from life_model import api
 from life_model.config.financial_config import FinancialConfig
 from life_model.countries import Country, known_countries
@@ -31,12 +33,23 @@ _last_result: Any = None
 
 def _findings(household: Any) -> list[dict[str, Any]]:
     findings = [api.finding_dict(finding) for finding in api.validate(household)]
-    meta = household.get("meta") or {}
+    meta = household.get("meta")
+    if not isinstance(meta, dict):  # the findings say so
+        return findings
     start, end = meta.get("start_year"), meta.get("end_year")
     if isinstance(start, int) and isinstance(end, int) and end < start:  # the package runs no years, and then fails
         message = f"The last year ({end}) is before the first year ({start})."
         findings.append({"level": "error", "path": "meta.end_year", "message": message, "fix": None, "code": "years"})
     return findings
+
+
+def _found_running(caught: list[warnings.WarningMessage]) -> list[dict[str, Any]]:
+    """What the package warned of while it ran a household. The validator's warnings are among the findings already, and
+    the checks of the simulator itself, which have classes of their own as well, are in ``conservation_failures``."""
+    package = str(Path(life_model.__file__).parent)
+    ours = [item for item in caught if item.category is UserWarning and item.filename.startswith(package)]
+    messages = dict.fromkeys(str(item.message) for item in ours)
+    return [{"level": "warning", "path": "", "message": text, "fix": None, "code": "run"} for text in messages]
 
 
 def _summary(result: Any) -> dict[str, Any]:
@@ -136,13 +149,13 @@ def run(household: dict[str, Any], remember: bool = True) -> dict[str, Any]:
     if any(finding["level"] == "error" for finding in findings):
         return {"findings": findings, "nominal": None, "real": None, "deaths": []}
     seed = (household.get("meta") or {}).get("seed")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # the findings and the summary's conservation_failures carry them
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         result = api.run(household, seed=DEFAULT_SEED if seed is None else seed)
         summaries = {"nominal": _summary(result), "real": _summary(result.real_terms())}
     if remember:
         _last_result = result
-    return {"findings": findings, **summaries, "deaths": _deaths(result)}
+    return {"findings": findings + _found_running(caught), **summaries, "deaths": _deaths(result)}
 
 
 def explain(year: int) -> str:
