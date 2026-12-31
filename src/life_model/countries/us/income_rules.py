@@ -353,19 +353,19 @@ def ledger_benefit_test_income(ledger: "IncomeLedger") -> float:
 
 def set_taxable_social_security(ledger: "IncomeLedger", taxable: float) -> None:
     """Set the U.S. return's taxable portion of this year's benefits, spread over the benefit entries in
-    proportion to their gross (entries without a gross, e.g. ones added directly with an
-    amount, are left alone). With a ``view`` (a model with more than one country, whose other systems read
-    the same entries) the portion is kept for the U.S. return's copies and the shared entries are untouched;
-    otherwise it is each entry's ``amount``."""
+    proportion to their gross, which is negative for benefits paid back and for the copy that takes a month out of a
+    full year's figures (entries without a gross, e.g. ones added directly with an amount, are left alone). With a
+    ``view`` (a model with more than one country, whose other systems read the same entries) the portion is kept for
+    the U.S. return's copies and the shared entries are untouched; otherwise it is each entry's ``amount``."""
     view = ledger.view
     benefit_entries = [
         e
         for e in ledger.entries
-        if e.income_type == IncomeType.SS_BENEFIT and e.gross > 0 and (view is None or view.keeps(e))
+        if e.income_type == IncomeType.SS_BENEFIT and e.gross and (view is None or view.keeps(e))
     ]
     gross = sum(e.gross for e in benefit_entries)
     for entry in benefit_entries:
-        share = taxable * entry.gross / gross if gross > 0 else 0.0
+        share = taxable * entry.gross / gross if gross else 0.0
         if view is None:
             entry.amount = share
         else:
