@@ -16,7 +16,7 @@ The law divides a couple's family limit equally unless the spouses agree on anot
 kept for them as far as their employers, paychecks and standing policies can use it (:func:`planned_contributions`), and
 the other spouse may put in the rest: a couple who both contribute the most they can have half each, and one spouse alone
 has it all. A spouse whose plan has put in less than planned so far, for want of cash, is taken to go on at that pace, and
-what that leaves is the other's if their own plan is up to date. The division of a month goes by the contributions before
+what that leaves is the other's as far as their plan wants it. The division of a month goes by the contributions before
 it, so it does not depend on which spouse's come first.
 """
 
@@ -259,9 +259,8 @@ def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Cla
 
 def _passed_on(giver: _Claim, taker: _Claim, shared: float) -> float:
     """What ``taker`` gets of what ``giver`` is not going to use: as far as their own plans want more than the limit
-    leaves them, and are up to date."""
-    wants_more = max(0.0, taker.wants - (shared - giver.share))
-    return 0.0 if taker.unused else min(giver.unused, wants_more)
+    leaves them. Two spouses who are both behind each pass on what they are behind."""
+    return min(giver.unused, max(0.0, taker.wants - (shared - giver.share)))
 
 
 def hsa_limit(person: Any) -> float:

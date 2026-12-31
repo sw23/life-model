@@ -292,6 +292,22 @@ class TestASpousesPlanThatCannotPay(_Household):
         blake.savings_policy = SavingsPolicy(cash_floor=0, sweep_to=self.hsa(blake, FAMILY))
         self.assertEqual(self.paid(alex, blake, year=2026), [7000, 1000])
 
+    def test_a_month_short_of_cash_leaves_the_other_half(self):
+        # Blake never has cash. Alex has less than the plan wants in January, or nothing for a month or two, then plenty.
+        for cash, month in ((300, 2), (0, 2), (0, 3)):
+            with self.subTest(cash=cash, month=month):
+                self.setUp()
+                alex, blake = self.couple()
+                alex.bank_accounts[0].balance, blake.bank_accounts[0].balance = cash, 0
+                for person in (alex, blake):
+                    self.hsa(person, FAMILY, "max")
+                while not self.model.is_finished:
+                    if (self.model.year, self.model.month) == (2026, month):
+                        alex.receive_cash(50_000, "gift")
+                    self.model.step()
+                self.assertEqual(check_model(self.model), [])
+                self.assertEqual([self.paid_in(person, 2026) for person in (alex, blake)], [8000, 0])
+
     def test_the_order_does_not_matter_when_the_bank_cannot_pay(self):
         # 100 a month against the 333 that Blake's plan needs, with a gift in October.
         found = []
