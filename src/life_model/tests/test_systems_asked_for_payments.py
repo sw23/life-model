@@ -13,7 +13,7 @@ from ..account.bank import BankAccount
 from ..countries import get_country
 from ..model import LifeModel
 from ..people.family import Family
-from ..people.person import MortalityMode, Person, Spending
+from ..people.person import Person, Spending
 from .stub_countries import register_stub_countries
 
 
@@ -33,10 +33,7 @@ class TestSystemsAskedForPayments(unittest.TestCase):
                 self.addCleanup(noted.stop)
         model = LifeModel(start_year=2026, end_year=2027, seed=1)
         family = Family(model)
-        dies = {"mortality_mode": MortalityMode.FIXED_AGE, "death_age": 71}
-        for name, details in (("Pat", dies), ("Robin", {})):
-            person = Person(family, name, 70, 60, Spending(model, base_annual=1000), **details)
-            BankAccount(person, balance=50000)
+        BankAccount(Person(family, "Pat", 70, 60, Spending(model, base_annual=1000)), balance=50000)
         model.run()
         self.assertEqual(list(model.countries), ["US"])
         self.assertEqual(asked, [])

@@ -737,8 +737,8 @@ def _as_booked(system, entries):
 
 
 def registered_tax_systems() -> "list[TaxSystem]":
-    """Every registered country's tax system, in registry order, whether or not the model involves the country
-    (:func:`involved_tax_systems`)."""
+    """Every registered country's tax system, in registry order (the systems a person may hold a balance in, whether or
+    not the model involves the country: :func:`involved_tax_systems`)."""
     from .countries import known_countries
 
     return [country.tax_system for country in known_countries() if country.tax_system is not None]

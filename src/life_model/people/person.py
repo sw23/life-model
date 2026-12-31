@@ -2363,12 +2363,12 @@ class Person(LifeModelAgent):
 
         A joint return's balance is recorded with one of the couple, but the estate has the decedent's part of it,
         whichever of them that is (:meth:`_part_of_return`; Treas. Reg. §20.2053-6(f))."""
-        from ..tax_coordinator import involved_tax_systems
+        from ..tax_coordinator import registered_tax_systems
         from .payment_unit import tax_balance
 
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
         total = 0.0
-        for system in involved_tax_systems(self.model):
+        for system in registered_tax_systems():
             own = tax_balance(self, system.balance_labels(self)[refund])
             spouses = tax_balance(spouse, system.balance_labels(spouse)[refund]) if spouse is not None else 0.0
             if own or spouses:
