@@ -41,7 +41,9 @@ too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, ope
 reload the page.
 
 Removing something also changes what depends on it. The loans on a home go with it, for example, and a joint account is only one
-person's once the marriage ends. A message says what else changed, and its **Undo** brings everything back.
+person's once the marriage ends. Removing a person leaves what was joint to their spouse, and takes the events of others that
+were timed on that person. A message says what else changed, and its **Undo** brings everything back. On a keyboard, the next Tab
+leads to the message, and Escape closes it.
 
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
 expense. Each happens in a year or at an age.
@@ -132,9 +134,13 @@ The app keeps your household in this browser, so it is there on your next visit.
 and some private windows do not keep it at all. **Save file** downloads a copy, which **Open file** reads on any computer.
 The file holds everything you entered, so store it as you would a bank statement.
 
-If you change the household in two tabs, the older one stops saving and asks which household to go on with: the one from the
-other tab, or its own. A number that you are typing is saved when you leave the field, or a second after the last digit, so
-closing the page in the middle of one keeps the number from before.
+A number is saved when you leave its field or press Enter, a second after the last digit, and when you close or leave the page or
+switch to another tab or app. So if you close the page in the middle of a number, the digits typed so far are what it keeps:
+look at that field on your next visit. The line at the bottom of the page says when something is not saved yet.
+
+If you have the page open in two tabs, a change in one shows in the other. If you change the household in both, the older one stops
+saving and asks which to go on with: the one from the other tab, or its own. **Undo** in the message that follows brings back the
+one that you did not choose, with its comparison.
 
 ## Go beyond the form
 
