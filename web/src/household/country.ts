@@ -24,7 +24,7 @@ export function foreignTo(home: CountryForm, others: CountryForm[]) {
     insurance: only("insurance"),
     fields: only("fields"),
     isAccount: ({ kind }: Account) =>
-      (!(kind in home.accounts) && others.some(({ accounts }) => kind in accounts)) ||
+      (!Object.hasOwn(home.accounts, kind) && others.some(({ accounts }) => Object.hasOwn(accounts, kind))) ||
       (!home.lifeTable && accountKind(kind)?.needsLifeTable === true),
   };
 }

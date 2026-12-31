@@ -10,6 +10,7 @@ import {
   contributionTo,
   freeId,
   homeRegion,
+  isEditableDebt,
   NEW_DEBTS,
   newChild,
   newDebt,
@@ -277,7 +278,7 @@ function PersonCard({
   }).length;
   /** How many of the other items the form does have fields for. */
   const shown: Record<string, number> = {
-    debts: (person.debts ?? []).filter(({ kind }) => kind in NEW_DEBTS).length,
+    debts: (person.debts ?? []).filter(({ kind }) => isEditableDebt(kind)).length,
     public_pensions: (person.public_pensions ?? []).filter(({ program }) => form?.pensions.includes(program)).length,
     contribution_plans: contributions,
     insurance: Fields?.policiesShown(person) ?? 0,
@@ -403,7 +404,7 @@ function PersonCard({
       <h3>Debts</h3>
       {(person.debts ?? []).map(
         (debt, d) =>
-          debt.kind in NEW_DEBTS && (
+          isEditableDebt(debt.kind) && (
             <DebtEntry
               key={debt.id ?? d}
               debt={debt}

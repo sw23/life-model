@@ -48,7 +48,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
   );
 }
 
-const isEditable = (action: string): action is EventAction => action in EVENT_ACTIONS;
+const isEditable = (action: string): action is EventAction => Object.hasOwn(EVENT_ACTIONS, action);
 
 const actionName = (action: string) =>
   isEditable(action) ? EVENT_ACTIONS[action] : action.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COUNTRIES, COUNTRY_CODES } from "./countries";
+import { accountKind, accountName, COUNTRIES, COUNTRY_CODES, formOf, householdCountry, isCountry } from "./countries";
 import type { CountryForm } from "./countries/form";
 import { setOwnInsurance } from "./countries/us";
 import { foreignTo, setCountry } from "./country";
@@ -100,5 +100,17 @@ describe("changing the country", () => {
     const before = structuredClone(american);
     setCountry(american, "CA");
     expect(american).toEqual(before);
+  });
+});
+
+describe("a name that every object has", () => {
+  it("is no country and no kind of account", () => {
+    for (const name of ["toString", "constructor", "__proto__"]) {
+      expect(isCountry(name), name).toBe(false);
+      expect(formOf(name)).toBeUndefined();
+      expect(householdCountry({ ...american, meta: { ...american.meta, default_country: name } })).toBeUndefined();
+      expect(accountKind(name)).toBeUndefined();
+      expect(accountName(name)).toBe(name);
+    }
   });
 });

@@ -96,6 +96,8 @@ export function newChild(household: Household, country: string = DEFAULT_COUNTRY
 /** Debts the form can add, and the only kinds it edits. */
 export const NEW_DEBTS = { car: "Car loan", student: "Student loan", credit_card: "Credit card" } as const;
 
+export const isEditableDebt = (kind: string): kind is keyof typeof NEW_DEBTS => Object.hasOwn(NEW_DEBTS, kind);
+
 export function newDebt(household: Household, kind: keyof typeof NEW_DEBTS): Debt {
   const id = freeId(household, "debt");
   if (kind === "car") return { kind, id, name: "Car", balance: 15000, rate_pct: 7, payment_monthly: 350 };
