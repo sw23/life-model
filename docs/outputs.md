@@ -347,7 +347,8 @@ deferrals, withholding and premiums post there; the take-home moves on converted
 during the year) / `RunResult.balance_sheets`, and the same per month in
 `model.month_balance_sheets[(year, month)]` / `RunResult.monthly_balance_sheets` (with a `month`
 column). `life_model.checks` asserts that each year's (with `monthly=True`, each month's) change in
-net worth equals the ledger's inflows minus outflows within $1.
+net worth equals the ledger's inflows minus outflows within $1 (past ten trillion, within the
+rounding of floating-point amounts that large: 1e-13 of the largest).
 
 | Column | Description |
 | --- | --- |

@@ -238,24 +238,27 @@ def accounts(context: Any) -> list:
 
     for account in person.all_retirement_accounts:
         job = account.job
+        job_id = job_ids.get(job.unique_id) if job is not None else None
+        # The plan of a job that has ended, or of somebody who died, takes no more contributions.
+        paid_into = job_id is not None
         out.append(
             s.Job401k(
                 kind="401k",
                 id=item_id(account),
-                job=job_ids.get(job.unique_id) if job is not None else None,
+                job=job_id,
                 pretax_balance=account.pretax_balance,
                 roth_balance=account.roth_balance,
-                pretax_contrib_pct=own_pct(account, "pretax"),
-                roth_contrib_pct=own_pct(account, "roth"),
+                pretax_contrib_pct=own_pct(account, "pretax") if paid_into else 0.0,
+                roth_contrib_pct=own_pct(account, "roth") if paid_into else 0.0,
                 growth_pct=growth(account._growth_rate_override),
-                match_tiers=match_tiers(account),
+                match_tiers=match_tiers(account) if paid_into else None,
                 bonus_is_plan_pay=account.bonus_is_plan_pay,
                 match_vesting_years=account.match_vesting_years,
                 after_tax_balance=account.after_tax_balance or None,
                 after_tax_basis=None
                 if abs(account.after_tax_basis - account.after_tax_balance) < 0.005
                 else account.after_tax_basis,
-                after_tax_contrib_pct=own_pct(account, "after_tax"),
+                after_tax_contrib_pct=own_pct(account, "after_tax") if paid_into else 0.0,
                 in_plan_roth_conversion=account.in_plan_roth_conversion,
                 roth_basis=account.roth_basis,
                 **invest(account),

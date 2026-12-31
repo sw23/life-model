@@ -55,7 +55,7 @@ from dataclasses import asdict, dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
-from .checks import CONSERVATION_TOLERANCE, entry_value
+from .checks import entry_value
 from .ledger import FlowKind
 from .people.country_profile import accepts_aliases
 
@@ -191,16 +191,6 @@ Invariant = Callable[[YearContext], "list[Violation]"]
 # --------------------------------------------------------------------------------------------------
 
 
-def _net_flow(ctx: YearContext, entries, currency: str | None) -> float:
-    """The net external flow of ``entries`` in the reporting currency (None) or in one ``currency``."""
-    if currency is None and not ctx.model.multi_currency:
-        return sum(e.net_worth_effect for e in entries)
-    from .checks import flows
-
-    inflows, outflows = flows(ctx.model, entries, currency)
-    return inflows - outflows
-
-
 def _in(currency: str | None) -> str:
     return "" if currency is None else f" (in {currency})"
 
@@ -208,17 +198,14 @@ def _in(currency: str | None) -> str:
 def conservation(ctx: YearContext) -> list[Violation]:
     """Net worth changed by exactly the ledger's net external flow during the year (in the reporting currency
     and, with more than one currency, in each currency)."""
-    from .checks import currencies_checked, net_worth_in
+    from .checks import account_residuals, currencies_checked, record_between
 
     violations = []
     for currency in currencies_checked(ctx.model):
-        net_flow = _net_flow(ctx, ctx.entries, currency)
-        change = net_worth_in(ctx.balances.closing, currency) - net_worth_in(ctx.balances.opening, currency)
-        residual = change - net_flow
-        if abs(residual) <= CONSERVATION_TOLERANCE:
+        opening, closing = ctx.balances.opening, ctx.balances.closing
+        record = record_between(ctx.model, ctx.year, opening, closing, ctx.entries, currency=currency)
+        if record.ok():
             continue
-        from .checks import account_residuals
-
         accounts = ", ".join(
             f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
             for label, value in list(account_residuals(ctx.model, ctx.year).items())[:6]
@@ -227,9 +214,9 @@ def conservation(ctx: YearContext) -> list[Violation]:
             Violation(
                 ctx.year,
                 "conservation",
-                f"net worth changed {change:,.2f}{_in(currency)} but the ledger's net flow is {net_flow:,.2f} "
-                f"(residual {residual:,.2f}; by account: {accounts or 'n/a'})",
-                amount=residual,
+                f"net worth changed {record.change:,.2f}{_in(currency)} but the ledger's net flow is "
+                f"{record.net_flow:,.2f} (residual {record.residual:,.2f}; by account: {accounts or 'n/a'})",
+                amount=record.residual,
             )
         )
     return violations
@@ -238,16 +225,16 @@ def conservation(ctx: YearContext) -> list[Violation]:
 def monthly_conservation(ctx: YearContext) -> list[Violation]:
     """Each month of the year: net worth changed by exactly the ledger's net flow posted in that month
     (catches money that appears in one month and leaves in another, which the yearly check nets)."""
-    from .checks import account_residuals, currencies_checked, net_worth_in
+    from .checks import account_residuals, currencies_checked, record_between
 
     violations = []
     for month, balances in sorted(ctx.months.items()):
         entries = ctx.model.ledger.between(balances.ledger_start, balances.ledger_end)
         for currency in currencies_checked(ctx.model):
-            net_flow = _net_flow(ctx, entries, currency)
-            change = net_worth_in(balances.closing, currency) - net_worth_in(balances.opening, currency)
-            residual = change - net_flow
-            if abs(residual) <= CONSERVATION_TOLERANCE:
+            record = record_between(
+                ctx.model, ctx.year, balances.opening, balances.closing, entries, month=month, currency=currency
+            )
+            if record.ok():
                 continue
             accounts = ", ".join(
                 f"{ctx.model.ledger.describe(label)} {value:+,.2f}"
@@ -257,9 +244,9 @@ def monthly_conservation(ctx: YearContext) -> list[Violation]:
                 Violation(
                     ctx.year,
                     "monthly_conservation",
-                    f"net worth changed {change:,.2f}{_in(currency)} in the month but the ledger's net flow is "
-                    f"{net_flow:,.2f} (residual {residual:,.2f}; by account: {accounts or 'n/a'})",
-                    amount=residual,
+                    f"net worth changed {record.change:,.2f}{_in(currency)} in the month but the ledger's net flow is "
+                    f"{record.net_flow:,.2f} (residual {record.residual:,.2f}; by account: {accounts or 'n/a'})",
+                    amount=record.residual,
                     month=month,
                 )
             )
@@ -271,11 +258,10 @@ def _unposted_move(
 ) -> "tuple[float, float, list[str]] | None":
     """``(change, posted net flow, unposted lines)`` when net worth (in the reporting currency, or in one
     ``currency``) moved from ``before`` to ``after`` by more than the ``between`` entries explain, else None."""
-    from .checks import net_worth_in
+    from .checks import record_between
 
-    net_flow = _net_flow(ctx, between, currency)
-    change = net_worth_in(after, currency) - net_worth_in(before, currency)
-    if abs(change - net_flow) <= CONSERVATION_TOLERANCE:
+    record = record_between(ctx.model, ctx.year, before, after, between, currency=currency)
+    if record.ok():
         return None
     posted: dict[str, float] = {}
     for entry in between:
@@ -290,7 +276,7 @@ def _unposted_move(
         moved = after.lines.get(label, 0.0) - before.lines.get(label, 0.0) - posted.get(label, 0.0)
         if abs(moved) > MONEY_TOLERANCE:
             lines.append(f"{ctx.model.ledger.describe(label)} {moved:+,.2f}")
-    return change, net_flow, lines
+    return record.change, record.net_flow, lines
 
 
 def continuity(ctx: YearContext) -> list[Violation]:

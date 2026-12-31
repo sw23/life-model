@@ -550,9 +550,17 @@ def _reconcile_add(parser: argparse.ArgumentParser) -> None:
 def _reconcile(args: argparse.Namespace) -> tuple[dict, str]:
     if args.years is not None or args.end_year is not None:
         raise api.InputError("reconcile runs through --year; --years/--end-year do not apply")
-    report = api.reconcile(
-        _spec_source(args), args.year, actuals=args.actuals, seed=args.seed, scenario=args.scenario, checks=args.checks
-    )
+    try:
+        report = api.reconcile(
+            _spec_source(args),
+            args.year,
+            actuals=args.actuals,
+            seed=args.seed,
+            scenario=args.scenario,
+            checks=args.checks,
+        )
+    except api.MissingRecordsError as error:
+        raise error.passed_as("--actuals FILE") from None
     return {"report": report.to_dict()}, report.to_markdown().rstrip()
 
 

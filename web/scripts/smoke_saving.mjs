@@ -19,6 +19,7 @@ const SHARED = {
 
 const HOUSEHOLD = "life-model.household";
 const BEFORE = "life-model.before";
+const ABOUT = "life-model.saved";
 
 function equal(what, actual, expected) {
   const [is, wanted] = [actual, expected].map((value) => JSON.stringify(value));
@@ -54,6 +55,11 @@ async function visitor(browser, app, household) {
       spending,
       name,
       question: page.getByRole("alert").filter({ hasText: "Another tab has changed your household" }),
+      /** Load the page again, and wait until it is drawn: what another tab does before that is no news to it. */
+      reload: async () => {
+        await page.reload();
+        await spending.waitFor();
+      },
       footer: (text) => page.locator("footer").filter({ hasText: text }).waitFor({ timeout: 5_000 }),
       press: (label) => page.getByRole("button", { name: label }).first().click(),
       pressIn: (message, label) => page.getByRole("alert").filter({ hasText: message }).getByRole("button", { name: label }).click(),
@@ -187,7 +193,7 @@ export async function editInTwoTabs(browser, app) {
   // A comparison starts from a household that is nowhere else.
   const start = { ...SHARED, meta: { ...SHARED.meta, name: "The start" } };
   await one.page.evaluate(([key, text]) => localStorage.setItem(key, text), [BEFORE, JSON.stringify({ household: start, outcome: null })]);
-  await one.page.reload();
+  await one.reload();
   const three = await open();
   await three.page.evaluate((key) => localStorage.removeItem(key), BEFORE); // as "Stop comparing" does
   await three.name.fill("Third");
@@ -201,7 +207,7 @@ export async function editInTwoTabs(browser, app) {
   await three.page.close();
 
   // Another tab's change and its Undo, while a number is half typed here.
-  await one.page.reload();
+  await one.reload();
   const four = await open();
   await one.page.evaluate(() => (document.hasFocus = () => false)); // as in a tab behind another one
   await type(one.spending, "4");
@@ -227,7 +233,7 @@ export async function compareInTwoTabs(browser, app) {
     const behind = await open();
     if (own) {
       await store(behind, own);
-      await behind.page.reload();
+      await behind.reload();
     }
     await store(behind, { household: named(SHARED, "The start"), outcome: null }); // as the next tab does when it compares
     const front = await open();
@@ -258,6 +264,7 @@ export async function openAnotherInTwoTabs(browser, app) {
   const menu = two.page.locator('select[aria-label="Start from"]:enabled');
   await menu.waitFor({ timeout: 90_000 });
   const shows = (tab) => tab.name.inputValue();
+  const shown = (tab, name) => tab.page.locator(`input[value="${name}"]`);
   const openFile = (name) =>
     two.page.locator("input[type=file]").setInputFiles({ name: "h.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(named(SHARED, name))) });
   const another = one.page.getByRole("alert").filter({ hasText: "This is the household from the other tab." });
@@ -265,19 +272,66 @@ export async function openAnotherInTwoTabs(browser, app) {
   const ways = { "Married homeowners": () => menu.selectOption("married_homeowners"), "From a file": () => openFile("From a file"), "My household": () => menu.selectOption("new") };
   for (const [name, replace] of Object.entries(ways)) {
     await replace();
+    await shown(two, name).waitFor({ timeout: 90_000 }); // its simulator reads it, once it is done with the last one
     await another.waitFor({ timeout: 30_000 });
     equal("The household from the other tab", await shows(one), name);
     await two.spending.fill("12345"); // more of the same, which needs no message
     await one.page.waitForFunction(() => document.querySelector("main").innerText !== "" && [...document.querySelectorAll("input")].some(({ value }) => value === "12,345"));
     await one.press("Undo");
-    await one.page.locator('input[value="Shared"]').waitFor();
+    await shown(one, "Shared").waitFor();
     await one.footer("is saved in this browser");
     equal("The household after Undo", (await stored()).meta.name, "Shared");
     await two.question.waitFor(); // it has changes of its own
     await two.press("Load the other one");
-    await one.page.reload();
+    await one.reload();
   }
   await context.close();
+}
+
+/** A tab that opens, or is loaded again, while another one saves another household shows that one, and does not save its own over it. */
+export async function openWhileAnotherSaves(browser, app) {
+  // What the page sees of the other tab's household until then is the one before it.
+  for (const until of ["it is drawn", "it listens to other tabs"]) {
+    const { context, open, stored } = await visitor(browser, app, SHARED);
+    const first = await open();
+    const old = await first.page.evaluate(() => ({ ...localStorage }));
+    await first.page.evaluate(([key, about, text]) => {
+      localStorage.setItem(about, JSON.stringify({ of: text, origin: "another" }));
+      localStorage.setItem(key, text);
+    }, [HOUSEHOLD, ABOUT, JSON.stringify(named(SHARED, "Another"))]);
+    await first.page.close();
+    await context.addInitScript(
+      ([until, old, key]) => {
+        if (location.pathname.endsWith(".svg")) return; // where `stored` looks
+        const { getItem } = Storage.prototype;
+        let isLate = () => true;
+        Storage.prototype.getItem = function (name) {
+          return isLate() ? (old[name] ?? null) : getItem.call(this, name);
+        };
+        const isDrawn = () => document.querySelector("footer") !== null;
+        if (until === "it is drawn") isLate = () => !isDrawn();
+        const listen = window.addEventListener;
+        window.addEventListener = function (type, ...rest) {
+          listen.call(this, type, ...rest);
+          if (type !== "storage" || until === "it is drawn" || !isDrawn()) return;
+          setTimeout(() => {
+            isLate = () => false;
+            window.dispatchEvent(new StorageEvent("storage", { key }));
+          });
+        };
+      },
+      [until, old, HOUSEHOLD],
+    );
+    const tab = await open();
+    await tab.page.getByRole("alert").filter({ hasText: "This is the household from the other tab." }).waitFor();
+    equal(`What a page shows that saw another household once ${until}`, [await tab.name.inputValue(), await tab.question.count()], ["Another", 0]);
+    equal("What is stored then", (await stored()).meta.name, "Another");
+    await tab.press("Undo");
+    await tab.page.locator('input[value="Shared"]').waitFor();
+    await tab.footer("is saved in this browser");
+    equal("The household after Undo", (await stored()).meta.name, "Shared");
+    await context.close();
+  }
 }
 
 /** "Keep this one" says that the household is not saved when the browser has no room for it. */

@@ -3,17 +3,21 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Read the text of a YAML or JSON file as plain data, refusing a mapping that gives one key twice: the parsers keep the last
-value and drop the others without a word."""
+"""Read the text of a YAML or JSON file as plain data, refusing a mapping that gives one key twice (the parsers keep the last
+value and drop the others without a word) and data nested past :data:`MAX_NESTING`, which the code that reads it could not
+follow to the end."""
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import yaml
 
-__all__ = ["DuplicateKeyError", "read_text"]
+__all__ = ["MAX_NESTING", "DuplicateKeyError", "NestedTooDeepError", "check_nesting", "read_text"]
+
+#: The most lists and mappings inside one another. A household, a change or a file of records has about ten.
+MAX_NESTING = 100
 
 
 class DuplicateKeyError(ValueError):
@@ -26,9 +30,42 @@ class DuplicateKeyError(ValueError):
         )
 
 
+class NestedTooDeepError(ValueError):
+    """Data has more than :data:`MAX_NESTING` lists and mappings inside one another, or one that holds itself."""
+
+    def __init__(self) -> None:
+        super().__init__(f"nested too deep: more than {MAX_NESTING} lists and mappings inside one another")
+
+
+def check_nesting(data: Any) -> None:
+    """Raise :class:`NestedTooDeepError` for plain ``data`` nested past :data:`MAX_NESTING`."""
+    level = [data]
+    for _ in range(MAX_NESTING):
+        # The lists and mappings one level down, each once however many hold it.
+        level = list({id(held): held for one in level for held in _held(one)}.values())
+        if not level:
+            return
+    raise NestedTooDeepError
+
+
+def _held(one: Any) -> "Iterator[Any]":
+    """The lists and mappings directly in ``one``."""
+    values = one.values() if isinstance(one, Mapping) else one if isinstance(one, (list, tuple)) else ()
+    return (value for value in values if isinstance(value, (Mapping, list, tuple)))
+
+
 def read_text(text: str, fmt: str) -> Any:
-    """The data of ``text`` (``fmt``: ``"yaml"`` or ``"json"``). Raises :class:`DuplicateKeyError`, or the parser's own
-    error for text that is not of the format."""
+    """The data of ``text`` (``fmt``: ``"yaml"`` or ``"json"``). Raises :class:`DuplicateKeyError`,
+    :class:`NestedTooDeepError`, or the parser's own error for text that is not of the format."""
+    try:
+        data = _parse(text, fmt)
+    except RecursionError:  # the parsers follow the nesting by calling themselves
+        raise NestedTooDeepError from None
+    check_nesting(data)
+    return data
+
+
+def _parse(text: str, fmt: str) -> Any:
     if fmt == "json":
         data = json.loads(text)
         _check(_json_keys(text))

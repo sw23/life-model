@@ -719,6 +719,8 @@ class _Extractor:
                 **window(plan),
             )
             for plan in person.contribution_plans
+            # A payroll plan ends with the last job that has a payroll.
+            if plan.source != "payroll" or any(not job.retired and not job.self_employed for job in person.jobs)
         ]
         plans += [
             s.ContributionPlan(account=cast(str, self.item_id(account)), profit_pct=percent)
@@ -968,7 +970,7 @@ class _Extractor:
             # still changes the formula's benefit.
             job = pension.sponsoring_job() if pension.accrues_service else None
             fixed = pension.commencement_factor is not None and (not formula or job is None or job.retired)
-            if fixed:
+            if fixed or not formula:  # a stated benefit goes by no salary, whatever the job has recorded
                 formula, history, final_salary = False, None, None
             if history and final_salary == pension._final_average(history, pension.final_average_years):
                 final_salary = None
@@ -998,7 +1000,7 @@ class _Extractor:
                     benefit_multiplier_pct=None if fixed else pension.benefit_multiplier,
                     final_salary_annual=final_salary,
                     job=self.item_ids.get(id(pension.job)) or getattr(pension.job, "spec_id", None)
-                    if pension.job is not None
+                    if pension.job is not None and pension.job.unique_id in job_ids  # not a job that has ended
                     else None,
                     accrues_service=pension.accrues_service,
                     salary_history_annual=history,

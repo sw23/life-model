@@ -121,6 +121,13 @@ class TestFindingTexts(unittest.TestCase):
         again = self.bridge.parse('{"meta": {"name": "Test"},\n "meta": {"name": "Other"}}')
         self.assertIn("on line 1 and on line 2", again["findings"][0]["message"])
 
+    def test_text_nested_too_deep_is_a_finding(self):
+        parsed = self.bridge.parse("meta: " + "[" * 300 + "]" * 300)
+        self.assertIsNone(parsed["household"])
+        (finding,) = parsed["findings"]
+        self.assertEqual(finding["code"], "text")
+        self.assertIn("nested too deep", finding["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

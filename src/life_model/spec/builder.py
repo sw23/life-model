@@ -482,7 +482,7 @@ def build_household(
     model = create_model(
         spec, config=config, seed=seed, collect_data=collect_data, collect=collect, collect_positions=collect_positions
     )
-    return _populate(model, spec)
+    return _populate(model, spec, validated=check)
 
 
 def build_model(
@@ -601,9 +601,11 @@ COVERAGE_TERMS = (
 class _Builder:
     """Stateful helper that builds one spec into one model (see the module docstring for the order)."""
 
-    def __init__(self, model: LifeModel, spec: s.HouseholdSpec):
+    def __init__(self, model: LifeModel, spec: s.HouseholdSpec, *, validated: bool = False):
         self.model = model
         self.spec = spec
+        #: Whether the validator has looked at the spec (and has warned of what it finds).
+        self.validated = validated
         model.registries.keep_order = True  # the canonical order, by id
         self.family = Family(
             model,
@@ -622,6 +624,7 @@ class _Builder:
         builder = cls.__new__(cls)
         builder.model = built.model
         builder.spec = spec
+        builder.validated = True  # a live event is validated before it is built
         builder.family = built.family
         builder.built = built
         builder.default_country = spec.meta.default_country or built.model.default_country
@@ -896,6 +899,18 @@ class _Builder:
         if self.built.life_events is None:
             self.built.life_events = LifeEvents(self.model)
         return self.built.life_events
+
+    def schedule_events(self, life_events: list[Any]) -> None:
+        """Put compiled events on the schedule. The engine warns of one dated after the run where the validator has not
+        (``event_after_end``): without it, for a wedding of ``relationships``, in a model that ends before the spec."""
+        if not life_events:
+            return
+        schedule, meta = self.event_schedule(), self.spec.meta
+        end = meta.end_year if meta.end_year is not None else meta.start_year + 50
+        for life_event in life_events:
+            from_event = isinstance(getattr(life_event, "spec_source", None), s.EventBase)
+            reported = self.validated and from_event and life_event.year > end
+            schedule.add(life_event, warn_after_end=not reported)
 
     def build_account(self, person, person_spec: s.Person, account: Any):
         kind = account.kind
@@ -1511,11 +1526,7 @@ class _Builder:
                 now = marriage.year == self.model.start_year and marriage.month in (None, self.model.start_month)
                 self.marry(head, spouse, marriage, log_event=now)
 
-        life_events = ev.compile_events(self, timing)
-        if life_events:
-            schedule = self.event_schedule()
-            for life_event in life_events:
-                schedule.add(life_event)
+        self.schedule_events(ev.compile_events(self, timing))
         for p, i, item in each("accounts", lambda a: a.kind == "cash_reserve"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         return self.built
@@ -1568,11 +1579,11 @@ def populate_model(model: LifeModel, spec: s.HouseholdSpec, *, check: bool = Tru
         The agent handles; also stored as ``model.household``.
     """
     _check(spec, model.financial_config, check)
-    return _populate(model, spec)
+    return _populate(model, spec, validated=check)
 
 
-def _populate(model: LifeModel, spec: s.HouseholdSpec) -> BuiltHousehold:
-    built = _Builder(model, canonical(spec)).run()
+def _populate(model: LifeModel, spec: s.HouseholdSpec, *, validated: bool) -> BuiltHousehold:
+    built = _Builder(model, canonical(spec), validated=validated).run()
     model.household = built
     return built
 
