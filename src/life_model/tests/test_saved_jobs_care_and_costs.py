@@ -28,6 +28,22 @@ class TestAJob(SavedHouseholdCase):
                 forfeited = [e for e in model.ledger.entries if str(e.kind) == "forfeit"]
                 self.assertEqual(not forfeited, vested)
 
+    def test_a_job_that_began_in_the_year(self):
+        """Its pay so far is that of its own months, and the earlier job's wages stay in the person's income."""
+        change = event(
+            "change_job", "john", 2026, 5, job="job", stop=True, new_job=job(130_000, id="next", company="Bargain Ben")
+        )
+        john = person("John", "1984-06", jobs=[job(100_000, payroll={"withholding": "w4_default"})])
+        saved = self.assert_goes_on(household(john, end=2028, state="CA", events=[change]), 4, 6, 11, 14)
+        (now,), earlier = saved[11].people[0].jobs, saved[11].people[0].year_to_date
+        self.assertEqual((now.id, now.start_year, set(now.year_to_date.figures())), ("next", "2026-05", {"gross_pay"}))
+        self.assertEqual(
+            {(one.item, one.month) for one in earlier.income if one.type == "wages"},
+            {(None, month) for month in range(1, 6)},
+        )
+        self.assertEqual([one.employer for one in earlier.us.withheld], ["Example Analytics"])
+        self.assertIsNone(saved[14].people[0].jobs[0].start_year)
+
     def test_the_offering_of_a_stock_purchase_plan(self):
         """10% of 10,000 a month set aside for the September purchase, at 85% of the lower of March's price and
         September's."""

@@ -1001,9 +1001,7 @@ class _Extractor:
                     bonus_range_pct=bonus.range_pct if bonus is not None else None,
                     signon_bonus=bonus.signon if bonus is not None and not job._signon_paid else 0.0,
                     raises=sorted((y, p) for y, p in salary.raises.items() if y > self.start) or None,
-                    start_year=_year_or_month(job.start, first=True)
-                    if job.start is not None and job.start > (self.start, self.model.month)
-                    else None,
+                    start_year=self.job_start(job),
                     end_year=_year_or_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
                     years_of_service=self.years_of_service(job),
@@ -1018,6 +1016,17 @@ class _Extractor:
             )
         self.written_jobs.update(ids.values())
         return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
+
+    def job_start(self, job) -> "int | str | None":
+        """When the job starts, for one still to come or one that began in the course of a year under way (its pay so far is
+        that of the months since)."""
+        now = (self.start, self.model.month)
+        if job.start is not None and job.start > now:
+            return _year_or_month(job.start, first=True)
+        if not self.year_under_way:
+            return None
+        first = job.first_month_paid
+        return _ym((self.start, first)) if first > self.model.first_month_of_year else None
 
     @staticmethod
     def years_of_service(job) -> int | None:

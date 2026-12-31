@@ -24,6 +24,8 @@ from ..ledger import FlowKind
 from ..tax.income import IncomeType
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from .job import Job, Payroll
 
 __all__ = ["BusinessProfit", "PayArrangement", "Wages"]
@@ -63,10 +65,30 @@ class PayArrangement:
     #: The ``source`` of the pay's income entries.
     source: ClassVar[str]
 
-    def income_of(self, paid: "Payroll", months: int) -> dict[str, Any]:
-        """The income entry (:meth:`IncomeLedger.add <life_model.tax.income.IncomeLedger.add>`'s arguments) of each month
-        when the job ``paid`` that evenly over ``months`` of them."""
+    def income_of(self, paid: "Payroll") -> dict[str, Any]:
+        """The income entry of ``paid`` (:meth:`IncomeLedger.add <life_model.tax.income.IncomeLedger.add>`'s arguments), for a
+        run that goes on with a year."""
         raise NotImplementedError
+
+    def by_month(self, paid: "Payroll", months: "Sequence[int]") -> "dict[int, Payroll]":
+        """``paid`` in the ``months`` of a year under way as a job pays: evenly, but a bonus in its month (else the last)
+        with what the plans took of it."""
+        from .job import Payroll
+
+        bonus_month = self.job.salary.bonus_month if self.job.salary.bonus_month in months else months[-1]
+        plans = [part for part in paid.parts if part.by_pay]
+        of_pay = {name for plan in plans for name in plan.ITEMS}
+        whole = self.job.plan_pay_of(paid)
+        found = {}
+        for month in months:
+            bonus = paid.bonus if month == bonus_month else 0.0
+            paycheck = Payroll((paid.gross - paid.bonus) / len(months) + bonus, bonus, parts=paid.parts)
+            share = self.job.plan_pay_of(paycheck) / whole if whole else 0.0
+            items = {
+                name: amount * share if name in of_pay else amount / len(months) for name, amount in paid.items.items()
+            }
+            found[month] = Payroll(paycheck.gross, bonus, items, parts=paid.parts)
+        return found
 
     def one_time(self) -> float:
         """The part of this month's gross pay that is not a twelfth of the year's: the salary's bonus, in its
@@ -122,12 +144,12 @@ class Wages(PayArrangement):
             attributes=delta.breakdown(),
         )
 
-    def income_of(self, paid: "Payroll", months: int) -> dict[str, Any]:
+    def income_of(self, paid: "Payroll") -> dict[str, Any]:
         return {
             "income_type": IncomeType.WAGES,
-            "amount": paid.taxable_wages / months,
-            "fica_wages": paid.payroll_wages / months,
-            "attributes": {name: amount / months for name, amount in paid.breakdown().items() if amount},
+            "amount": paid.taxable_wages,
+            "fica_wages": paid.payroll_wages,
+            "attributes": {name: amount for name, amount in paid.breakdown().items() if amount},
         }
 
     def record_coverage(self, delta: "Payroll") -> None:
@@ -236,8 +258,8 @@ class BusinessProfit(PayArrangement):
             attributes={"bonus": bonus} if bonus else None,
         )
 
-    def income_of(self, paid: "Payroll", months: int) -> dict[str, Any]:
-        return {"income_type": IncomeType.SELF_EMPLOYMENT, "amount": paid.gross / months}
+    def income_of(self, paid: "Payroll") -> dict[str, Any]:
+        return {"income_type": IncomeType.SELF_EMPLOYMENT, "amount": paid.gross}
 
     def record_coverage(self, delta: "Payroll") -> None:
         self.job.record_coverage(delta.gross, kind="self_employment")

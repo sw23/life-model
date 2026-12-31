@@ -119,6 +119,11 @@ class TestTheYearsTaxes(SavedHouseholdCase):
 
 
 class TestTheYearsLimits(SavedHouseholdCase):
+    @staticmethod
+    def wages(spec: HouseholdSpec) -> "list | None":
+        income = spec.people[0].year_to_date.income or ()
+        return [entry for entry in income if entry.type == "wages"] or None
+
     def test_contributions_to_an_ira_and_an_hsa(self):
         accounts = [
             bank(50_000),
@@ -195,6 +200,9 @@ class TestTheYearsLimits(SavedHouseholdCase):
         john = person("John", "1984-06", [bank(), plan], jobs=[job(150_000, bonus_pct=10)])
         saved = self.assert_goes_on(household(john, end=2028), 4, 7, 11)
         self.assertEqual(saved[11].people[0].jobs[0].year_to_date.items["pretax"], 24_500)  # the 402(g) limit of 2026
+        # Up to the limit the pay stub gives each month's wages, March's with the bonus; from then on they are listed.
+        self.assertIsNone(self.wages(saved[4]))
+        self.assertEqual(len(self.wages(saved[11])), 11)
         loaded = us_profile(build_model(saved[11]).household.people["john"])
         self.assertEqual(loaded.elective_deferrals_ytd, 24_500)
 

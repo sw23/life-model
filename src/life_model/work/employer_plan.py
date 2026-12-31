@@ -34,7 +34,7 @@ add a group plan with no change here.
 """
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from .job import Job, Payroll
@@ -52,6 +52,10 @@ class PayPart:
     #: Where the part runs among the job's parts, lowest first. A part paid from the cash the earlier parts leave
     #: (:meth:`Payroll.cash_left <life_model.work.job.Payroll.cash_left>`) runs after them.
     order: int = 0
+    #: The names of the items the part gives a paycheck.
+    ITEMS: ClassVar[tuple[str, ...]] = ()
+    #: Whether its items are parts of the pay, so that a bonus has more of them (else the same each month).
+    by_pay: ClassVar[bool] = False
 
     def on_paycheck(self, job: "Job", paycheck: "Payroll", booked: "Payroll") -> "Payroll":
         """``paycheck`` with this part's items for the month (:meth:`Payroll.with_items
@@ -111,6 +115,7 @@ class EmployerPlan(PayPart):
     :attr:`account`. A country's plan subclasses it (the U.S. 401(k), a group plan on a registered account)."""
 
     order = 10
+    by_pay = True
 
     def __init__(self, account: Any):
         #: The account the plan contributes to.

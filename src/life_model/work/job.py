@@ -494,11 +494,8 @@ class Job(LifeModelAgent):
             figures["gross_pay"], figures.get("bonus", 0.0), dict(figures.get("items", {}))
         )
         if not self._income_of_paychecks():
-            months = self._months_so_far()
-            for month in months:
-                self.owner.income.add(
-                    **self.pay.income_of(paid, len(months)), source=self.pay.source, origin=self, month=month
-                )
+            for month, paycheck in self.pay.by_month(paid, self._months_so_far()).items():
+                self.owner.income.add(**self.pay.income_of(paycheck), source=self.pay.source, origin=self, month=month)
         figures = {**self._follows(paid), **figures}
         payroll_wages = figures["payroll_wages"]
         self._ytd_compensation = figures["plan_pay"]
@@ -524,10 +521,16 @@ class Job(LifeModelAgent):
 
     def _months_so_far(self) -> "range":
         """The months of the year before this one in which the job was the owner's."""
-        now, first = self.model.month, self.model.first_month_of_year
-        if self.start is not None and self.start[0] == self.model.year:
-            first = max(first, self.start[1])
-        return range(min(first, now - 1), now)
+        return range(min(self.first_month_paid, self.model.month - 1), self.model.month)
+
+    @property
+    def first_month_paid(self) -> int:
+        """The first month of this year, as far as the run knows it, that the job has paid in or can have."""
+        model, first = self.model, self.model.first_month_of_year
+        if self.start is not None and self.start[0] == model.year:
+            return max(first, self.start[1])
+        paid = [model.month + one.period - model.period for one in self.employer_pay.payments if one.job is self]
+        return min(paid, default=first)
 
     def _income_of_paychecks(self) -> list:
         """The owner's income entries of the year that are the job's paychecks."""
@@ -538,12 +541,15 @@ class Job(LifeModelAgent):
         paychecks (stock vests)."""
         beside = [e for e in self.owner.income.entries if e.origin is self and e.source != self.pay.source]
         stock = sum(e.fica_wages for e in beside)
-        plan_pay = next((pay for plan in self._plans if (pay := plan.plan_pay_so_far(paid)) is not None), paid.gross)
         return {
-            "plan_pay": plan_pay,
+            "plan_pay": self.plan_pay_of(paid),
             "payroll_wages": paid.payroll_wages + stock,
             "supplemental_wages": self._regular_and_supplemental(paid)[1] + stock,
         }
+
+    def plan_pay_of(self, paid: "Payroll") -> float:
+        """The plan pay of the paychecks added up in ``paid``: the first plan's that has one, else the gross pay."""
+        return next((pay for plan in self._plans if (pay := plan.plan_pay_so_far(paid)) is not None), paid.gross)
 
     def income_follows(self) -> bool:
         """Whether the owner's income of the year's paychecks is what :meth:`resume_year` books from :meth:`year_so_far`."""
@@ -552,11 +558,10 @@ class Job(LifeModelAgent):
         months = self._months_so_far()
         if not gross or not booked or any(entry.month not in months for entry in booked):
             return False
-        even = self.pay.income_of(
-            self._paid_so_far(gross, figures.get("bonus", 0.0), figures.get("items", {})), len(months)
-        )
+        paid = self._paid_so_far(gross, figures.get("bonus", 0.0), figures.get("items", {}))
         terms = self.income_source()[1] or {}
-        for month in months:
+        for month, paycheck in self.pay.by_month(paid, months).items():
+            follows = self.pay.income_of(paycheck)
             found: dict[str, float] = {"amount": 0.0, "fica_wages": 0.0}
             for entry in (entry for entry in booked if entry.month == month):
                 attributes = dict(entry.attributes or {})
@@ -566,9 +571,9 @@ class Job(LifeModelAgent):
                     if not isinstance(value, str):
                         found[name] = found.get(name, 0.0) + value
             expected = {
-                **even.get("attributes", {}),
-                "amount": even["amount"],
-                "fica_wages": even.get("fica_wages", 0.0),
+                **follows.get("attributes", {}),
+                "amount": follows["amount"],
+                "fica_wages": follows.get("fica_wages", 0.0),
             }
             if any(abs(found.get(name, 0.0) - expected.get(name, 0.0)) > _SAME for name in found.keys() | expected):
                 return False
