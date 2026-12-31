@@ -192,7 +192,7 @@ class TestStates(_Household):
         # Kim, born in June 1961, dies in May or in June of 2026; Lee is 70.
         for state, lines, amount in (
             ("AZ", "deduction", 2100), ("CA", "credits", 158), ("GA", "subtractions", 30000), ("IL", "deduction", 1000),
-            ("IN", "deduction", 1000), ("MA", "deduction", 700), ("MD", "subtractions", 41200), ("MO", "deduction", 1650),
+            ("IN", "deduction", 1000), ("MA", "deduction", 700), ("MD", "subtractions", 40600), ("MO", "deduction", 1650),
             ("NJ", "deduction", 1000), ("VA", "deduction", 800),
         ):  # fmt: skip
             with self.subTest(state=state):

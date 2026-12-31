@@ -205,6 +205,6 @@ class Medicare(PublicHealthCoverage):
             "<b>Medicare</b><ul>"
             f"<li>Person: {self.person.name}</li>"
             f"<li>Eligible: {self.is_eligible}</li>"
-            f"<li>This year's premiums: ${self.stat_medical_costs:,.0f}</li>"
+            f"<li>This year's premiums: {self.model.format_money(self.stat_medical_costs)}</li>"
             "</ul>"
         )

@@ -99,7 +99,7 @@ class TestToolBodies(unittest.TestCase):
         self.assertFalse(server.explain_year(1990, example="married_homeowners")["ok"])
 
     def test_schema_and_examples(self):
-        self.assertEqual(server.get_schema()["schema"]["title"], "HouseholdSpec")
+        self.assertEqual(server.get_schema("all")["schema"]["title"], "HouseholdSpec")
         listing = server.list_examples(include_spec=True)
         self.assertIn("stochastic", listing["scenarios"])
         row = next(r for r in listing["examples"] if r["name"] == "single_renter")

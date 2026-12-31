@@ -1258,6 +1258,19 @@ class _Extractor:
             out.append(s.UnpaidBills(kind="unpaid_bills_debt", balance=person.debt))
         return out
 
+    def _upfront_insurance(self, mortgage) -> dict:
+        """The fields for what was paid at once for the insurance of ``mortgage``, while some of it may still count: not a
+        guarantee fee of an earlier year."""
+        premium = mortgage.upfront_insurance
+        if premium is None or premium.ended is not None:
+            return {}
+        if premium.months != 1:
+            return {"upfront_insurance": premium.amount}
+        paid = premium.paid or mortgage.borrowed
+        if paid is not None and paid[0] < self.model.year:
+            return {}
+        return {"upfront_insurance": premium.amount, "upfront_insurance_kind": "guarantee_fee"}
+
     def housing(self, person) -> list:
         out: list = []
         for index, home in enumerate(person.homes_in_order):
@@ -1282,6 +1295,7 @@ class _Extractor:
                 mortgage = s.Mortgage(
                     pmi=m.pmi,
                     pmi_monthly=m.pmi_monthly,
+                    **self._upfront_insurance(m),
                     appraised_value=m.appraised_value,
                     escrow_monthly=m.escrow_monthly if not self.stepped else None,
                     rate_compounding=m.rate_compounding,

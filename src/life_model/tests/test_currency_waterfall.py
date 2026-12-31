@@ -103,8 +103,10 @@ class TestAZZResidentWithAZYDBank(unittest.TestCase):
         self.assertEqual((self.zzd.balance, self.zyd.balance), (0.0, 67_520.0))
         self._step_to(2027, 2)
         spent = self._rows(from_account=bank, sink="living expenses", year=2027, month=1)
-        self.assertAlmostEqual(spent.amount.sum(), 2_500 * 2 / 0.99, places=6)
+        self.assertAlmostEqual(spent.amount.sum(), 2_500 * 2, places=6)
         self.assertEqual(set(spent.currency), {"ZYD"})
+        spread = self._rows(from_account=bank, kind="fx_cost", year=2027, month=1)
+        self.assertAlmostEqual(spread.amount.sum(), 2_500 * 2 / 0.99 - 2_500 * 2, places=6)
         self.assertAlmostEqual(self.zyd.balance, 67_520 + 3_960 - 2_500 * 2 / 0.99, places=6)
 
     def test_the_zz_balance_is_held_back_then_paid_from_the_zyd_bank(self):

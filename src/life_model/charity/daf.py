@@ -120,34 +120,46 @@ class DonorAdvisedFund(Investment):
         self.contributions_by_currency = {}
         funds.register(successor, self)
 
+    def _converted(self, amount: float, currency: str, into: str) -> float:
+        """``amount`` of ``currency`` in ``into`` at this month's rate."""
+        return amount if currency == into else cast(LifeModel, self.person.model).fx.convert(amount, currency, into)
+
     def contribute(self, amount: float) -> float:
-        """Contribute to DAF from person's bank account (creates tax deduction)
+        """Contribute to DAF from person's bank account (creates tax deduction). The exchange spread of a bank in
+        another currency than the fund's is a cost beside the gift.
 
         Args:
-            amount: Amount to contribute
+            amount: Amount to contribute, in the donor's currency
 
         Returns:
-            Amount actually contributed
+            Amount actually contributed, in the donor's currency
         """
+        model, currency = cast(LifeModel, self.person.model), self.person.currency
+        # Where a conversion costs a spread, the banks pay the fund in its own currency, so that each converts only what
+        # it has in another one. Without a spread it is the same money in either, and the donor's needs no rounding.
+        paid_in = self.currency if model.multi_currency and model.fx.cost_pct else currency
+        wanted = self._converted(amount, currency, paid_in)
         # Withdraw from person's bank account
         # Note: deduct_from_bank_accounts returns amount that COULD NOT be deducted
         remaining_balance = self.person.deduct_from_bank_accounts(
-            amount, kind=FlowKind.GIFT, sink=f"{self.fund_name} donor-advised fund", cause="DAF contribution"
+            wanted,
+            kind=FlowKind.GIFT,
+            sink=f"{self.fund_name} donor-advised fund",
+            cause="DAF contribution",
+            currency=paid_in,
         )
-        amount_withdrawn = amount - remaining_balance
+        amount_withdrawn = amount - self._converted(remaining_balance, paid_in, currency)
 
         if amount_withdrawn > 0:
             # The deduction keys off cash actually leaving the person's accounts.
-            self.balance += amount_withdrawn
+            self.balance += self._converted(amount_withdrawn, currency, self.currency)
             self.stat_contributions_this_year += amount_withdrawn
-            currency = self.person.currency
             self.contributions_by_currency[currency] = (
                 self.contributions_by_currency.get(currency, 0.0) + amount_withdrawn
             )
             self.stat_total_contributions += amount_withdrawn
-            model = cast(LifeModel, self.person.model)
-            event = f"{self.person.name} contributed {model.format_money(amount_withdrawn)} to {self.fund_name} DAF"
-            model.event_log.add(Event(event))
+            money = model.format_money(self.person.in_reporting(amount_withdrawn, currency))
+            model.event_log.add(Event(f"{self.person.name} contributed {money} to {self.fund_name} DAF"))
 
         return amount_withdrawn
 
@@ -171,7 +183,10 @@ class DonorAdvisedFund(Investment):
         # Log distribution event
         model = cast(LifeModel, self.person.model)
         model.event_log.add(
-            Event(f"{self.fund_name} DAF distributed {model.format_money(actual_distribution)} to charity")
+            Event(
+                f"{self.fund_name} DAF distributed "
+                f"{model.format_money(self.person.in_reporting(actual_distribution, self.currency))} to charity"
+            )
         )
 
         return actual_distribution

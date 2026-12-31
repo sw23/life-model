@@ -39,11 +39,12 @@ def in_dollars(model: "LifeModel", amount: float, currency: str | None) -> float
 
 def booked_in_dollars(model: "LifeModel", amount: float, by_currency: "dict[str, float] | None") -> float:
     """An agent's year total ``amount`` in dollars, from ``by_currency``, the same total by the currency each part was
-    booked in: one currency converts ``amount`` itself (a dollar total is returned as it is), several convert each
-    part. Without a record the amount is taken to be in dollars."""
+    booked in. With more than one currency in the model each part is converted (``amount`` may then be in another one,
+    such as the reporting currency); with one, ``amount`` itself (a dollar total is returned as it is). Without a record
+    the amount is taken to be in dollars."""
     if not by_currency:
         return amount
-    if len(by_currency) == 1:
+    if not model.multi_currency:
         return in_dollars(model, amount, next(iter(by_currency)))
     return sum(in_dollars(model, part, currency) for currency, part in by_currency.items())
 
@@ -216,7 +217,8 @@ def _gifts(members: "list[Person]") -> tuple[float, float, float]:
         for donation in member.donations:
             public += in_dollars(model, donation.get_tax_deduction_amount(), getattr(donation, "cash_currency", None))
             given = getattr(donation, "get_property_deduction_amount", lambda: 0.0)()
-            prop += booked_in_dollars(model, given, getattr(donation, "property_by_currency", None))
+            if given:  # (none for a gift to somebody who is no charity)
+                prop += booked_in_dollars(model, given, getattr(donation, "property_by_currency", None))
     return cash, public, prop
 
 

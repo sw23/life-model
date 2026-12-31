@@ -1084,6 +1084,8 @@ Builds: `Mortgage`.
 | `escrow_monthly` | number (optional) | money/month | — | `Mortgage.escrow_monthly` | Escrow included in payment_monthly (subtracted: the home's expenses pay tax and insurance). |
 | `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the loan carries no private mortgage insurance (already cancelled, lender-paid). A refinance event keeps it false unless its own pmi is true. |
 | `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The statement's PMI premium (instead of the configured rate times the balance). PMI ends at 80% of the home's original value (by request; see appraised_value), 78% by the original schedule, or the term's midpoint. A refinance event ends this premium: the new loan's is the configured rate. |
+| `upfront_insurance` | number (optional) | money | — | `Mortgage.upfront_insurance` | What was paid at once for the loan's insurance when it was made, in cash or added to the loan (in the U.S. the FHA's upfront premium, private insurance paid at closing, or a VA or USDA fee). It moves no money: a U.S. return that itemizes deducts it from 2026, as upfront_insurance_kind says. Unset on a purchase whose loan pays its own fee: a fee at the rate of a program (FHA, VA or USDA) is deducted as mortgage insurance. 0: the fee is a charge of the lender, which is not. |
+| `upfront_insurance_kind` | `"premium"` \\| `"guarantee_fee"` (optional) |  | — | `Mortgage.upfront_insurance_kind` | 'premium' (unset): for the months after it, deducted over 84 months from the month of the loan, or its term when that is shorter (the FHA's, or private insurance). 'guarantee_fee': a VA funding fee or a USDA guarantee fee, deducted in the year it is paid. |
 | `appraised_value` | number (optional) | money | — | `Mortgage.appraised_value` | What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured against it instead of purchase_price. A refinance event sets it to the home's value. |
 
 ## OriginalSchedule
@@ -1586,7 +1588,7 @@ Builds: `EstimatedPayments`.
 | `person` | string |  | **required** |  | Who pays them. |
 | `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
 | `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
-| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year. A household saved during a run has that of its last return. |
+| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has that of its last return. |
 | `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
 
 ## MarryEvent
@@ -1958,6 +1960,8 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `cash_out` | number | money | `0.0` |  | Cash taken out above the balance. |
 | `cash_out_for_improvements` | boolean |  | `False` |  | The cash-out pays for improvements to the home (acquisition debt: its interest is deductible). |
 | `pmi` | boolean (optional) |  | — |  | Whether a mortgage's new loan carries private mortgage insurance while it is over 80% of the home's value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled (pmi: false) and the new one needs it; false for a lender-paid policy. |
+| `upfront_insurance` | number (optional) | money | — |  | The part of costs paid at once for the insurance of a mortgage's new loan (in the U.S. the FHA's upfront premium, or the VA's 0.5% on a loan that lowers the rate). Unset: none of the costs is insurance. |
+| `upfront_insurance_kind` | `"premium"` \\| `"guarantee_fee"` (optional) |  | — |  | 'premium' (unset): for the months after it, deducted over 84 months from the month of the loan, or its term when that is shorter (the FHA's, or private insurance). 'guarantee_fee': a VA funding fee or a USDA guarantee fee, deducted in the year it is paid. |
 
 ## MortgageRenewalEvent
 

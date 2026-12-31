@@ -277,18 +277,18 @@ class TestAHealthWaitingPeriod(unittest.TestCase):
 
     def test_no_coverage_during_the_wait(self):
         """However the move happens, July to September are uncovered and October to December cost 100 ZZD each:
-        **300 ZZD**."""
+        **300 ZZD**, $75."""
         for form in self.FORMS:
             self.doCleanups()
             with self.subTest(form):
                 _, coverage, switched = self._run(form=form)
                 self.assertEqual(switched.details["coverage_gap_months"], 3)
                 self.assertNotIn("bridge_months", switched.details)
-                self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
+                self.assertAlmostEqual(coverage.stat_medical_costs, 75.0, places=6)
 
     def test_a_bridge_plan_covers_the_gap(self):
         """The bridge plan charges July to September, 3 x 150 = **450 ZZD**, and the public premium starts in October:
-        **300 ZZD**."""
+        **300 ZZD**. In dollars, $112.50 and $75."""
         for form in self.FORMS[:2]:
             self.doCleanups()
             with self.subTest(form):
@@ -296,8 +296,8 @@ class TestAHealthWaitingPeriod(unittest.TestCase):
                 self.assertEqual(switched.details["bridge_months"], 3)
                 (bridge,) = [a for a in model.agents if isinstance(a, BridgeCoverage)]
                 self.assertEqual(bridge.charged, 3)
-                self.assertAlmostEqual(bridge.stat_medical_costs, 450.0, places=6)
-                self.assertAlmostEqual(coverage.stat_medical_costs, 300.0, places=6)
+                self.assertAlmostEqual(bridge.stat_medical_costs, 112.5, places=6)
+                self.assertAlmostEqual(coverage.stat_medical_costs, 75.0, places=6)
 
     def test_a_system_that_covers_abroad_leaves_no_gap(self):
         health = ZZHealthSystem()
