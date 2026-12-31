@@ -1525,8 +1525,8 @@ of both spouses:
   dependant, and can split the pension of the months they were married in. The 2027 amounts the CRA marks as proposed are used as published.
 - *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
-  employer (the same `company`) share its CPP and EI maximums and the month's CPP exemption, but income tax is withheld from
-  each as if it were the only one, so a balance is due in April.
+  employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
+  withheld on the two together. Two employers each withhold on their own pay, with the basic claim, so tax is due in April.
   Instalments follow the prior-year option.
 - *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
   monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
