@@ -33,7 +33,12 @@ from ....model import Event, EventKind
 from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeType
-from ..accounts import INHERITED_ACCOUNT_YEARS, US_INHERITED_PRETAX, US_INHERITED_ROTH
+from ..accounts import (
+    INHERITED_ACCOUNT_YEARS,
+    INHERITED_PRETAX_YEARS,  # noqa: F401 (another name of the years, importable here)
+    US_INHERITED_PRETAX,
+    US_INHERITED_ROTH,
+)
 from ..income_rules import OTHER_UNTAXED_DISTRIBUTIONS
 from .traditional_ira import Form8606Basis
 
