@@ -227,27 +227,39 @@ def return_contributions(member: Any, year: int, profit: float, law: CATaxYear) 
     withheld = payments.contributions if payments is not None else {}
     if not withheld and profit <= 0:
         return ReturnContributions()
-    slips: dict[int, float] = {}
-    for job in member.jobs:
-        if job.jurisdiction.country == "CA" and not job.self_employed:
-            wages = member.model.fx.convert(job.payroll_wages_in(year), job.currency, "CAD")
-            slips[id(job.employer_pay)] = slips.get(id(job.employer_pay), 0.0) + wages
+    months = _pensionable(member, year, law)
+    paid = [] if payments is None else payments.wages(member.model, year)
     return settle_contributions(
-        slips=tuple(slips.values()),
+        slips=tuple(sum(by_month.get(month, 0.0) for month in months) for by_month in paid),
+        insurable=sum(sum(by_month.values()) for by_month in paid),
         cpp=withheld.get(CPP, 0.0),
         cpp2=withheld.get(CPP2, 0.0),
         ei=withheld.get(EI, 0.0),
         profit=profit,
         law=law.payroll,
-        months=_pensionable(member, year, law),
+        months=len(months),
+        profit_share=_months_by_age(member, year, law) / MONTHS,
     )
 
 
-def _pensionable(member: Any, year: int, law: CATaxYear) -> int:
-    """How many months of ``year`` CPP applies to: through the month of a death in it (Schedule 8, Part 2)."""
+def _pensionable(member: Any, year: int, law: CATaxYear) -> range:
+    """The months of ``year`` CPP applies to: through the month of a death in it (Schedule 8, Part 2)."""
     months = pensionable_months(member.birth_year, member.birth_month, year, law.payroll)
-    last = member.death_period[1] if _died_in(member, year) else MONTHS
-    return sum(month <= last for month in months)
+    return range(months.start, min(months.stop, _last_month(member, year) + 1))
+
+
+def _months_by_age(member: Any, year: int, law: CATaxYear) -> int:
+    """How many months of ``year`` CPP applies to by ``member``'s age, a death in the year aside (Schedule 8, Part 4, note 1).
+    Somebody who died before the month of the last birthday did not reach that age."""
+    months = pensionable_months(member.birth_year, member.birth_month, year, law.payroll)
+    if months and months.stop - 1 > _last_month(member, year):
+        return MONTHS + 1 - months.start
+    return len(months)
+
+
+def _last_month(member: Any, year: int) -> int:
+    """The last month of ``year`` that ``member`` lived in."""
+    return member.death_period[1] if _died_in(member, year) else MONTHS
 
 
 def _periodic(entry: Any) -> bool:

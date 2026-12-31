@@ -549,7 +549,7 @@ class CATaxSystem(TaxSystemDefaults):
                     item.wages
                 )
                 payments.by_employer.append(
-                    Withheld(job.employer_pay, model.month, item.name, cad(item.employee), cad(item.wages))
+                    Withheld(job.employer_pay, job, model.month, item.name, cad(item.employee), cad(item.wages))
                 )
 
     def withholds_at_payment(self, payer: Any, person: Any, category: str) -> bool:

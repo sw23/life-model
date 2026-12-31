@@ -192,10 +192,11 @@ class ACBPools(PoolBasis):
 
 @dataclass(frozen=True)
 class Withheld:
-    """One contribution an employer withheld (``employer``: the record its jobs share), in CAD: its item ``name``, the
-    ``month``, the ``amount`` and the ``wages`` it was figured on."""
+    """One contribution an employer withheld (``employer``: the record its jobs share) from a payment for ``job``, in CAD: its
+    item ``name``, the ``month``, the ``amount`` and the ``wages`` it was figured on."""
 
     employer: Any
+    job: Any
     month: int
     name: str
     amount: float
@@ -218,6 +219,24 @@ class CAPayments:
     def employer_wages(self, employer: Any, name: str, months: range) -> float:
         """The wages ``employer`` withheld the contribution ``name`` on in ``months``."""
         return sum(w.wages for w in self.by_employer if w.employer is employer and w.name == name and w.month in months)
+
+    def wages(self, model: Any, year: int) -> list[dict[int, float]]:
+        """What each employer that withheld a contribution paid in ``year``, the current one: its payroll wages by month, in
+        CAD at the rate of each month. A job counts when something was withheld from its pay for this person, so whoever
+        inherits the job of somebody who dies has none of its wages."""
+        if year != model.year:
+            return []
+        jobs = {id(one.job) for one in self.by_employer}
+        paid = []
+        for employer in {id(one.employer): one.employer for one in self.by_employer}.values():
+            by_month: dict[int, float] = {}
+            for payment in employer.payments:
+                if id(payment.job) in jobs:
+                    month = model.month - (model.period - payment.period)
+                    wages = model.fx.convert(payment.payroll_wages, payment.job.currency, "CAD", when=(year, month))
+                    by_month[month] = by_month.get(month, 0.0) + wages
+            paid.append(by_month)
+        return paid
 
 
 @dataclass

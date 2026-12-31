@@ -62,6 +62,11 @@ class EmployerPay:
         self._this_year().append(payment)
         return payment
 
+    @property
+    def payments(self) -> tuple[EmployerPayment, ...]:
+        """The year's payments so far."""
+        return tuple(self._this_year())
+
     def before(self, payment: EmployerPayment | None = None, *, currency: str | None = None) -> PaidBefore:
         """The year's payments made before ``payment`` (all of them when it is None or not recorded this year), in
         ``currency`` at this month's rate (default: as paid)."""

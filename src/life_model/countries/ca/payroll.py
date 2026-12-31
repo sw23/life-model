@@ -145,10 +145,15 @@ def settle_contributions(
     profit: float,
     law: CAPayrollYear,
     months: int = MONTHS,
+    insurable: float | None = None,
+    profit_share: float = 1.0,
 ) -> ReturnContributions:
-    """Schedule 8 and the EI overpayment: ``slips`` are each employer's pensionable (and insurable) wages for the year,
-    ``cpp``, ``cpp2`` and ``ei`` what was withheld, and ``profit`` the net business income. For a year CPP applies to in
-    part (``months``), the wages and profit are prorated. EI premiums on small earnings are refunded (Form T2204)."""
+    """Schedule 8 and the EI overpayment: ``slips`` are each employer's pensionable wages (box 26: those paid in a month CPP
+    applies to) and ``insurable`` the year's insurable wages (the slips' by default), ``cpp``, ``cpp2`` and ``ei`` what was
+    withheld, and ``profit`` the net business income. For a year CPP applies to in part (``months``), the maximums and the
+    exemption are prorated (Schedule 8, Part 2), and the wages are not. ``profit_share`` is the part of ``profit`` that
+    counts: it is prorated for the ages CPP starts and ends at, not for a death (Parts 4 and 5, notes 1 and 2). EI premiums on
+    small earnings are refunded (Form T2204)."""
     share = months / MONTHS
     ympe, yampe = law.cpp_ympe * share, law.cpp2_yampe * share
     exemption = law.cpp_basic_exemption * share
@@ -157,7 +162,7 @@ def settle_contributions(
     both = base_rate + additional_rate
 
     # Part 3: employment
-    pensionable = min(yampe, sum(min(slip, law.cpp2_yampe) for slip in slips) * share)
+    pensionable = min(yampe, sum(min(slip, law.cpp2_yampe) for slip in slips))
     second_wages = max(0.0, pensionable - ympe)
     wages = max(0.0, pensionable - second_wages - exemption)
     required = (wages * base_rate, wages * additional_rate, second_wages * second_rate)
@@ -166,7 +171,7 @@ def settle_contributions(
     base, additional, second = required if refund else actual
 
     # Part 5 (Part 4 when there is no employment): self-employment, on the earnings employment left
-    earned = max(0.0, profit) * share
+    earned = max(0.0, profit) * profit_share
     unused_exemption = max(0.0, exemption - pensionable)
     ceiling = ympe - exemption
     first_wages = min(earned, max(0.0, ceiling - (base + additional) / both))
@@ -178,10 +183,10 @@ def settle_contributions(
     own_base = 2 * base_rate * first_wages
     own_enhanced = 2 * additional_rate * first_wages + 2 * second_rate * own_second
 
-    insurable = min(law.ei_max_insurable_earnings, sum(slips))
-    ei_required = insurable * pct(law.ei_employee_rate_pct)
+    insured = min(law.ei_max_insurable_earnings, sum(slips) if insurable is None else insurable)
+    ei_required = insured * pct(law.ei_employee_rate_pct)
     # Form T2204: what is above the required premium, or above the earnings over the refund level if that is more.
-    ei_refund = min(ei, max(0.0, ei - ei_required, ei - max(0.0, insurable - law.ei_refund_earnings)))
+    ei_refund = min(ei, max(0.0, ei - ei_required, ei - max(0.0, insured - law.ei_refund_earnings)))
     return ReturnContributions(
         cpp_credit_base=base,
         ei_credit_base=ei - ei_refund,
