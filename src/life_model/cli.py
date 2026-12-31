@@ -15,7 +15,7 @@ Subcommands (``life-model <command> --help`` for the flags)::
     life-model compare SPEC (--change CHANGE.yaml | --set PATH=VALUE)... [--montecarlo N]
     life-model montecarlo SPEC [--n 1000] [--seed N] [--out DIR]
     life-model migrate FILE... [--write | --output FILE]   # a spec file of an earlier format
-    life-model schema
+    life-model schema [SECTION | --index]
     life-model examples [--show NAME | --copy NAME DEST]
     life-model mcp                      # stdio MCP server (needs the 'mcp' extra)
 
@@ -475,14 +475,26 @@ def _montecarlo(args: argparse.Namespace) -> tuple[dict, str]:
 
 
 def _schema_add(parser: argparse.ArgumentParser) -> None:
-    pass
+    parser.add_argument(
+        "section",
+        nargs="?",
+        help="one part of the schema: a field (meta, accounts), a kind (accounts.roth_ira, events.retire) or a model "
+        "(Person). Default: all of it",
+    )
+    parser.add_argument("--index", action="store_true", help="list the sections, with a line for each")
 
 
 def _schema(args: argparse.Namespace) -> tuple[dict, str]:
-    from .spec import json_schema
-
-    schema = json_schema()
-    return {"schema": schema}, json.dumps(schema, indent=2)
+    if args.index:
+        if args.section:
+            raise api.InputError("--index lists every section: leave SECTION out")
+        payload = api.schema("index")
+        lines = []
+        for group, sections in payload["sections"].items():
+            lines += [f"{group}:", *(f"  {name}: {line}" for name, line in sections.items())]
+        return payload, "\n".join(lines)
+    payload = api.schema(args.section)
+    return payload, json.dumps(payload if "section" in payload else payload["schema"], indent=2)
 
 
 def _examples_add(parser: argparse.ArgumentParser) -> None:

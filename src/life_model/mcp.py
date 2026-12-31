@@ -18,7 +18,7 @@ Tools (thin wrappers over :mod:`life_model.api`; no simulation logic lives here)
   the deltas (and Monte Carlo success rates with ``montecarlo=N``);
 * ``explain_year``: the markdown account of one simulated year;
 * ``reconcile_household``: a simulated year against the household's filed return and statements;
-* ``get_schema``: the household spec JSON Schema;
+* ``get_schema``: the household spec JSON Schema, a section at a time;
 * ``list_examples``: the shipped synthetic examples (optionally with their YAML) and the scenarios.
 
 Every tool that takes a household takes it as exactly one of ``spec`` (an object or YAML/JSON text),
@@ -55,7 +55,7 @@ from . import __version__, api
 SERVER_NAME = "life-model"
 INSTRUCTIONS = (
     "Simulate a household's finances year by year from a household spec (YAML/JSON; get_schema for "
-    "the format, list_examples for synthetic examples). Validate first, then run, explain a year, or "
+    "the format, a section at a time, list_examples for synthetic examples). Validate first, then run, explain a year, or "
     "compare a change. Rates are percentages (4.5 = 4.5%); every flow says _annual or _monthly. "
     "Never invent balances: ask for the statement values that are missing."
 )
@@ -337,11 +337,20 @@ def reconcile_household(
     return _call(body)
 
 
-def get_schema() -> dict[str, Any]:
-    """The household spec JSON Schema (the input format of every other tool)."""
-    from .spec import json_schema
-
-    return _call(lambda: {"schema": json_schema()})
+def get_schema(
+    section: Annotated[
+        str | None,
+        Field(
+            description="One part of the schema: a name from the index, such as 'meta', 'accounts', 'Person', "
+            "'accounts.roth_ira' (an account kind) or 'events.retire' (an event). Without it, the index: the sections "
+            f"with a line for each. '{api.WHOLE_SCHEMA}' is the whole schema, several hundred thousand characters."
+        ),
+    ] = None,
+) -> dict[str, Any]:
+    """The household spec's JSON Schema (the input format of every other tool), a section at a time: call it without
+    arguments for the index of the sections, then with the name of each one you need. A section has the JSON Schema of a
+    field or a model (each field with its description and unit) and, in refers_to, the sections its $refs are in."""
+    return _call(lambda: api.schema("index" if section is None else section))
 
 
 def list_examples(

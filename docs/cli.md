@@ -185,8 +185,22 @@ replaces a file that is already there. Comments are kept. With `--json`, `files`
 
 ### `schema`
 
-`life-model schema` prints the household spec's JSON Schema: the input schema of every function
-and tool on this page.
+`life-model schema [SECTION | --index]`
+
+Prints the household spec's JSON Schema: the input schema of every function and tool on this page. All of it is several
+hundred thousand characters, so it can also be read in parts. `--index` lists the sections with a line for each, and `SECTION`
+prints one:
+
+- a field: `meta`, `economy`, `people`, `events`, or a field of a person that holds more than a plain value (`accounts`,
+  `jobs`, `spending`);
+- one kind of a list that has several, as `list.kind`: `accounts.roth_ira`, `events.retire`, `debts.car`,
+  `insurance.ltc`; the kind alone will do when no other list has it (`retire`);
+- a model by its name: `Person`, `Mortgage`, `Payroll`.
+
+A section has `schema` (the JSON Schema of the field with the models it holds, or of the model: every field with its
+description and unit, `x-unit`) and `refers_to`: the sections that its `$ref`s to other models are in, with a line for
+each. An unknown name exits 2 and suggests the nearest ones. In Python: `life_model.spec.json_schema()`,
+`schema_index()` and `schema_section(name)`.
 
 ### `examples`
 
@@ -229,7 +243,8 @@ Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_y
 summaries (each with its `yearly` rows), `deltas` (`total_taxes` is null, never 0, when a run has no tax column),
 `montecarlo` and, when the change makes no difference, `note`; `montecarlo` has `summary` (`trials`, `dollars`, `years`,
 `success_rate`, `success_definition`, `final_net_worth` percentiles, `trials_differ`) and `files`;
-`schema` has `schema`; `examples` has `examples` and `scenarios`. Every success also lists the
+`schema` has `schema`, with a section also `section` and `refers_to`, and with `--index` only `sections` (a mapping of
+each group's sections to their lines); `examples` has `examples` and `scenarios`. Every success also lists the
 validator and engine `warnings` raised while running.
 
 ## Python functions
@@ -250,6 +265,7 @@ mc = api.run_montecarlo("my-models/h.yaml", n=500, scenario="stochastic", seed=7
 print(api.montecarlo_summary(mc)["success_rate"])
 report = life_model.reconcile("my-models/h.yaml", 2025)  # ReconciliationReport
 print(report.to_markdown())
+print(api.schema("accounts.roth_ira")["schema"])  # one section of the spec's JSON Schema
 ```
 
 A spec argument may be a `HouseholdSpec`, a dict, YAML/JSON text or a path. `run`, `explain`,
@@ -278,7 +294,7 @@ claude mcp add life-model -- life-model mcp       # Claude Code; or python -m li
 | `compare_change` | Base vs changed run (`change` merge patch and/or `sets`), deltas, optional `montecarlo`. |
 | `explain_year` | The markdown account of one year. |
 | `reconcile_household` | A simulated year against the actual records (`actuals` / `actuals_path`, or the spec's). |
-| `get_schema` | The household spec JSON Schema. |
+| `get_schema` | The household spec JSON Schema in parts (see [`schema`](#schema)): without arguments the index (`sections`), with `section` one of them, and with `section: "all"` the whole schema, several hundred thousand characters. |
 | `list_examples` | The example specs (`include_spec` for their YAML) and the scenarios. |
 
 Each tool takes the household as exactly one of `spec` (an object or YAML/JSON text), `spec_path`
