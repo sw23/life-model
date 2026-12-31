@@ -480,22 +480,28 @@ def extremes(result: "RunResult") -> dict[str, Any]:
     return out
 
 
+def _spec_field(item: Any, name: str) -> Any:
+    """Field ``name`` of a part of a spec, or of a loaded result's spec, which is plain data."""
+    return item.get(name) if isinstance(item, Mapping) else getattr(item, name, None)
+
+
 def _all_retired_year(spec: Any) -> int | None:
     """The year the last person with a job (or business) reaches ``retirement_age``, from the spec (events
     that retire someone early are not considered); None without a spec or without workers."""
-    people = getattr(spec, "people", None)
-    meta = getattr(spec, "meta", None)
+    people = _spec_field(spec, "people")
+    meta = _spec_field(spec, "meta")
     if not people or meta is None:
         return None
     years = []
     for person in people:
-        if not person.jobs:
+        if not _spec_field(person, "jobs"):
             continue
-        if person.birth is not None:
-            birth_year, birth_month = (int(part) for part in person.birth.split("-"))
+        birth = _spec_field(person, "birth")
+        if birth is not None:
+            birth_year, birth_month = (int(part) for part in birth.split("-"))
         else:
-            birth_year, birth_month = meta.start_year - person.age, 1
-        months = birth_year * 12 + (birth_month - 1) + round(person.retirement_age * 12)
+            birth_year, birth_month = _spec_field(meta, "start_year") - _spec_field(person, "age"), 1
+        months = birth_year * 12 + (birth_month - 1) + round(_spec_field(person, "retirement_age") * 12)
         years.append(months // 12)
     return max(years) if years else None
 
