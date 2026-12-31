@@ -328,6 +328,7 @@ tax_years:
         annual_limit: 8000
         lifetime_limit: 40000
         carry_forward_max: 8000
+        first_opening_year: 2023  # an arrangement entered into after March 31, 2023: CRA, "FHSA application package"
         opening_age: 18
         maximum_participation_years: 15
         closing_age: 71
@@ -659,6 +660,7 @@ tax_years:
         annual_limit: 8000
         lifetime_limit: 40000
         carry_forward_max: 8000
+        first_opening_year: 2023  # an arrangement entered into after March 31, 2023: CRA, "FHSA application package"
         opening_age: 18
         maximum_participation_years: 15
         closing_age: 71

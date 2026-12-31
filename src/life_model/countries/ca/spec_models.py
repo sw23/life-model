@@ -360,6 +360,12 @@ def models() -> CASpecModels:
             "first repayment.",
             unit="money",
         )
+        hbp_from_spouse: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what "
+            "one person can withdraw.",
+            unit="money",
+        )
         last_lived_in_own_home: s.Year | None = s.spec_field(
             None,
             description="The last year the owner lived in a home they owned that is not in the spec (one sold before the "

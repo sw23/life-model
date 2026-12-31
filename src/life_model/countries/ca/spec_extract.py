@@ -135,6 +135,8 @@ def _parts(extract: Any, person: Any) -> list[tuple[Any, str, dict[str, Any]]]:
         # What was withdrawn in all sets the first share.
         if model.year <= plan.repayment_start(model.year) and abs(plan.withdrawn - balance) > HALF_CENT:
             said["hbp_withdrawn"] = plan.withdrawn
+        if balance > year_law(person, model.year).accounts.hbp.withdrawal_limit:
+            said["hbp_from_spouse"] = min(balance, plan.taken_over_before + sum(plan.taken_over.values()))
         parts.append((first(*_RRSPS) or first("rrif"), "the balance of their Home Buyers' Plan", said))
     sold = [home.until for home in owned_homes(person) if home.own and home.until is not None]
     if sold:

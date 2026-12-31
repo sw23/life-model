@@ -34,7 +34,8 @@ reports each one that is not filled in:
 * ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming;
 * ``us_tax_without_credit`` (a warning) for a U.S. person who lives in Canada: the U.S. tax has no credit for Canada's.
 
-The checks of the first-home plans are in :mod:`~life_model.countries.ca.validate_first_home`.
+The checks of the first-home plans are in :mod:`~life_model.countries.ca.validate_first_home`, and those of the owners' ages and
+of RRSPs that have become RRIFs in :mod:`~life_model.countries.ca.validate_accounts`.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no

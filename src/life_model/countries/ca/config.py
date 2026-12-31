@@ -250,6 +250,7 @@ class CAFHSAYear(StrictModel):
     annual_limit: float | None = _field("The annual participation room.")
     lifetime_limit: float | None = _field("The lifetime limit.")
     carry_forward_max: float | None = _field("The most unused room carried to the next year.")
+    first_opening_year: int | None = _field("The year the first accounts could be opened in.")
     opening_age: int | None = _field("The age from which an account can be opened.")
     maximum_participation_years: int | None = _field("Years after opening by which the account must close.")
     closing_age: int | None = _field("The age by the end of whose year the account must close.")

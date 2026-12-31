@@ -7,6 +7,10 @@
 among the neutral checks (the CA fragment's ``SpecFragment.check_points``: :func:`check_first_home`):
 
 * ``first_home_field_misplaced`` (an error): a field of ``accounts[].canada`` on an account it does not belong to;
+* ``first_home_field_repeated`` (an error): one person's history under a plan on two accounts, of which one is read;
+* ``fhsa_opened_before_plan``, ``hbp_balance_above_limit``, ``hbp_withdrawn_below_balance`` and
+  ``last_lived_in_own_home_in_the_future`` (errors): a value of those fields that cannot be;
+* ``fhsa_room_above_limit`` (an error): more ``opening_room``, or a larger ``carry_forward``, than the law can give an FHSA;
 * ``fhsa_history_not_given`` (an error): an FHSA with a balance that does not say when it was opened;
 * ``fhsa_contributed_above_limits`` (a warning): more ``contributed`` than the limits of the years since then allow;
 * ``fhsa_cannot_open`` (an error): an FHSA opened in the run by somebody who may not open one;
@@ -51,7 +55,7 @@ _FHSA_FIELDS = (
     "restored_room",
     "first_qualifying_withdrawal",
 )
-_HBP_FIELDS = ("hbp_first_withdrawal", "hbp_balance", "hbp_withdrawn")
+_HBP_FIELDS = ("hbp_first_withdrawal", "hbp_balance", "hbp_withdrawn", "hbp_from_spouse")
 _PLAN_EVENTS = ("hbp_withdrawal", "fhsa_withdrawal")
 
 
@@ -204,12 +208,15 @@ class _Checks:
             for _, person, account, _ in places
             if of_canada(account) and account.canada is not None and account.canada.opened is not None
         }
+        yield from self._repeated(places)
+        yield from self._rooms([place for place in places if of_canada(place[2]) and place[2].kind == "fhsa"])
         for path, person, account, month in places:
             if not isinstance(account, s.RegisteredAccount):
                 continue
             block = account.canada
             if block is not None:
                 yield from self._misplaced(path, person, account, block)
+                yield from self._cannot_be(path, person, block)
                 yield from self._above_the_limits(path, person, block)
             if not of_canada(account) or account.kind != "fhsa" or person.id in opened:
                 continue
@@ -258,6 +265,99 @@ class _Checks:
                 "opening_room.",
                 "give what was above the limits as canada.above_limits, not in contributed.",
                 "fhsa_contributed_above_limits",
+            )
+
+    @staticmethod
+    def _repeated(places: list) -> Iterator:
+        """A person's history under each plan is read from one of their accounts."""
+        from ...spec.validate import ERROR, Finding
+
+        first: dict[tuple[str, str], str] = {}
+        for path, person, account, _ in places:
+            for name, plan in (("opened", "FHSAs"), ("hbp_first_withdrawal", "Home Buyers' Plan")):
+                if getattr(getattr(account, "canada", None), name, None) is None:
+                    continue
+                before = first.setdefault((person.id, name), path)
+                if before != path:
+                    yield Finding(
+                        ERROR,
+                        f"{path}.canada",
+                        f"what {person.name} had under the {plan} is on {before} too, and only one is read.",
+                        f"give the whole of it once, on {before}: the fields are the person's, not the account's.",
+                        "first_home_field_repeated",
+                    )
+
+    def _rooms(self, places: list) -> Iterator:
+        """The participation room of the first year (s.146.6(1); CRA, "Participating in your FHSAs"): the annual limit and, after
+        the year of the opening, what carried forward, at most ``carry_forward_max``; inside what ``contributed`` left of the
+        lifetime limit; and what taxable withdrawals gave back. The carryforward of the deduction limit has the same maximum."""
+        from ...spec.validate import ERROR, Finding
+
+        law = self.law.fhsa
+        histories = {person.id: block for _, person, account, _ in places if (block := account.canada) and block.opened}
+        for path, person, account, month in places:
+            block = histories.get(person.id)
+            if path.startswith("events[") and block is not None:
+                continue  # the room is there already (``opening_room_not_used``)
+            year = self.checker.start if month is None else month // 12
+            used, restored = (0.0, 0.0) if block is None else (block.contributed, block.restored_room)
+            carried = law.carry_forward_max if block is not None and block.opened < year else 0.0
+            most = max(0.0, min(law.annual_limit + carried, law.lifetime_limit - used)) + restored
+            said = [] if account.opening_room is None else [("opening_room", account.opening_room, most, "FHSA room")]
+            if account.canada is not None and account.canada.carry_forward is not None:
+                said.append(("canada.carry_forward", account.canada.carry_forward, carried, "FHSA carryforward"))
+            for name, figure, limit, what in said:
+                if figure <= limit + HALF_CENT:
+                    continue
+                yield Finding(
+                    ERROR,
+                    f"{path}.{name}",
+                    f"{person.name}'s {what} cannot be {figure:,.0f} in {year}: {limit:,.0f} is the most. The room is "
+                    f"{law.annual_limit:,.0f} in the year the first FHSA is opened, and in a later one up to "
+                    f"{law.carry_forward_max:,.0f} more that was not used before, inside the lifetime limit of "
+                    f"{law.lifetime_limit:,.0f}.",
+                    f"give the participation room for {year} (the notice of assessment, or the CRA's My Account), not the lifetime "
+                    "limit. For an FHSA from before the run also give canada.opened and canada.contributed.",
+                    "fhsa_room_above_limit",
+                )
+
+    def _cannot_be(self, path: str, person: Any, block: Any) -> Iterator:
+        """The values of the first-home fields that no person can have."""
+        from ...spec.validate import ERROR, Finding
+
+        def refuse(name: str, message: str, fix: str, code: str) -> Any:
+            return Finding(ERROR, f"{path}.canada.{name}", message, fix, code)
+
+        name, most, first = person.name, self.law.hbp.withdrawal_limit, self.law.fhsa.first_opening_year
+        owed, withdrawn, lived = block.hbp_balance, block.hbp_withdrawn, block.last_lived_in_own_home
+        if block.opened is not None and block.opened < first:
+            yield refuse(
+                "opened",
+                f"{name} cannot have opened an FHSA in {block.opened}: the first were opened in {first}.",
+                "give the year the person opened their first FHSA.",
+                "fhsa_opened_before_plan",
+            )
+        if owed - block.hbp_from_spouse > most + HALF_CENT:
+            yield refuse(
+                "hbp_balance",
+                f"{name} cannot owe {owed:,.0f} to the Home Buyers' Plan: a person can withdraw {most:,.0f}.",
+                "give what is still to be repaid, from the notice of assessment, and the part that a spouse who died left as "
+                "hbp_from_spouse.",
+                "hbp_balance_above_limit",
+            )
+        if withdrawn is not None and withdrawn < owed - HALF_CENT:
+            yield refuse(
+                "hbp_withdrawn",
+                f"{withdrawn:,.0f} withdrawn under the Home Buyers' Plan is less than the {owed:,.0f} still to be repaid.",
+                "give what was withdrawn in all, or leave hbp_withdrawn out when nothing was repaid early.",
+                "hbp_withdrawn_below_balance",
+            )
+        if lived is not None and lived > self.checker.start:
+            yield refuse(
+                "last_lived_in_own_home",
+                f"{name} cannot have last lived in a sold home in {lived}, after the run starts.",
+                "give the last year they lived in a home sold before the run; one sold in the run is known from its event.",
+                "last_lived_in_own_home_in_the_future",
             )
 
     def _closed(self, person: Any, block: Any) -> bool:

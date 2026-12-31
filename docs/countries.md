@@ -1536,6 +1536,9 @@ of both spouses:
   came before the contribution or after; for a TFSA or an FHSA the month of the death counts, and from the next month the
   excess is the contribution of a spouse who takes the account over. In a run that starts part-way through a year the tax is
   for the months from its start, like a RRIF's minimum.
+  An RRSP becomes a RRIF at the end of the year its owner turns 71, and the plans that paid into it end. The validator refuses an
+  RRSP held after that year, a plan into a RRIF, an event on an RRSP that is a RRIF by then
+  (`event_after_rrsp_became_rrif`), and money in a TFSA before the year its owner turns 18.
   A contribution that was never deducted is income when it is withdrawn, and can still be deducted later: the deduction for
   withdrawing it instead (Form T746) is not claimed.
   Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions
@@ -1582,7 +1585,8 @@ of both spouses:
   the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
   from a RRIF they took over is, at any age, but not what they report as the contributor to a spousal plan for the months
   before the death. The minimum of a RRIF taken over stays on the age the owner who died would have been, or on the younger
-  spouse's if they had elected it. Every estate pays the Estate Administration Tax on what passes by the will,
+  spouse's if they had elected it. An RRSP becomes a RRIF of the spouse's own when they are past the year they turned 71. Every
+  estate pays the Estate Administration Tax on what passes by the will,
   which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
   owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
   the last return, at the death.
@@ -1622,7 +1626,9 @@ both can pay for the same one.
   year's limit is deducted in the later years whose limits cover it, also when it was withdrawn as income since. A taxable
   withdrawal gives room back the next January, but does not raise the deduction limit. In a spec, what was above the
   limits before the run is `above_limits`, not `contributed`; the validator warns of a `contributed` that the limits
-  since the opening cannot hold (`fhsa_contributed_above_limits`).
+  since the opening cannot hold (`fhsa_contributed_above_limits`). It refuses an `opening_room` that no FHSA can have
+  (`fhsa_room_above_limit`): more than 8,000 in the year of the opening, or 16,000 in a later one, besides `restored_room`, or more
+  than `contributed` leaves of the lifetime 40,000.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to

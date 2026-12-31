@@ -323,10 +323,13 @@ class CAProfile(CountryProfile):
         return self._hbp
 
     def on_year_end(self) -> None:
-        """The FHSAs that have to close by now become RRSPs or RRIFs."""
+        """The FHSAs that have to close by now become RRSPs or RRIFs, and nothing goes on being saved into an RRSP that became a
+        RRIF."""
+        from .accounts import stop_saving_into_rrifs
         from .fhsa import close_ended
 
         close_ended(self.person)
+        stop_saving_into_rrifs(self.person)
 
     def carried_into(self, year: int) -> Carryforwards:
         """The gifts, capital losses and minimum tax that returns before ``year`` left it."""

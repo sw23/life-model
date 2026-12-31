@@ -71,6 +71,7 @@ __all__ = [
     "RRSPState",
     "TFSARoom",
     "TFSAState",
+    "conversion_age",
     "convert",
     "excess_tax",
     "missing_rule",
@@ -78,6 +79,7 @@ __all__ = [
     "room_in",
     "rrsp_deduction",
     "rrsp_eligible",
+    "stop_saving_into_rrifs",
     "taken_over",
     "taxable_withdrawal",
 ]
@@ -296,11 +298,12 @@ class RRIFConversion:
 
     @property
     def by_age(self) -> int:
-        return _conversion_age()
+        return conversion_age()
 
 
 @cache
-def _conversion_age() -> int:
+def conversion_age() -> int:
+    """The age by the end of whose year an RRSP becomes a RRIF, from the packaged table."""
     from .config import CAConfigModel
 
     config = CAConfigModel.load_defaults()
@@ -316,6 +319,7 @@ def convert(account: Any, to_kind: str) -> None:
     account.model.registries.accounts_by_kind.unregister(account)
     account.kind = kind_for(old.country, to_kind)
     account._register_kind()
+    stop_saving_into_rrifs(account.person)
     account.model.event_log.add(
         Event(
             EventKind.ACCOUNT_CONVERTED,
@@ -326,6 +330,19 @@ def convert(account: Any, to_kind: str) -> None:
             to_kind=to_kind,
         )
     )
+
+
+def stop_saving_into_rrifs(person: Any) -> None:
+    """End ``person``'s contribution plans and savings sweep into accounts that have become RRIFs: they would never pay."""
+
+    def is_rrif(account: Any) -> bool:
+        kind = getattr(account, "kind", None)
+        return isinstance(kind, AccountKind) and (kind.country, kind.code) == ("CA", "rrif")
+
+    for plan in [one for one in person.contribution_plans if is_rrif(one.account)]:
+        person.remove_contribution_plan(plan)
+    if person.savings_policy is not None and is_rrif(person.savings_policy.sweep_to):
+        person.savings_policy = None
 
 
 def taxable_withdrawal(account: Any, amount: float) -> float:

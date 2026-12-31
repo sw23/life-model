@@ -84,6 +84,7 @@ CA = "CA"
 #: Who the tax withheld from a payment is paid to.
 CRA = "CA: Canada Revenue Agency"
 _FUND = "rrif"
+_RRSPS = ("rrsp", "spousal_rrsp")
 #: The source of a RRIF's value at the holder's death: other income, where a payment is pension income.
 _FUND_AT_DEATH = "rrif_death"
 
@@ -164,14 +165,21 @@ def leave_holdings(person: Any) -> None:
 
 
 def pass_funds(person: Any) -> None:
-    """Pass on the RRIFs of ``person``, who died, that go on as their spouse's. What they pay from now on is eligible pension
+    """Pass on the RRSPs and RRIFs of ``person``, who died, that go on as their spouse's. An RRSP goes to a spouse past the age
+    for one as a RRIF (Income Tax Act, s.60(l) and 146(2)(b.4)), a new one: its minimum starts the next year, on their age. A
+    RRIF goes on as it is. What they pay from now on is eligible pension
     income at any age, not what the spouse already has to report of them as the contributor to a spousal plan; the minimum
     stays on ``person``'s age (:func:`~life_model.countries.ca.accounts.taken_over`)."""
     spouse = person.spouse
     if spouse is None or spouse.is_deceased:
         return
-    held = person.model.registries.registered_accounts.get_items(person)
-    funds = [one for one in held if one.kind.code == _FUND and heir_of(person, one) is spouse]
+    held = [
+        one for one in person.model.registries.registered_accounts.get_items(person) if heir_of(person, one) is spouse
+    ]
+    funds = [one for one in held if one.kind.code == _FUND]
+    if not rrsp_eligible(spouse, person.model.year):
+        for plan in [one for one in held if one.kind.code in _RRSPS]:
+            convert(plan, _FUND)
     for fund in funds:
         fund.kind = taken_over(fund.kind, person, spouse)
         for entry in spouse.income.entries:

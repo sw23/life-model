@@ -886,6 +886,7 @@ Canadian fields of a registered account (accounts[].canada): what its owner had 
 | `hbp_first_withdrawal` | integer (optional) |  | — |  | The year of the first withdrawal of a Home Buyers' Plan participation still being repaid. Read by the hbp feature. |
 | `hbp_balance` | number | CAD | `0` |  | What is still to be repaid to the Home Buyers' Plan at the start of the run. |
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
+| `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what one person can withdraw. |
 | `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none. |
 
 ## CarLoan

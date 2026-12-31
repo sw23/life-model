@@ -1,0 +1,152 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""The validator checks of what a registered account's owner may have by their age, and of the events that come too late for an
+RRSP (among the neutral checks: the CA fragment's ``SpecFragment.check_points``). All are errors:
+
+* ``rrsp_past_conversion_age``: an RRSP held after the year its owner reaches the conversion age (Income Tax Act,
+  s.146(2)(b.4));
+* ``tfsa_before_eligibility_age``: money in a TFSA before the year its owner reaches the age for one (s.146.2(1),
+  "qualifying arrangement");
+* ``rrif_takes_no_contributions``: a contribution plan into a RRIF (s.146.3(2)(f));
+* ``event_after_rrsp_became_rrif``: a conversion of an RRSP, or a Home Buyers' Plan withdrawal or a transfer to an FHSA from it,
+  once it is a RRIF: after the conversion age, or after an event that converted it.
+"""
+
+from collections.abc import Iterator
+from typing import Any
+
+from .accounts import conversion_age
+
+__all__ = ["check_accounts"]
+
+CA = "CA"
+_RRSP_KINDS = ("rrsp", "spousal_rrsp")
+_CONVERT = "convert_rrsp_to_rrif"
+#: The events that take an RRSP, named by their ``account``.
+_RRSP_EVENTS = (_CONVERT, "hbp_withdrawal", "fhsa_transfer")
+
+
+def check_accounts(checker: Any) -> None:
+    """Record the findings on the Canadian registered accounts of the validator's ``checker``."""
+    held = list(_registered(checker))
+    if held:
+        checker.findings.extend((*_ages(checker, held), *_plans(checker, held), *_events(checker, held)))
+
+
+def _registered(checker: Any) -> Iterator[tuple[str, Any, Any, int | None]]:
+    """``(path, owner, account, year)`` of each Canadian registered account of the start (in the run's first year), and of each
+    one an event opens (None: a year that does not resolve)."""
+    from ...spec import schema as s
+
+    found = [
+        (f"people[{i}].accounts[{k}]", person, account, checker.start)
+        for i, person in enumerate(checker.spec.people)
+        for k, account in enumerate(person.accounts)
+    ]
+    by_id = _by_id(checker)
+    found += [
+        (f"events[{i}].account", checker.people[event.person], event.account, _year(checker, event, by_id))
+        for i, event in enumerate(checker.spec.events)
+        if isinstance(event, s.AddAccountEvent) and event.person in checker.people
+    ]
+    for path, owner, account, year in found:
+        if isinstance(account, s.RegisteredAccount) and account.country == CA:
+            yield path, owner, account, year
+
+
+def _by_id(checker: Any) -> dict:
+    return {event.id: event for event in checker.spec.events if event.id is not None}
+
+
+def _year(checker: Any, event: Any, by_id: dict) -> int | None:
+    return checker.resolve(event.at, event.person, by_id)
+
+
+def _birth_year(checker: Any, person: Any) -> int:
+    return int(person.birth.split("-")[0]) if person.birth is not None else checker.start - person.age
+
+
+def _ages(checker: Any, held: list) -> Iterator:
+    from ...spec.validate import ERROR, Finding
+    from .validate import first_law
+
+    first = first_law(checker.config)
+    law = None if first is None or first.accounts is None else first.accounts.tfsa
+    last_age = conversion_age()
+    for path, owner, account, year in held:
+        if year is None:
+            continue
+        turning = year - _birth_year(checker, owner)
+        if account.kind in _RRSP_KINDS and turning > last_age:
+            yield Finding(
+                ERROR,
+                f"{path}.kind",
+                f"{owner.name} cannot hold an RRSP in {year}: it ends by December 31 of the year its owner turns {last_age}.",
+                "make it a rrif (kind: rrif), which pays its minimum from the first year.",
+                "rrsp_past_conversion_age",
+            )
+        if account.kind == "tfsa" and account.balance and law is not None and turning < law.eligibility_age:
+            yield Finding(
+                ERROR,
+                f"{path}.balance",
+                f"{owner.name} cannot have money in a TFSA in {year}: one can be opened at {law.eligibility_age}.",
+                "remove the account, or check the age or birth.",
+                "tfsa_before_eligibility_age",
+            )
+
+
+def _plans(checker: Any, held: list) -> Iterator:
+    """The contribution plans of each person into a RRIF of theirs. (One into an RRSP ends when it becomes a RRIF.)"""
+    from ...spec.validate import ERROR, Finding
+
+    rrifs = {(owner.id, account.id) for _, owner, account, _ in held if account.kind == "rrif"}
+    for i, person in enumerate(checker.spec.people):
+        for k, plan in enumerate(person.contribution_plans or ()):
+            if (person.id, plan.account) in rrifs:
+                yield Finding(
+                    ERROR,
+                    f"people[{i}].contribution_plans[{k}].account",
+                    f"{plan.account!r} is a RRIF, which takes no contributions: the plan would never pay.",
+                    "remove the plan, or save in an rrsp (up to the year of the conversion age), a tfsa or a brokerage account.",
+                    "rrif_takes_no_contributions",
+                )
+
+
+def _events(checker: Any, held: list) -> Iterator:
+    """The events on an RRSP that is a RRIF by then."""
+    from ...spec.validate import ERROR, Finding
+
+    rrsps = {
+        account.id: owner for _, owner, account, _ in held if account.kind in _RRSP_KINDS and account.id is not None
+    }
+    by_id = _by_id(checker)
+    dated = []
+    for i, event in enumerate(checker.spec.events):
+        if event.action in _RRSP_EVENTS and event.person in checker.people:
+            order = checker.firing_order(event, by_id, i)
+            if order is not None:
+                dated.append((order, i, event))
+    #: The year each RRSP was converted in by an event.
+    converted: dict[str, int] = {}
+    for order, i, event in sorted(dated, key=lambda one: one[0]):
+        year, key = order[0], event.account
+        if key is not None and (key not in rrsps or rrsps[key].id != event.person):
+            continue  # an fhsa, or an account that is not the person's (``unknown_reference``)
+        by_age = _birth_year(checker, checker.people[event.person]) + conversion_age()
+        since = min(by_age, converted.get(key, by_age))
+        if year > by_age or key in converted:
+            what = "the person's RRSPs have been RRIFs" if key is None else f"{key!r} has been a RRIF"
+            how = f"since the end of {by_age}, the year {checker.people[event.person].name} turned {conversion_age()}"
+            yield Finding(
+                ERROR,
+                f"events[{i}]",
+                f"the {event.action} comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
+                "remove the event, or date it before the account becomes a RRIF.",
+                "event_after_rrsp_became_rrif",
+            )
+        elif event.action == _CONVERT:
+            mine = [key] if key is not None else [one for one, owner in rrsps.items() if owner.id == event.person]
+            converted.update(dict.fromkeys(mine, year))

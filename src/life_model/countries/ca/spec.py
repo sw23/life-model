@@ -25,8 +25,9 @@ Canada contributes:
 * the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
   (:data:`~life_model.countries.ca.events.EVENT_BUILDERS`);
 * the builder of a person's public pensions (:data:`~life_model.countries.ca.spec_builders.PERSON_BUILDERS`);
-* its validator checks (:func:`~life_model.countries.ca.validate.check_spec` and
-  :func:`~life_model.countries.ca.validate_first_home.check_first_home`).
+* its validator checks (:func:`~life_model.countries.ca.validate.check_spec`,
+  :func:`~life_model.countries.ca.validate_first_home.check_first_home` and
+  :func:`~life_model.countries.ca.validate_accounts.check_accounts`).
 
 The schema calls :func:`fragment` while it is first imported, so the spec models are built then
 (:func:`~life_model.countries.ca.spec_models.models`).
@@ -143,7 +144,12 @@ def fragment() -> Any:
     from .spec_extract import first_home_block, public_pensions
     from .spec_models import models
     from .validate import check_spec
+    from .validate_accounts import check_accounts
     from .validate_first_home import check_first_home
+
+    def check_run(checker: Any) -> None:
+        check_first_home(checker)
+        check_accounts(checker)
 
     m = models()
     return SpecFragment(
@@ -165,5 +171,5 @@ def fragment() -> Any:
         elections=(m.PensionSplitElection, m.RrifSpouseAgeElection, m.HbpRepaymentElection, m.FhsaDeductionElection),
         public_pensions=(m.CanadaCPP, m.CanadaOAS),
         checks=(check_spec,),
-        check_points={"run:countries": check_first_home},
+        check_points={"run:countries": check_run},
     )
