@@ -1001,7 +1001,7 @@ class _Builder:
             payout_type = AnnuityPayoutType[account.payout_type.upper()]
             if account.in_payout and payout_type == AnnuityPayoutType.JOINT_AND_SURVIVOR:
                 widowed = person.spouse_death_year is not None
-                joint = joint or person.spouse or (None if widowed else self.start_spouse(person_spec))
+                joint = joint or person.spouse or self.start_spouse(person_spec)
                 if joint.is_deceased if joint is not None else widowed:
                     # Nothing follows the owner's payments, which are the same for as long as they live.
                     payout_type, joint = AnnuityPayoutType.LIFE_ONLY, None

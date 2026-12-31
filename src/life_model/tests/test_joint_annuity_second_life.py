@@ -53,6 +53,12 @@ def _household(*events: dict, accounts: tuple = (), relationships: dict | None =
     return data
 
 
+def _built(data: dict):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return build_household(spec_of(data), config=fixture_config())
+
+
 def _errors(data: dict) -> list:
     return [f for f in validate_spec(data, config=fixture_config()) if f.level == "error"]
 
@@ -61,9 +67,9 @@ class TestTheSecondLife(unittest.TestCase):
     def _annuity(self, data: dict) -> Annuity:
         """The annuity after the household, which validates, has run to the end."""
         self.assertEqual(_errors(data), [])
+        built = _built(data)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            built = build_household(spec_of(data), config=fixture_config())
             built.model.checks = "strict"
             built.model.run()
         annuity = built.items["annuity"]
@@ -107,6 +113,18 @@ class TestTheSecondLife(unittest.TestCase):
                 opens = _event("add_account", 2028, account={**PAYING, **named})
                 data = _household(_event("die", 2027, "sam"), opens, relationships=MARRIED)
                 self.assertEqual(self._annuity(data).payout_type, AnnuityPayoutType.LIFE_ONLY)
+
+    def test_a_remarried_widowed_persons_contract_pays_the_present_spouse(self):
+        """The earlier marriage's end says nothing about the spouse they have now, who is paid after them."""
+        dies = _event("die", "2028-02")
+        annuity = self._annuity(_household(dies, accounts=(PAYING,), relationships={**WIDOWED, **MARRIED}))
+        self.assertEqual(annuity.payout_type, AnnuityPayoutType.JOINT_AND_SURVIVOR)
+        self.assertEqual(annuity.joint_annuitant.name, "Sam")
+        paid = dict.fromkeys(range(2026, 2031), 0.0)
+        for entry in annuity.model.ledger:
+            if "annuity" in f"{entry.cause} {entry.source}".lower():
+                paid[entry.year] += entry.amount
+        self.assertEqual({year: round(amount) for year, amount in paid.items()}, dict.fromkeys(paid, 2400))
 
     def test_a_contract_in_payout_without_a_second_life(self):
         opens, weds = _event("add_account", 2027, account=PAYING), _event("marry", 2028, spouse="sam")
