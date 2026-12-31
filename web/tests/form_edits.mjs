@@ -2,13 +2,22 @@
 // example and of a new household in each country, as {"household: edit": household}.
 // test_form_edits.py gives the results to the simulator.
 import * as ca from "../src/household/countries/ca.ts";
-import { accountChoices, accountKind, COUNTRY_CODES, countryOf, householdCountry } from "../src/household/countries/index.ts";
+import { accountChoices, accountKind, COUNTRIES, COUNTRY_CODES, countryOf, householdCountry } from "../src/household/countries/index.ts";
 import * as us from "../src/household/countries/us.ts";
 import { setCountry } from "../src/household/country.ts";
 import * as edit from "../src/household/edit.ts";
 
 const { examples, regions } = JSON.parse(await new Response(process.stdin).text());
 const results = {};
+
+/** `household` with a country and a currency on everything that can have them. */
+function withPlaces(household, country) {
+  const place = { country, currency: COUNTRIES[country].currency.code };
+  const lists = ["accounts", "jobs", "debts", "housing", "insurance"];
+  const placed = (person) =>
+    lists.flatMap((list) => (person[list] ? [[list, person[list].map((item) => ({ ...item, ...place }))]] : []));
+  return { ...household, people: household.people.map((person) => ({ ...person, ...Object.fromEntries(placed(person)) })) };
+}
 
 /** Someone's edits that only one country's fields make: [label, household] each. */
 const countryEdits = {
@@ -63,6 +72,7 @@ for (const [name, start] of Object.entries({
     const abroad = setCountry(start, other).household;
     add(`move to ${other}`, abroad);
     add(`move to ${other} and back`, setCountry(abroad, country).household);
+    if (country !== undefined) add(`items say where they are: move to ${other}`, setCountry(withPlaces(start, country), other).household);
   }
   // Canada's tax rules start in 2026.
   if (country !== "CA") add("starts a year earlier", edit.setYears(start, { start_year: start.meta.start_year - 1 }));

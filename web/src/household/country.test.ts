@@ -3,7 +3,7 @@ import { accountKind, accountName, COUNTRIES, COUNTRY_CODES, formOf, householdCo
 import type { CountryForm } from "./countries/form";
 import { setOwnInsurance } from "./countries/us";
 import { foreignTo, setCountry } from "./country";
-import { addAccount, addItem, addPerson, newChild, newHousehold, setContribution, setHomeRegion, setSavings, updatePerson } from "./edit";
+import { addAccount, addItem, addPerson, newChild, newDebt, newHome, newHousehold, setContribution, setHomeRegion, setSavings, updatePerson } from "./edit";
 import type { Household } from "./types";
 
 const american = newHousehold(2026);
@@ -94,6 +94,27 @@ describe("changing the country", () => {
     };
     const text = JSON.stringify(setCountry(household, "US").household);
     for (const word of ["canada", "CA", "tfsa", "tax_elections"]) expect(text).not.toContain(word);
+  });
+
+  it("moves what says where it is, here and in what is planned", () => {
+    const [us, ca] = [{ country: "US", currency: "USD" }, { country: "CA", currency: "CAD" }];
+    for (const [from, to, place] of [["US", "CA", us], ["CA", "US", ca]] as const) {
+      const start = newHousehold(2026, from);
+      const [person] = start.people;
+      const household: Household = {
+        ...updatePerson(start, 0, {
+          accounts: person.accounts?.map((account) => ({ ...account, ...place })),
+          jobs: person.jobs?.map((job) => ({ ...job, ...place })),
+          debts: [{ ...newDebt(start, "car"), ...place }],
+          housing: [{ ...newHome("home"), ...place }],
+          insurance: [{ kind: "life", ...place }],
+        }),
+        events: [{ action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...newHome("new"), ...place } }],
+      };
+      const next = setCountry(household, to).household;
+      const { residency: _r, prior_residence: _p, ...rest } = next.people[0];
+      expect(JSON.stringify([rest, next.events]), `${from} to ${to}`).not.toMatch(/"(country|currency)"/);
+    }
   });
 
   it("does not change its argument", () => {
