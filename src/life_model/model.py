@@ -826,8 +826,11 @@ class LifeModel(mesa.Model):
         self._closing_sheet = None
         # Foreign-currency balance-sheet lines at the last month end, revalued when the next month starts.
         self._fx_marks: dict = {}
-        #: Agent ``unique_id`` -> its currency (the agent frame's ``Currency`` column in a multi-currency model).
+        #: Agent ``unique_id`` -> its own currency, for one that has one.
         self.agent_currencies: dict[int, str] = {}
+        #: Year -> agent ``unique_id`` -> :meth:`stat_currency` at the year end: the agent frame's ``Currency`` column.
+        #: Only the years since the model holds more than one currency.
+        self.row_currencies: dict[int, dict[int, str]] = {}
         #: The stage currently executing (one of ``STAGES``, ``YEAR_START_STAGES`` or
         #: ``YEAR_END_STAGES``), or None outside ``step()`` (model setup, between months). Agents
         #: record it at construction (``created_in_stage``).
@@ -1035,6 +1038,8 @@ class LifeModel(mesa.Model):
                     for record in self.ledger.to_records(self._year_ledger_start):
                         self.datacollector.add_table_row("Ledger", record)
                     self.datacollector.collect(self)
+                    if self.multi_currency:
+                        self.row_currencies[self.year] = {a.unique_id: self.stat_currency(a) for a in self.agents}
         if year_end and checking:
             from .invariants import run_year_checks
 
@@ -1155,8 +1160,7 @@ class LifeModel(mesa.Model):
 
     def stat_currency(self, agent: Any) -> str:
         """The currency of ``agent``'s money stats: the reporting currency for one that keeps them in it, else its own
-        (:attr:`agent_currencies`), or, for an agent without one (a stock plan, a child, a gift, health costs), its
-        job's or its person's."""
+        (:attr:`agent_currencies`), or, for an agent without one (a stock plan, a gift), its job's or its person's."""
         if agent.STATS_IN_REPORTING_CURRENCY:
             return self.reporting_currency
         code = self.agent_currencies.get(agent.unique_id)
