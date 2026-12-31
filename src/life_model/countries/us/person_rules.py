@@ -1110,7 +1110,9 @@ def inherit_deferred(decedent: "Person", beneficiary: "Person", accounts: "list[
             roth.append(Bequest(account, account.deduct_roth(account.roth_balance)))
         elif isinstance(account, TraditionalIRA):
             pretax.append(Bequest(account, account.balance, account.nondeductible_basis))
-            account.balance = account.nondeductible_basis = 0.0
+            if account.balance > 0:  # the basis goes with the money
+                account.balance = account.nondeductible_basis = 0.0
+            account.left_to_heir = True
         elif isinstance(account, RothIRA):
             roth.append(Bequest(account, account.empty()))
         elif isinstance(account, HealthSavingsAccount):

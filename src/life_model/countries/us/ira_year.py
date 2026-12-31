@@ -13,6 +13,10 @@
   contributions (lines 1 to 3) over the value of all the owner's traditional IRAs at the year end with the year's
   distributions and conversions (lines 6 to 9) is the share of each of them that is not taxed (lines 10 to 12), in
   whatever month it was made (IRC §408(d)(2)). For somebody who died, the value is that at the death.
+* What somebody other than the spouse inherited from one person has a form of its own (:class:`InheritedIRAYear`), apart from
+  the heir's IRAs and from what they inherited from others (Form 8606 instructions, "More than one Form 8606 required";
+  Pub. 590-B, "IRA with basis").
+* The form of somebody who died comes before those of whoever has their IRAs now, who have only the basis it leaves.
 """
 
 from dataclasses import dataclass, field
@@ -29,12 +33,14 @@ __all__ = [
     "IRADistribution",
     "IRAYear",
     "IRAsAtDeath",
+    "InheritedIRAYear",
     "ReturnedContribution",
     "add_basis",
     "contributed_iras",
     "from_dollars",
     "in_dollars",
     "money_of",
+    "own_iras",
     "return_basis",
 ]
 
@@ -73,9 +79,15 @@ def money_of(ira: Any) -> Any:
     return ira if ira.passed_to is None else ira.passed_to
 
 
+def own_iras(person: "Person") -> "list[Any]":
+    """The traditional IRAs of ``person`` without those somebody other than a spouse left them, now empty: the inherited
+    account that has the money has a Form 8606 of its own."""
+    return [ira for ira in person.traditional_iras if not ira.left_to_heir]
+
+
 def add_basis(ira: Any, amount: float) -> None:
     """Add ``amount`` (dollars) of nondeductible contributions to the basis in ``ira``, or in the inherited account that has
-    its money. What was paid out to an heir at once is so much less income of theirs."""
+    its money. What was paid out to an heir at once is so much less income of theirs. A negative amount takes it off."""
     if ira.paid_out is None:
         money_of(ira).form_8606.contribute(from_dollars(ira.model, amount, ira.currency))
         return
@@ -156,18 +168,23 @@ class IRADistribution:
         from .profile import us_profile
 
         model = self.person.model
-        self.month = model.month
         recovered = in_dollars(model, untaxed, self.currency)
         if untaxed > 0:
-            return_basis(self.person.traditional_iras, recovered, model.year)
+            return_basis(own_iras(self.person), recovered, model.year)
+        self.post(untaxed)
+        year = us_profile(self.person).ira_year
+        year.distributions.append(self)
+        year.recovered += recovered
+
+    def post(self, untaxed: float) -> None:
+        """Post it to the owner's income ledger with ``untaxed`` of it recovering basis."""
+        self.month = self.person.model.month
+        if untaxed > 0:
             self._add_memo(untaxed)
         self.untaxed = untaxed
         taxable = self.amount - untaxed
         if taxable > 0:
             self._enter(taxable)
-        year = us_profile(self.person).ira_year
-        year.distributions.append(self)
-        year.recovered += recovered
 
     def _add_memo(self, amount: float) -> None:
         currency = self.currency if self.person.model.multi_currency else None
@@ -240,6 +257,78 @@ class IRAsAtDeath:
     basis: float
     #: The position of the death in the model's money ledger.
     seq: int
+    #: Whether the year-end adjustments of the last return were made ahead of its turn, for the returns of whoever has the
+    #: IRAs now (:func:`~life_model.countries.us.tax.household.post_year_end_adjustments`).
+    adjusted: bool = False
+
+
+@dataclass(eq=False)
+class InheritedIRAYear:
+    """The year of the pre-tax accounts one person inherited from another, not the spouse: a Form 8606 of their own, in the
+    accounts' currency. The basis at the start of the year over the value of the accounts at the year end with the year's
+    distributions is the share of each of them that is not taxed, as for the owner's own IRAs."""
+
+    #: The accounts that held the money this year, with those that ended in it.
+    accounts: "list[Any]" = field(default_factory=list)
+    distributions: list[IRADistribution] = field(default_factory=list)
+    #: What the distributions have recovered of the basis.
+    recovered: float = 0.0
+    #: What the accounts were worth at the death of the heir, None for the living.
+    value_at_death: float | None = None
+
+    @property
+    def basis(self) -> float:
+        """The basis at the start of the year (line 2), as long as a later holder's form has recovered nothing."""
+        return sum(account.basis for account in self.accounts) + self.recovered
+
+    @property
+    def value(self) -> float:
+        """What the accounts are worth, or were at the heir's death (line 6)."""
+        if self.value_at_death is not None:
+            return self.value_at_death
+        return sum(account.balance for account in self.accounts)
+
+    def hold(self, accounts: "list[Any]") -> None:
+        """Count ``accounts`` among those of the form."""
+        self.accounts += [account for account in accounts if not any(account is known for known in self.accounts)]
+
+    def book(self, distribution: IRADistribution, untaxed: float) -> None:
+        """Post ``distribution`` from one of the accounts with ``untaxed`` of it recovering basis, until :meth:`figure`."""
+        distribution.post(untaxed)
+        self.distributions.append(distribution)
+        self._recover(untaxed)
+
+    def figure(self) -> None:
+        """Tax the distributions by the form as the accounts stand now, and take what they recover off the basis."""
+        out = sum(distribution.amount for distribution in self.distributions)
+        if out <= 0:
+            return
+        share = min(1.0, self.basis / (self.value + out))
+        for distribution in self.distributions:
+            distribution.tax(distribution.amount * share)
+        change = sum(distribution.untaxed for distribution in self.distributions) - self.recovered
+        if abs(change) >= _NOTHING:
+            self._recover(change)
+
+    def give_back(self) -> None:
+        """Put what the distributions have recovered back into the accounts, until :meth:`figure`."""
+        self._recover(-self.recovered)
+
+    def _recover(self, amount: float) -> None:
+        """Take ``amount`` off the basis of the accounts, in proportion to each one's; a negative amount goes back where it was
+        recovered this year."""
+        if amount == 0:
+            return
+        year = self.accounts[0].model.year
+        if amount > 0:
+            held = [account.basis for account in self.accounts]
+        else:
+            held = [account.form_8606.recovered.get(year, 0.0) for account in self.accounts]
+        total = sum(held)
+        if total > 0:
+            for account, part in zip(self.accounts, held, strict=True):
+                account.form_8606.recover(amount * part / total, year)
+            self.recovered += amount
 
 
 class ReturnedContribution(NamedTuple):
@@ -250,7 +339,7 @@ class ReturnedContribution(NamedTuple):
     income: float
 
 
-@dataclass
+@dataclass(eq=False)
 class IRAYear:
     """What a person's U.S. record notes of the year in their IRAs (``USProfile.ira_year``)."""
 
@@ -264,10 +353,18 @@ class IRAYear:
     returned: "dict[int, list[ReturnedContribution]]" = field(default_factory=dict)
     #: The person's traditional IRAs at their death, None for the living.
     at_death: IRAsAtDeath | None = None
+    #: The pre-tax accounts the person inherited, by whom from and their currency.
+    inherited: "dict[tuple[str, str], InheritedIRAYear]" = field(default_factory=dict)
 
     def note_death(self, person: "Person") -> None:
-        """Keep the traditional IRAs of ``person``, who is dying, as they are before they pass on."""
-        iras = list(person.traditional_iras)
+        """Keep the traditional IRAs of ``person``, who is dying, and what they inherited, which passes on as it is, as they
+        are now."""
+        for inherited in self.inherited.values():
+            inherited.figure()
+            inherited.value_at_death = inherited.value
+            for account in inherited.accounts:
+                account.left_by.append(person)
+        iras = own_iras(person)
         basis = sum(in_dollars(ira.model, ira.nondeductible_basis, ira.currency) for ira in iras)
         self.at_death = IRAsAtDeath(iras, _value(iras), basis, len(person.model.ledger.entries))
 
@@ -277,13 +374,13 @@ def _value(iras: "list[Any]") -> float:
 
 
 class Form8606:
-    """Part I of one person's Form 8606 for the current year, in dollars."""
+    """Part I of one person's Form 8606 in dollars: for the current year, or the one of which ``record`` is the note."""
 
-    def __init__(self, person: "Person"):
+    def __init__(self, person: "Person", record: IRAYear | None = None):
         from .profile import us_profile
 
         self.person = person
-        self.record = us_profile(person).ira_year
+        self.record = us_profile(person).ira_year if record is None else record
 
     @property
     def distributed(self) -> float:
@@ -294,7 +391,7 @@ class Form8606:
     @property
     def iras(self) -> "list[Any]":
         """The person's traditional IRAs: at the death, for somebody who died."""
-        return self.person.traditional_iras if self.record.at_death is None else self.record.at_death.iras
+        return own_iras(self.person) if self.record.at_death is None else self.record.at_death.iras
 
     @property
     def value(self) -> float:
@@ -310,7 +407,7 @@ class Form8606:
         """The basis before the year's distributions, with the nondeductible contributions noted so far (line 3)."""
         if self.record.at_death is None:
             model = self.person.model
-            left = sum(in_dollars(model, i.nondeductible_basis, i.currency) for i in self.person.traditional_iras)
+            left = sum(in_dollars(model, i.nondeductible_basis, i.currency) for i in self.iras)
         else:
             left = self.record.at_death.basis + self.record.nondeductible
         return left + self.record.recovered
@@ -363,7 +460,70 @@ class Form8606:
         """Take what the distributions, as they are taxed now, recover off the basis in the IRAs (line 14)."""
         model = self.person.model
         recovered = sum(in_dollars(model, d.untaxed, d.currency) for d in self.record.distributions)
+        self._recover(recovered)
+
+    def give_back(self) -> None:
+        """Put what the distributions have recovered back into the IRAs, until :meth:`finish`."""
+        self._recover(0.0)
+
+    def _recover(self, recovered: float) -> None:
+        """Have the basis in the IRAs less by what the distributions recover, ``recovered``."""
         change = recovered - self.record.recovered
-        if abs(change) >= _NOTHING:
-            return_basis(self.iras, change, model.year)
-            self.record.recovered = recovered
+        if abs(change) < _NOTHING:
+            return
+        year, death = self.person.model.year, self.record.at_death
+        if death is None:
+            return_basis(self.iras, change, year)
+        else:
+            death.basis -= change
+            for spouse in _later_owners(self.person, death.iras):
+                spouse.basis -= change
+            paid_out = next((ira for ira in death.iras if ira.paid_out is not None), None)
+            if paid_out is None:
+                # Off the basis in these first; the rest is in the others of a surviving spouse.
+                left = sum(in_dollars(ira.model, _basis_of(ira), ira.currency) for ira in death.iras)
+                return_basis(death.iras, min(change, left), year)
+                if change > left:
+                    return_basis(_others_of_the_spouse(death.iras), change - left, year)
+            else:
+                add_basis(paid_out, -change)
+        self.record.recovered = recovered
+
+    def make_way(self) -> None:
+        """Give back what whoever had the IRAs of this person, who died, or the accounts they inherited, has recovered of
+        their basis since. Their forms come after this one, with what it leaves."""
+        from .profile import us_profile
+
+        assert self.record.at_death is not None
+        year, person = self.person.model.year, self.person
+        for ira in self.record.at_death.iras:
+            if not ira.left_to_heir and not ira.person.is_deceased and year not in us_profile(ira.person).tax_returns:
+                Form8606(ira.person).give_back()
+        passed = [ira.passed_to for ira in self.record.at_death.iras if ira.passed_to is not None]
+        for account in [*passed, *(account for form in self.record.inherited.values() for account in form.accounts)]:
+            holders = [*account.left_by, account.person]
+            later = holders[holders.index(person) + 1 :] if person in holders else holders
+            for holder in later:
+                if year in us_profile(holder).tax_returns:
+                    continue  # a form that is closed
+                for inherited in us_profile(holder).ira_year.inherited.values():
+                    if any(held is account for held in inherited.accounts):
+                        inherited.give_back()
+
+
+def _later_owners(person: "Person", iras: "list[Any]") -> "list[IRAsAtDeath]":
+    """What was noted of those among ``iras``, ``person``'s at their death, whose next owner, the spouse, died this year
+    too."""
+    from .profile import us_profile
+
+    mine, dead = {id(ira) for ira in iras}, person.model.deceased_people  # in the order of their deaths
+    late = dead[dead.index(person) + 1 :] if person in dead else []
+    deaths = [us_profile(p).ira_year.at_death for p in late if p.death_period[0] == person.model.year]
+    return [death for death in deaths if death is not None and any(id(ira) in mine for ira in death.iras)]
+
+
+def _others_of_the_spouse(iras: "list[Any]") -> "list[Any]":
+    """The other IRAs of a surviving spouse who has ``iras``, somebody's at their death: their basis is in one form."""
+    known = {id(ira) for ira in iras}
+    spouse = next((ira.person for ira in iras if not ira.left_to_heir), None)
+    return [] if spouse is None else [ira for ira in own_iras(spouse) if id(ira) not in known]

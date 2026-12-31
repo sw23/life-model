@@ -123,6 +123,8 @@ class USProfile(CountryProfile):
         self.roth_conversions_ytd: float = 0.0
         #: This year's distributions from the person's traditional IRAs, for Form 8606.
         self.ira_year = IRAYear()
+        #: The one of the last year that ended, ``(year, what was noted of it)``.
+        self.last_ira_year: tuple[int, IRAYear] | None = None
         #: At the person's death: their jobs and pensions, which an heir has from then on, and whether one of them covered
         #: the person in the year (:func:`~life_model.countries.us.tax.household.active_participant`); None before it.
         self.work_at_death: list[Any] = []
@@ -144,6 +146,8 @@ class USProfile(CountryProfile):
         """Start the next year's limits empty."""
         self.elective_deferrals_ytd = 0.0
         self.roth_conversions_ytd = 0.0
+        if self.person is not None:
+            self.last_ira_year = self.person.model.year, self.ira_year
         self.ira_year = IRAYear()
         self.hsa_medical_reimbursed = 0.0
         self.charitable_distributions_ytd = 0.0

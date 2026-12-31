@@ -17,7 +17,7 @@ from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
 from ..compensation import hopes_for_compensation
 from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
-from ..ira_year import IRADistribution, in_dollars
+from ..ira_year import IRADistribution, in_dollars, own_iras
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
 from .base import TaxAdvantagedAccount
@@ -33,6 +33,8 @@ class Form8606Basis:
     def __init__(self, amount: float):
         #: Nondeductible contributions not yet recovered (line 14).
         self.amount = amount
+        #: Those the account was opened with.
+        self.opened_with = amount
         #: The basis at the start of each year (line 2) and what distributions and conversions recovered (line 13).
         self.at_year_start: dict[int, float] = {}
         self.recovered: dict[int, float] = {}
@@ -293,7 +295,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
 def ira_basis_ratio(person: Person) -> float:
     """The owner's Form 8606 basis over the value of all their traditional IRAs (0 without basis)."""
-    iras, model = person.traditional_iras, person.model
+    iras, model = own_iras(person), person.model
     basis = sum(in_dollars(model, ira.nondeductible_basis, ira.currency) for ira in iras)
     if basis <= 0:
         return 0.0

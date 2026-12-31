@@ -74,9 +74,11 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         )
         # This year's contributions by who made them (``unique_id``), reset at the year end.
         self._contributed: dict[int, float] = {}
-        #: The inherited account that has the money of an IRA whose owner died, None otherwise.
+        #: Whether the owner of the account died and left it to somebody other than the spouse.
+        self.left_to_heir = False
+        #: The inherited account that has the money of such an IRA, None otherwise.
         self.passed_to: Any = None
-        #: The heir who was paid all of such an IRA's money at once, with the income entry of it; None otherwise.
+        #: The heir who was paid all of its money at once, with the income entry of it; None otherwise.
         self.paid_out: Any = None
         #: An override of the kind's annual limit (``contribution_limit_annual``), or None.
         self._contribution_limit_override: float | None = None

@@ -866,12 +866,89 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     contributions as basis (Pub. 590-B, Worksheet 1-1).
     """
     _return_contributions_over_compensation(unit)
+    for member in unit.members:
+        if member.is_deceased and _has_ira_year(member):
+            Form8606(member).make_way()
+        for inherited in us_profile(member).ira_year.inherited.values():
+            inherited.figure()
     # The net income of a Roth contribution returned here is in both MAGIs too, so the limits are read again after it.
     while _apply_ira_income_limits(unit):
         pass
-    # Somebody who died first: what their distributions left of the basis went to the spouse with the accounts.
-    for member in sorted(unit.members, key=lambda m: not m.is_deceased):
-        Form8606(member).finish()
+
+
+def _by_death(members: "list[Person]") -> "list[Person]":
+    """``members`` in the order of their Forms 8606: those who died first, since whoever has their IRAs now has the basis
+    their form leaves."""
+    dead = members[0].model.deceased_people
+    return sorted(members, key=lambda m: dead.index(m) if m in dead else len(dead))
+
+
+def _has_ira_year(member: "Person") -> bool:
+    """Whether the year end has something to figure for the IRAs that ``member``, who died this year, left or had inherited:
+    contributions of the year, or distributions with basis."""
+    record = us_profile(member).ira_year
+    if record.at_death is None:
+        return False
+    if _ira_contributions(member, "traditional") + _ira_contributions(member, "roth") > 0:
+        return True
+    if any(inherited.distributions and inherited.basis > 0 for inherited in record.inherited.values()):
+        return True
+    return bool(record.distributions) and record.at_death.basis + record.recovered > 0
+
+
+def _left_iras_to(members: "list[Person]") -> "list[Person]":
+    """The people who died this year, have a last return that is still to be settled, and left IRAs with something to figure
+    (:func:`_has_ira_year`) to one of ``members``: the return of those has to wait for theirs."""
+    late: dict[int, Person] = {}
+    for member in members:
+        registries = member.model.registries
+        accounts = [
+            *registries.inherited_pretax_accounts.get_items(member),
+            *registries.inherited_roth_accounts.get_items(member),
+        ]
+        accounts += [a for form in us_profile(member).ira_year.inherited.values() for a in form.accounts]
+        # Those who had it before the member, when the member died too.
+        left_by = [
+            person
+            for account in accounts
+            for person in account.left_by[: account.left_by.index(member) if member in account.left_by else None]
+        ]
+        for person in [*left_by, *member.final_returns, getattr(member, "deceased_spouse_this_year", None)]:
+            if person is not None and person not in members:
+                late[person.unique_id] = person
+    year = members[0].model.year
+    return [
+        person
+        for person in late.values()
+        if person.is_deceased
+        and person.death_period[0] == year
+        and year not in us_profile(person).tax_returns
+        and _has_ira_year(person)
+    ]
+
+
+def adjust_returns_of_ira_owners(unit: "USFilingUnit") -> None:
+    """Make the year-end adjustments (:func:`post_year_end_adjustments`) on the last returns of whoever left IRAs to the
+    ``unit``'s members this year, ahead of their turn."""
+    from ....people.payment_unit import PaymentUnit
+
+    for late in _left_iras_to(unit.members):
+        settled_by = getattr(late, "settled_by", None) or late
+        returns = PaymentUnit.for_member(settled_by).coordinator.filing_units("US")
+        own = next((filed.state for filed in returns if late in filed.members), None)
+        if own is None or _adjusted(own):
+            continue
+        post_year_end_adjustments(own)
+        for member in own.members:
+            death = us_profile(member).ira_year.at_death
+            if death is not None:
+                death.adjusted = True
+
+
+def _adjusted(unit: "USFilingUnit") -> bool:
+    """Whether the year-end adjustments were made on this return ahead of its turn (:func:`adjust_returns_of_ira_owners`)."""
+    deaths = [us_profile(member).ira_year.at_death for member in unit.members]
+    return any(death is not None and death.adjusted for death in deaths)
 
 
 def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
@@ -879,7 +956,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     deductible, beyond what was posted before (``IRAYear.nondeductible``), tax the year's IRA distributions, and return the
     Roth contributions over the limit. Returns whether that added income to the return."""
     params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
-    forms = {member.unique_id: Form8606(member) for member in unit.members}
+    forms = {member.unique_id: Form8606(member) for member in _by_death(unit.members)}
     contributions = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
     limited = {member.unique_id: ira_deduction_can_be_cut(unit, member) for member in unit.members}
     for key, form in forms.items():
@@ -917,6 +994,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     before = sum(_ira_distribution_income(member) for member in unit.members)
     for key, form in forms.items():
         form.figure(contributed=contributions[key] if limited[key] else None)
+        form.finish()
     if not roth_contributions:
         return False
     base += sum(_ira_distribution_income(member) for member in unit.members) - before
@@ -1066,7 +1144,13 @@ def post_year_end_adjustments(unit: "USFilingUnit") -> None:
     (line 1e), the Form 8814 inclusion, the net operating loss deduction (Schedule 1 line 8a, figured again with
     every later tax computation), the IRA deduction and Roth phase-outs (MAGI before the student loan deduction), then
     the student loan interest deduction (MAGI after the IRA deduction).
+
+    The last return of somebody who left IRAs to a member of this one is adjusted first: the basis in them, and what comes
+    out of them, depend on it.
     """
+    if _adjusted(unit):
+        return
+    adjust_returns_of_ira_owners(unit)
     config = unit.config
     _post_self_employment_deductions(unit)
     benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members)
