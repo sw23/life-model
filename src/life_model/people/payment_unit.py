@@ -794,6 +794,34 @@ class PaymentUnit:
         spare = math.fsum(self._source_value(member, source) for member in members) - floor
         return 0.0 if spare < 0.005 else self._from_reporting(spare)
 
+    def drawable(self) -> float:
+        """What the waterfall can draw to pay a bill, in the payment currency: the banks and cash, and each later source
+        above its floor, less what redeeming fixed income early forfeits, with the joint accounts titled to a spouse
+        outside the unit. The tax a draw brings is not taken off."""
+        total = self.bank_account_balance
+        # The two tax-free steps draw one balance, under one floor.
+        for source in dict.fromkeys(_floor_key(source) for source in self.draw_order[1:]):
+            held = self._from_reporting(math.fsum(self._held_by(member, source) for member in self.members))
+            if source in ("fixed_income", "reserve"):
+                with preserved_income(self.members):
+                    total += self._preview_redemption(source, held)
+                continue
+            most = self._available_for(source)
+            total += held if most is None else min(held, most)
+        return total
+
+    @classmethod
+    def drawable_by(cls, person: "Person", currency: str | None = None) -> float:
+        """:meth:`drawable` for ``person``'s unit of this month, under its part of the household's floors
+        (:meth:`allocate_floor_budgets`), in ``currency`` (the person's by default)."""
+        units = cls.build(person.family)
+        cls.allocate_floor_budgets(units)
+        unit = next(unit for unit in units if person in unit.members)
+        amount = unit.drawable()
+        if not person.model.multi_currency:
+            return amount
+        return person.model.fx.convert(amount, unit.currency, currency or person.currency)
+
     def _from_reporting(self, amount: float) -> float:
         """``amount`` of the reporting currency in the payment currency at this month's rate."""
         model = self.members[0].model
