@@ -792,8 +792,12 @@ class CATaxSystem(TaxSystemDefaults):
 
     def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
         """Each due date's quarter of what last year's return came to: net tax owing and CPP payable (the CRA's
-        prior-year option). A year with no return before it (the run's first) has none."""
+        prior-year option). A year with no return before it (the run's first) has none, and nor has somebody who has
+        died: "instalment payments due on or after the date of death do not have to be paid" (CRA, "Payment due dates -
+        Required tax instalments for individuals"). A death comes at the start of its month, before the due date."""
         (member,) = unit.members
+        if member.is_deceased:
+            return []
         profile = ca_profile(member)
         last = profile.returns.get(year - 1)
         if last is None or not self.pays_instalments(member):

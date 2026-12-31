@@ -1580,7 +1580,7 @@ of both spouses:
   it. Tax can still be due in April, since each withholds
   at the rates of its own pay. The claim goes by that payer's own pay: other income does not lower the age amount in it, and an
   employer's does not have the pension income amount.
-  Instalments follow the prior-year option.
+  Instalments follow the prior-year option, and end at a death: those due in the month of the death or later are not paid.
 - *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
   monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
   withholds the rate of the whole, 30%, from each, and so does a RRIF with a standing order above its minimum. The
