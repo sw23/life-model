@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Whether the homes of a spouse who died count against the survivor as a first-time home buyer.
+"""Whether the homes of a spouse who died, or of somebody married later, count against a first-time home buyer.
 
 Each test looks at this year and the four before it, for a home the person lived in that they "owned or jointly-owned"
 or that their spouse owned:
@@ -152,6 +152,35 @@ class TestThePlans(unittest.TestCase):
         sam = {"id": "sam", "name": "Sam", "jobs": [], "accounts": [{**pat["accounts"][0], "id": "sams"}]}
         spec["people"].append({**robin, **sam})
         self.assertIn(NOT_QUALIFYING, codes(spec))
+
+
+class TestSomebodyMarriedLater(unittest.TestCase):
+    """CRA, "Opening your FHSAs": no spouse's home counts when "you do not have a spouse or common-law partner at the time
+    you open the account"."""
+
+    def with_an_fhsa(self, married: int) -> dict:
+        """Robin opens a first FHSA in April 2028, and marries Pat, who owns a home, in June of ``married``."""
+        spec = household(robin=80000, owned=[home("old", 300000, purchase_year=2015)], end=2029)
+        del spec["relationships"]
+        fhsa = {"kind": "fhsa", "country": "CA", "id": "fhsa", "balance": 0, "growth_pct": 0}
+        opened = {"action": "add_account", "person": "robin", "account": fhsa, "at": {"year": 2028, "month": 4}}
+        marry = {"action": "marry", "person": "robin", "spouse": "pat", "at": {"year": married, "month": 6}}
+        spec["events"] = [opened, marry]
+        return spec
+
+    def test_the_homes_of_somebody_married_after_the_account_is_opened(self):
+        self.assertNotIn("fhsa_cannot_open", codes(self.with_an_fhsa(2029)))
+        self.assertIn("fhsa_cannot_open", codes(self.with_an_fhsa(2027)))
+
+    def test_the_run_agrees(self):
+        for married, refused in ((2029, False), (2027, True)):
+            with self.subTest(married=married):
+                spec = self.with_an_fhsa(married)
+                spec["events"] = spec["events"][1:]
+                model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+                while (model.year, model.month) < (2028, 4):
+                    model.step()
+                self.assertEqual(opening_refusal(model.household.people["robin"], 2028, 4) is not None, refused)
 
 
 if __name__ == "__main__":

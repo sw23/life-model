@@ -182,11 +182,13 @@ class _Checks:
 
     def homes(self, who: str, now: int | None = None) -> list[Owned]:
         """The homes ``who`` and their spouse have in the spec, as :func:`~life_model.countries.ca.first_home.owned_homes`
-        has them in a run in the month ``now``: of a spouse who died before it, the joint ones and those that passed on.
-        Without ``now``, all those of the last spouse."""
+        has them in a run in the month ``now``: of a spouse who died before it, the joint ones and those that passed on, and
+        of somebody they marry after it, none. Without ``now``, all those of the last spouse."""
         found = list(self._homes_of(who, True))
         marriages = self.marriages.get(who, [])
         for spouse, married in marriages if now is not None else marriages[-1:]:
+            if now is not None and married is not None and married > now:
+                continue
             died = self.died.get(spouse)
             late = now is not None and died is not None and died < now
             for home in from_the_marriage(self._homes_of(spouse, False), married):
