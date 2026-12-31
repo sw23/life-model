@@ -140,6 +140,21 @@ class TestACanadianCouple(_Couples, unittest.TestCase):
         people = model.household.people.items()
         return {who: 2 * one.profile("CA").returns[year].detail.lines.get("T1:12700", 0.0) for who, one in people}
 
+    def test_ones_own_cash_in_another_currency_pays_before_the_joint_account(self):
+        """One's own bank account is in U.S. dollars (1.40 Canadian dollars each), the joint one in Canadian dollars: the tax,
+        in Canadian dollars, comes out of one's own first, so the cash in the joint one is there for the other's tax."""
+        for title in ("pat", "robin"):
+            with self.subTest(joint_account_titled_to=title):
+                spec = couple("CA", pat=150000, robin=200000)
+                for person in spec["people"]:
+                    joint = person["id"] == title
+                    person["accounts"][0] |= {"joint": True} if joint else {"currency": "USD"}
+                spec["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.4}}}}
+                model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+                self.keep_apart(model)
+                self.result = model.run()
+                self.check(model)
+
 
 if __name__ == "__main__":
     unittest.main()

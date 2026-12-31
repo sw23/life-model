@@ -286,6 +286,8 @@ class PaymentUnit:
         self._coordinator: TaxCoordinator | None = None
         #: Whether the year-end adjustments were made (:meth:`_prepare_year_end`).
         self._prepared = False
+        #: Whether the unit's own banks pay before one it shares with another unit (:meth:`_raise_ahead`).
+        self._own_banks_first = False
         # Each tax system's checks of the grouping (the U.S. warns when spouses declare different states).
         for system in registered_tax_systems():
             system.on_payment_unit(self)
@@ -491,6 +493,16 @@ class PaymentUnit:
 
         return sorted((a for a in self._unit_bank_accounts() if not getattr(a, "reserve", False)), key=key)
 
+    def _paying_accounts(self) -> list:
+        """The bank accounts in the order a payment draws them: :meth:`_bank_accounts_in_draw_order`, those shared with
+        another unit last in a unit that raised its cash ahead of the others' (:meth:`_raise_ahead`)."""
+        accounts = self._bank_accounts_in_draw_order()
+        return sorted(accounts, key=self._is_shared) if self._own_banks_first else accounts
+
+    def _is_shared(self, account) -> bool:
+        """Whether somebody outside the unit can pay from the bank ``account`` too."""
+        return any(owner is not None and owner not in self.members for owner in (account.person, account.joint_owner))
+
     def _members_for(self, source: str) -> "list[Person]":
         """The order members are drawn in by a non-bank waterfall step (:func:`members_in_draw_order`)."""
         return members_in_draw_order(self.members, source)
@@ -503,7 +515,7 @@ class PaymentUnit:
     def pay_from_banks(
         self, amount: float, *, kind=None, sink=None, to_account=None, cause=None, paid_from=None, currency=None
     ) -> float:
-        """Pay ``amount`` from the unit's bank accounts in :meth:`_bank_accounts_in_draw_order`.
+        """Pay ``amount`` from the unit's bank accounts in the order of :meth:`_paying_accounts`.
         Returns the shortfall. ``kind`` (with ``sink``/``to_account``, ``cause``) posts the payment
         to the ledger. Supply ``paid_from`` to accumulate actual draws for itemized bill postings.
 
@@ -522,7 +534,7 @@ class PaymentUnit:
                 cause=cause,
                 paid_from=paid_from,
             )
-        for account in self._bank_accounts_in_draw_order():
+        for account in self._paying_accounts():
             if amount <= 0:
                 return 0.0
             taken = account.withdraw(amount)
@@ -546,8 +558,11 @@ class PaymentUnit:
         fx = model.fx
         spread = 1 - fx.cost_pct / 100
         # The banks in the bill's currency pay first, each group in its draw order (lowest yield first); a bank in
-        # another currency is converted for what is still due.
+        # another currency is converted for what is still due. In a unit that raised its cash ahead of the others', its
+        # own banks still come before a shared one (:meth:`_paying_accounts`).
         accounts = sorted(self._bank_accounts_in_draw_order(), key=lambda a: _currency_of(a, currency) != currency)
+        if self._own_banks_first:
+            accounts.sort(key=self._is_shared)
         for account in accounts:
             if amount <= 0:
                 return 0.0
@@ -1469,22 +1484,28 @@ class PaymentUnit:
 
     def _raise_ahead(self, units: "list[PaymentUnit]") -> bool:
         """Raise the cash the year's tax needs so far, ahead of :meth:`settle_year`, besides what the others of ``units``
-        need of a bank account they share with this one; whether any was needed."""
+        need of a bank account they share with this one; whether any was needed. The unit then pays from its own banks
+        before a shared one, so that what the others count on stays there."""
+        self._own_banks_first = True
         before = self.bank_account_balance
         with self.members[0].model.ledger.caused_by(f"fund {self.members[0].model.year} taxes"):
             self._raise_for_bills(sum(self._claimed_by(unit) for unit in units if unit is not self))
         return self.bank_account_balance - before >= 0.005
 
     def _claimed_by(self, other: "PaymentUnit") -> float:
-        """What ``other`` needs for its year's tax from the bank accounts it shares with this unit: the tax beyond the cash
-        in its own (0 when they share none)."""
+        """What ``other`` needs for its year's tax of the cash in the bank accounts it shares with this unit: the tax beyond
+        the cash in its own, at most what the shared ones hold (0 when they share none). The rest it raises itself."""
         mine = {id(account) for account in self._unit_bank_accounts()}
         accounts = [account for account in other._unit_bank_accounts() if not getattr(account, "reserve", False)]
         own = [account for account in accounts if id(account) not in mine]
         if len(own) == len(accounts):
             return 0.0
-        cash = sum(self._to_unit(account.balance, _currency_of(account, self.currency)) for account in own)
-        return max(0.0, self._to_unit(other.coordinator.tax_with(), other.currency) - cash)
+
+        def cash(held: list) -> float:
+            return sum(self._to_unit(account.balance, _currency_of(account, self.currency)) for account in held)
+
+        needed = max(0.0, self._to_unit(other.coordinator.tax_with(), other.currency) - cash(own))
+        return min(needed, cash([account for account in accounts if id(account) in mine]))
 
     def settle_year(self):
         """Settle the tax year for this unit (in December, after the month's bills): the year's
