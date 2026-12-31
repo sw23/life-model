@@ -481,6 +481,18 @@ class Pension(Benefit):
                 parts[code] = excluded
         return parts
 
+    def _rolled_into(self):
+        """The account a lump sum is rolled into: :attr:`rollover_account`, or the first like it of a survivor who was not
+        left that one (it went to another heir). None: it is paid out."""
+        account = self.rollover_account
+        if account is None or (account.person is self.person and not account.left_to_heir):
+            return account
+        held = (one for items in self.model.registries.held_by(self.person) for one in items)
+        return next(
+            (one for one in held if getattr(one, "kind", None) is account.kind and not one.left_to_heir),
+            None,
+        )
+
     @staticmethod
     def _accepts_rollover(account) -> bool:
         """Whether a lump sum can be rolled into ``account`` untaxed: its kind's rules accept rollovers
@@ -508,10 +520,10 @@ class Pension(Benefit):
                 **self._cola_terms(),
             )
         cause = f"{self.company} pension lump sum"
-        if self.rollover_account is not None:
+        account = self._rolled_into()
+        if account is not None:
             # A direct rollover: not taxed, the money lands in the account's pre-tax money (a 401(k)'s
             # deposit goes to its pre-tax bucket; a rollover is not a contribution against the year's room).
-            account = self.rollover_account
             account.deposit(amount)
             self.person.income.add_memo(UNTAXED_PENSION_PAYMENTS, amount, currency=self.currency)
             self.model.ledger.post(

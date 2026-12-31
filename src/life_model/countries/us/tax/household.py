@@ -53,6 +53,7 @@ from ..ira_year import (
     contributed_iras,
     from_dollars,
     in_dollars,
+    in_order_of_their_forms,
 )
 from ..profile import student_record, us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
@@ -798,7 +799,7 @@ def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
     IRA may take what the limit leaves after the contributions to other IRAs (§408A(c)(2)), so its money goes first."""
     if not _compensation_test(unit):
         return
-    for member in unit.members:
+    for member in in_order_of_their_forms(unit.members):
         traditional = _ira_contributions(member, "traditional")
         if traditional + _ira_contributions(member, "roth") <= 0:
             continue
@@ -863,6 +864,14 @@ def _ira_deduction_allowed(
     return min(contributed, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
 
 
+def _not_deductible(contributed: float, allowed: float) -> float:
+    """What of ``contributed`` is nondeductible (Form 8606, line 1) when ``allowed`` can be deducted. Less than half a cent is
+    nothing: the two are sums of a year's months, so what is deducted in full can differ from its limit in binary, and
+    any nondeductible contribution makes Pub. 590-B, Worksheet 1-1, apply (:meth:`Form8606.untaxed`)."""
+    left = contributed - allowed
+    return left if left > 0.005 else 0.0
+
+
 def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs, and the year's Form 8606.
 
@@ -886,21 +895,13 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     contributions as basis (Pub. 590-B, Worksheet 1-1).
     """
     _return_contributions_over_compensation(unit)
-    for member in unit.members:
+    for member in in_order_of_their_forms(unit.members):
         if member.is_deceased and _has_ira_year(member):
             Form8606(member).make_way()
-        for inherited in us_profile(member).ira_year.inherited.values():
-            inherited.figure()
+        us_profile(member).ira_year.figure_inherited(member)
     # The net income of a Roth contribution returned here is in both MAGIs too, so the limits are read again after it.
     while _apply_ira_income_limits(unit):
         pass
-
-
-def _by_death(members: "list[Person]") -> "list[Person]":
-    """``members`` in the order of their Forms 8606: those who died first, since whoever has their IRAs now has the basis
-    their form leaves."""
-    dead = members[0].model.deceased_people
-    return sorted(members, key=lambda m: dead.index(m) if m in dead else len(dead))
 
 
 def _has_ira_year(member: "Person") -> bool:
@@ -939,7 +940,7 @@ def _left_iras_to(members: "list[Person]") -> "list[Person]":
     year = members[0].model.year
     return [
         person
-        for person in late.values()
+        for person in in_order_of_their_forms(late.values())
         if person.is_deceased
         and person.death_period[0] == year
         and year not in us_profile(person).tax_returns
@@ -980,7 +981,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     deductible, beyond what was posted before (``IRAYear.nondeductible``), tax the year's IRA distributions, and return the
     Roth contributions over the limit. Returns whether that added income to the return."""
     params = unit.config.tax.federal.ira_phaseouts
-    forms = {member.unique_id: Form8606(member) for member in _by_death(unit.members)}
+    forms = {member.unique_id: Form8606(member) for member in in_order_of_their_forms(unit.members)}
     contributions = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
     limited = {member.unique_id: ira_deduction_can_be_cut(unit, member) for member in unit.members}
     for key, form in forms.items():
@@ -1001,13 +1002,13 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
 
     base += _excluded_abroad(unit)
     magi = base + benefits_before
-    for member in unit.members:
+    for member in in_order_of_their_forms(unit.members):
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
         contributed = contributions[member.unique_id]
         if contributed > 0:
             eligible = min(contributed, ira_compensation_limit(unit, member))
-            total = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
+            total = _not_deductible(contributed, _ira_deduction_allowed(unit, member, eligible, limit, magi))
             more = total - forms[member.unique_id].record.nondeductible
             if more > 0:
                 member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
@@ -1115,7 +1116,7 @@ def _post_ira_income(
 
     people = []
     counted = -sum(posted.values())
-    for person in _by_death(unit.members):
+    for person in in_order_of_their_forms(unit.members):
         form, more = Form8606(person), gross if person is member else 0.0
         form.arriving = arriving.get(person.unique_id, 0.0)
         form.tax_gifts()
@@ -1138,7 +1139,7 @@ def _post_ira_income(
             limit = ira_contribution_limit(person, person.model.year)
             eligible = min(contributed, ira_compensation_limit(unit, person))
             allowed = _ira_deduction_allowed(unit, person, eligible, limit, magi)
-            nondeductible = contributed - allowed
+            nondeductible = _not_deductible(contributed, allowed)
             change = _ira_deducted(person) - allowed
             person.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
         form.tax_gifts(ira_deducted_after_70_half(person), nondeductible=nondeductible)
@@ -1391,8 +1392,9 @@ def refigure_income_limited_deductions(
     if unit.config.tax.federal.ira_phaseouts is not None:
         from ..agents.traditional_ira import ira_contribution_limit
 
-        projected = [_ProjectedIRAYear(unit, m, ira_to_come) for m in unit.members] if ira_to_come is not None else []
-        for member in unit.members:
+        members = in_order_of_their_forms(unit.members)
+        projected = [_ProjectedIRAYear(unit, m, ira_to_come) for m in members] if ira_to_come is not None else []
+        for member in members:
             Form8606(member).tax_gifts()
         for year in projected:
             year.tax_before_the_deduction()
@@ -1401,20 +1403,20 @@ def refigure_income_limited_deductions(
         if abroad is not None:
             magi += abroad.excluded
         nondeductible = {}
-        for member in unit.members:
+        for member in members:
             contributed = _ira_contributions(member, "traditional") + (ira_to_come or {}).get(member.unique_id, 0.0)
             if contributed <= 0:
                 continue
             limit = ira_contribution_limit(member, member.model.year)
             contributed = min(contributed, ira_compensation_limit(unit, member))
             allowed = _ira_deduction_allowed(unit, member, contributed, limit, magi)
-            nondeductible[member.unique_id] = contributed - allowed
+            nondeductible[member.unique_id] = _not_deductible(contributed, allowed)
             change = _ira_deducted(member) - allowed
             if change:
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
         for year in projected:
             year.tax(nondeductible.get(year.member.unique_id, 0.0))
-        for member in unit.members:
+        for member in members:
             to_come = (ira_to_come or {}).get(member.unique_id, 0.0)
             Form8606(member).tax_gifts(
                 ira_deducted_after_70_half(member), nondeductible=nondeductible.get(member.unique_id), to_come=to_come

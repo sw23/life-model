@@ -18,6 +18,7 @@ from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
 from ....base_classes import Investment
 from ....ledger import FlowKind
+from ....model import snap_money
 from ..accounts import US_IRA_LIMIT
 from ..compensation import may_have_compensation
 
@@ -74,8 +75,6 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         )
         # This year's contributions by who made them (``unique_id``), reset at the year end.
         self._contributed: dict[int, float] = {}
-        #: Whether the owner of the account died and left it to somebody other than the spouse.
-        self.left_to_heir = False
         #: The inherited account that has the money of such an IRA, None otherwise.
         self.passed_to: Any = None
         #: The heir who was paid all of its money at once, with the income entry of it; None otherwise.
@@ -102,7 +101,8 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     def take_back_contribution(self, person: "Person", amount: float) -> None:
         """Take ``amount`` off what ``person`` has contributed this year: it is returned to them."""
-        self._contributed[person.unique_id] = self.contributions_of(person) - amount
+        # Taken back in full it is nothing, whatever the sum of the months leaves in binary.
+        self._contributed[person.unique_id] = snap_money(self.contributions_of(person) - amount)
 
     def annual_contribution_limit(self) -> float:
         """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's
@@ -113,7 +113,9 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     def remaining_contribution_room(self) -> float:
         """Contribution room left this year (net of any contributions to sibling accounts that
-        share the same limit, e.g. Roth + Traditional IRA)."""
+        share the same limit, e.g. Roth + Traditional IRA). None in an account that was left to an heir (``left_to_heir``)."""
+        if self.left_to_heir:
+            return 0.0
         used = self.contributions_ytd + self.sibling_contributions_ytd()
         return max(0.0, self.annual_contribution_limit() - used)
 

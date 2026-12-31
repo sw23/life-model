@@ -658,7 +658,7 @@ tax:
       MD:
         # State rates only (county and Baltimore City income taxes not modeled; nor the 2% capital-gain surtax over
         # $350,000 of AGI). Exemptions phase down by federal AGI. The pension exclusion is for an employer's plan (Md. Code,
-        # Tax-General §10-209(a): not an IRA or a SEP), and its maximum is less by all the Social Security received
+        # Tax-General §10-209(a); Comptroller's Technical Bulletin 51, II.F: not an IRA, a SEP or a Keogh plan), and its maximum is less by all the Social Security received
         # (§10-209(b)(2); Worksheet 13A, line 3).
         years:
           # vintage: 2025, source: Comptroller of Maryland 2025 Resident Tax Booklet (Tax Rate Schedules I and II, Instruction

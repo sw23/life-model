@@ -724,8 +724,9 @@ class StateRetirementExclusion(StateFilerAge):
     whose maximum is the income times its ``share_by_income`` share, up to the amount).
 
     ``less_social_security``: each person's ``amount`` is reduced by all of the Social Security they received in the year,
-    taxed or not, and ``employer_plans_only``: the income excluded is that of an employer's pension or 401(k), not of an
-    IRA, an annuity bought from an insurer or an inherited account (Maryland's Worksheet 13A; both for a rule per person).
+    taxed or not, and ``employer_plans_only``: the income excluded is that of an employer's pension or 401(k), not of a
+    self-employed person's own plan, an IRA, an annuity bought from an insurer or an inherited account (Maryland's
+    Worksheet 13A; both for a rule per person).
     """
 
     amount: float = Field(default=0.0, ge=0)
