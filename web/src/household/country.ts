@@ -11,6 +11,8 @@ export interface Lost {
   events: LifeEvent[];
   /** Whether someone who could die at a random age now lives through the whole simulation. */
   randomDeaths: boolean;
+  /** Whether lots that it keeps had tax figures of the old country. */
+  lotFigures: boolean;
 }
 
 type Owned = "pensions" | "events" | "insurance" | "fields";
@@ -63,7 +65,10 @@ export function setCountry(household: Household, country: Country): { household:
   const kept = new Set(next.events?.map(({ id }) => id));
   const events = (household.events ?? []).filter((event) => goes(event) || (event.id !== undefined && !kept.has(event.id)));
   const randomDeaths = !COUNTRIES[country].lifeTable && household.people.some(({ mortality }) => mortality === "stochastic");
-  return { household: next, lost: { accounts, insurance, events, randomDeaths } };
+  const lotFigures = household.people.some(({ accounts: held = [] }) =>
+    held.some((item) => !foreign.isAccount(item) && Array.isArray(item.lots) && item.lots.some((lot: object) => foreign.fields.some((field) => field in lot))),
+  );
+  return { household: next, lost: { accounts, insurance, events, randomDeaths, lotFigures } };
 }
 
 const without = <T extends object>(item: T, fields: string[]): T =>
