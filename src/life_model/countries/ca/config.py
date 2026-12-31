@@ -24,6 +24,7 @@ A feature may rename a field or add one within its own section; keep the descrip
 
 import math
 from collections.abc import Callable
+from functools import cache
 from typing import Any
 
 from pydantic import Field
@@ -725,11 +726,23 @@ class CAConfigModel(CountryConfigModel):
     def _published_ahead(self, entry: CATaxYear, last: CATaxYear, past: int, factor: float) -> CATaxYear:
         """``entry``, projected ``past`` years after the ``last`` published one by ``factor``, with the RRSP dollar limit that
         is published ahead of the others: as it is in the first year, and in later ones grown from there at the yearly
-        average of ``factor``."""
-        ahead = None if last.accounts is None or last.accounts.rrsp is None else last.accounts.rrsp.next_dollar_limit
+        average of ``factor``. A limit of the last year that a scenario has changed is projected from itself, unless the scenario
+        gives the next one too."""
+        given = None if last.accounts is None else last.accounts.rrsp
+        ahead = None if given is None else given.next_dollar_limit
         if ahead is None or entry.accounts is None or entry.accounts.rrsp is None:
+            return entry
+        packaged = _packaged_rrsp(self.published_years()[-1])
+        if packaged is not None and ahead == packaged.next_dollar_limit and given.dollar_limit != packaged.dollar_limit:
             return entry
         multiple = self.indexation.rounding.get("accounts.rrsp", {}).get("dollar_limit")
         limit = ahead if past == 1 or multiple is None else _rounded(ahead * factor ** ((past - 1) / past), multiple)
         rrsp = entry.accounts.rrsp.model_copy(update={"dollar_limit": limit, "next_dollar_limit": None})
         return entry.model_copy(update={"accounts": entry.accounts.model_copy(update={"rrsp": rrsp})})
+
+
+@cache
+def _packaged_rrsp(year: int) -> CARRSPYear | None:
+    """The packaged RRSP section of ``year``, which no scenario has changed; None for a year the table does not have."""
+    entry = CAConfigModel.load_defaults().tax_years.get(year)
+    return None if entry is None or entry.accounts is None else entry.accounts.rrsp

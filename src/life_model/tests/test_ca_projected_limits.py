@@ -65,6 +65,25 @@ class TestTheRRSPLimit(unittest.TestCase):
         self.assertEqual(rrsp(2029, 1.02**2), 37120)
         self.assertEqual(rrsp(2030, 1.02**3), 37860)
 
+    def patched(self, **limits):
+        """The table with ``limits`` in place of 2027's."""
+        tables = dict(LAW.tax_years)
+        accounts = tables[2027].accounts
+        accounts = accounts.model_copy(update={"rrsp": accounts.rrsp.model_copy(update=limits)})
+        tables[2027] = tables[2027].model_copy(update={"accounts": accounts})
+        return LAW.model_copy(update={"tax_years": tables})
+
+    def test_a_limit_patched_by_a_scenario_is_projected_from_itself(self):
+        for published in ({}, {"next_dollar_limit": None}):
+            law = self.patched(dollar_limit=50000, **published)
+            self.assertEqual(law.for_year(2028, 1.02).this_year.accounts.rrsp.dollar_limit, 51000)
+            self.assertEqual(law.for_year(2030, 1.02**3).this_year.accounts.rrsp.dollar_limit, 53060)
+
+    def test_a_scenario_can_give_the_next_limit_itself(self):
+        for mine in ({}, {"dollar_limit": 50000}):
+            law = self.patched(next_dollar_limit=60000, **mine)
+            self.assertEqual(law.for_year(2028, 1.02).this_year.accounts.rrsp.dollar_limit, 60000)
+
 
 if __name__ == "__main__":
     unittest.main()
