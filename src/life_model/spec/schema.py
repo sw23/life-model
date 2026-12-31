@@ -3901,6 +3901,18 @@ class HomeCashFunding(SpecModel):
     extra_down_payment: ClosingMoney = spec_field(
         0.0, description="Cash to add to the chosen share, subject to available funds.", unit="money"
     )
+    pmi: bool = spec_field(
+        True,
+        description="False: the new loan carries no private mortgage insurance (lender-paid).",
+        core="Mortgage.pmi",
+    )
+    pmi_monthly: NonNegativeMoney | None = spec_field(
+        None,
+        description="The new loan's PMI premium, in the home's currency (instead of the configured rate times the "
+        "balance). It ends as a mortgage's pmi_monthly does.",
+        unit="money/month",
+        core="Mortgage.pmi_monthly",
+    )
 
 
 class BuyHomeEvent(EventBase):
@@ -3909,8 +3921,13 @@ class BuyHomeEvent(EventBase):
 
     action: Literal["buy_home"]
     home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
-    down_payment: NonNegativeMoney = spec_field(
-        0.0, description="Down payment.", unit="money", core="HomePurchase.down_payment"
+    down_payment: NonNegativeMoney | None = spec_field(
+        None,
+        description="Down payment, in the home's currency: with the mortgage it adds up to the price. Unset: the price "
+        "less the mortgage, so all of it without one. State it for a loan that also pays its own upfront fee: the loan is "
+        "then larger than the rest of the price by the fee.",
+        unit="money",
+        core="HomePurchase.down_payment",
     )
     closing_cost_pct: NonNegativePercent | None = spec_field(
         None,
@@ -4409,7 +4426,8 @@ class HouseholdSpec(SpecModel):
     )
     withdrawal_floors: dict[WithdrawalFloorSource, NonNegativeMoney] | None = spec_field(
         None,
-        description="Household-wide minimum combined balance to keep in each named non-bank waterfall source "
+        description="Household-wide minimum combined balance to keep in each named non-bank waterfall source, in the "
+        "reporting currency (an account in another currency counts at the month's exchange rate) "
         "('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and "
         "'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws "
         "for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical "
@@ -4439,9 +4457,13 @@ class HouseholdSpec(SpecModel):
     @model_validator(mode="before")
     @classmethod
     def _current_format(cls, data: Any) -> Any:
-        """Refuse a spec of an earlier format, saying how to migrate it (:mod:`life_model.spec.migrate`)."""
-        from .migrate import outdated
+        """Refuse a spec of another format, saying to upgrade life-model for a later one, or how to migrate an earlier
+        one (:mod:`life_model.spec.migrate`)."""
+        from .migrate import newer, outdated
 
+        reason = newer(data)
+        if reason is not None:
+            raise PydanticCustomError("newer_spec", "{reason}", {"reason": reason})
         reason = outdated(data)
         if reason is not None:
             raise PydanticCustomError("outdated_spec", "{reason}", {"reason": reason})

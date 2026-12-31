@@ -146,12 +146,12 @@ class MoneyStat(Stat):
 
     def model_reporter(self, model: "LifeModel"):
         """The stat's sum, as :meth:`Stat.model_reporter`; in a model that holds more than one currency, each owner's
-        value is first converted from its currency (``model.agent_currencies``) into the reporting currency: a flow
+        value is first converted from its currency (:meth:`LifeModel.stat_currency`) into the reporting currency: a flow
         at the year's average rate, a balance at the current month's rate. A one-currency model adds
         the raw values."""
         if not model.multi_currency:
             return super().model_reporter(model)
-        name, reporting, currencies = self.name, model.reporting_currency, model.agent_currencies
+        name, reporting = self.name, model.reporting_currency
         fx, year, month = model.fx, model.year, model.month
         rates: dict[str, float] = {}
         values = []
@@ -159,7 +159,7 @@ class MoneyStat(Stat):
             if name not in agent.STATS_OWNED:
                 continue
             value = getattr(agent, name)
-            currency = reporting if agent.STATS_IN_REPORTING_CURRENCY else currencies.get(agent.unique_id, reporting)
+            currency = model.stat_currency(agent)
             if currency != reporting and value:
                 rate = rates.get(currency)
                 if rate is None:
@@ -1153,6 +1153,17 @@ class LifeModel(mesa.Model):
             self.currencies[code] = None
             self.multi_currency = True
 
+    def stat_currency(self, agent: Any) -> str:
+        """The currency of ``agent``'s money stats: the reporting currency for one that keeps them in it, else its own
+        (:attr:`agent_currencies`), or, for an agent without one (a stock plan, a child, a gift, health costs), its
+        job's or its person's."""
+        if agent.STATS_IN_REPORTING_CURRENCY:
+            return self.reporting_currency
+        code = self.agent_currencies.get(agent.unique_id)
+        for name in ("job", "person"):
+            code = code or getattr(getattr(agent, name, None), "currency", None)
+        return code or self.reporting_currency
+
     def register_country(self, code: str) -> None:
         """Record that the model involves country ``code`` (called when a person connects to a country and when an
         agent gets its jurisdiction); a second country sets :attr:`multi_country`."""
@@ -1590,7 +1601,7 @@ class LifeModelAgent(mesa.Agent):
                     if model.multi_currency and not self.STATS_IN_REPORTING_CURRENCY:
                         # Kept in the reporting currency, at the year's average rate (as MoneyStat sums flows).
                         if rate is None:
-                            currency = model.agent_currencies.get(self.unique_id, model.reporting_currency)
+                            currency = model.stat_currency(self)
                             rate = model.fx.annual_average(currency, model.reporting_currency, model.year)
                         value = value * rate
                     departed[name] = departed.get(name, 0.0) + value

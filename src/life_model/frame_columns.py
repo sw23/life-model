@@ -8,7 +8,8 @@
 **Neutral columns** (:data:`NEUTRAL_COLUMNS`) describe any country's household, in the reporting currency:
 
 * ``Income Tax``: the year's income tax on every system's returns (each :class:`~life_model.tax_system.TaxResult`'s
-  ``total`` less its ``payroll_employee``: national and regional tax, other taxes, net of credits);
+  ``total`` less its ``payroll_employee``, with its ``underpayment_penalty``: national and regional tax, other taxes,
+  net of credits);
 * ``Payroll Contributions``: the payroll contributions on the returns (``payroll_employee``) plus those withheld from
   pay for a system that does not settle them on the return (:attr:`TaxSystemDefaults.payroll_on_return
   <life_model.tax_system.TaxSystemDefaults.payroll_on_return>` False);
@@ -111,8 +112,8 @@ class FrameColumn:
 NEUTRAL_COLUMNS: tuple[FrameColumn, ...] = (
     FrameColumn(
         "Income Tax",
-        "Income tax on every system's returns for the year (national, regional and other taxes, net of credits), in "
-        "the reporting currency.",
+        "Income tax on every system's returns for the year (national, regional and other taxes and penalties, net of "
+        "credits), in the reporting currency.",
         flow=True,
     ),
     FrameColumn(
@@ -351,7 +352,7 @@ def _tax_columns(model: "LifeModel", year: int) -> tuple[float, float, float]:
         rate = 1.0
         if result.currency != reporting:
             rate = model.fx.annual_average(result.currency, reporting, year)
-        income += (result.total - result.payroll_employee) * rate
+        income += (result.total - result.payroll_employee + result.underpayment_penalty) * rate
         payroll += result.payroll_employee * rate
         credit += result.foreign_tax_credit * rate
     return income, payroll + model.payroll_withheld.get(year, 0.0), credit

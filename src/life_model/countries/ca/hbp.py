@@ -62,6 +62,8 @@ class HomeBuyersPlan:
         self.missed: dict[int, float] = {}
         #: What was taken over from a spouse who died, by the year of the death (no share of it is due then).
         self.taken_over: dict[int, float] = {}
+        #: What was taken over from a spouse who died before the run.
+        self.taken_over_before = 0.0
         self._closed: set[int] = set()
         self._history_read = False
 
@@ -86,6 +88,7 @@ class HomeBuyersPlan:
                 self.balance = block.hbp_balance
                 self.withdrawn = block.hbp_balance if block.hbp_withdrawn is None else block.hbp_withdrawn
                 self.early = self.withdrawn - self.balance
+                self.taken_over_before = block.hbp_from_spouse
                 return
 
     # --- the withdrawal -------------------------------------------------------------------------

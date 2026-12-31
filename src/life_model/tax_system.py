@@ -281,6 +281,8 @@ class TaxResult:
     foreign_tax_paid_out: Mapping[tuple[str, str], float] = field(default_factory=dict)
     detail: Any = None
     taxed_by_source: Mapping[tuple[str, str], tuple[float, float]] = field(default_factory=dict)
+    #: A penalty for paying too little of the tax during the year, settled with the balance due and not in ``total``.
+    underpayment_penalty: float = 0.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "by_member", _frozen_mapping(self.by_member))
@@ -290,8 +292,11 @@ class TaxResult:
 
 def tax_result_to_dict(result: TaxResult) -> dict[str, Any]:
     """``result`` as a JSON-ready dict (``by_member`` keys as strings, ``foreign_tax_paid_out`` keys as
-    ``"category|country"``); ``detail`` is left out unless it has a ``to_dict``."""
+    ``"category|country"``); ``detail`` is left out unless it has a ``to_dict``, and ``underpayment_penalty`` when there
+    is none."""
     data = {f.name: getattr(result, f.name) for f in fields(result) if f.name not in _RESULT_MAPPINGS}
+    if not result.underpayment_penalty:
+        del data["underpayment_penalty"]
     data["by_member"] = {str(k): v for k, v in result.by_member.items()}
     data["foreign_tax_paid_out"] = {f"{c}|{cc}": v for (c, cc), v in result.foreign_tax_paid_out.items()}
     detail = result.detail
@@ -1056,6 +1061,12 @@ class TaxSystem(Protocol):
         (``change.account.model``), never on the system, which every model in the process shares."""
         ...
 
+    def prospective_gain(self, account: Any, amount: float) -> float | None:
+        """The gain a sale of ``amount`` from ``account`` now would have by the system's own basis record, in its currency
+        (asked only of a system whose ``keeps_basis`` is True, while the waterfall sizes a sale). Default None: the engine's
+        gain."""
+        ...
+
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
         """The tax withheld from a withdrawal of ``amount`` (gross, in the account's currency) from ``account``, an
         account of one of this system's country's kinds: a source country's final tax on a non-resident, a lump-sum
@@ -1396,6 +1407,9 @@ class TaxSystemDefaults:
 
     def return_household(self, person: Any, year: int) -> ReturnHousehold:
         return ReturnHousehold((person,))
+
+    def prospective_gain(self, account: Any, amount: float) -> float | None:
+        return None
 
     def record_basis(self, change: BasisChange) -> None:
         return None

@@ -1088,6 +1088,14 @@ class Person(LifeModelAgent):
         total += sum(home.mortgage.principal for home in self.homes if home.mortgage is not None)
         return total
 
+    def debt_in_reporting(self) -> float:
+        """The unpaid bills and :attr:`outstanding_debt_balance`, each debt converted from its own currency into the
+        reporting currency at this month's rate."""
+        loans = [*self.all_debts, *(home.mortgage for home in self.homes if home.mortgage is not None)]
+        return self.in_reporting(self.debt, self.currency) + sum(
+            self.in_reporting(loan.principal, loan.currency) for loan in loans
+        )
+
     @property
     def all_retirement_accounts(self) -> list:
         """All 401k accounts owned by this person (registry-backed)."""
@@ -1324,9 +1332,9 @@ class Person(LifeModelAgent):
         once total balance removed across the drawn accounts reaches it (including any early-redemption
         penalty). Returns the cash raised.
 
-        In a multi-currency model ``amount`` is in the bank's currency: accounts in that currency are drawn first, each
-        other account is asked for what converts into the amount still wanted, and the bank receives what
-        ``post_transfer`` delivers."""
+        In a multi-currency model ``amount`` and ``max_reduction`` are in the bank's currency: accounts in that currency
+        are drawn first, each other account is asked for what converts into the amount still wanted, and the bank
+        receives what ``post_transfer`` delivers."""
         destination = self.cash_destination
         ledger = self.model.ledger
         # The caller's reason (e.g. "fund 2031 bills and taxes") wins over the generic one.
@@ -1361,16 +1369,36 @@ class Person(LifeModelAgent):
                 break
             request = ledger.source_amount_for(remaining, account, destination)
             if remaining_reduction is not None:
-                request = min(request, remaining_reduction)
+                request = min(request, self._out_of_bank_currency(remaining_reduction, account))
             before = account.balance if remaining_reduction is not None else 0.0
             taken = withdraw(request)
             if remaining_reduction is not None:
-                remaining_reduction = max(0.0, remaining_reduction - (before - account.balance))
+                reduced = self._in_bank_currency(before - account.balance, account)
+                remaining_reduction = max(0.0, remaining_reduction - reduced)
             if taken > 0:
                 remaining -= ledger.post_transfer(taken, account, destination, kind, cause=cause, agent=self)
         drawn = amount - remaining
         self.receive_cash(drawn, post=False)
         return drawn
+
+    def _in_bank_currency(self, amount: float, account) -> float:
+        """``amount`` of ``account``'s value in the currency of the bank this person's draws land in, at this month's rate
+        (before any cost of an exchange); ``amount`` itself in a one-currency model."""
+        if not self.model.multi_currency:
+            return amount
+        return self.model.fx.convert(amount, *self._currencies_of_a_draw(account))
+
+    def _out_of_bank_currency(self, amount: float, account) -> float:
+        """The inverse of :meth:`_in_bank_currency`: ``amount`` of the bank's currency in ``account``'s."""
+        if not self.model.multi_currency:
+            return amount
+        return self.model.fx.convert(amount, *reversed(self._currencies_of_a_draw(account)))
+
+    def _currencies_of_a_draw(self, account) -> tuple[str, str]:
+        """The currencies of ``account`` and of the bank its draws land in."""
+        ledger = self.model.ledger
+        bank = ledger.currency_of(self.cash_destination) or self.model.reporting_currency
+        return ledger.currency_of(account) or bank, bank
 
     @property
     def spendable_resources(self) -> float:
@@ -1473,8 +1501,9 @@ class Person(LifeModelAgent):
         self, amount: float, *, reserve: bool, max_reduction: float | None = None
     ) -> tuple[float, float]:
         """What :meth:`redeem_fixed_income` with the same arguments would do: the cash it would raise and the value it
-        would take off the holdings. No money moves, but the income it would realize is booked on this person's
-        ledger: call it under :func:`~life_model.tax.income.preserved_income`."""
+        would take off the holdings (in the bank's currency, as ``max_reduction`` is). No money moves, but the income it
+        would realize is booked on this person's ledger: call it under
+        :func:`~life_model.tax.income.preserved_income`."""
         ledger, destination = self.model.ledger, self.cash_destination
         holdings = self._redemption_order(reserve)
         if self.model.multi_currency:  # the bank's currency first, as the draw does
@@ -1486,22 +1515,30 @@ class Person(LifeModelAgent):
             room = None if max_reduction is None else max_reduction - taken
             if remaining <= 0 or (room is not None and room < 0.005):
                 break
-            redemption = holding.quote_for(ledger.source_amount_for(remaining, holding, destination), max_value=room)
+            most = None if room is None else self._out_of_bank_currency(room, holding)
+            redemption = holding.quote_for(ledger.source_amount_for(remaining, holding, destination), max_value=most)
             holding.book_income(redemption)
-            taken += redemption.taken
+            taken += self._in_bank_currency(redemption.taken, holding)
             remaining -= ledger.received_for(redemption.cash, holding, destination)
         return amount - remaining, taken
 
     def redeem_fixed_income(self, amount: float, *, reserve: bool, max_reduction: float | None = None) -> float:
         """Redeem enough of this person's reserve (or non-reserve) holdings (shortest maturity first) to bring
         ``amount`` of cash into the bank after any early-withdrawal penalty, up to what they hold; at most
-        ``max_reduction`` comes off their value, the penalty included. Returns the cash raised."""
+        ``max_reduction`` (in the bank's currency, like ``amount``) comes off their value, the penalty included. Returns
+        the cash raised."""
         holdings = self._redemption_order(reserve)
-        before = sum(h.balance for h in holdings)
+
+        def held() -> float:
+            return sum(self._in_bank_currency(h.balance, h) for h in holdings)
+
+        before = held()
 
         def redeem(holding, cash: float) -> float:
-            taken = before - sum(h.balance for h in holdings)
-            return holding.redeem_for(cash, max_value=None if max_reduction is None else max_reduction - taken)
+            if max_reduction is None:
+                return holding.redeem_for(cash)
+            most = self._out_of_bank_currency(max_reduction - (before - held()), holding)
+            return holding.redeem_for(cash, max_value=most)
 
         return self._draw_to_bank(
             [(h, partial(redeem, h)) for h in holdings],
@@ -1552,12 +1589,13 @@ class Person(LifeModelAgent):
         """Total balance across this person's taxable brokerage accounts."""
         return sum(account.balance for account in self.brokerage_accounts)
 
-    def preview_brokerage_gain(self, amount: float) -> tuple[float, float]:
+    def preview_brokerage_gain(self, amount: float, owners: "list[Person] | None" = None) -> tuple[float, float]:
         """Preview the ``(long_term, short_term)`` gains withdrawing ``amount`` would realize.
 
         Mirrors ``withdraw_from_brokerage_accounts``' account order exactly but mutates nothing,
         so the settlement solver can size a brokerage draw (and its capital-gains tax) before
-        committing the sale.
+        committing the sale. With ``owners``, only their share of it: half the gain on an account held jointly with somebody
+        else is the other's.
         """
         remaining = amount
         long_term = 0.0
@@ -1567,6 +1605,10 @@ class Person(LifeModelAgent):
                 break
             take = min(remaining, account.balance)
             lot_long, lot_short = account.preview_gain(take)
+            if owners is not None and account.joint_owner is not None:
+                share = sum(share for owner, share in account.income_owners() if owner in owners)
+                if share != 1.0:
+                    lot_long, lot_short = lot_long * share, lot_short * share
             long_term += lot_long
             short_term += lot_short
             remaining -= take

@@ -29,6 +29,19 @@ from pathlib import Path
 OUTPUT = Path(__file__).resolve().parent.parent / "docs" / "outputs.md"
 
 
+#: What each key of a ``TaxReturn``'s ``itemized_components`` holds.
+ITEMIZED_COMPONENT_DOCS = {
+    "mortgage_interest": "Home mortgage interest, on the debt the limit allows.",
+    "mortgage_insurance": "Mortgage insurance premiums, after their income phase-out (0 in a year that allows none).",
+    "salt": "State income tax and property tax, after the cap.",
+    "medical": "Medical costs over the income floor.",
+    "unrecovered_annuity_basis": "The after-tax money an annuity or pension had not returned when a death ended its "
+    "payments.",
+    "charity": "Gifts of cash, after the 0.5% floor from 2026.",
+    "charity_noncash": "Gifts of property, after what is left of that floor.",
+}
+
+
 def _import_all_modules() -> None:
     """Import every life_model module so every agent class (and its STATS_OWNED) is registered."""
     import life_model
@@ -107,7 +120,8 @@ def render() -> str:
         "the year, such as a decedent, keeps its flows in that year's total); the others are balances read",
         "at the year end. In a model that holds more than one currency, each owner's money is converted into",
         "the reporting currency before it is summed (a flow at the year's average rate, a balance at the",
-        "month's rate; a person's own stats are kept in the reporting currency as they accrue).",
+        "month's rate; a person's own stats are kept in the reporting currency as they accrue, and what a",
+        "U.S. return figures for the year is converted at the year's average rate).",
         "",
         "**Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default",
         "columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**",
@@ -205,14 +219,27 @@ def render() -> str:
         "`tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).",
         "`explain(year)` asks each return's tax system for its section (`TaxSystem.explain_section`): the",
         "U.S. return form by form, and by default a paragraph of neutral totals in the system's currency,",
-        "with each system's settlement month from its calendar. Its amounts are in the reporting currency,",
-        'named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD").',
+        "with each system's settlement month from its calendar. The other amounts are in the reporting currency,",
+        'named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD"): money that moved in',
+        "another currency is converted at the rate of its month. A result that reports in another currency than the",
+        "default country's is saved with `reporting_currency` in `result.json` and `meta.json`, and one that holds",
+        "a second currency with `exchange_rates` (`{currency: {year-month: rate}}`, the reporting currency per",
+        "unit), so a loaded result explains a year the same way.",
         "",
         "| Field | Type | Description |",
         "| --- | --- | --- |",
     ]
     for field in fields(TaxReturn):
         out.append(f"| `{field.name}` | `{_escape(_type_text(field.type))}` | {_escape(FIELD_DOCS[field.name])} |")
+
+    out += [
+        "",
+        "The keys of `itemized_components`, which add up to the itemized deductions before the §68 limit:",
+        "",
+        "| Key | Meaning |",
+        "| --- | --- |",
+    ]
+    out += [f"| `{key}` | {_escape(doc)} |" for key, doc in ITEMIZED_COMPONENT_DOCS.items()]
 
     entry_docs = {
         "seq": "Position in the ledger (0-based, increasing).",

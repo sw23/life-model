@@ -111,7 +111,9 @@ match looks harmless, ask the owner.
   the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats; optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
-  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Settlement is order-independent:
+  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). In December, payment units whose sale can book a
+  gain on another unit's return (the title holders of a joint brokerage account) settle first
+  (`PaymentUnit.in_settlement_order`). Settlement is order-independent:
   `tests/test_construction_order.py` builds households in shuffled construction orders and requires
   identical frames.
 - **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
@@ -258,7 +260,11 @@ match looks harmless, ask the owner.
 - **Agent interface.** `life_model/api.py` (one-call functions; `life_model.run/compare/validate/
   explain`), `life_model/cli.py` (the `life-model` console script and `python -m life_model`),
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
-  simulation logic outside the engine, spec and results modules.
+  simulation logic outside the engine, spec and results modules. Bad input raises `SpecValidationError` or one of
+  `api.invalid_input()` (exit 2, `validation`). The MCP tools run one at a time, because `api.collected_warnings` swaps
+  the process's warning state: never call it from two threads at once. A summary's `Taxes`
+  counts every country's (from the neutral columns); the model frame's `Taxes` is the U.S. part, and is missing from
+  another country's frame.
 
 ## Development
 
@@ -431,9 +437,10 @@ notes go in the git-ignored `CLAUDE.local.md`.
   into the trials' `meta.default_country`, and when the pool itself fails (a worker lacks something registered only
   in the parent, an object that cannot be pickled) every trial runs again in the parent with a `RuntimeWarning`.
 - In a multi-currency model a person's `stat_*` values are kept in the reporting currency (`Person.in_reporting`
-  at each tally; `STATS_IN_REPORTING_CURRENCY`), while account agents' stats are in the account's currency and
-  `MoneyStat` converts them when it sums. A new person-level tally must convert the same way; a one-currency model
-  never converts, so its floats do not move.
+  at each tally; `STATS_IN_REPORTING_CURRENCY`; a figure of the year's U.S. return at the year's average rate, like the
+  neutral columns), while another agent's stats are in its own currency, or without one its job's or person's
+  (`LifeModel.stat_currency`), and `MoneyStat` converts them when it sums. A new person-level tally must convert the
+  same way; a one-currency model never converts, so its floats do not move.
 - A dated `residency` entry that changes the country is a move: it converts the budget and ends jobs in its month,
   so the model needs the exchange rate and series a `move` event would (the validator checks both). Same-country
   entries and entries at the first month only change the timeline. Married spouses in different countries are an

@@ -27,7 +27,8 @@ Every command accepts ``--json``: stdout is then exactly one JSON object, ``{"ok
 "validation"|"runtime", "message": ..., "findings": [...]}}`` on failure.
 
 Exit codes: 0 success; 2 invalid input (the spec fails the schema or the validator, an unknown
-example or scenario, a year outside the run, a refused output path, bad flags); 1 any other error.
+example or scenario, a year outside the run, a refused output path, a country a command does not support, bad flags);
+1 any other error.
 
 Adding a subcommand is one handler function plus one ``Command(...)`` line in :data:`COMMANDS`
 (see :class:`Command`).
@@ -35,6 +36,7 @@ Adding a subcommand is one handler function plus one ``Command(...)`` line in :d
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -155,6 +157,18 @@ def check_output_path(path: str | Path) -> Path:
     return resolved
 
 
+def _output_directory(path: str | Path) -> Path:
+    """The directory ``--out`` names (it need not exist): :func:`check_output_path`, and refuse one that cannot be
+    written, so that a run is not lost for it."""
+    resolved = check_output_path(path)
+    existing = next(directory for directory in (resolved, *resolved.parents) if directory.exists())
+    if not existing.is_dir():
+        raise api.InputError(f"Cannot write to {path}: {existing} is a file")
+    if not os.access(existing, os.W_OK | os.X_OK):
+        raise api.InputError(f"Cannot write to {path}: no permission to write in {existing}")
+    return resolved
+
+
 def _money(summary: dict[str, Any]):
     """``format_money`` in the summary's currency (``summary["currency"]``: set only when the run reports in another
     currency than the default; unset, the default currency's format)."""
@@ -259,7 +273,7 @@ def _run_add(parser: argparse.ArgumentParser) -> None:
 
 
 def _run(args: argparse.Namespace) -> tuple[dict, str]:
-    out = check_output_path(args.out) if args.out else None
+    out = _output_directory(args.out) if args.out else None
     if out is not None and args.format == "parquet":
         from .results import _require_parquet
 
@@ -273,12 +287,9 @@ def _run(args: argparse.Namespace) -> tuple[dict, str]:
         out.mkdir(parents=True, exist_ok=True)
         if args.format == "json":
             files.append(str(result.to_json(out / "result.json")))
-        elif args.format == "csv":
-            result.to_csv(out)
-            files = sorted(str(p) for p in out.iterdir() if p.suffix in (".csv", ".json"))
         else:
-            result.to_parquet(out)
-            files = sorted(str(p) for p in out.iterdir() if p.suffix in (".parquet", ".json"))
+            (result.to_csv if args.format == "csv" else result.to_parquet)(out)
+            files = sorted(str(out / name) for name in result.file_names(args.format))
     payload = {"summary": summary, "files": files}
     text = _table(summary.get("yearly", []), summary.get("currency")) + "\n\n" + _summary_text(summary)
     if files:
@@ -348,30 +359,30 @@ def _compare_add(parser: argparse.ArgumentParser) -> None:
 
 
 def _compare(args: argparse.Namespace) -> tuple[dict, str]:
-    change: dict = {}
-    for path in args.change:
-        change = api.merge_patch(change, api.load_change(path)) if change else api.load_change(path)
+    patches = [patch for path in args.change if (patch := api.load_change(path))]
     kwargs = _run_kwargs(args)
     comparison = api.compare(
-        _spec_source(args), change or None, sets=args.sets, montecarlo=args.montecarlo, workers=args.workers, **kwargs
+        _spec_source(args), patches, sets=args.sets, montecarlo=args.montecarlo, workers=args.workers, **kwargs
     )
     payload = comparison.to_dict(yearly=True)
     deltas = payload["deltas"]
     changes = payload["changes"]
-    described = ([f"patch {json.dumps(changes['patch'], default=str)}"] if changes.get("patch") else []) + [
-        f"set {item}" for item in changes.get("sets", [])
-    ]
+    described = [f"patch {json.dumps(patch, default=str)}" for patch in patches]
+    described += [f"set {item}" for item in changes.get("sets", [])]
     lines = [f"changes (seed {payload['seed']}): " + "; ".join(described)]
+    if "note" in payload:
+        lines.append(f"note: {payload['note']}")
     base, changed = payload["base"], payload["changed"]
     format_money = _money(base)
     lines.append(
         f"final net worth: {format_money(base.get('final_net_worth', 0))} -> {format_money(changed.get('final_net_worth', 0))} "
         f"({format_money(deltas['final_net_worth'], signed=True)})"
     )
-    lines.append(
-        f"total taxes: {format_money(base.get('totals', {}).get('Taxes', 0))} -> "
-        f"{format_money(changed.get('totals', {}).get('Taxes', 0))} ({format_money(deltas['total_taxes'], signed=True)})"
-    )
+    if deltas["total_taxes"] is not None:
+        lines.append(
+            f"total taxes: {format_money(base['totals']['Taxes'])} -> {format_money(changed['totals']['Taxes'])} "
+            f"({format_money(deltas['total_taxes'], signed=True)})"
+        )
     for column, delta in deltas["final_balances"].items():
         if abs(delta) >= 0.5:
             lines.append(f"final {column}: {format_money(delta, signed=True)}")
@@ -428,6 +439,7 @@ def _write_montecarlo(result, directory: Path, fmt: str, summary: dict) -> list[
             fmt = "parquet"
         except ImportError:
             fmt = "csv"
+    names = ["model", *(["events"] if result.events is not None else [])]
     if fmt == "parquet":
         result.to_parquet(directory)
     else:
@@ -436,11 +448,11 @@ def _write_montecarlo(result, directory: Path, fmt: str, summary: dict) -> list[
             result._stack(result.events, result.seeds).to_csv(directory / "events.csv", index=False)
         (directory / "meta.json").write_text(json.dumps({"seeds": result.seeds, "real": result.real}))
     (directory / "summary.json").write_text(json.dumps(summary, indent=2))
-    return sorted(str(p) for p in directory.iterdir())
+    return sorted(str(directory / name) for name in (*(f"{n}.{fmt}" for n in names), "meta.json", "summary.json"))
 
 
 def _montecarlo(args: argparse.Namespace) -> tuple[dict, str]:
-    out = check_output_path(args.out) if args.out else None
+    out = _output_directory(args.out) if args.out else None
     if args.n < 1:
         raise api.InputError("--n must be at least 1")
     kwargs = _run_kwargs(args)
@@ -542,6 +554,8 @@ def _migrate_add(parser: argparse.ArgumentParser) -> None:
 def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
     """Report what each file's migration changes, and write the results when asked. Every file is migrated and
     checked before any is written."""
+    import yaml
+
     from .spec.migrate import MigrationError, migrate_text
 
     if args.output and len(args.files) > 1:
@@ -549,11 +563,17 @@ def _migrate(args: argparse.Namespace) -> tuple[dict, str]:
     results, rows, lines = [], [], []
     for name in args.files:
         path = Path(name).expanduser()
-        text = path.read_text(encoding="utf-8")
+        if path.is_dir():
+            raise api.InputError(f"{name} is a directory: migrate takes files")
         try:
+            text = path.read_text(encoding="utf-8")
             result = migrate_text(text, "json" if path.suffix.lower() == ".json" else "yaml")
-        except MigrationError as error:
-            raise api.InputError(f"{name}: {error}") from None
+        except (MigrationError, UnicodeDecodeError) as error:
+            # For text that is not YAML or JSON, the parser's error under it, which says where without quoting the text.
+            parser_error = error.__context__
+            if isinstance(parser_error, (yaml.YAMLError, json.JSONDecodeError)):
+                error = parser_error
+            raise api.InputError(f"{name}: {api.unreadable(error)}") from None
         findings = _schema_errors(result.text, path)
         backup = path.with_name(path.name + ".bak")
         if args.write and result.changes and backup.exists():
@@ -742,7 +762,7 @@ def main(argv: list[str] | None = None) -> int:
         message = f"{len(findings)} validation error(s)"
         _emit(as_json, command, {}, text, EXIT_INVALID, message, findings=findings)
         return EXIT_INVALID
-    except (api.InputError, FileNotFoundError) as error:
+    except api.invalid_input() as error:
         _emit(as_json, command, {}, "", EXIT_INVALID, str(error))
         return EXIT_INVALID
     except Exception as error:  # noqa: BLE001 - every other failure is a runtime error (exit 1)

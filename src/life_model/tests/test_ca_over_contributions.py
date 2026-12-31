@@ -230,6 +230,11 @@ class TestTheMonthOfADeath(unittest.TestCase):
         self.assertEqual(each_year(robin, "RC728", 2026), [120])
 
 
+def ended(qualifying: int, *, contributed: float) -> dict:
+    """The history of an FHSA that closes at the end of the year after ``qualifying``, the year of a qualifying withdrawal."""
+    return {"opened": 2023, "contributed": contributed, "first_qualifying_withdrawal": qualifying}
+
+
 class TestTheFirstHomePlans(unittest.TestCase):
     def test_an_fhsa_withdrawal_before_the_contribution_counts(self):
         # January's 8,000 uses the room. 5,000 is withdrawn in February, so 5,000 put in in May is not over, and 7,000 is by
@@ -242,9 +247,9 @@ class TestTheFirstHomePlans(unittest.TestCase):
                 self.assertAlmostEqual(room(pat, 2027), left, places=6)
 
     def test_an_excess_when_the_fhsa_closes_after_a_quiet_year(self):
-        # Opened in 2012, so 2027 is the last year. 20,000 over in 2026, 12 x 200; 2027's 8,000 leaves 12,000, 12 x 120, and
+        # A qualifying withdrawal in 2026, so 2027 is the last year. 20,000 over in 2026, 12 x 200; 2027's 8,000 leaves 12,000, 12 x 120, and
         # the 12,000 is income then, and an RRSP contribution within 15,000 of room.
-        old = account("fhsa", balance=30000, opening_room=-20000, canada={"opened": 2012, "contributed": 10000})
+        old = account("fhsa", balance=30000, opening_room=-20000, canada=ended(2026, contributed=10000))
         _, pat = lived(saver(old, rrsp(15000), end=2027))
         self.assertEqual(each_year(pat, "RC728", 2026, 2027), [2400, 1440])
         self.assertEqual(each_year(pat, "T1:12905", 2026, 2027), [0, 12000])
@@ -255,16 +260,18 @@ class TestTheFirstHomePlans(unittest.TestCase):
         # 12 x 10 in each next year. It is income, so it is no excess of the FHSA from January, with room left or without.
         for contributed in (16000, 40000):
             with self.subTest(contributed=contributed):
-                history = {"opened": 2011, "contributed": contributed}
+                history = ended(2025, contributed=contributed)
                 full = account("fhsa", balance=20000, opening_room=-3000, canada=history)
-                _, pat = lived(saver(full, rrsp(), end=2028))
+                spec = saver(full, rrsp(), end=2028)
+                spec["meta"]["accepted_warnings"].append("fhsa_contributed_above_limits")
+                _, pat = lived(spec)
                 self.assertEqual(each_year(pat, "RC728", 2026, 2027, 2028), [360, 0, 0])
                 self.assertEqual(each_year(pat, "T1-OVP", 2026, 2027, 2028), [10, 120, 120])
 
     def test_an_excess_that_the_closing_fhsa_does_not_hold(self):
         # 15,000 over, 12 x 150, and only 2,000 in the account: that is income. The other 13,000 is still over, and each year's
         # limit goes on taking from it: 8,000 in 2027, which leaves 5,000, 12 x 50, and the rest in 2028.
-        full = account("fhsa", balance=2000, opening_room=-15000, canada={"opened": 2011, "contributed": 16000})
+        full = account("fhsa", balance=2000, opening_room=-15000, canada=ended(2025, contributed=16000))
         _, pat = lived(saver(full, rrsp(), end=2028))
         self.assertEqual(each_year(pat, "RC728", 2026, 2027, 2028), [1800, 600, 0])
         self.assertEqual(each_year(pat, "T1:12905", 2026, 2027, 2028), [2000, 0, 0])

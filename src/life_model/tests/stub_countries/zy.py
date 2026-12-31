@@ -47,7 +47,8 @@ The optional rules (off by default, all on in :func:`full_zy_system`):
   next July (:data:`ZY_CALENDAR`'s ``benefit_years``), to the spouse with the lower id.
 * ``average_cost``: gains on an **average-cost pool** per account, ZY's own basis record (``keeps_basis``) in place
   of the engine's lots: a sale of ``x`` from an account worth ``V`` with ZY cost ``C`` uses ``C x / V``. Accounts of
-  one owner that name the same ``security`` share one pool (``V`` and ``C`` are theirs together).
+  one owner that name the same ``security`` share one pool (``V`` and ``C`` are theirs together). A December sale that
+  pays the year's tax is sized on the pool's gain (``prospective_gain``).
 * ``departure_tax_pct``: on **emigration** every brokerage account is deemed sold at its value, the gain over ZY's
   cost taxed at this percent (``other_taxes``), and on **immigration** ZY's cost of every brokerage account steps up
   to its value (a :class:`~life_model.cross_border.DeemedDisposition` and a
@@ -82,7 +83,8 @@ the residence timeline (``prior_years`` holds residence before the run).
 :data:`ZY_TRANSFER_TAX_PCT` (2%) transfer tax on a purchase, paid at closing, a :data:`ZY_PROBATE_PCT` (1.5%)
 probate fee on the part of an estate in ZY, and a mortgage default insurance premium of
 :data:`ZY_MORTGAGE_INSURANCE_PCT` (4%) of a ZY mortgage whose down payment is under 20%, added to its principal at
-closing; its mortgage insurance (if a test's rules charge one) ends at :data:`ZY_MORTGAGE_INSURANCE_LTV` (75% and
+closing; a new mortgage can also lend a lender's fee of up to :data:`ZY_FINANCED_FEE_PCT` (2%) of the rest of it;
+its mortgage insurance (if a test's rules charge one) ends at :data:`ZY_MORTGAGE_INSURANCE_LTV` (75% and
 70%). A ZY resident's mortgage originated by :data:`ZY_GRANDFATHER_MONTH` (2010-06) keeps its balance grandfathered.
 ZY's death rules step every brokerage account's basis up to its value (a stand-in for a deemed
 disposition), and ZY levies no estate tax. With a ``log``, the tax system records ``("ZY", "on_death" |
@@ -825,6 +827,11 @@ class ZYTaxSystem(TaxSystemDefaults):
         :class:`~life_model.cross_border.PoolBasis`)."""
         self.basis(change.account.model).record(change)
 
+    def prospective_gain(self, account, amount):
+        """The gain a sale of ``amount`` would have on the account's pool, with ``average_cost`` (None without it: ZY taxes
+        the engine's gain)."""
+        return self.basis(account.model).prospective_gain(account, amount) if self.average_cost else None
+
     # -- moves ----------------------------------------------------------------------------------------
 
     def on_emigrate(self, person, month):
@@ -926,6 +933,8 @@ ZY_PROBATE_PCT = 1.5
 #: ZY's mortgage default insurance: this percent of the loan, added to its principal, when the down payment is under
 #: 20% of the price.
 ZY_MORTGAGE_INSURANCE_PCT = 4.0
+#: The most a ZY lender's own fee, which a new mortgage can lend with the price, is, in percent of the rest of the loan.
+ZY_FINANCED_FEE_PCT = 2.0
 #: The loan-to-value percents (of the original value) at which ZY's mortgage insurance is cancelled and terminated.
 ZY_MORTGAGE_INSURANCE_LTV = (75.0, 70.0)
 #: A ZY mortgage originated in or before this month keeps its balance grandfathered (``Mortgage.grandfathered_cap``).
@@ -941,6 +950,7 @@ class ZYPropertyRules(PropertyRulesDefaults):
 
     country = "ZY"
     currency = "ZYD"
+    financed_fee_pct = ZY_FINANCED_FEE_PCT
 
     def transfer_tax(self, home, price):
         return Charge(price * ZY_TRANSFER_TAX_PCT / 100, self.currency, "ZY: land transfer tax", "ZY transfer tax")

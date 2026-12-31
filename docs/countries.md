@@ -146,8 +146,8 @@ household in any simulated country already runs there, edited as text.
    this way (`countries/ca/spec.py`).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
    `policy_accounts`, `job`, `work`, `accounts`, `account`, `insurance`, `healthcare`, `public_pensions`, `person`,
-   `marriage`, `household`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
-   parts (or its account entries), so the neutral extractor writes none of them. The U.S. pack writes its
+   `marriage`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   parts (or its account entries, or the events to leave out), so the neutral extractor writes none of them. The U.S. pack writes its
    fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
    (`spec.fragments.CHECK_POINTS`) run a country's checks among the neutral ones, for each person, event or built
@@ -274,7 +274,7 @@ is empty by default.
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (last: household-level fields such as `estimated_payments`). |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 
@@ -357,6 +357,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `estate_tax` | The same, then each system with `taxes_nonresident_estates` whose country holds part of the estate. | None. |
 | `capital_gain` | A system's own deemed disposition. | Required. |
 | `record_basis` | Each involved system with `keeps_basis` (`basis_keepers`) connected that year to the account's owner or joint owner (`keepers_taxing`). | Nothing recorded. |
+| `prospective_gain` | Each system taxing the payment unit that has `keeps_basis`, while the waterfall sizes the December sale that pays the year's tax: for each brokerage account the sale would draw. `amount` is in the account's currency, the answer in the system's; the caller gives each of a joint account's owners half. | None: the engine's gain on its first lots. |
 | `on_payment_unit`, `pays_separately` | Every registered system: when a payment unit is built, and when a family decides whether a married member shares its waterfall (`Family.shares_waterfall`). Each answers only for people it taxes. | Nothing; False. |
 | `payroll_checks` | Each involved country's system (the `payroll_maximums` invariant). | None. |
 | `explain_section` | Each return's system, in `explain()`. | The neutral paragraph (`neutral_explain_section`). |
@@ -545,7 +546,7 @@ the optional methods.
 | `benefits(unit, year)` | Benefits paid through the return (a child benefit), as `ScheduledPayment`s asked for once the year is settled and paid in their months to their recipients, in the system's currency, as non-taxable benefits. |
 | `withholds_at_payment(payer, person, category)`, `payment_withholding(payer, person, amount, category)` | The tax a pension or public pension claim of the country withholds when it pays (a payer's income tax withholding, a benefit's recovery tax, a non-resident's source tax), in any model: the cheap `withholds_at_payment` gate (default False) says whether `payment_withholding` is asked. Each item is paid to its sink and recorded with `record_withholding`, the payer as `job`. |
 | `withdrawal_withholding(account, amount, *, required=)` | The tax withheld from a withdrawal from one of the country's account kinds (a lump-sum withholding, a non-resident's final tax), paid to the item's sink and recorded with `record_withholding`. |
-| `keeps_basis`, `record_basis(change)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told, by value, of every purchase, sale, gift and step-up of an account whose owner (or joint owner) the system is connected to that year, as a `BasisChange`, before the engine's lots change. The system books the year's gains from its record and sets the engine's sale gains (`source="brokerage_sale"`) aside. An account's `security` (on each of its lots) lets a record pool identical property across a person's accounts (`PoolBasis(by_security=True)`). |
+| `keeps_basis`, `record_basis(change)`, `prospective_gain(account, amount)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told, by value, of every purchase, sale, gift and step-up of an account whose owner (or joint owner) the system is connected to that year, as a `BasisChange`, before the engine's lots change. The system books the year's gains from its record and sets the engine's sale gains (`source="brokerage_sale"`) aside, and answers `prospective_gain` with the gain a sale now would book, so the waterfall sells what the year's tax needs (`PoolBasis.prospective_gain` for a pool). An account's `security` (on each of its lots) lets a record pool identical property across a person's accounts (`PoolBasis(by_security=True)`). |
 | `capital_gain`, `on_emigrate`, `on_immigrate` | The gain on a disposition from the system's own basis record, which a deemed disposition asks (the engine does not ask it on a sale), and the departure and arrival rules of a move (a deemed disposition, a step-up). |
 
 `TaxInputs` is what the coordinator passes besides the recorded income: `hypothetical` additions (a
@@ -565,6 +566,7 @@ A `TaxResult` is one filing unit's return in one system, in that system's `curre
 | `other_taxes` | Penalties and surtaxes that are not income tax. |
 | `total` | The year's tax. |
 | `withheld`, `instalments_paid`, `balance_due` | Paid during the year, and what is left (negative for a refund). |
+| `underpayment_penalty` | A penalty for paying too little during the year (the U.S. Form 2210): in `balance_due` and the `Income Tax` column, not in `total`. |
 | `marginal_rate` | Percent. |
 | `by_member` | Each member's share of `total`, by `unique_id`. |
 | `foreign_tax_paid_out` | The tax this system levied on income sourced here from non-residents, `{(category, source_country): amount}`: the next system's credit input. |
@@ -1098,6 +1100,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `mortgage_insurance_ltv(home)` | The loan-to-value percents at which mortgage insurance is cancelled (by the balance) and terminated (on the original schedule), read by `Home.pmi_active()`; None, the default: it runs while the loan does (the U.S.: 80% and 78%). |
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
+| `financed_fee_pct` | The most that a fee the household's new mortgage lends besides the price can be, in percent of the rest of the loan (the U.S.: 3.3, the highest VA funding fee). The validator takes a loan above the price less the down payment by up to that as such a fee (`financed_fee`), and refuses a larger one. Default: 0. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country, whether or not somebody inherits (`estate.inheritor` is None when nobody does). |
 | `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 
@@ -1274,7 +1277,8 @@ records hold (`SpecFragment.documents`; the household's default country when the
   Withdrawal withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills)
   is exact.
 - **Basis records of a system** (`keeps_basis`) see the engine's purchases, sales, gifts and step-ups of brokerage
-  accounts whose owner it is connected to that year; the waterfall's sizing of a sale still reads the engine's lots.
+  accounts whose owner it is connected to that year; the waterfall sizes a sale on the gain each of them would book
+  (`prospective_gain`), and on the engine's lots for a system that does not say.
   A joint account is reported once, to the systems of either owner. A rule that looks past the year's end (a loss
   denied by a repurchase in the next month, such as Canada's superficial-loss rule across December and January)
   cannot reach back into a year already settled.
@@ -1313,7 +1317,7 @@ account kinds, Social Security, health system, property rules, mortality table, 
 columns, invariants, tools, `check_region` (a state needs a state tax pack), reconciler, `retirement_event_age`
 (59.5), the two legacy output flags and its alias table. Its tax system (`USTaxSystem`) overrides every optional hook
 of `TaxSystemDefaults` except `covered_programs`, `on_emigrate`, `on_immigrate`, `benefits`, `household_benefits`,
-`benefit_recipient`, `household_pass`, `on_death`, `record_basis` and `withdrawal_withholding`, and sets
+`benefit_recipient`, `household_pass`, `on_death`, `record_basis`, `prospective_gain` and `withdrawal_withholding`, and sets
 `taxes_citizens_abroad`, `taxes_nonresident_estates` and `payroll_on_return`. Inside the pack, code reads the U.S. record (`us_profile(person)`), the U.S. filing
 unit (`coordinator.filing_unit("US").state`) and the pack's functions directly; the alias names are for code outside
 it.
@@ -1552,6 +1556,9 @@ of both spouses:
   came before the contribution or after; for a TFSA or an FHSA the month of the death counts, and from the next month the
   excess is the contribution of a spouse who takes the account over. In a run that starts part-way through a year the tax is
   for the months from its start, like a RRIF's minimum.
+  An RRSP becomes a RRIF at the end of the year its owner turns 71, and the plans that paid into it end. The validator refuses an
+  RRSP held after that year, a plan into a RRIF, an event on an RRSP that is a RRIF by then
+  (`event_after_rrsp_became_rrif`), and money in a TFSA before the year its owner turns 18.
   A contribution that was never deducted is income when it is withdrawn, and can still be deducted later: the deduction for
   withdrawing it instead (Form T746) is not claimed.
   Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions
@@ -1573,7 +1580,11 @@ of both spouses:
   `residence_years_at_claim: 40`) and a pension under a social security agreement for someone short of ten years. The months before the
   run and after the claim are taken to have been lived in Canada.
 - *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
-- *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
+- *Investments.* Gains are on the average cost, which starts from the cost of the lots or from the account's
+  `canada.adjusted_cost_base`. The model splits what a couple's joint account earns evenly: interest, dividends, gains and any denied
+  loss are half each on the two returns, whoever it is titled to. For interest the CRA goes by what
+  each of them contributed ("Line 12100 – Interest and other investment income"). When one spouse paid in everything, hold the account in that spouse's name
+  alone (`joint: false`): there are no other shares. The superficial-loss rule counts months (the month before, of and after a sale), within one year.
   The part of a loss it denies is by value, what was bought over what was sold, where the CRA counts units. The two are
   the same at a steady price or within a month. After a fall in the price since the sale too little is denied, after a rise
   too much, and the other way round for a purchase in the month before the sale.
@@ -1597,7 +1608,8 @@ of both spouses:
   the final return. The value of a RRIF at the death is other income, which is not pension income; what a spouse is paid
   from a RRIF they took over is, at any age, but not what they report as the contributor to a spousal plan for the months
   before the death. The minimum of a RRIF taken over stays on the age the owner who died would have been, or on the younger
-  spouse's if they had elected it. Every estate pays the Estate Administration Tax on what passes by the will,
+  spouse's if they had elected it. An RRSP becomes a RRIF of the spouse's own when they are past the year they turned 71. Every
+  estate pays the Estate Administration Tax on what passes by the will,
   which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
   owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
   the last return, at the death. In the year one of a couple dies, Ontario's low-income (LIFT) and child care (CARE) credits
@@ -1640,7 +1652,9 @@ both can pay for the same one.
   year's limit is deducted in the later years whose limits cover it, also when it was withdrawn as income since. A taxable
   withdrawal gives room back the next January, but does not raise the deduction limit. In a spec, what was above the
   limits before the run is `above_limits`, not `contributed`; the validator warns of a `contributed` that the limits
-  since the opening cannot hold (`fhsa_contributed_above_limits`).
+  since the opening cannot hold (`fhsa_contributed_above_limits`). It refuses an `opening_room` that no FHSA can have
+  (`fhsa_room_above_limit`): more than 8,000 in the year of the opening, or 16,000 in a later one, besides `restored_room`, or more
+  than `contributed` leaves of the lifetime 40,000.
 - *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
   whose spouse, owned none that year before the purchase nor in the four years before. The spouse is the one at the purchase, so a
   home that only a late spouse owned counts for a purchase before the death, not after it. A couple who both qualify divide it so that
@@ -1651,10 +1665,14 @@ both can pay for the same one.
   continue the repayments of the Home Buyers' Plan; with none, the balance is income on the final return. No share of what they
   take over is due in the year of the death.
 - *Saving.* A household saved during a run (`spec_from_model`) has each person's history in the `canada` block of an account:
-  the FHSA's on an FHSA (on the RRSP or RRIF once the FHSAs had to close), the Home Buyers' Plan's on an RRSP or a RRIF. Saved at a
+  the FHSA's on an FHSA (on the RRSP or RRIF once the FHSAs had to close), the Home Buyers' Plan's on an RRSP or a RRIF, and for a
+  RRIF taken over from a spouse who died the birth year its minimum goes by (`taken_over_birth_year`). A brokerage account has its
+  adjusted cost base in CAD (`adjusted_cost_base`) where that is not the cost of its lots. Saved at a
   year's end and run on, it has the returns of the uninterrupted run. Saved part-way through a year, it starts that
   year again, and a taxable FHSA withdrawal made in it gives no room back the next January. A marriage of the run is
   taken as one from before it. Somebody without a registered account has nowhere to keep the history, and the save warns.
+  An event still to come on an RRSP or an FHSA that is something else by its date (a survivor's conversion of an RRSP they
+  hold as a RRIF, a withdrawal from an FHSA that has closed) does nothing, and is left out.
   An RRSP's own contributions are not in the saved household: one above the room that is still to be deducted, and, part-way
   through a year, what went in that year, are not deducted after it.
 - *Not modeled:* canceling a Home Buyers' Plan withdrawal when the purchase falls through, and taking an FHSA's
@@ -1687,7 +1705,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 | `cost_levels` (Cost levels) | partial: The long-term care costs and hazards, the funeral cost and the final-year medical multiplier are missing. | What a household in Canada costs unless the spec enters its own, in CAD: the ages of a child's cost bands (their costs are the spec's to enter: no official figure follows the bands), the long-term care costs and hazards, and the funeral cost and final-year medical multiplier. | A Canadian resident's child; long-term care (people[].healthcare.long_term_care); healthcare costs charged at a death (people[].healthcare). |
 | `life_table` (Life table) | missing | The Statistics Canada period life table, for stochastic mortality and annuity pricing while living in Canada. | Stochastic mortality, an annuity, or a pension's computed lump sum or actuarial survivor reduction for a Canadian resident. |
 | `indexation` (Indexation) | done | Projecting the year table past its last published year by the CAD CPI, each indexed amount rounded to its multiple. | A run past the last year in tax_years (once the table has a year). |
-| `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas. |
+| `cross_border` (Cross-border) | missing | Part-year and non-resident returns, the departure and arrival rules, Canada's view of foreign registered plans, and the foreign tax credit. | A Canadian connection in a month the person does not live in Canada (an account there, a citizenship, or a move); a Canadian resident's U.S. account, U.S. job or Social Security; a non-resident's claim on ca_cpp or ca_oas; an event that opens, buys or starts any of these. |
 
 <!-- END: Canada feature status -->
 

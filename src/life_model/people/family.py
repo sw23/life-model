@@ -38,7 +38,8 @@ class Family(LifeModelAgent):
                 default: bank, fixed_income, brokerage, roth_basis, pretax, roth_earnings, reserve).
                 Keyword-only.
             withdrawal_floors (Mapping[str, float], optional): Household-wide minimum combined
-                balance to keep in each named non-bank waterfall source (``"roth"`` covers both
+                balance to keep in each named non-bank waterfall source, in the reporting currency (an
+                account in another currency counts at the month's exchange rate; ``"roth"`` covers both
                 ``"roth_basis"`` and ``"roth_earnings"``). Waterfall draws stop at each floor and
                 spill to the next source; statutory RMDs, HSA medical reimbursements, Roth
                 conversions, contribution plans and explicit events still run. Keyword-only.
@@ -130,16 +131,20 @@ class Family(LifeModelAgent):
             unit.settle_month()
 
     def on_year_end(self):
-        # After December's bills: each payment unit settles the year's taxes.
+        # After December's bills: each payment unit settles the year's taxes, those that can still book a gain on another's
+        # return first.
         units = PaymentUnit.build(self)
         PaymentUnit.allocate_floor_budgets(units)
-        for unit in units:
+        for unit in PaymentUnit.in_settlement_order(units):
             unit.settle_year()
 
     def collect_stats(self):
         # Debt stat reflects the unpaid-bills carryover plus outstanding balances on registered
         # debts and mortgages, so serviced debt is visible in net-worth reporting.
-        self.stat_debt = self.debt + sum(m.outstanding_debt_balance for m in self.members)
+        if self.model.multi_currency:
+            self.stat_debt = sum(m.debt_in_reporting() for m in self.members)
+        else:
+            self.stat_debt = self.debt + sum(m.outstanding_debt_balance for m in self.members)
 
 
 # A pack's legacy spellings on Family (the U.S. ``filing_status``, ``federal_deductions``, ...): its alias table.

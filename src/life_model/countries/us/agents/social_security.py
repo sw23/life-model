@@ -1329,7 +1329,8 @@ class SocialSecurity(LifeModelAgent):
             # A U.S. program: benefits are in dollars and U.S.-source.
             self.person.income.add_social_security(benefit, currency="USD", source_country="US")
             self.person.receive_cash(benefit, source="Social Security", kind=FlowKind.BENEFIT, currency="USD")
-            self.person.stat_ss_income = snap_money(self.person.stat_ss_income + benefit)
+            received = self.person.in_reporting(benefit, "USD")
+            self.person.stat_ss_income = snap_money(self.person.stat_ss_income + received)
 
     def _withhold_for_deceased(self, benefit: float) -> float:
         """What is withheld from this month's ``benefit`` for the overpaid benefits of the late spouse: up to all that

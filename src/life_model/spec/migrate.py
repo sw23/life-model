@@ -28,7 +28,8 @@ Format 1 (``people[]``)                                   Format 2
 ``self_employment``, ``us.self_employment``               ``jobs[]``, ``kind: self_employed``
 ``us.healthcare``, ``us.roth_conversion``                 the same field of the person
 ``jobs[].stock_plan.espp_*``                              ``jobs[].espp``
-``housing[].pmi``, ``housing[].pmi_monthly``              the same field of the home's ``mortgage``
+``housing[].pmi``, ``housing[].pmi_monthly``              the same field of the home's ``mortgage``, or of the
+                                                          event's ``cash_funding`` when that makes the loan
 ``housing[].mortgage.start_year``                         ``origination``, where it had an effect
 ``housing[]`` with ``purchase: true``                     a ``buy_home`` event in the first month
 ``home.down_payment``, ``home.closing_cost_pct``          the same field of the ``buy_home`` event
@@ -67,7 +68,18 @@ from typing import Any
 
 import yaml
 
-__all__ = ["Change", "MigratedText", "MigrationError", "migrate_data", "migrate_text", "outdated", "outdated_records"]
+from .text import DuplicateKeyError, read_text
+
+__all__ = [
+    "Change",
+    "MigratedText",
+    "MigrationError",
+    "migrate_data",
+    "migrate_text",
+    "newer",
+    "outdated",
+    "outdated_records",
+]
 
 #: The format this module migrates to.
 CURRENT = 2
@@ -93,6 +105,7 @@ _MOVED = {
     "tax_elections and the rooms are the accounts' opening_room",
 }
 _GUIDE = "docs/migrating-specs.md"
+_RUN_IT = f"Run 'life-model migrate FILE' to update the file (see {_GUIDE})"
 
 
 def _country(program: str) -> str:
@@ -133,6 +146,17 @@ class MigratedText:
     comments_kept: bool = True
 
 
+def newer(data: Any) -> str | None:
+    """Why raw spec ``data`` is of a later format than this version reads and what to do, or None."""
+    version = data.get("spec_version") if isinstance(data, Mapping) else None
+    if not isinstance(version, int) or version <= CURRENT:
+        return None
+    return (
+        f"this spec is in format {version}, which a newer version of life-model wrote; this one reads format {CURRENT}. "
+        "Upgrade life-model to read it."
+    )
+
+
 def outdated(data: Any) -> str | None:
     """Why raw spec ``data`` is not of the current format and what to do, or None when nothing says it is not."""
     if not isinstance(data, Mapping):
@@ -147,11 +171,11 @@ def outdated(data: Any) -> str | None:
     for i, person in enumerate(people if isinstance(people, (list, tuple)) else ()):
         for name, moved in _MOVED.items():
             if isinstance(person, Mapping) and name in person:
-                return f"people[{i}].{name} {moved} (see {_GUIDE})"
+                return f"people[{i}].{name} {moved}. {_RUN_IT}"
     for stage in _STAGES:
         move = _first(lambda stage=stage: stage(data))
         if move is not None:
-            return f"{move.old} is not a field of format {CURRENT}: {move.new} (see {_GUIDE})"
+            return f"{move.old} is not a field of format {CURRENT}: {move.new}. {_RUN_IT}"
     return None
 
 
@@ -235,10 +259,13 @@ def _moves(person: Mapping, where: str) -> _PersonMoves:
                 moves.elections.append((path, {"election": "pension_split", "person": pid, "share": inner}))
             else:
                 raise MigrationError(f"{where}.{name}.{key} is not a field of format 1")
-    programs = [program for _, program, _ in moves.pensions]
-    for program in programs:
-        if programs.count(program) > 1:
-            raise MigrationError(f"{where} gives {program} twice, as {program} and as us.{program}: keep one")
+    given = {entry.get("program"): f"public_pensions[{k}]" for k, entry in _items(person, "public_pensions")}
+    for path, program, _ in moves.pensions:
+        if program in given:
+            raise MigrationError(
+                f"{where} gives {program} twice, as {given[program]} and as {'.'.join(path)}: keep one"
+            )
+        given[program] = ".".join(path)
     if moves.elections and pid is None:
         raise MigrationError(f"{where} has tax elections and no id: give the person an id first")
     return moves
@@ -263,11 +290,13 @@ def _affiliate_jobs(person: Mapping, affiliates: list[str]) -> list[int]:
 
 
 def _replaced(mapping: Mapping, old: set[str], inserted: "dict[str, dict]") -> dict:
-    """``mapping`` without the ``old`` keys, each of ``inserted``'s fields put where its key was."""
+    """``mapping`` without the ``old`` keys, each of ``inserted``'s fields put where its key was, in place of a field of
+    that name ``mapping`` has (what it held is in the inserted one)."""
+    made = {name for fields in inserted.values() for name in fields}
     out: dict = {}
     for key, value in mapping.items():
         out.update(inserted.get(key, {}))
-        if key not in old:
+        if key not in old and key not in made:
             out[key] = value
     return out
 
@@ -284,6 +313,11 @@ def migrate_data(data: Any) -> "tuple[dict, list[Change]]":
         _run_stages(spec, found)
         return spec, found
     version = spec.get("spec_version", 1)
+    if newer(spec) is not None:
+        raise MigrationError(
+            f"spec_version {version!r} is not a format this version of life-model knows: a newer version of life-model "
+            "wrote the file, so upgrade life-model"
+        )
     if version not in (1, CURRENT):
         raise MigrationError(f"spec_version {version!r} is not a format this version of life-model knows")
     if not isinstance(spec.get("people"), list):
@@ -313,6 +347,7 @@ def _run_stages(spec: dict, changes: list[Change]) -> None:
     for stage in _STAGES:
         for move in stage(spec):
             for step in move.steps:
+                _check_free(spec, step, move)
                 _apply(spec, step)
             came_from = next((k for k, change in enumerate(changes) if change.new == move.old), None)
             if came_from is None:
@@ -360,7 +395,9 @@ def _migrate_person(person: Mapping, where: str, elections: list, changes: list[
     if moves.affiliates:
         jobs = _affiliate_jobs(out, moves.affiliates)
         for k in jobs:
-            out["jobs"][k]["covered_by_agreement"] = [_block_country("us")]
+            job, country = out["jobs"][k], _block_country("us")
+            given = job.get("covered_by_agreement") or []
+            job["covered_by_agreement"] = given if country in given else [*given, country]
         moved(
             ("us", "section_3121l_affiliates"),
             ", ".join(f"{where}.jobs[{k}].covered_by_agreement" for k in jobs)
@@ -850,16 +887,20 @@ def _plan_homes(data: Mapping) -> "Iterator[_Move]":
     for path, home in _placed(data, "housing", {"buy_home": ("home",), "move": ("buy_home",)}):
         mortgage = home.get("mortgage")
         loan = (*path, "mortgage")
+        funding = data["events"][path[1]].get("cash_funding") if path[0] == "events" else None
+        # The loan the insurance is on: the home's mortgage, or the one its purchase makes.
+        insured, terms = (loan, mortgage) if mortgage is not None else ((*path[:-1], "cash_funding"), funding)
         for key in ("pmi", "pmi_monthly"):
             if key not in home:
                 continue
-            if not isinstance(mortgage, Mapping):
+            if not isinstance(terms, Mapping):
                 yield _drop(path, key, "the home has no mortgage")
-            elif key in mortgage:
-                raise MigrationError(f"{_text(path)} gives {key} on the home and on its mortgage: keep one")
+            elif key in terms:
+                other = "its mortgage" if insured is loan else "the event's cash_funding"
+                raise MigrationError(f"{_text(path)} gives {key} on the home and on {other}: keep one")
             else:
-                steps = (_Add(loan, key, home[key], ((*path, key),)), _Remove(path, key))
-                yield _Move(_text((*path, key)), _text((*loan, key)), steps)
+                steps = (_Add(insured, key, home[key], ((*path, key),)), _Remove(path, key))
+                yield _Move(_text((*path, key)), _text((*insured, key)), steps)
         if not isinstance(mortgage, Mapping):
             continue
         if "renewal_state" in mortgage:
@@ -892,8 +933,11 @@ def _plan_purchases(data: Mapping) -> "Iterator[_Move]":
         for key, nothing in _PURCHASE_FIELDS.items():
             if key not in home:
                 continue
-            if home[key] is None or home[key] == nothing:
-                yield _drop(path, key, "it is unset" if home[key] is None else f"it is {nothing}, as without it")
+            if home[key] is None:
+                yield _drop(path, key, "it is unset")
+            elif home[key] == nothing:
+                unpaid = "it is 0: without one the event pays the price less the mortgage"
+                yield _drop(path, key, unpaid if bought else "it is 0, as without it")
             elif not bought:
                 yield _drop(path, key, "it was paid before the run, and set nothing")
             elif data["events"][path[1]].get(key) is not None:
@@ -955,7 +999,7 @@ def _plan_start_purchases(data: Mapping) -> "Iterator[_Move]":
         moved = {"purchase", *_PURCHASE_FIELDS}
         kept = {key: value for key, value in home.items() if key not in moved}
         event = {"at": at, "person": person.get("id"), "action": "buy_home", "home": kept}
-        event |= {key: home[key] for key in _PURCHASE_FIELDS if home.get(key) is not None}
+        event |= {key: home[key] for key, nothing in _PURCHASE_FIELDS.items() if home.get(key) not in (None, nothing)}
         for block, fields, own in _buyer_blocks(home):
             event[block] = own
             others = {key: value for key, value in fields.items() if key not in own}
@@ -1049,6 +1093,16 @@ _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
 )
 
 
+def _check_free(spec: dict, step: Any, move: _Move) -> None:
+    """Refuse a step that would put a value where the file already has one."""
+    name = step.key if isinstance(step, _Add) else step.new if isinstance(step, _Rename) else None
+    holder: Any = spec
+    for part in step.path if name is not None else ():
+        holder = holder[part]
+    if name is not None and holder.get(name) is not None:
+        raise MigrationError(f"{_text((*step.path, name))} is given, and {move.old} goes there too: keep one")
+
+
 def _apply(spec: dict, step: Any) -> None:
     """Make one step of a move in the data."""
     holder: Any = spec
@@ -1096,7 +1150,9 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
     if fmt is None:
         fmt = "json" if text.lstrip().startswith("{") else "yaml"
     try:
-        data = json.loads(text) if fmt == "json" else yaml.safe_load(text)
+        data = read_text(text, fmt)
+    except DuplicateKeyError as error:
+        raise MigrationError(f"{error.path}: {error}: keep one, or join what they hold") from None
     except (json.JSONDecodeError, yaml.YAMLError) as error:
         raise MigrationError(f"not readable as {fmt.upper()}: {error}") from None
     migrated, changes = migrate_data(data)
@@ -1110,9 +1166,9 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
             for move in list(stage(yaml.safe_load(edited))):
                 for step in move.steps:
                     edited = _apply_to_text(edited, step)
-        if yaml.safe_load(edited) == migrated:
+        if read_text(edited, "yaml") == migrated:
             return MigratedText(edited, changes)
-    except (_Unhandled, yaml.YAMLError):
+    except (_Unhandled, yaml.YAMLError, DuplicateKeyError):
         pass
     plain = yaml.safe_dump(migrated, sort_keys=False, allow_unicode=True, default_flow_style=False, width=100)
     return MigratedText(plain, changes, comments_kept="#" not in text)
@@ -1366,6 +1422,8 @@ class _TextMigration(_YamlText):
         elif key == "section_3121l_affiliates":
             jobs = entries["jobs"].node.value if "jobs" in entries else []
             for job, new in zip(jobs, migrated.get("jobs") or (), strict=True):
+                if any(key.value == "covered_by_agreement" for key, _ in job.value):
+                    raise _Unhandled
                 if "covered_by_agreement" in new:
                     countries = ", ".join(new["covered_by_agreement"])
                     self.add_key(job, "covered_by_agreement", f"[{countries}]", above, after)
