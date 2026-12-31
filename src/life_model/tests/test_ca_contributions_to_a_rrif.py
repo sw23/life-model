@@ -15,7 +15,7 @@ import unittest
 import yaml
 
 from ..api import build
-from ..spec import dumps, loads, spec_from_model
+from ..spec import dumps, loads, spec_from_model, validate_spec
 from .test_ca_accounts import account
 from .test_ca_events_of_saved_households import errors, event
 from .test_ca_first_home import saver
@@ -53,6 +53,18 @@ class TestAContributionToARrif(unittest.TestCase):
                 spec = self.spec("rrsp", 2029, **contribution)
                 spec["events"].insert(0, event("convert_rrsp_to_rrif", 2028, account="rrsp"))
                 self.assertEqual(self.found(spec), [("events[1]", "event_after_rrsp_became_rrif")])
+
+    def test_the_message_names_the_event(self):
+        """The action is a verb: "the event ('contribute') comes too late", as for a withdrawal."""
+        for contribution in CONTRIBUTIONS:
+            (finding,) = [
+                one
+                for one in validate_spec(loads(yaml.safe_dump(self.spec("rrsp", 2032, **contribution))))
+                if one.level == "error"
+            ]
+            self.assertTrue(
+                finding.message.startswith(f"the event ('{contribution['action']}') comes too late: "), finding.message
+            )
 
     def test_a_household_saved_after_the_conversion_loads(self):
         """The contribution still to come is left out once a survivor holds the RRSP as a RRIF."""

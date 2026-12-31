@@ -158,7 +158,7 @@ def _events(checker: Any, held: list) -> Iterator:
         yield Finding(
             ERROR,
             f"events[{i}]",
-            f"the {event.action} comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
+            f"the event ({event.action!r}) comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
             "remove the event, or date it before the account becomes a RRIF.",
             "event_after_rrsp_became_rrif",
         )
