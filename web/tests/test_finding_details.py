@@ -11,19 +11,12 @@ import sys
 import unittest
 from pathlib import Path
 
-from life_model.spec import validate
-
 sys.path.append(str(Path(__file__).parent))
 from test_bridge import load_bridge
 from test_finding_texts import page_texts, unfit_words
 from test_form_edits import edited_households
 
 PLAN = "Alex: add 401k"
-
-
-def knows(code: str) -> bool:
-    """Whether the simulator can warn with a code; False too for one that has no list of its codes."""
-    return code in getattr(validate, "warning_codes", frozenset)()
 
 
 class TestFindingDetails(unittest.TestCase):
@@ -69,31 +62,28 @@ class TestFindingDetails(unittest.TestCase):
         found = [self.coded("contribution_plan_never_runs", path % i, {"people": [person]}) for i in (0, 1)]
         self.assertEqual([one["details"] for one in found], [{"name": "Pat", "account_kind": "hsa"}, {}])
 
-    def finding(self, code: str, change: dict) -> tuple[dict, dict] | None:
+    def finding(self, code: str, change: dict) -> tuple[dict, dict]:
         """The finding with a code for a 401(k) with other terms, and what the page says of it."""
         household = copy.deepcopy(self.edited[f"new in US: {PLAN}"])
         household["people"][0]["accounts"][-1] |= change
         found = [each for each in self.bridge.validate(household) if each["code"] == code]
-        # A simulator that lists its codes has these two.
-        self.assertTrue(found or not knows(code), (code, change))
-        return (found[0], page_texts(found[:1])[0]) if found else None
+        self.assertTrue(found, (code, change))
+        return found[0], page_texts(found[:1])[0]
 
     def test_a_match_typed_as_a_share_is_one_that_may_be_a_hundred_times_as_high(self):
         for typed, meant in ((0.5, "50"), (1, "100"), (1.5, "150")):
             with self.subTest(typed):
                 terms = {"match_tiers": [{"match_pct": typed, "up_to_pay_pct": 6}]}
-                if found := self.finding("fraction_percent", terms):
-                    _, text = found
-                    self.assertIsNone(unfit_words(text), text)
-                    self.assertEqual(text["message"], f"A percentage, “Employer adds”, is only {typed:g}%.")
-                    self.assertTrue(text["advice"].startswith(f"If you meant {meant}%, enter {meant}."), text)
+                _, text = self.finding("fraction_percent", terms)
+                self.assertIsNone(unfit_words(text), text)
+                self.assertEqual(text["message"], f"A percentage, “Employer adds”, is only {typed:g}%.")
+                self.assertTrue(text["advice"].startswith(f"If you meant {meant}%, enter {meant}."), text)
 
     def test_a_match_of_nothing_is_named_as_in_the_form(self):
-        if found := self.finding("unused_field", {"pretax_contrib_pct": 0}):
-            finding, text = found
-            self.assertTrue(finding["path"].endswith(".match_tiers"))
-            self.assertIsNone(unfit_words(text), text)
-            self.assertIn("“Employer adds”", text["message"])
+        finding, text = self.finding("unused_field", {"pretax_contrib_pct": 0})
+        self.assertTrue(finding["path"].endswith(".match_tiers"))
+        self.assertIsNone(unfit_words(text), text)
+        self.assertIn("“Employer adds”", text["message"])
 
     def test_a_warning_accepted_where_there_is_none(self):
         """Only a file or “Edit as text” has an entry of one place, which the page quotes."""
