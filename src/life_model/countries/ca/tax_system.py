@@ -712,6 +712,13 @@ class CATaxSystem(TaxSystemDefaults):
         pools. Asked only for an owner Canada is connected to that year."""
         ca_profile(change.account.person).acb_pools.record(change)
 
+    def prospective_gain(self, account: Any, amount: float) -> float:
+        """The gain on a sale of ``amount`` from ``account`` now over its share of the owner's ACB pool, in CAD (a superficial
+        loss is not foreseen)."""
+        pools, model = ca_profile(account.person).acb_pools, account.model
+        cost = pools.cost(account, (model.year, model.month)) * amount / account.balance
+        return amount * self._cad_rate(model, account.currency) - cost
+
     def capital_gain(self, disposition: Any, person: Any):
         """The gain on ``disposition`` (a deemed disposition at departure or death) over the person's ACB pool."""
         return ca_profile(person).acb_pools.gain(disposition, person)

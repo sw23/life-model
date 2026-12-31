@@ -1049,6 +1049,12 @@ class TaxSystem(Protocol):
         (``change.account.model``), never on the system, which every model in the process shares."""
         ...
 
+    def prospective_gain(self, account: Any, amount: float) -> float | None:
+        """The gain a sale of ``amount`` from ``account`` now would have by the system's own basis record, in its currency
+        (asked only of a system whose ``keeps_basis`` is True, while the waterfall sizes a sale). Default None: the engine's
+        gain."""
+        ...
+
     def withdrawal_withholding(self, account: Any, amount: float, *, required: bool = False) -> "list[PayrollItem]":
         """The tax withheld from a withdrawal of ``amount`` (gross, in the account's currency) from ``account``, an
         account of one of this system's country's kinds: a source country's final tax on a non-resident, a lump-sum
@@ -1389,6 +1395,9 @@ class TaxSystemDefaults:
 
     def return_household(self, person: Any, year: int) -> ReturnHousehold:
         return ReturnHousehold((person,))
+
+    def prospective_gain(self, account: Any, amount: float) -> float | None:
+        return None
 
     def record_basis(self, change: BasisChange) -> None:
         return None

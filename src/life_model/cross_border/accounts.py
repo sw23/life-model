@@ -148,12 +148,58 @@ class ProspectiveWithdrawal:
         return self.amount - self.basis
 
 
+@dataclass(frozen=True)
+class ProspectiveSale:
+    """A sale of ``amount`` from ``person``'s brokerage accounts the waterfall is sizing: the ``origin`` of the hypothetical
+    long-term gain entry that has the engine's gain on it (the short-term one follows it)."""
+
+    person: Any
+    amount: float
+
+    def parts(self) -> "list[tuple[Any, float]]":
+        """``(account, amount)`` in the order the sale takes them (``Person.withdraw_from_brokerage_accounts``)."""
+        parts, remaining = [], self.amount
+        for account in self.person.brokerage_accounts:
+            take = min(remaining, account.balance)
+            if take > 0:
+                parts.append((account, take))
+                remaining -= take
+        return parts
+
+
+def _sales_as_booked(system: Any, entries: Any) -> Any:
+    """The hypothetical ``entries`` with the gains on a :class:`ProspectiveSale` from ``system``'s own record of basis
+    (:meth:`~life_model.tax_system.TaxSystem.prospective_gain`), each owner of an account with their share, in place of the
+    engine's; ``entries`` itself for a system without a record."""
+    if not getattr(system, "keeps_basis", False):
+        return entries
+    out: list = []
+    sold: set[int] = set()
+    for member, entry in entries:
+        if isinstance(entry.origin, ProspectiveSale):
+            gains = [(account, system.prospective_gain(account, amount)) for account, amount in entry.origin.parts()]
+            if all(gain is not None for _, gain in gains):
+                sold.add(id(member))
+                out += [
+                    (who, IncomeEntry(entry.income_type, gain * share, currency=system.currency))
+                    for account, gain in gains
+                    for who, share in account.income_owners()
+                ]
+                continue
+        elif id(member) in sold and entry.income_type is IncomeType.SHORT_TERM_CAPITAL_GAIN:
+            continue
+        out.append((member, entry))
+    return out
+
+
 def prospective_entries_for(system: Any, entries: Any) -> Any:
     """The hypothetical ``(person, IncomeEntry)`` pairs ``entries`` as ``system`` books them: a prospective withdrawal
     (an entry whose ``origin`` is a :class:`ProspectiveWithdrawal`) from another country's kind that the system taxes
     differently from the kind's own country is booked by the system's own treatment, one entry per taxed part, in
     place of the entries the kind's country books (:func:`withdrawal_entries`' rule). ``entries`` itself when nothing
-    changes."""
+    changes. The gain on a prospective sale is the system's own where it keeps a record of basis
+    (:func:`_sales_as_booked`)."""
+    entries = _sales_as_booked(system, entries)
     if not any(isinstance(entry.origin, ProspectiveWithdrawal) for _, entry in entries):
         return entries
     from ..countries import get_country

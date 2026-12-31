@@ -888,12 +888,16 @@ class PaymentUnit:
         as settlement will net them when that netting would change anything
         (``USFilingUnit.taxes_with_sale``).
         """
+        from ..cross_border.accounts import ProspectiveSale
+
         entries = []
         remaining = gross
         for member in self._members_for("taxable"):
             take = min(max(remaining, 0.0), member.brokerage_balance)
             long_term, short_term = member.preview_brokerage_gain(take) if take > 0 else (0.0, 0.0)
-            entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term)))
+            # A system with its own record of basis figures the gain on the accounts sold from it.
+            sale = ProspectiveSale(member, take)
+            entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, origin=sale)))
             entries.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term)))
             remaining -= take
         return self.coordinator.tax_with(entries)
