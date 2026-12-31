@@ -15,8 +15,9 @@ produces those results. They run once a year, at the year end (after December's 
 * ``continuity``: between two years, and between two months of a year, nothing moved money without a
   ledger entry (anything a driver does between ``step()`` calls must post what it moves);
 * ``no_negative_balances``: at no month end is an asset below zero or a liability negative;
-* ``no_draw_above_cash_floor``: no sale, redemption or withdrawal by the payment waterfall in a
-  month the tax unit ended with cash above its floor (cash is spent before anything is sold): the
+* ``no_draw_above_cash_floor``: no sale, redemption or withdrawal (a draw on an emergency reserve too) by the
+  payment waterfall in a month the tax unit ended with cash above its floor (cash is spent before anything is
+  sold; a couple who marry during the year are two units until the wedding): the
   waterfall runs monthly, so a draw in a lean month is legitimate even when later months' pay refills
   the bank, and money that reached the bank after the month's last draw (a year-end insurance payout,
   a tax refund) does not count, nor does a draw's recorded ``surplus`` (cash a draw had to leave because any
@@ -436,12 +437,14 @@ def _bank_labels(ctx: YearContext, member_ids: "set[int]", sheet: "BalanceSheet 
 #: Ledger causes of the payment waterfall's draws (``PaymentUnit``: monthly bills, December's taxes, a
 #: purchase raised in cash).
 _WATERFALL_CAUSES = ("pay ", "fund ", "raise cash for ")
+#: Ledger kinds of a draw arriving in a bank: a draw on an emergency-reserve bank account is a transfer.
+_DRAW_FLOWS = frozenset({FlowKind.SALE.value, FlowKind.WITHDRAWAL.value, FlowKind.TRANSFER.value})
 
 
 def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[str]") -> float:
     """Money that reached the unit's ``banks`` in ``month`` after the waterfall's last draw (a year-end
     insurance payout, a refund of refundable credits): the draw could not have spent it, so it does not
-    count against the floor."""
+    count against the floor. A refund counts net of the taxes paid after the draw: one settlement pays both."""
     balances = ctx.months.get(month) if month is not None else None
     entries = (
         ctx.model.ledger.between(balances.ledger_start, balances.ledger_end) if balances is not None else ctx.entries
@@ -449,23 +452,49 @@ def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[st
     last = None
     for index, entry in enumerate(entries):
         if (
-            entry.kind in (FlowKind.SALE.value, FlowKind.WITHDRAWAL.value)
+            entry.kind in _DRAW_FLOWS
             and entry.to_account in banks
+            and entry.from_account not in banks
             and (entry.cause or "").startswith(_WATERFALL_CAUSES)
         ):
             last = index
     if last is None:
         return 0.0
-    inflows = 0.0
+    inflows = refunds = 0.0
     model = ctx.model
     for entry in entries[last + 1 :]:
         # In the reporting currency (a bank in another currency counts at the entry's month's rate).
+        value = entry_value(model, entry) if model.multi_currency else entry.amount
         if entry.to_account in banks and entry.from_account not in banks and entry.amount > 0:
-            inflows += entry_value(model, entry) if model.multi_currency else entry.amount
-        elif entry.from_account in banks and entry.to_account not in banks and entry.amount < 0:
-            # a negative payment out of the bank: a tax refund
-            inflows -= entry_value(model, entry) if model.multi_currency else entry.amount
-    return inflows
+            inflows += value
+        elif (
+            entry.from_account in banks
+            and entry.to_account not in banks
+            and (entry.amount < 0 or entry.kind == FlowKind.TAX.value)
+        ):
+            refunds -= value  # a negative payment out of the bank is a tax refund
+    return inflows + max(0.0, refunds)
+
+
+#: People who pay their bills together: ``(person id, name)`` of each.
+_Together = tuple[tuple[int, str], ...]
+
+
+def _units_that_paid(ctx: YearContext) -> "list[_Together]":
+    """For each of the year's events, who its person paid bills with when it was logged. They are the year's filing
+    units in every system (``ctx.units``; a person is in the first that holds them), except that the members of one are
+    apart before their wedding (its ``married`` event). Empty for a person of no unit."""
+    units: dict[int, _Together] = {}
+    for unit in ctx.units:
+        if not any(member in units for member in unit.member_ids):
+            units.update(dict.fromkeys(unit.member_ids, tuple(zip(unit.member_ids, unit.member_names, strict=True))))
+    paid = []
+    for event in reversed(ctx.events):
+        unit = units.get(event.person_id, ())
+        paid.append(unit)
+        if event.kind.value == "married":
+            units.update({member[0]: (member,) for member in unit})
+    return paid[::-1]
 
 
 def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
@@ -477,31 +506,21 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
     banks after the month's last draw does not count. Nor does the ``surplus`` a draw event records: the cash a
     draw had to leave because any smaller one would have raised the tax by more than it saved (a draw crossing the
     income threshold of a credit lost below it), which the waterfall sizes to the smallest such draw. Reported once
-    per unit and year, at the first offending month. The units are the year's filing units in every system
-    (``ctx.units``); each person is checked in
-    the first unit that holds them."""
+    per unit and year, at the first offending month. The units are those that paid together at the draw
+    (:func:`_units_that_paid`)."""
     floor = getattr(ctx.model, "cash_floor", DEFAULT_CASH_FLOOR)
-    draws: dict[tuple[int, int | None], float] = {}
-    surpluses: dict[tuple[int, int | None], float] = {}
-    for event in ctx.events:
-        if event.kind.value in _WATERFALL_DRAW_KINDS and event.person_id is not None and event.amount:
-            key = (event.person_id, getattr(event, "month", None) if ctx.months else None)
-            draws[key] = draws.get(key, 0.0) + event.amount
-            surplus = event.details.get("surplus", 0.0)
-            if surplus:
-                surpluses[key] = surpluses.get(key, 0.0) + surplus
-    if not draws:
-        return []
+    # What each unit drew in each month, and the surplus of its draws.
+    draws: dict[_Together, dict[int | None, list[float]]] = {}
+    for event, unit in zip(ctx.events, _units_that_paid(ctx), strict=True):
+        if unit and event.kind.value in _WATERFALL_DRAW_KINDS and event.amount:
+            month = getattr(event, "month", None) if ctx.months else None
+            drawn = draws.setdefault(unit, {}).setdefault(month, [0.0, 0.0])
+            drawn[0] += event.amount
+            drawn[1] += event.details.get("surplus", 0.0)
     violations = []
-    checked: set[int] = set()
-    for unit in ctx.units:
-        members = set(unit.member_ids)
-        if members & checked:
-            continue
-        checked |= members
-        months = sorted({month for person, month in draws if person in members}, key=lambda m: m or 0)
-        for month in months:
-            drawn = sum(amount for (person, m), amount in draws.items() if person in members and m == month)
+    for unit, by_month in draws.items():
+        members = {member for member, _ in unit}
+        for month, (drawn, surplus) in sorted(by_month.items(), key=lambda item: item[0] or 0):
             if drawn <= MONEY_TOLERANCE:
                 continue
             sheet = ctx.balances.closing if month is None else ctx.month_closing(month)
@@ -510,9 +529,9 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
             cash = sum(sheet._value(label, sheet.lines[label]) for label in banks) - _inflows_after_last_draw(
                 ctx, month, set(banks)
             )
-            cash -= sum(amount for (person, m), amount in surpluses.items() if person in members and m == month)
+            cash -= surplus
             if cash > floor + CASH_FLOOR_TOLERANCE:
-                names = ", ".join(unit.member_names)
+                names = ", ".join(name for _, name in unit)
                 when = "year" if month is None else f"month ({ctx.year}-{month:02d})"
                 violations.append(
                     Violation(
@@ -521,7 +540,7 @@ def no_draw_above_cash_floor(ctx: YearContext) -> list[Violation]:
                         f"{names}: the waterfall sold or withdrew {drawn:,.2f} while the unit ended "
                         f"the {when} with {cash:,.2f} in its banks (floor {floor:,.2f})",
                         amount=cash - floor,
-                        person_id=unit.unit_id,
+                        person_id=unit[0][0],
                         month=month,
                     )
                 )
