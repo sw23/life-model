@@ -2,7 +2,8 @@
 // start Pyodide, simulate an example and explain the year tapped on a chart, as on a phone. Its tools for AI agents
 // must work too, a reload must show the last results at once, a change must be compared with what was before,
 // undo must bring back what was typed over, in one step, and the household must be able to live in another country.
-// Then `typeInForm` types into fields a digit at a time, on a page whose simulator could not start at first.
+// Then `typeInForm` types into fields a digit at a time, on a page whose simulator could not start at first, and
+// `replaceWhileTyping` has the household replaced in the middle of that.
 import { chromium, devices } from "playwright-core";
 import { preview } from "vite";
 
@@ -115,6 +116,70 @@ async function typeInForm() {
   await page.close();
 }
 
+/**
+ * What takes the place of the household while a number is half typed must not make that half the number to go back to: the
+ * upgrade of one saved earlier, and an AI agent's change. The site's start.json is missing here, as on a bad connection.
+ */
+async function replaceWhileTyping() {
+  const page = await browser.newPage();
+  const equal = (what, actual, expected) => {
+    const [is, wanted] = [actual, expected].map((value) => JSON.stringify(value));
+    if (is !== wanted) throw new Error(`${what} is ${is}, not ${wanted}`);
+  };
+  const person = async () => (await page.evaluate(() => JSON.parse(localStorage.getItem("life-model.household")))).people[0];
+  const undo = page.getByRole("button", { name: "Undo" }).first();
+  const policy = { kind: "health", premium_annual: 6000, coverage_amount: 1000000, coverage_end_age: 64 };
+  const saved = { ...SAVED_EARLIER, people: [{ ...SAVED_EARLIER.people[0], insurance: [policy] }] };
+  await page.addInitScript((text) => localStorage.setItem("life-model.household", text), JSON.stringify(saved));
+  await page.route("**/wheels/start.json", (route) => route.abort());
+  let start;
+  const held = new Promise((resolve) => (start = resolve));
+  await page.route("https://cdn.jsdelivr.net/**", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(APP);
+
+  await page.getByLabel("Add an event").selectOption("change_job");
+  await page.locator("summary", { hasText: "Salary changes" }).click();
+  equal("A new salary before the simulator has started", await page.getByLabel("New yearly salary").inputValue(), "81,149");
+  const salary = page.getByLabel("Yearly salary", { exact: true });
+  await salary.fill("120000");
+  equal("A new salary after the job's", await page.getByLabel("New yearly salary").inputValue(), "139,113");
+  const retires = page.getByLabel("Retires at");
+  await retires.click();
+  await retires.press("ControlOrMeta+A");
+  await retires.pressSequentially("6");
+  start();
+  await page.getByRole("heading", { name: "Fix this to simulate the household" }).waitFor({ timeout: 90_000 }); // 6 is too early
+  equal("The residence of a household saved earlier", (await person()).residency, [{ state: "NY" }]);
+  equal("The age while it is typed", [await retires.inputValue(), (await person()).retirement_age], ["6", 6]);
+  await retires.pressSequentially("0");
+  await retires.press("Tab");
+  equal("The policy after an upgrade", [(await person()).retirement_age, (await person()).insurance], [60, [policy]]);
+  await undo.click();
+  equal("The age after Undo", (await person()).retirement_age, 65);
+
+  const change = () =>
+    page.evaluate(async () => {
+      if (!("modelContext" in document)) return null;
+      const tool = (await document.modelContext.getTools()).find(({ name }) => name === "change_household");
+      const result = await document.modelContext.executeTool(tool, { patch: { people: { person_1: { name: "Sam" } } } });
+      return JSON.stringify(result);
+    });
+  await salary.click();
+  await salary.pressSequentially("0");
+  const refused = await change();
+  if (refused !== null) {
+    if (!refused.includes("typing a number")) throw new Error(`An agent changed a half-typed household: ${refused}`);
+    equal("The name after a refusal", (await person()).name, "Alex");
+    await salary.press("Tab");
+    await change();
+    equal("The household after an agent's change", [(await person()).name, (await person()).jobs[0].salary_annual], ["Sam", 1200000]);
+  }
+  await page.close();
+}
+
 const server = await preview({ preview: { port: 4319, strictPort: true } });
 const browser = await chromium.launch({ channel: "chrome", args: ["--enable-features=WebMCP"] });
 try {
@@ -187,6 +252,7 @@ try {
   if (problems.length + errors.length > 0) throw new Error([...problems, ...errors].join("\n"));
   console.log((await page.locator(".tiles").innerText()).replace(/\n+/g, " "));
   await typeInForm();
+  await replaceWhileTyping();
 } finally {
   await browser.close();
   await server.close();

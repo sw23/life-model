@@ -53,7 +53,7 @@ import { EventsCard } from "./EventsCard";
 import { GrowthFields } from "./GrowthFields";
 import { RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
-import { CurrencySymbol, EditingContext, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
+import { CurrencySymbol, type DraftRef, EditingContext, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
 
 /** The oldest the simulator takes. */
 const MAX_AGE = 119;
@@ -92,6 +92,8 @@ interface Props {
   /** Say something, and offer to go back to a household if there is one. */
   onNotice(message: string, undo?: Household): void;
   onEditText(): void;
+  /** Holds the number that is being typed. */
+  draft: DraftRef;
 }
 
 export interface EditorProps extends Props {
@@ -100,14 +102,14 @@ export interface EditorProps extends Props {
 }
 
 export function HouseholdEditor(props: Props) {
-  const { household, catalog } = props;
+  const { household, catalog, draft } = props;
   const edited = useRef(household);
   const restore = (next: Household) => {
     edited.current = next;
     props.onChange(next);
   };
   return (
-    <EditingContext value={{ household, edited, restore }}>
+    <EditingContext value={{ household, edited, restore, draft }}>
       <Cards {...props} onChange={(next) => restore(followPay(household, next, catalog.rates))} />
     </EditingContext>
   );

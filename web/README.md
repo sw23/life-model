@@ -55,9 +55,9 @@ The page offers tools to an AI agent in the browser through [WebMCP](https://dev
 | `change_household` | Apply a JSON merge patch, and return the new results |
 | `replace_household` | Start from YAML, an example or a new household in any country the form knows |
 
-A change that the simulator would refuse is not made, and the page offers to undo one that is, until it is closed or
-reloaded. The tools are only for
-agents that the visitor runs: the page sends nothing itself, but an agent sends what it reads to its provider.
+A change that the simulator would refuse is not made, nor is one while the visitor is typing a number. The page offers to undo
+one that is made, until it is closed or reloaded. The tools are only for agents that the visitor runs: the page sends nothing
+itself, but an agent sends what it reads to its provider.
 
 WebMCP is experimental. On <https://sw23.github.io> Chrome has it through an origin trial, whose token is in `index.html`
 and expires on March 30, 2027. Anywhere else, such as on localhost, turn on `chrome://flags/#enable-webmcp-testing`. Other

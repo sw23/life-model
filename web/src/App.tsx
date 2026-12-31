@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { canCompare, compare } from "./comparison";
 import { Comparison, ComparisonBar } from "./components/Comparison";
+import type { Draft } from "./components/fields";
 import { Findings } from "./components/Findings";
 import { HouseholdEditor } from "./components/HouseholdEditor";
 import { Results } from "./components/Results";
@@ -61,6 +63,7 @@ export function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [before, setBefore] = useState<Before | null>(loadBefore);
   const file = useRef<HTMLInputElement>(null);
+  const draft = useRef<Draft | null>(null);
   const simulation = useSimulation(upgraded ? engine : null, household);
   // Results to show until the simulator has run: those of the last visit, or those the site has for a new household.
   const [early, setEarly] = useState(() => {
@@ -100,13 +103,24 @@ export function App() {
     // A simulator that could not start says nothing about the household.
     if (!engine || upgraded || !ready) return;
     let edited = false;
-    const finish = (next: Household) => {
-      if (edited) return; // this runs again with the edit
-      // The steps before an upgrade are in the older format, which cannot be simulated.
-      if (!same(next, household)) history.reset(next);
+    // A number that is half typed is no start for the rest of it.
+    const beforeTyping = () => draft.current?.household ?? household;
+    const upgrade = async () => {
+      let old: Household;
+      let next: Household;
+      do {
+        old = beforeTyping();
+        next = await engine.upgrade(old).catch(() => old); // the simulator then says what is wrong with it
+        if (edited) return; // this runs again with the edit
+      } while (old !== beforeTyping()); // the field was left meanwhile
+      if (!same(next, old)) {
+        // The steps before an upgrade are in the older format, which cannot be simulated.
+        flushSync(() => history.reset(next));
+        draft.current?.retype();
+      }
       setUpgraded(true);
     };
-    engine.upgrade(household).then(finish, () => finish(household)); // the simulator then says what is wrong with it
+    upgrade();
     return () => {
       edited = true;
     };
@@ -118,6 +132,7 @@ export function App() {
     household,
     simulation: upgraded ? simulation : null,
     rates: catalog.rates,
+    draft,
     onReplace: (next, isAnother) => {
       setNotice((last) => ({
         message: "An AI agent in your browser changed this household.",
@@ -260,7 +275,7 @@ export function App() {
       </header>
 
       <main>
-        <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={say} onEditText={editText} />
+        <HouseholdEditor household={household} catalog={catalog} onChange={edit} onNotice={say} onEditText={editText} draft={draft} />
         {(history.canUndo || history.canRedo || past) && (
           <div className="dock">
             {(history.canUndo || history.canRedo) && undoButtons}

@@ -38,9 +38,11 @@ function page() {
     parse: async () => ({ household: null, findings: [error("no")] }),
     validate: async ({ people }) => (people[0].retirement_age > 100 ? [error("too late")] : []),
   } as Partial<Engine> as Engine;
+  let typing = false;
   const host: AgentHost = {
     engine: () => engine,
     rates: () => ({ wage_growth: 3 }),
+    isTyping: () => typing,
     household: () => household,
     replace: (next, isAnother) => {
       household = next;
@@ -52,7 +54,7 @@ function page() {
   const tools = agentTools(host);
   const call = (name: string, input: Record<string, unknown> = {}, options?: { signal: AbortSignal }) =>
     tools.find((tool) => tool.name === name)?.execute(input, options);
-  return { call, tools, shown, others, edit: (next: Household) => (household = next), engine };
+  return { call, tools, shown, others, edit: (next: Household) => (household = next), type: (now: boolean) => (typing = now), engine };
 }
 
 describe("the tools for AI agents", () => {
@@ -122,6 +124,17 @@ describe("the tools for AI agents", () => {
     };
     expect(await call("change_household", { patch: { retirement_age: 60 } })).toMatchObject({ changed: false });
     expect(shown).toEqual([]);
+  });
+
+  it("change nothing while the user is typing a number, and can be tried again", async () => {
+    const { call, shown, type } = page();
+    type(true);
+    const refused = { changed: false, errors: [expect.stringContaining("The user is typing a number")] };
+    expect(await call("change_household", { patch: { retirement_age: 60 } })).toEqual(refused);
+    expect(await call("replace_household", { start_from: "new" })).toEqual(refused);
+    expect(shown).toEqual([]);
+    type(false);
+    expect(await call("change_household", { patch: { retirement_age: 60 } })).toMatchObject({ changed: true });
   });
 
   it("keep a new salary that nobody entered at what the job would pay", async () => {

@@ -148,6 +148,6 @@ The app opens files made for older versions too, and converts them.
 
 In a browser with [WebMCP](https://developer.chrome.com/docs/ai/webmcp), an AI agent that you run can read the household
 and its results, explain a year, and make changes. It can also put another household in the place of yours, which ends a
-comparison. You can undo what it does until you close or reload the page, so save a household you want to keep to a file
-first. What the agent reads goes to its provider.
+comparison. It changes nothing while you are typing a number. You can undo what it does until you close or reload the page,
+so save a household you want to keep to a file first. What the agent reads goes to its provider.
 [More about the tools](https://github.com/sw23/life-model/blob/main/web/README.md#ai-agents).

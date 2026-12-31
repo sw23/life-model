@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, type RefObject, useContext, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, type RefObject, useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import { hasLeftWindow } from "../focus";
 import type { Household } from "../household/types";
 import { readNumber, showNumber } from "../numbers";
@@ -34,7 +34,20 @@ export interface Editing {
   edited: RefObject<Household>;
   /** Go back to a household, just as it was. */
   restore(household: Household): void;
+  draft: DraftRef;
 }
+
+/** The number that is being typed in a field, until the field is left. */
+export interface Draft {
+  /** The household before the first text of it. */
+  household: Household;
+  /** Type it again, as an edit of the household that is now on the page. */
+  retype(): void;
+  /** Take it as it stands, as when the field is left. */
+  finish(): void;
+}
+export type DraftRef = RefObject<Draft | null>;
+
 export const EditingContext = createContext<Editing | null>(null);
 
 interface NumberFieldProps {
@@ -87,6 +100,8 @@ export function NumberField(props: NumberFieldProps) {
   /** The field and the household before the first text typed since the field was entered. */
   const start = useRef<{ field: NumberFieldProps; household: Household | undefined } | null>(null);
   const editing = useContext(EditingContext);
+  const drafts = editing?.draft;
+  const own = useRef<Draft | null>(null);
   const symbol = useContext(CurrencySymbol);
   const id = useId();
   const isInvalid = (text: string) => !isEmptied(text, props) && numberFor(text, props) === null;
@@ -105,6 +120,25 @@ export function NumberField(props: NumberFieldProps) {
     if (number !== null && number !== field.value) field.onChange(number);
     else if (household && household !== editing?.household) editing?.restore(household);
   };
+  const finish = () => {
+    if (draft !== null && isInvalid(draft)) setRefused({ text: draft, value });
+    setDraft(null);
+    start.current = null;
+  };
+  useLayoutEffect(() => {
+    if (!drafts) return;
+    const household = start.current?.household;
+    const last = own.current;
+    own.current = draft !== null && household ? { household, retype: () => type(draft), finish } : null;
+    // Another field may have its own by now.
+    if (own.current !== null || drafts.current === last) drafts.current = own.current;
+  });
+  useLayoutEffect(
+    () => () => {
+      if (drafts && drafts.current === own.current) drafts.current = null;
+    },
+    [drafts],
+  );
   return (
     <Labeled label={label} id={id}>
       <span className="affixed">
@@ -119,10 +153,7 @@ export function NumberField(props: NumberFieldProps) {
           aria-describedby={left !== null ? `${id}-problem` : undefined}
           onChange={({ target }) => type(target.value)}
           onBlur={({ target }) => {
-            if (hasLeftWindow(target)) return;
-            if (draft !== null && isInvalid(draft)) setRefused({ text: draft, value });
-            setDraft(null);
-            start.current = null;
+            if (!hasLeftWindow(target)) finish();
           }}
         />
         {suffix && <span aria-hidden="true">{suffix}</span>}

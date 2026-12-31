@@ -12,6 +12,8 @@ export interface AgentHost {
   household(): Household;
   /** The usual growth rates. */
   rates(): UsualRates;
+  /** Whether the user is in the middle of a number, which the household on the page has half of. */
+  isTyping(): boolean;
   /** Show `household` on the page: the one there with a change, or another one. */
   replace(household: Household, isAnother: boolean): void;
   /** What the household on the page comes to, once that has been simulated. */
@@ -70,6 +72,11 @@ export function agentTools(host: AgentHost): AgentTool[] {
     if (errors.length > 0) return { changed: false, errors };
     if (host.household() !== before)
       return { changed: false, errors: ["The household was edited on the page meanwhile. Read it again first."] };
+    if (host.isTyping())
+      return {
+        changed: false,
+        errors: ["The user is typing a number on the page. Try again once they have left its field."],
+      };
     signal?.throwIfAborted();
     host.replace(next, isAnother);
     return { changed: true, ...report(await host.outcome()) };
