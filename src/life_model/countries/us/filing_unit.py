@@ -280,6 +280,9 @@ class USFilingUnit:
         self.year_over_months = 1.0
         #: Whether :attr:`year_over_months` stands for months to come, which a cost that has ended does not have.
         self.looks_ahead = False
+        #: The last netting that left a loss (:meth:`_apply_capital_loss_netting`): each member's gains, the losses they
+        #: carried in, and what the return deducts. None without one.
+        self._netted_loss: tuple[dict[int, dict[IncomeType, float]], dict[int, float], float] | None = None
 
     def filing_unit(self, year: int) -> FilingUnit:
         """This return's :class:`~life_model.tax_system.FilingUnit` record for ``year`` (made once)."""
@@ -1095,6 +1098,7 @@ class USFilingUnit:
                 additional_income, additional_preferential=long_term, additional_short_term=short_term
             ).total
         saved = [(m, len(m.income.entries), us_profile(m).capital_loss_carryforward) for m in self.members]
+        netted = self._netted_loss
         try:
             for member in self.members:
                 member_long, member_short = previews.get(member.unique_id, (None, None))
@@ -1112,6 +1116,7 @@ class USFilingUnit:
             self._apply_capital_loss_netting()
             return self.get_income_taxes_due(additional_income).total
         finally:
+            self._netted_loss = netted
             for member, length, carried in saved:
                 del member.income.entries[length:]
                 member.income.touch()
@@ -1127,12 +1132,14 @@ class USFilingUnit:
         most the year's limit of a net loss deducted (IRC §1211(b)) and the net operating loss deduction figured on
         that income. Put back afterwards, with the carryforwards: settlement nets them for good after its last sale."""
         carried = [(us_profile(m), us_profile(m).capital_loss_carryforward) for m in self.members]
+        netted = self._netted_loss
         try:
             with preserved_income(self.members):
                 self._apply_capital_loss_netting()
                 self.post_net_operating_loss()
                 yield
         finally:
+            self._netted_loss = netted
             for profile, amount in carried:
                 profile.capital_loss_carryforward = amount
 
@@ -1162,7 +1169,8 @@ class USFilingUnit:
         Losses first cancel the year's gains: those of their own term, then the other's, so that only the
         net long-term gain over a net short-term loss gets the preferential rates (IRC §1222(11)). Whatever loss
         remains offsets ordinary income up to the return's annual limit, and anything still left carries forward on
-        the members.
+        the members (with what the deduction leaves unused, once the return is figured:
+        :meth:`_carry_unused_capital_loss`).
 
         Both members' carryforwards are applied to the joint netting, and each keeps their own part of what is left
         (:meth:`_own_parts_of_loss`). At a death the deceased's part can still be used on the return of the year, and
@@ -1179,6 +1187,7 @@ class USFilingUnit:
         carryforward = sum(carried.values())
 
         net = raw_net - carryforward
+        self._netted_loss = None
         if net >= 0:
             # A net gain. In the overwhelmingly common case there is no loss to net, and nothing is posted.
             self._net_terms(gains_by_member)
@@ -1208,10 +1217,27 @@ class USFilingUnit:
                 IncomeType.ORDINARY, -offset, source=CAPITAL_LOSS_DEDUCTION_SOURCE, currency=US_TAX_CURRENCY
             )
 
+        self._netted_loss = (gains_by_member, carried, offset)
         if loss - offset <= 0:
             return
         for key, part in self._own_parts_of_loss(gains_by_member, carried, offset).items():
             by_id[key].capital_loss_carryforward = part
+
+    def _carry_unused_capital_loss(self, taxes: TaxesDue) -> None:
+        """Carry forward, with the rest of the year's net capital loss, the part of its deduction that the return's
+        ``taxes`` show to be worth nothing: the deduction uses the loss up only as far as the taxable income without it
+        (IRC §1212(b)(2); Schedule D instructions, Capital Loss Carryover Worksheet, lines 1 to 4)."""
+        if self._netted_loss is None:
+            return
+        gains_by_member, carried, deducted = self._netted_loss
+        # Line 1: Form 1040 line 15, negative when the deductions are over the income.
+        taxable = self.taxable_income + self.preferential_income - taxes.deductions
+        used = min(deducted, max(0.0, taxable + deducted))
+        if used >= deducted:
+            return
+        parts = self._own_parts_of_loss(gains_by_member, carried, used)
+        for member in self.members:
+            us_profile(member).capital_loss_carryforward = parts[member.unique_id]
 
     @staticmethod
     def _own_parts_of_loss(
@@ -1481,6 +1507,7 @@ class USFilingUnit:
         # Charity above the AGI limits carries forward (consumed/recorded exactly once), as do the
         # minimum tax credit, AOTC years and the saver's-credit distribution history.
         record_year_end(self, taxes, agi)
+        self._carry_unused_capital_loss(taxes)
         itemized_claimed = taxes.itemized_deduction if taxes.itemize else 0.0
         return YearEndSettlement(
             currency=US_TAX_CURRENCY,
@@ -1514,6 +1541,7 @@ class USFilingUnit:
         agi = self.agi()
         self._record_agi(year, agi)
         record_year_end(self, taxes, agi)
+        self._carry_unused_capital_loss(taxes)
         itemized_claimed = taxes.itemized_deduction if taxes.itemize else 0.0
 
         lines = self._tax_lines(taxes)
