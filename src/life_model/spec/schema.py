@@ -3778,18 +3778,10 @@ class Citizenship(SpecModel):
 
 
 class TaxHistory(SpecModel):
-    """What a person's earlier U.S. returns leave for later ones."""
+    """What the taxes and benefits of the run look back at in the time before it, which the person's earlier tax returns say. Each
+    country has its own block, with the fields that its rules read."""
 
-    _OMIT_WHEN_NONE = ("ira_deducted_after_70_half",)
-
-    ira_deducted_after_70_half: NonNegativeMoney | None = spec_field(
-        None,
-        description="Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that "
-        "have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, "
-        "IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed.",
-        unit="money",
-        core="USProfile.deducted_after_70_half",
-    )
+    # ``_assemble_item_blocks`` adds each country's block (``SpecFragment.item_blocks``).
 
 
 class Person(SpecModel):
@@ -3912,7 +3904,9 @@ class Person(SpecModel):
         core="RothConversionPolicy",
     )
     tax_history: TaxHistory | None = spec_field(
-        None, description="What the person's earlier U.S. returns leave for later ones.", core="USProfile"
+        None,
+        description="What the person's tax returns from before the run leave for it, by country, such as "
+        "{us: {ira_deducted_after_70_half: 7000}}.",
     )
 
     @model_validator(mode="before")

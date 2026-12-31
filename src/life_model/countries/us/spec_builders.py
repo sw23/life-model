@@ -18,7 +18,7 @@
   * ``healthcare``: Medicare (``healthcare.medicare``);
   * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
-  * ``policies``: the standing Roth conversion (``roth_conversion``) and the person's ``tax_history``;
+  * ``policies``: the standing Roth conversion (``roth_conversion``) and the person's ``tax_history.us``;
   * ``marriage``: the date of a marriage from before the run, for Social Security and the HSA limit.
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
@@ -207,8 +207,9 @@ def build_estimated_payments(context: Any) -> None:
 
 
 def build_tax_history(context: Any) -> None:
-    """What the person's earlier returns left (``tax_history``)."""
-    history = context.spec.tax_history
+    """What the person's earlier U.S. returns left (``tax_history.us``)."""
+    given = context.spec.tax_history
+    history = None if given is None else given.us
     if history is None:
         return
     from .profile import us_profile

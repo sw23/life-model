@@ -265,16 +265,17 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
 
 
 def check_deducted_after_70_half(checker: Any, p: Any, path: str) -> None:
-    """IRA contributions deducted since the age of 70½ (``tax_history.ira_deducted_after_70_half``) need somebody of that
+    """IRA contributions deducted since the age of 70½ (``tax_history.us.ira_deducted_after_70_half``) need somebody of that
     age."""
     from .ira_year import QCD_AGE
 
-    if p.tax_history is None or not p.tax_history.ira_deducted_after_70_half:
+    history = None if p.tax_history is None else p.tax_history.us
+    if history is None or not history.ira_deducted_after_70_half:
         return
     attained = checker._month(*checker._birth(p)) + round(QCD_AGE * 12)
     if attained // 12 > checker.start:
         checker.error(
-            f"{path}.tax_history.ira_deducted_after_70_half",
+            f"{path}.tax_history.us.ira_deducted_after_70_half",
             f"{p.name} is not {QCD_AGE:g} by the end of {checker.start}, so no contribution was deducted at that age.",
             "remove it: contributions deducted before that age do not count.",
             "deducted_before_70_half",

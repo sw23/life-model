@@ -12,8 +12,9 @@ fragment's where they have always been (:data:`AFTER`), so the assembled unions,
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
 and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
 the treatment of a non-resident spouse as a resident, which the profile and
-:func:`~life_model.countries.us.cross_border.us_election` read. Its one block is a tax lot's (``accounts[].lots[].us``,
-:func:`tax_lot_block`): the U.S. basis of a U.S. person's fund outside the U.S.
+:func:`~life_model.countries.us.cross_border.us_election` read. Its blocks are a tax lot's (``accounts[].lots[].us``,
+:func:`tax_lot_block`: the U.S. basis of a U.S. person's fund outside the U.S.) and what a person's earlier U.S. returns leave
+(``people[].tax_history.us``, :func:`tax_history_block`).
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -42,7 +43,6 @@ LEGACY_FIELDS = (
     "people[].roth_conversion",
     "people[].jobs[].payroll",
     "people[].jobs[].sstb",
-    "people[].tax_history",
     "estimated_payments",
 )
 
@@ -147,6 +147,28 @@ def tax_lot_block() -> Any:
 
 
 @cache
+def tax_history_block() -> Any:
+    """The U.S. block of a person's ``tax_history`` (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class USTaxHistory(s.SpecModel):
+        """What a person's earlier U.S. returns leave for later ones (people[].tax_history.us)."""
+
+        _OMIT_WHEN_NONE = ("ira_deducted_after_70_half",)
+
+        ira_deducted_after_70_half: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that "
+            "have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, "
+            "IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed.",
+            unit="money",
+            core="USProfile.deducted_after_70_half",
+        )
+
+    return USTaxHistory
+
+
+@cache
 def expatriate_event() -> Any:
     """The ``expatriate`` event model (built once, after the schema's models)."""
     from ...spec import schema as s
@@ -182,7 +204,7 @@ def fragment() -> Any:
         country="US",
         region_help=REGION_HELP,
         block_field="us",
-        item_blocks={"TaxLot": tax_lot_block()},
+        item_blocks={"TaxLot": tax_lot_block(), "TaxHistory": tax_history_block()},
         accounts=(
             s.Job401k,
             s.TraditionalIRA,

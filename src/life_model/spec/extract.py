@@ -568,6 +568,7 @@ class _Extractor:
                 ]
             ),
             **self.policies(person),
+            tax_history=self.tax_history(person),
             **self.fragment_fields("person", person, job_ids=job_ids),
         )
 
@@ -606,6 +607,11 @@ class _Extractor:
             if profile is not None and "public_pensions" not in fragment.extractors:
                 entries += profile.pension_inputs.values()
         return sorted_pensions(entries)
+
+    def tax_history(self, person) -> s.TaxHistory | None:
+        """What the person's returns from before the spec's first month leave, by country; None without any."""
+        blocks = self.fragment_fields("tax_history", person)
+        return s.TaxHistory(**blocks) if blocks else None
 
     def tax_elections(self, people) -> list:
         """The household's ``tax_elections``: each election the people's profiles hold that the country's fragment
