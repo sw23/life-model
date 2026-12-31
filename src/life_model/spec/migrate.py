@@ -235,10 +235,13 @@ def _moves(person: Mapping, where: str) -> _PersonMoves:
                 moves.elections.append((path, {"election": "pension_split", "person": pid, "share": inner}))
             else:
                 raise MigrationError(f"{where}.{name}.{key} is not a field of format 1")
-    programs = [program for _, program, _ in moves.pensions]
-    for program in programs:
-        if programs.count(program) > 1:
-            raise MigrationError(f"{where} gives {program} twice, as {program} and as us.{program}: keep one")
+    given = {entry.get("program"): f"public_pensions[{k}]" for k, entry in _items(person, "public_pensions")}
+    for path, program, _ in moves.pensions:
+        if program in given:
+            raise MigrationError(
+                f"{where} gives {program} twice, as {given[program]} and as {'.'.join(path)}: keep one"
+            )
+        given[program] = ".".join(path)
     if moves.elections and pid is None:
         raise MigrationError(f"{where} has tax elections and no id: give the person an id first")
     return moves
@@ -263,11 +266,13 @@ def _affiliate_jobs(person: Mapping, affiliates: list[str]) -> list[int]:
 
 
 def _replaced(mapping: Mapping, old: set[str], inserted: "dict[str, dict]") -> dict:
-    """``mapping`` without the ``old`` keys, each of ``inserted``'s fields put where its key was."""
+    """``mapping`` without the ``old`` keys, each of ``inserted``'s fields put where its key was, in place of a field of
+    that name ``mapping`` has (what it held is in the inserted one)."""
+    made = {name for fields in inserted.values() for name in fields}
     out: dict = {}
     for key, value in mapping.items():
         out.update(inserted.get(key, {}))
-        if key not in old:
+        if key not in old and key not in made:
             out[key] = value
     return out
 
@@ -313,6 +318,7 @@ def _run_stages(spec: dict, changes: list[Change]) -> None:
     for stage in _STAGES:
         for move in stage(spec):
             for step in move.steps:
+                _check_free(spec, step, move)
                 _apply(spec, step)
             came_from = next((k for k, change in enumerate(changes) if change.new == move.old), None)
             if came_from is None:
@@ -360,7 +366,9 @@ def _migrate_person(person: Mapping, where: str, elections: list, changes: list[
     if moves.affiliates:
         jobs = _affiliate_jobs(out, moves.affiliates)
         for k in jobs:
-            out["jobs"][k]["covered_by_agreement"] = [_block_country("us")]
+            job, country = out["jobs"][k], _block_country("us")
+            given = job.get("covered_by_agreement") or []
+            job["covered_by_agreement"] = given if country in given else [*given, country]
         moved(
             ("us", "section_3121l_affiliates"),
             ", ".join(f"{where}.jobs[{k}].covered_by_agreement" for k in jobs)
@@ -1049,6 +1057,16 @@ _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
 )
 
 
+def _check_free(spec: dict, step: Any, move: _Move) -> None:
+    """Refuse a step that would put a value where the file already has one."""
+    name = step.key if isinstance(step, _Add) else step.new if isinstance(step, _Rename) else None
+    holder: Any = spec
+    for part in step.path if name is not None else ():
+        holder = holder[part]
+    if name is not None and holder.get(name) is not None:
+        raise MigrationError(f"{_text((*step.path, name))} is given, and {move.old} goes there too: keep one")
+
+
 def _apply(spec: dict, step: Any) -> None:
     """Make one step of a move in the data."""
     holder: Any = spec
@@ -1366,6 +1384,8 @@ class _TextMigration(_YamlText):
         elif key == "section_3121l_affiliates":
             jobs = entries["jobs"].node.value if "jobs" in entries else []
             for job, new in zip(jobs, migrated.get("jobs") or (), strict=True):
+                if any(key.value == "covered_by_agreement" for key, _ in job.value):
+                    raise _Unhandled
                 if "covered_by_agreement" in new:
                     countries = ", ".join(new["covered_by_agreement"])
                     self.add_key(job, "covered_by_agreement", f"[{countries}]", above, after)
