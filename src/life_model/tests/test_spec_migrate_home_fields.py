@@ -102,8 +102,9 @@ people:
         purchase_price: 300000
         purchase_year: 2025-11  # the deed
         expenses: {}
+        municipality: Toronto
       - {kind: home, id: shed, purchase_price: 1000, expenses: {}, purchase_year: 2025-06}
-    tax_history: {canada: {last_lived_in_own_home: 2024}}
+    last_lived_in_own_home: 2024
 events:
   - action: buy_home
     person: pat
@@ -113,6 +114,7 @@ events:
       id: condo
       purchase_price: 500000
       expenses: {}
+      municipality: Toronto
     cash_funding:
       closing_costs: 0
       cash_floor: 0
@@ -121,8 +123,6 @@ events:
       rate_pct: 4
       term_years: 25
       cash_pct: 35  # keep the rest
-    canada:
-      municipality: Toronto
   - {action: prepay_mortgage, person: pat, home: condo, at: {year: 2026, month: 12, day: 31}, cash_pct: 50}
 """
 
@@ -148,12 +148,12 @@ class TestAnEarlierSpellingOfFormat2(unittest.TestCase):
         self.assertEqual(
             said,
             {
-                "people[0].housing[0].canada.municipality": "dropped: the home was bought before the run",
+                "people[0].housing[0].canada.municipality": "people[0].housing[0].municipality",
                 "canada.home_purchases[0] (home: house)": "people[0].housing[0].purchase_year (2025-11)",
                 "canada.home_purchases[1] (home: shed)": "people[0].housing[1].purchase_year (2025-06)",
-                "people[0].accounts[1].canada.last_lived_in_own_home": "people[0].tax_history.canada.last_lived_in_own_home",
+                "people[0].accounts[1].canada.last_lived_in_own_home": "people[0].last_lived_in_own_home",
                 "people[0].accounts[2].canada.last_lived_in_own_home": "dropped: people[0].accounts[1] gives a later year",
-                "events[0].home.canada.municipality": "events[0].canada.municipality",
+                "events[0].home.canada.municipality": "events[0].home.municipality",
                 "events[0].cash_funding.down_payment_fraction": "events[0].cash_funding.cash_pct (35)",
                 "events[1].cash_fraction": "events[1].cash_pct (50)",
             },
@@ -203,9 +203,9 @@ class TestAnEarlierSpellingOfFormat2(unittest.TestCase):
         data = yaml.safe_load(EARLY)
         data["canada"]["designated_years"] = [{"person": "pat", "years": [2020]}]
         found, _ = migrate_data(data)
-        self.assertEqual(
-            found["people"][0]["tax_history"], {"canada": {"designated_years": [2020], "last_lived_in_own_home": 2024}}
-        )
+        (person,) = found["people"]
+        self.assertEqual(person["tax_history"], {"canada": {"designated_years": [2020]}})
+        self.assertEqual(person["last_lived_in_own_home"], 2024)
         text = EARLY.replace(
             "canada:\n  # From", "canada:\n  designated_years: [{person: pat, years: [2020]}]\n  # From"
         )
@@ -236,7 +236,8 @@ class TestAnEarlierSpellingOfFormat2(unittest.TestCase):
         # It is the one the land transfer tax reads.
         data = _purchase(canada={"municipality": "Ottawa"})
         data["events"][0]["home"]["canada"] = {"municipality": "Toronto"}
-        self.assertEqual(migrate_data(data)[0]["events"][0]["canada"], {"municipality": "Ottawa"})
+        event = migrate_data(data)[0]["events"][0]
+        self.assertEqual((event["home"]["municipality"], "canada" in event), ("Ottawa", False))
 
 
 class TestFormat1(unittest.TestCase):
@@ -247,8 +248,8 @@ class TestFormat1(unittest.TestCase):
         data["events"].append({"action": "prepay_mortgage", "home": "home", "cash_fraction": 0.333})
         found, _ = migrate_data(data)
         event, prepayment = found["events"]
-        self.assertEqual(event["canada"], {"municipality": "Toronto", "first_time_buyer": True})
-        self.assertNotIn("canada", event["home"])
+        self.assertEqual((event["home"]["municipality"], event["first_time_buyer"]), ("Toronto", True))
+        self.assertNotIn("canada", {**event, **event["home"]})
         self.assertEqual(event["cash_funding"], {"closing_costs": 0, "cash_pct": 7})
         self.assertEqual((prepayment["cash_pct"], "cash_fraction" in prepayment), (33.3, False))
 
@@ -265,7 +266,8 @@ class TestFormat1(unittest.TestCase):
         }
         data["people"][0]["housing"] = [{**home, "canada": {"municipality": "Toronto"}}]
         (event,) = migrate_data(data)[0]["events"]
-        self.assertEqual((event["canada"], "canada" in event["home"]), ({"municipality": "Toronto"}, False))
+        self.assertEqual(event["home"]["municipality"], "Toronto")
+        self.assertNotIn("canada", {**event, **event["home"]})
 
     def test_a_purchase_year_stays(self):
         data = minimal(jobs=[], housing=[{"kind": "home", "purchase_price": 1, "expenses": {}, "purchase_year": 2020}])
@@ -287,7 +289,8 @@ class TestFormat1(unittest.TestCase):
                 self.assertEqual(migrate_data(_purchase(cash_fraction=share))[0]["events"][0]["cash_pct"], percent)
         tfsa = {"kind": "tfsa", "country": "CA", "canada": {"last_lived_in_own_home": "2024"}}
         found, _ = migrate_data(minimal(accounts=[tfsa]))
-        self.assertEqual(found["people"][0]["tax_history"], {"canada": {"last_lived_in_own_home": 2024}})
+        self.assertEqual(found["people"][0]["last_lived_in_own_home"], 2024)
+        self.assertNotIn("tax_history", found["people"][0])
 
     def test_a_value_that_is_no_number_is_left_to_the_schema(self):
         for value in ("half", True, float("inf")):

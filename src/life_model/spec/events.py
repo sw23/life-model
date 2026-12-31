@@ -589,7 +589,9 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
         return
     # (None: the mortgage's terms are too few, which building it below refuses.)
     paid = 0.0 if cash_funding is not None else down_payment(event, (builder.model.year, builder.model.month)) or 0.0
-    purchase = HomePurchase(down_payment=paid, closing_cost_pct=event.closing_cost_pct)
+    purchase = HomePurchase(
+        down_payment=paid, closing_cost_pct=event.closing_cost_pct, first_time_buyer=event.first_time_buyer
+    )
     builder.deliver_item_blocks(event, purchase)
     if cash_funding is not None:
         from ..housing.closing import ClosingShortfall, cash_funded_down_payment, closing_transfer_tax
@@ -608,6 +610,7 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
                     jurisdiction=getattr(home, "country", None),
                     currency=getattr(home, "currency", None),
                     purchase=purchase,
+                    municipality=home.municipality,
                 ),
                 cash_floor=cash_funding.cash_floor,
                 minimum_down_payment=cash_funding.minimum_down_payment,

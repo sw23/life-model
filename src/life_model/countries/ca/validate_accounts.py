@@ -40,6 +40,7 @@ def check_accounts(checker: Any) -> None:
         checker.findings.extend(
             (*_ages(checker, held), *_taken_over(held), *_plans(checker, held), *_events(checker, held))
         )
+    checker.findings.extend(_nothing_to_convert(checker, held))
 
 
 def _registered(checker: Any) -> Iterator[tuple[str, Any, Any, int | None]]:
@@ -164,6 +165,31 @@ def _events(checker: Any, held: list) -> Iterator:
         )
 
 
+def _nothing_to_convert(checker: Any, held: list) -> Iterator:
+    """The ``convert_rrsp_to_rrif`` events that name no account, of somebody who has none to convert."""
+    from ...spec.validate import ERROR, Finding
+
+    for i, event in enumerate(checker.spec.events):
+        if event.action == _CONVERT and event.account is None and not _can_have_rrsp(checker, held, event):
+            yield Finding(
+                ERROR,
+                f"events[{i}]",
+                f"{checker.people[event.person].name} has nothing to convert: neither they nor a spouse have a Canadian RRSP "
+                "(rrsp or spousal_rrsp).",
+                "remove the event, or add the account: {kind: rrsp, country: CA, ...}.",
+                "no_rrsp_account",
+            )
+
+
+def _can_have_rrsp(checker: Any, held: list, event: Any) -> bool:
+    """Whether the person of ``event`` has an RRSP at some time in the run: one of theirs, or of a spouse whose death leaves it
+    to them, or an FHSA, whose money goes to an RRSP when it closes. (An unknown person is the neutral checks' to report.)"""
+    if event.person not in checker.people:
+        return True
+    couple = {one.id for one in checker.couple_of(checker.people[event.person])}
+    return any(owner.id in couple and account.kind in (*_RRSP_KINDS, "fhsa") for _, owner, account, _ in held)
+
+
 def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int, Any, str, int, int]]:
     """``(index, event, owner, by_age, since)`` of each event on an RRSP that is a RRIF by then: its owner, the year they reach the
     conversion age, and the year it became one in (that, or that of an earlier event). ``held``: :func:`_registered`'s."""
@@ -219,6 +245,8 @@ def spent_events(extract: Any) -> list:
     rrifs = {account for (_, account), kind in kinds.items() if kind == "rrif"}
 
     def changed(event: Any) -> bool:
+        if event.action == _CONVERT and event.account is None:
+            return not _can_have_rrsp(checker, held, event)
         if event.action in _CONTRIBUTIONS:
             return event.account in rrifs
         fields = EVENT_ACCOUNTS.get(event.action, {}).items()

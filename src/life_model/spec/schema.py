@@ -176,15 +176,17 @@ def _id_field(what: str) -> Any:
 SITUS_MODELS: list[str] = []
 
 
-def situs_fields(what: str, *, foreign_currency_ok: bool = False):
+def situs_fields(what: str, *, foreign_currency_ok: bool = False, own_kind: bool = False):
     """Class decorator: append the optional ``country`` and ``currency`` fields to an item model.
 
     Both are omitted from the dump when unset (the output-shape rule). ``foreign_currency_ok`` marks a kind
-    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule).
+    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule), and ``own_kind`` an account that only
+    one country has, the one it is in.
     """
 
     def decorate(model: type[BaseModel]) -> type[BaseModel]:
         model.FOREIGN_CURRENCY_OK = foreign_currency_ok  # type: ignore[attr-defined]
+        model.SITUS_NOUN = what  # type: ignore[attr-defined]
         currency_rule = (
             "may be another currency than the country's (an account held abroad or in a foreign-currency deposit)"
             if foreign_currency_ok
@@ -194,8 +196,12 @@ def situs_fields(what: str, *, foreign_currency_ok: bool = False):
             str | None,
             spec_field(
                 None,
-                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; default: the owner's "
-                "country of residence when it is created. Fixed after.",
+                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; "
+                + (
+                    "default: the one country that has the kind, wherever the owner lives. No other can be given."
+                    if own_kind
+                    else "default: the owner's country of residence when it is created. Fixed after."
+                ),
             ),
         )
         model.__pydantic_fields__["currency"] = FieldInfo.from_annotated_attribute(
@@ -799,7 +805,9 @@ class StockOption(SpecModel):
 
     CORE_CLASS = "StockOption"
 
-    kind: Literal["iso", "nso"] = spec_field(description="Incentive (ISO) or nonqualified (NSO) option.")
+    kind: Literal["iso", "nso"] = spec_field(
+        description="Incentive (iso: a U.S. term, for a job in the U.S.) or nonqualified (nso: its gain is pay when it is exercised)."
+    )
     exercise_year: Year = spec_field(description="Year the option is exercised.", unit="year")
     exercise_cost: NonNegativeMoney = spec_field(
         description="Strike price times shares (cash paid at exercise).", unit="money", core="StockOption.exercise_cost"
@@ -901,12 +909,11 @@ class EmployeeStockPurchasePlan(SpecModel):
         le=100,
         typical_above_one=True,
     )
-    discount_pct: NonNegativePercent = spec_field(
+    discount_pct: Annotated[float, Field(ge=0, lt=100)] = spec_field(
         15.0,
-        description="Purchase discount (at most 15, IRC §423(b)(6)).",
+        description="Purchase discount, up to what the law of the job's country allows (15 in the U.S., IRC §423(b)(6)).",
         unit="percent",
         core="ESPP.discount_pct",
-        le=15,
         typical_above_one=True,
     )
     purchase_months: list[Annotated[int, Field(ge=1, le=12)]] = spec_field(
@@ -1146,7 +1153,8 @@ class FixedIncomeAccount(SpecModel):
     kind: Literal["fixed_income"]
     id: Identifier | None = _id_field("account")
     instrument: Literal["cd", "treasury", "i_bond", "bond_fund"] = spec_field(
-        description="Instrument type.", core="FixedIncomeHolding.kind"
+        description="Instrument type. An i_bond is a U.S. savings bond: for somebody the U.S. taxes, or in the U.S.",
+        core="FixedIncomeHolding.kind",
     )
     name: str | None = spec_field(None, description="Issuer or fund name.", core="FixedIncomeHolding.name")
     face: NonNegativeMoney = spec_field(
@@ -1315,7 +1323,7 @@ class BrokerageAccount(SpecModel):
         return self
 
 
-@situs_fields("plan")
+@situs_fields("plan", own_kind=True)
 class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
@@ -1420,7 +1428,7 @@ class Job401k(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
@@ -1457,7 +1465,7 @@ class TraditionalIRA(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
@@ -1502,7 +1510,7 @@ class RothIRA(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class HealthSavingsAccount(SpecModel):
     """A health savings account."""
 
@@ -1571,7 +1579,7 @@ class HealthSavingsAccount(SpecModel):
     )
 
 
-@situs_fields("plan")
+@situs_fields("plan", own_kind=True)
 class Plan529(SpecModel):
     """A 529 education savings plan."""
 
@@ -1626,7 +1634,7 @@ _FIRST_YEAR_DESC = (
 )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class InheritedPretaxAccount(SpecModel):
     """A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year
     rule): an even slice each January, and more when the household's bills need it, without the 10% penalty. Every heir
@@ -1674,7 +1682,7 @@ class InheritedPretaxAccount(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class InheritedRothAccount(SpecModel):
     """A Roth IRA or Roth 401(k) inherited from someone other than a spouse (SECURE Act 10-year rule): free of tax and
     penalty at any age, drawn when the household's bills need it, and paid into the bank at the end of the last year."""
@@ -2749,7 +2757,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from", "municipality")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2817,6 +2825,12 @@ class Home(SpecModel):
         "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
         "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
         core="Home.inherited_from",
+    )
+    municipality: str | None = spec_field(
+        None,
+        description="The city or town the home is in, for a transfer tax of its own when an event buys the home (Toronto's, in "
+        "Canada). For a home that is owned already it is a record.",
+        core="Home.municipality",
     )
 
     @model_validator(mode="after")
@@ -3799,7 +3813,14 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_history")
+    _OMIT_WHEN_NONE = (
+        "residency",
+        "citizenship",
+        "birth_day",
+        "prior_residence",
+        "last_lived_in_own_home",
+        "tax_history",
+    )
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3848,6 +3869,15 @@ class Person(SpecModel):
         None,
         description="Years lived in each country before the run, one entry a country.",
         core="Person.prior_residence",
+    )
+    last_lived_in_own_home: Year | None = spec_field(
+        None,
+        description="The last year the person lived in a home they owned that was sold before the run, and so is not in the "
+        "spec; each owner of a joint one gives it. A test of a first-time buyer looks back at it: in Canada those for opening an "
+        "FHSA, a withdrawal from one, the Home Buyers' Plan and the home buyers' amount, on the person's homes and their spouse's. "
+        "Unset: none.",
+        unit="year",
+        core="Person.last_lived_in_own_home",
     )
     citizenship: list[str | Citizenship] | None = spec_field(
         None,
@@ -4162,6 +4192,8 @@ class BuyHomeEvent(EventBase):
     """Buy a home: the down payment and closing costs are paid from the household's accounts. The mortgage's first
     payment is in the month after."""
 
+    _OMIT_WHEN_NONE = ("first_time_buyer",)
+
     action: Literal["buy_home"]
     home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
     down_payment: NonNegativeMoney | None = spec_field(
@@ -4179,6 +4211,13 @@ class BuyHomeEvent(EventBase):
         unit="percent",
         core="HomePurchase.closing_cost_pct",
         fraction_up_to=0.1,
+    )
+    first_time_buyer: bool | None = spec_field(
+        None,
+        description="Whether the buyer is a first-time buyer, by the test of the home's country for what it takes off the taxes of the "
+        "purchase (in Canada the refunds of the land transfer tax, for somebody who never owned a home anywhere). Unset: nothing "
+        "is taken off.",
+        core="HomePurchase.first_time_buyer",
     )
     cash_funding: HomeCashFunding | None = spec_field(
         None, description="Optional rule that sets the down payment, closing costs and mortgage from bank cash."

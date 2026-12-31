@@ -174,10 +174,12 @@ class AccountBuild:
         """A spec growth rate as the core takes it (``"economy"``: None)."""
         return _growth(value)
 
-    @staticmethod
-    def situs(item: Any) -> dict[str, Any]:
-        """The ``country=`` / ``currency=`` keyword arguments of a spec item that sets them."""
-        return _situs(item)
+    def situs(self, item: Any) -> dict[str, Any]:
+        """The ``jurisdiction=`` / ``currency=`` keyword arguments of the spec account ``item``, when it sets them or its owner lives
+        outside the country whose kind it is."""
+        whose = fragments.account_country(item)
+        away = {} if whose in (None, self.person.residence.country) else {"jurisdiction": whose}
+        return away | _situs(item)
 
 
 # --- Canonical order -----------------------------------------------------------------------------
@@ -711,6 +713,7 @@ class _Builder:
             birth_day=p.birth_day,
             citizenships=_citizenships(p.citizenship),
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
+            last_lived_in_own_home=p.last_lived_in_own_home,
             unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
         )
         person.spec_id = p.id
@@ -1267,6 +1270,7 @@ class _Builder:
             joint=home.joint,
             community_property=home.community_property,
             inherited_from=home.inherited_from,
+            municipality=home.municipality,
             **_situs(home),
         )
 

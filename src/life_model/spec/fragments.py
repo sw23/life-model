@@ -40,6 +40,9 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
 * ``legacy_fields``: the spec paths of its fields that live at the top level or on a neutral model (the U.S. fields
   that predate the country packs). The docs list them in the country's section and show the money units of the fields and of the models under them in the country's currency.
   One fragment keeps a path: a fragment repeating another's is refused;
+* ``fields``: the fields of the neutral models that its rules read and not every country's do, each a :class:`CountryField`: a
+  term of its own law (which is then one of its ``legacy_fields`` too), some values of a field, or a fact that people in any
+  country have. The validator says of each that is given for a person or an item it does not belong to that it is not used;
 * ``account_builders``: the builder of each of its account kinds, by kind: called with a
   :class:`~life_model.spec.builder.AccountBuild` when the builder reaches the account, it returns the account agent,
   so the neutral builder never names a country's account classes;
@@ -81,9 +84,12 @@ __all__ = [
     "BUILD_STAGES",
     "CHECK_POINTS",
     "EXTRACT_STAGES",
+    "FIELD_READ_FOR",
+    "CountryField",
     "FragmentRegistrationError",
     "SpecFragment",
     "account_builder",
+    "account_country",
     "check_point_functions",
     "close_registration",
     "discriminator_values",
@@ -212,6 +218,45 @@ CHECK_POINTS = (
 )
 
 
+#: For whom or what a country reads one of its ``fields`` (:attr:`CountryField.read_for`):
+#:
+#: * ``item``: an item in the country: the job, account, loan, policy or home that has the field (the home of a mortgage, of a
+#:   purchase and of a refinance), by its ``country``, or where its owner lives when they get it;
+#: * ``resident``: somebody who lives in the country at some time in the run (of a field of the household, anybody);
+#: * ``taxed``: somebody it taxes on all their income, or is the spouse of: they live there at some time in the run or, for a
+#:   country that taxes its citizens abroad, are its citizen;
+#: * ``tied``: the same, or somebody who has, or whose spouse has, a job, an account or another item there.
+FIELD_READ_FOR = ("item", "resident", "taxed", "tied")
+
+
+@dataclass(frozen=True)
+class CountryField:
+    """A field of the neutral models, or some of its values, that a country's rules read and not every country's do.
+
+    Given for a person or an item that no country reading it is for, the field changes nothing: the validator warns
+    (``unused_field``), or refuses it with the code :attr:`refused`."""
+
+    #: Its spec path (``"people[].jobs[].sstb"``). One of ``accounts``, ``jobs`` or ``housing`` is also that field of the item an
+    #: event creates (``events[].account``, ``new_job``, ``home``).
+    path: str
+    #: One of :data:`FIELD_READ_FOR`; None for a field that other checks of the country hold to it.
+    read_for: str | None
+    #: The values that are the country's; empty for all but the default.
+    values: tuple[str, ...] = ()
+    #: Whether the field is a term of the country's own law, one of its :attr:`SpecFragment.legacy_fields`. False: a fact people in
+    #: any country have, whose meaning is each country's.
+    own: bool = True
+    #: What the model does where the field is not read (a sentence for the finding), and what to do about it.
+    otherwise: str = ""
+    fix: str = "leave it out."
+    #: The code of the error, for a term that would give a wrong result where it is not the country's to read; None: a warning.
+    refused: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.read_for is not None and self.read_for not in FIELD_READ_FOR:
+            raise ValueError(f"{self.path}: read_for {self.read_for!r} is not one of {FIELD_READ_FOR}")
+
+
 @dataclass(frozen=True)
 class SpecFragment:
     """One country's part of the household spec, or the core part every country shares (``country`` None)."""
@@ -249,6 +294,9 @@ class SpecFragment:
     after: Mapping[str, str] = field(default_factory=dict, hash=False)
     #: Spec paths of the country's fields at the top level or on a neutral model (``"meta.default_state"``).
     legacy_fields: tuple[str, ...] = ()
+    #: The fields of the neutral models that the country's rules read and not every country's do. Those that are its ``own`` are
+    #: ``legacy_fields`` without being repeated there.
+    fields: tuple[CountryField, ...] = ()
     #: The builder of each of ``accounts``' kinds, by kind: ``(AccountBuild) -> account agent`` (see the module
     #: docstring). An account of a kind without one is refused when the household is built.
     account_builders: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
@@ -284,10 +332,15 @@ class SpecFragment:
             "public_pensions",
             "documents",
             "legacy_fields",
+            "fields",
             "checks",
             "warning_codes",
         ):
             object.__setattr__(self, name, tuple(getattr(self, name)))
+        # (The country's block on a model is one of its ``item_blocks``.)
+        block = f".{self.block_field}"
+        own = (one.path for one in self.fields if one.own and not one.values and not one.path.endswith(block))
+        object.__setattr__(self, "legacy_fields", tuple(dict.fromkeys((*self.legacy_fields, *own))))
         for name in ("event_builders", "account_builders", "person_builders", "extractors", "check_points"):
             object.__setattr__(self, name, MappingProxyType(dict(getattr(self, name))))
         object.__setattr__(self, "after", MappingProxyType(dict(self.after)))
@@ -362,6 +415,14 @@ def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
 def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
     """The fragment whose ``slot`` (``elections``, ``public_pensions``, ``documents``) holds the spec model ``model``."""
     return next((fragment for fragment in fragments() if model in getattr(fragment, slot)), None)
+
+
+def account_country(item: Any) -> str | None:
+    """The country whose law the kind of the spec account ``item`` is (a U.S. ``401k``: ``SpecFragment.accounts``), and so the country it
+    is in without saying so. None for an account of a kind every country has, for a generic registered account, whose entry
+    names its country, and for anything else."""
+    owner = owner_of(type(item), "accounts")
+    return None if owner is None else owner.country
 
 
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:

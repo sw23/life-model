@@ -1,4 +1,4 @@
-import { idsIn, merge } from "./base.ts";
+import { idsIn, merge, own } from "./base.ts";
 import type { CountryForm } from "./countries/form";
 import { accountKind, COUNTRIES, COUNTRY_CODES, type Country, DEFAULT_COUNTRY, termsIn } from "./countries/index.ts";
 import { recordsLost, withoutUsesOf } from "./links.ts";
@@ -29,6 +29,7 @@ export function foreignTo(home: CountryForm, others: CountryForm[]) {
     events: only("events"),
     insurance: only("insurance"),
     fields: only("fields"),
+    values: Object.assign({}, ...others.map(({ values }) => values)) as CountryForm["values"],
     isAccount: ({ kind }: Account) =>
       (!Object.hasOwn(home.accounts, kind) && others.some(({ accounts }) => Object.hasOwn(accounts, kind))) ||
       (!home.lifeTable && accountKind(kind)?.needsLifeTable === true),
@@ -56,12 +57,12 @@ export function setCountry(household: Household, country: Country): { household:
   const moved = merge<Household>(without(household, foreign.fields), {
     meta,
     people: household.people.map((person) => ({
-      ...inCountry(person, country, foreign),
+      ...(withoutTerms(inCountry(person, country, foreign), foreign) as Person),
       ...termsIn(meta, country, person.age),
     })),
     events: household.events
       ?.filter((event) => !goes(event))
-      .map((event) => without(withParts(event, (part) => without(part, [...foreign.fields, ...PLACE])), foreign.fields)),
+      .map((event) => withoutTerms(withParts(event, (part) => without(part, PLACE)), foreign) as LifeEvent),
     // Each is a choice on one country's tax return.
     tax_elections: undefined,
   });
@@ -81,6 +82,16 @@ export function setCountry(household: Household, country: Country): { household:
 
 const without = <T extends object>(item: T, fields: string[]): T =>
   merge(item, Object.fromEntries(fields.map((field) => [field, undefined])) as Partial<T>);
+
+/** A part of a household without the fields and the values that only other countries' rules know, however deep. */
+function withoutTerms(part: unknown, foreign: Foreign): unknown {
+  if (Array.isArray(part)) return part.map((item) => withoutTerms(item, foreign));
+  if (typeof part !== "object" || part === null) return part;
+  const kept = Object.entries(part).filter(([field]) => !foreign.fields.includes(field));
+  return Object.fromEntries(
+    kept.map(([field, value]) => [field, typeof value === "string" ? own(own(foreign.values, field) ?? {}, value) ?? value : withoutTerms(value, foreign)]),
+  );
+}
 
 /** Where an item is and its currency, when a household says so. Without them, an item is where its owner lives. */
 const PLACE = ["country", "currency"];

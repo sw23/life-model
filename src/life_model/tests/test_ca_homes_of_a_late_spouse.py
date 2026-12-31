@@ -128,7 +128,7 @@ class TestThePlans(unittest.TestCase):
             "amount": 40000,
             "home": "condo",
         }
-        bought = {**buy(person="robin", year=2028, joint=False), "canada": {"first_time_buyer": False}}
+        bought = {**buy(person="robin", year=2028, joint=False), "first_time_buyer": False}
         spec = widowed(die(), {**withdrawal, "at": {"year": 2028, "month": 4}}, bought, *events, joint=joint)
         spec["people"][1]["accounts"].append(self.RRSP)
         spec["meta"]["accepted_warnings"] += ["opening_room_not_given"]

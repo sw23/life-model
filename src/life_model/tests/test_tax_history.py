@@ -52,7 +52,6 @@ def family(**named) -> dict:
 HISTORY = {
     "returns": [{"year": 2025, "net_income": 30000, "rent_annual": 12000}],
     "designated_years": [2019, 2020],
-    "last_lived_in_own_home": 2020,
 }
 
 
@@ -67,7 +66,6 @@ class TestTheCanadianPart(unittest.TestCase):
         profile = model.household.people["pat"].profile("CA")
         self.assertEqual((profile.net_income(2025), profile.housing_paid(2025).rent), (30000, 12000))
         self.assertEqual(profile.designated_before, frozenset({2019, 2020}))
-        self.assertEqual(profile.last_lived_in_own_home, 2020)
         saved = yaml.safe_load(dumps(spec_from_model(model)))
         self.assertEqual(saved["people"][0]["tax_history"], {"canada": HISTORY})
         self.assertNotIn("canada", saved)
@@ -91,7 +89,6 @@ class TestTheCanadianPart(unittest.TestCase):
             ({"returns": [{"year": 2020, **year}]}, f"{history}.returns[0].year", "earlier_return_year"),
             ({"returns": [{"year": 2025, **year}] * 2}, f"{history}.returns[1].year", "earlier_return_year"),
             ({"designated_years": [2020, 2027]}, f"{history}.designated_years", "designated_year"),
-            ({"last_lived_in_own_home": 2027}, f"{history}.last_lived_in_own_home", "last_lived_in_own_home_year"),
         ):
             with self.subTest(given=given):
                 found = validate_spec(loads(yaml.safe_dump(self.spec(**given))))
@@ -108,7 +105,6 @@ class TestTheCanadianPart(unittest.TestCase):
         for name, where in (
             ("returns", "returns[0]"),
             ("designated_years", "designated_years"),
-            ("last_lived_in_own_home", "last_lived_in_own_home"),
         ):
             with self.subTest(name=name):
                 spec = parent()
@@ -123,7 +119,7 @@ class TestTheCanadianPart(unittest.TestCase):
 
     def test_an_earlier_spelling_says_to_migrate(self):
         spec = parent()
-        spec["canada"] = {"last_lived_in_own_home": [{"person": "pat", "year": 2020}]}
+        spec["canada"] = {"designated_years": [{"person": "pat", "years": [2020]}]}
         with self.assertRaisesRegex(ValidationError, r"people\[0\]\.tax_history\.canada.*life-model migrate"):
             HouseholdSpec.model_validate(spec)
 

@@ -47,12 +47,14 @@ class HomePurchase:
 
     ``down_payment`` is the amount, and ``closing_cost_pct`` the closing costs in percent of the price (the configured
     default when None). ``cash_only`` requires bank cash for both: too little raises
-    :class:`~life_model.housing.closing.ClosingShortfall` before the home is registered. ``country_blocks`` are the
-    countries' own facts about the purchase, by country code (:func:`life_model.countries.item_block`)."""
+    :class:`~life_model.housing.closing.ClosingShortfall` before the home is registered. ``first_time_buyer`` says whether the
+    buyer is one by the test of the home's country, whose :meth:`~life_model.property_rules.PropertyRules.transfer_tax` reads it
+    (None: it is not said). ``country_blocks`` are the countries' own facts about the purchase, by country code (:func:`life_model.countries.item_block`)."""
 
     down_payment: float = 0.0
     closing_cost_pct: float | None = None
     cash_only: bool = False
+    first_time_buyer: bool | None = None
     country_blocks: dict[str, Any] = field(default_factory=dict)
 
     def closing_costs(self, model: LifeModel, price: float) -> float:
@@ -111,6 +113,7 @@ class Home(LifeModelAgent):
         joint: bool = True,
         community_property: bool | None = None,
         inherited_from: Literal["late_spouse", "other"] | None = None,
+        municipality: str | None = None,
     ):
         """Home
 
@@ -146,6 +149,8 @@ class Home(LifeModelAgent):
                 however soon it is sold (IRC §1223(9)). ``"late_spouse"``: the owner's spouse, whose own it was, or with
                 whom it was community property; ``purchase_year`` is when the couple bought it. ``"other"``: somebody
                 else; ``purchase_year`` is the month of that death. None: the owner bought it.
+            municipality (str, optional): The city or town it is in, which a transfer tax at the purchase can go by
+                (:meth:`~life_model.property_rules.PropertyRules.transfer_tax`).
         """
         if inherited_from not in (None, "late_spouse", "other"):
             raise ValueError(f"Home inherited_from must be 'late_spouse', 'other' or None, not {inherited_from!r}")
@@ -170,7 +175,12 @@ class Home(LifeModelAgent):
                 closing_costs=round_money(purchase.closing_costs(owner.model, purchase_price)),
                 current_value=current_value,
                 transfer_tax=closing_transfer_tax(
-                    owner, purchase_price, jurisdiction=jurisdiction, currency=currency, purchase=purchase
+                    owner,
+                    purchase_price,
+                    jurisdiction=jurisdiction,
+                    currency=currency,
+                    purchase=purchase,
+                    municipality=municipality,
                 ),
             )
         super().__init__(person.model)
@@ -179,6 +189,7 @@ class Home(LifeModelAgent):
         self.property_rules = get_country(self.jurisdiction.country).property_rules
         self.person = person
         self.name = name
+        self.municipality = municipality
         self.purchase_price = purchase_price
         self._value_yearly_increase_override = value_growth_pct
         #: What was paid when it was bought (None: it was not bought in the run).

@@ -19,11 +19,11 @@ Refund of the land transfer tax           own and the spouse's   ever, anywhere 
 
 The first three are figured here from one record of the homes a person and their spouse owned (:class:`Owned`), so that
 a run and the validator answer alike. The fourth asks about a whole life, which a household spec does not give:
-the ``buy_home`` event's ``canada.first_time_buyer`` states it, and the validator only checks that it does not
+the ``buy_home`` event's ``first_time_buyer`` states it, and the validator only checks that it does not
 contradict the homes in the spec.
 
 A home that is owned is taken to be lived in, as in :mod:`~life_model.countries.ca.property`, and one the spouse owned counts
-from the marriage. A home sold before the run is known only from ``tax_history.canada.last_lived_in_own_home``, the person's or their
+from the marriage. A home sold before the run is known only from ``people[].last_lived_in_own_home``, the person's or their
 spouse's. The "grace" is the 30 days before a withdrawal in which the buyer may already own the home: a month in a
 model of months.
 
@@ -153,8 +153,8 @@ def _homes_of(owner: Any, own: bool) -> Iterable[Owned]:
             bought = None if home is None else home.purchase_period
             since = None if bought is None else month_number(*bought)
             yield Owned(since, month_number(event.year, event.month), own or (home is not None and home.joint))
-    if profile.last_lived_in_own_home is not None:
-        yield Owned(None, month_number(profile.last_lived_in_own_home, _MONTHS), own)
+    if owner.last_lived_in_own_home is not None:
+        yield Owned(None, month_number(owner.last_lived_in_own_home, _MONTHS), own)
 
 
 def owned_homes(person: Any) -> list[Owned]:

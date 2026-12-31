@@ -119,7 +119,9 @@ The account kinds and events every country shares come from the core fragment (`
 Region field: `state`. Currency: USD.
 
 - Blocks: `us` of [TaxLot](#taxlot), `us` of [TaxHistory](#taxhistory).
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].accounts[].state_tax_exempt`, `people[].accounts[].tax_exempt`, `people[].housing[].mortgage.acquisition_debt`, `people[].housing[].mortgage.grandfathered_debt`, `people[].insurance[].marketplace`, `people[].debts[].qualifying_payments`, `estimated_payments`.
+- Values of neutral fields that are its own: `people[].jobs[].stock_plan.options[].kind: iso`, `people[].accounts[].instrument: i_bond`, `people[].giving[].donation_type: qcd`.
+- Fields that its rules read, and not every country's: `people[].accounts[].community_property`, `people[].housing[].community_property`, `people[].housing[].mortgage.pmi`, `people[].housing[].mortgage.pmi_monthly`, `people[].housing[].mortgage.upfront_insurance`, `events[].cash_funding.pmi`, `events[].cash_funding.pmi_monthly`, `events[].pmi`, `events[].upfront_insurance`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -130,7 +132,8 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [TaxHistory](#taxhistory), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
+- Blocks: `canada` of [TaxHistory](#taxhistory), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
+- Fields that its rules read, and not every country's: `people[].housing[].municipality`, `events[].first_time_buyer`, `people[].last_lived_in_own_home`.
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`, `child_benefit_recipient`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -285,6 +288,7 @@ Builds: `Person`.
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `residency` | list[[Residence](#residence)] (optional) |  | — | `Person.residency` | Where the person lives, in order: the residence when the run starts, then each move, such as [{state: CA}, {from: 2027-07, state: NY}]. Before the first 'from' (and without residency) the person lives in meta.default_state or meta.default_country. A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `prior_residence` | list[[PriorResidence](#priorresidence)] (optional) |  | — | `Person.prior_residence` | Years lived in each country before the run, one entry a country. |
+| `last_lived_in_own_home` | integer (optional) | year | — | `Person.last_lived_in_own_home` | The last year the person lived in a home they owned that was sold before the run, and so is not in the spec; each owner of a joint one gives it. A test of a first-time buyer looks back at it: in Canada those for opening an FHSA, a withdrawal from one, the Home Buyers' Plan and the home buyers' amount, on the person's homes and their spouse's. Unset: none. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
@@ -431,7 +435,7 @@ Builds: `StockOption`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `kind` | `"iso"` \\| `"nso"` |  | **required** |  | Incentive (ISO) or nonqualified (NSO) option. |
+| `kind` | `"iso"` \\| `"nso"` |  | **required** |  | Incentive (iso: a U.S. term, for a job in the U.S.) or nonqualified (nso: its gain is pay when it is exercised). |
 | `exercise_year` | integer | year | **required** |  | Year the option is exercised. |
 | `exercise_cost` | number | money | **required** | `StockOption.exercise_cost` | Strike price times shares (cash paid at exercise). |
 | `value` | number | money | **required** | `StockOption.value` | Market value of the shares at the start year; revalued by the plan's stock growth to the exercise year (set growth_pct 0 to exercise at exactly this value). |
@@ -446,7 +450,7 @@ Builds: `ESPP`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `contribution_pct` | number | percent (typically > 1) | **required** | `ESPP.contribution_pct` | Contribution, percent of gross pay (after tax). |
-| `discount_pct` | number | percent (typically > 1) | `15.0` | `ESPP.discount_pct` | Purchase discount (at most 15, IRC §423(b)(6)). |
+| `discount_pct` | number | percent (typically > 1) | `15.0` | `ESPP.discount_pct` | Purchase discount, up to what the law of the job's country allows (15 in the U.S., IRC §423(b)(6)). |
 | `purchase_months` | list[integer] |  | `[6, 12]` | `ESPP.purchase_months` | Months the plan buys in. |
 | `lookback` | boolean |  | `False` | `ESPP.lookback` | The price uses the lower of the offering-start and purchase prices. |
 | `disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `ESPP.disposition` | Sell the shares at purchase, or hold them in the first brokerage account. |
@@ -568,7 +572,7 @@ Builds: `FixedIncomeHolding`.
 |---|---|---|---|---|---|
 | `kind` | `"fixed_income"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
-| `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. |
+| `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. An i_bond is a U.S. savings bond: for somebody the U.S. taxes, or in the U.S. |
 | `name` | string (optional) |  | — | `FixedIncomeHolding.name` | Issuer or fund name. |
 | `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). An I bond's value with all its interest: TreasuryDirect shows a bond less than five years old without the last three months of interest, so add them. |
 | `rate_pct` | number | percent (warns up to 0.099) | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
@@ -675,7 +679,7 @@ Builds: `Job401kAccount`.
 | `roth_basis` | number (optional) | USD | — | `Job401kAccount.roth_basis` | Roth contributions in roth_balance: a Roth distribution before 59.5 is taxed and penalized on its earnings share. After a loss it can be more than roth_balance. Unset treats the whole Roth balance as basis. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## MatchTier
@@ -703,7 +707,7 @@ Builds: `TraditionalIRA`.
 | `nondeductible_basis` | number (optional) | USD | — | `TraditionalIRA.nondeductible_basis` | Form 8606 basis (line 14 of the last filed 8606): distributions and conversions recover it pro rata across the person's traditional IRAs. After a loss it can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## RothIRA
@@ -723,7 +727,7 @@ Builds: `RothIRA`.
 | `conversion_basis` | number (optional) | USD | — | `RothIRA.conversion_basis` | Converted amounts not yet withdrawn (assumed more than five years old: tax- and penalty-free). After a loss they can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## HealthSavingsAccount
@@ -746,7 +750,7 @@ Builds: `HealthSavingsAccount`.
 | `basis` | number (optional) | USD | — | `HealthSavingsAccount.basis` | Contribution basis (informational: HSA distributions are tax-free for medical costs). After a loss it can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Plan529
@@ -768,7 +772,7 @@ Builds: `Plan529`.
 | `basis` | number (optional) | USD | — | `Plan529.basis` | Contributions in the balance; the rest is earnings, taxed and penalized pro rata on a non-qualified withdrawal. After a loss it can be more than the balance. Unset: the whole balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## InheritedPretaxAccount
@@ -789,7 +793,7 @@ Builds: `InheritedPretaxAccount`.
 | `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `InheritedPretaxAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## InheritedRothAccount
@@ -809,7 +813,7 @@ Builds: `InheritedRothAccount`.
 | `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `InheritedRothAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Pension
@@ -1107,6 +1111,7 @@ Builds: `Home`.
 | `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. On separate U.S. returns each spouse has half of the gain on a sale of a joint home; its costs are paid, and deducted, by the spouse who lists it. |
 | `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
 | `inherited_from` | `"late_spouse"` \\| `"other"` (optional) |  | — | `Home.inherited_from` | Who left this person the home at their death. In the U.S. a gain on it is then long-term, however soon it is sold. 'other': somebody other than a spouse; purchase_year is the month of that death, cost_basis the value then, and joint: false says that it is not a spouse's too. 'late_spouse': a spouse whose own it was, or with whom it was community property; purchase_year stays the month it was bought (a joint home that was not community property leaves this unset). A household saved during a run has it. Unset: this person bought the home. |
+| `municipality` | string (optional) |  | — | `Home.municipality` | The city or town the home is in, for a transfer tax of its own when an event buys the home (Toronto's, in Canada). For a home that is owned already it is a record. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
@@ -1266,8 +1271,8 @@ Builds: `MarketplaceCoverage`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `slcsp_monthly` | number | money/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
-| `advance_monthly` | number \\| `"estimate"` (optional) | money/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income; in the first simulated year, from a year's income at the current rate), or unset (none: the whole credit on the return). |
+| `slcsp_monthly` | number | USD/month | **required** | `MarketplaceCoverage.slcsp_monthly` | Second-lowest-cost silver plan premium for the people covered (1095-A column B), start-year dollars (grows with the premium). |
+| `advance_monthly` | number \\| `"estimate"` (optional) | USD/month | — | `MarketplaceCoverage.advance_monthly` | Advance premium tax credit paid to the insurer (1095-A column C): dollars a month, 'estimate' (from the last return's income; in the first simulated year, from a year's income at the current rate), or unset (none: the whole credit on the return). |
 
 ## DisabilityInsurance
 
@@ -1544,13 +1549,12 @@ What later years read of a U.S. return a person filed before the start. A couple
 
 ## CanadaTaxHistory
 
-What a person's Canadian returns from before the run leave for it, and what the rules on homes look back at (people[].tax_history.canada).
+What a person's Canadian returns from before the run leave for it, and the years that homes sold before it used (people[].tax_history.canada).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `returns` | list[[EarlierReturn](#earlierreturn)] (optional) |  | — |  | The person's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before, a couple's on both of theirs. Without these nothing is paid until July of the second year. |
 | `designated_years` | list[integer] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used (Form T2091(IND)), the person's or, for a year they were married throughout, their spouse's: no other home can have them. Each of a couple gives theirs: the spouse's are not read for the person. Unset: none. |
-| `last_lived_in_own_home` | integer (optional) | year | — |  | The last year the person lived in a home they owned that was sold before the run, and so is not in the spec; each owner of a joint one gives it. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
 
 ## EarlierReturn
 
@@ -1804,8 +1808,8 @@ Buy a home: the down payment and closing costs are paid from the household's acc
 | `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
 | `down_payment` | number (optional) | money | — | `HomePurchase.down_payment` | Down payment, in the home's currency: with the mortgage it adds up to the price. Unset: the price less the mortgage, so all of it without one. State it for a loan that also pays its own upfront fee: the loan is then larger than the rest of the price by the fee. |
 | `closing_cost_pct` | number (optional) | percent (warns up to 0.1) | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada, and not by the U.S. too, they join the home's cost: leave out prepaid property tax and the costs of the mortgage. |
+| `first_time_buyer` | boolean (optional) |  | — | `HomePurchase.first_time_buyer` | Whether the buyer is a first-time buyer, by the test of the home's country for what it takes off the taxes of the purchase (in Canada the refunds of the land transfer tax, for somebody who never owned a home anywhere). Unset: nothing is taken off. |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
-| `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |
 
 ## HomeCashFunding
 
@@ -1824,15 +1828,6 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `extra_down_payment` | number | money | `0.0` |  | Cash to put down on top of cash_pct, subject to available funds. |
 | `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the new loan carries no private mortgage insurance (lender-paid). |
 | `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The new loan's PMI premium, in the home's currency (instead of the configured rate times the balance). It ends as a mortgage's pmi_monthly does. |
-
-## CanadaHomePurchase
-
-Canadian fields of a home purchase (a buy_home event's canada).
-
-| Field | Type | Unit | Default | Maps to | Description |
-|---|---|---|---|---|---|
-| `municipality` | string (optional) |  | — |  | The municipality the home is in, for a municipal land transfer tax (Toronto's). |
-| `first_time_buyer` | boolean (optional) |  | — |  | The buyer qualifies as a first-time home buyer (the land transfer tax refunds). |
 
 ## SellHomeEvent
 

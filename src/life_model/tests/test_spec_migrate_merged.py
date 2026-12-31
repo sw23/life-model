@@ -109,8 +109,9 @@ class TestFieldsGivenBothWays(unittest.TestCase):
         event = {"action": "buy_home", "person": "alex", "at": {"year": 2026}, "home": home}
         home["canada"] = {"first_time_buyer": True}
         data["events"] = [{**event, "canada": {"municipality": "Toronto"}}]
-        both = {"municipality": "Toronto", "first_time_buyer": True}
-        self.assertEqual(migrate_data(data)[0]["events"][0]["canada"], both)
+        moved = migrate_data(data)[0]["events"][0]
+        self.assertEqual((moved["home"]["municipality"], moved["first_time_buyer"]), ("Toronto", True))
+        self.assertNotIn("canada", moved)
         data["events"][0]["canada"] = {"first_time_buyer": False}
         with self.assertRaisesRegex(MigrationError, "canada.first_time_buyer is given.*keep one"):
             migrate_data(data)

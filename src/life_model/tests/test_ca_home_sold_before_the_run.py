@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""A home somebody lived in and sold before the run is a fact of the person (``people[].tax_history.canada``): every test of a
+"""A home somebody lived in and sold before the run is a fact of the person (``people[].last_lived_in_own_home``): every test of a
 first-time buyer reads it, also for somebody without a registered account.
 
 The tests look at the year and the four before it: Income Tax Act, s.146.6(1) (opening an FHSA), 146.01(1) (the Home Buyers'
@@ -25,7 +25,7 @@ from .test_ca_home_buyers_amount import claimed, household
 
 def sold(spec: dict, **years: int) -> dict:
     """``spec`` with the last year each person lived in a home sold before the run."""
-    history = {who: {"tax_history": {"canada": {"last_lived_in_own_home": year}}} for who, year in years.items()}
+    history = {who: {"last_lived_in_own_home": year} for who, year in years.items()}
     return spec | {"people": [one | history.get(one["id"], {}) for one in spec["people"]]}
 
 

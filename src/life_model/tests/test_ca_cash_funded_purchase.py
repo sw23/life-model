@@ -33,8 +33,10 @@ class TestACashFundedPurchase(unittest.TestCase):
                 flat = {"kind": "home", "id": "flat", "name": "Flat", "purchase_price": 800000, "value_growth_pct": 0}
                 funding = {"closing_costs": 3000, "cash_floor": 0, "minimum_down_payment": 160000}
                 funding |= {"mortgage_limit": 640000, "rate_pct": 5, "term_years": 25}
-                event = {"action": "buy_home", "person": "pat", "at": {"year": 2026, "month": 3}, "canada": block}
-                spec["events"] = [{**event, "home": {**flat, "expenses": expenses}, "cash_funding": funding}]
+                event = {"action": "buy_home", "person": "pat", "at": {"year": 2026, "month": 3}}
+                event["first_time_buyer"] = block["first_time_buyer"]
+                flat |= {"municipality": block.get("municipality"), "expenses": expenses}
+                spec["events"] = [{**event, "home": flat, "cash_funding": funding}]
                 model = build(yaml.safe_dump(spec), seed=1, checks="strict")
                 for _ in range(3):
                     model.step()

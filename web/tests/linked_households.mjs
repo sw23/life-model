@@ -136,9 +136,8 @@ const canadian = {
   people: [
     spouse("alex", "Alex", {
       ...ontario,
-      tax_history: {
-        canada: { returns: [{ year: 2025, net_income: 80000 }], designated_years: [2010, 2011], last_lived_in_own_home: 2011 },
-      },
+      tax_history: { canada: { returns: [{ year: 2025, net_income: 80000 }], designated_years: [2010, 2011] } },
+      last_lived_in_own_home: 2011,
       accounts: [
         { kind: "bank", id: "alex_bank", balance: 50000, joint: true },
         { kind: "rrsp", country: "CA", id: "alex_rrsp", balance: 57500 },

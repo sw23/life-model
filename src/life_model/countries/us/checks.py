@@ -528,27 +528,13 @@ def check_pay_stub(checker: Any, p: Any, job: Any, path: str, home: str) -> None
     )
 
 
-def _have_us_items(checker: Any) -> "set[str]":
-    """The ids of the people with a job, an account or another item in the U.S., of the start or of an event."""
-    from ...account.rules import account_kinds
-
-    owners = {f"people[{i}]": p.id for i, p in enumerate(checker.spec.people)}
-    owners |= {f"events[{i}]": event.person for i, event in enumerate(checker.spec.events)}
-    codes = {kind.code for kind in account_kinds(US)}  # (an IRA is a U.S. account without ``country: US`` too)
-    return {
-        owners[path.split(".")[0]]
-        for path, item, _ in checker._situs_items()
-        if item.country == US or (item.country is None and getattr(item, "kind", None) in codes)
-    }
-
-
 def check_converter(checker: Any, p: Any, path: str) -> None:
     """Whoever converts to a Roth account can have a U.S. account to convert (``no_us_account``): they or a spouse live in the U.S. at some
     time in the run, are its citizens or have an item there."""
     couple = {p.id, *_spouse_ids(checker, p)}
     if any(us_connected(checker, checker.people[one]) for one in couple if one in checker.people):
         return
-    if not couple.isdisjoint(_have_us_items(checker)):
+    if not couple.isdisjoint(checker.have_items(US)):
         return
     checker.error(
         path,
@@ -715,7 +701,7 @@ def check_estimated_payers(checker: Any) -> None:
     if not payers:
         return
     people = checker.spec.people
-    tied = {p.id for p in people if us_connected(checker, p)} | _have_us_items(checker)
+    tied = {p.id for p in people if us_connected(checker, p)} | checker.have_items(US)
     for i, entry in enumerate(payers):
         p = checker.people.get(entry.person)
         if p is None or not tied.isdisjoint({p.id, *_spouse_ids(checker, p)}):

@@ -20,7 +20,7 @@ EXPENSES = {"property_tax_pct": 1, "insurance_pct": 0.5}
 
 #: Someone in Ontario, as the page saved them when format 2 still had these fields: when they last lived in a home of theirs on an
 #: account, their returns, the years of homes sold and who is paid the child benefits in lists of the household by person, the
-#: month a home was bought in another, the municipality on the home, and two shares from 0 to 1.
+#: month a home was bought in another, the municipality in a block of the home, and two shares from 0 to 1.
 SAVED = {
     "spec_version": 2,
     "meta": {"name": "Test", "start_year": 2026, "end_year": 2028, "default_country": "CA"},
@@ -95,18 +95,19 @@ def upgraded() -> dict:
     found = copy.deepcopy(SAVED)
     (person,) = found["people"]
     del person["accounts"][1]["canada"], person["housing"][0]["canada"]
+    person["housing"][0]["municipality"] = "Toronto"
     person["housing"][0]["purchase_year"] = "2025-11"
     person["tax_history"] = {
         "canada": {
             "returns": [{"year": 2025, "net_income": 88000}],
             "designated_years": [2022, 2023],
-            "last_lived_in_own_home": 2024,
         }
     }
+    person["last_lived_in_own_home"] = 2024
     del found["canada"]
     found["tax_elections"] = [{"election": "child_benefit_recipient", "person": "pat"}]
     purchase, prepayment = found["events"]
-    purchase["canada"] = purchase["home"].pop("canada")
+    purchase["home"] |= purchase["home"].pop("canada")
     del purchase["cash_funding"]["down_payment_fraction"], prepayment["cash_fraction"]
     purchase["cash_funding"]["cash_pct"], prepayment["cash_pct"] = 60, 25
     return found
@@ -128,6 +129,22 @@ class TestSavedHouseholds(unittest.TestCase):
         found = self.call("upgrade", SAVED)
         self.assertEqual(found, upgraded())
         self.assertEqual(self.call("upgrade", found), found)
+
+    def test_a_purchase_whose_block_was_on_the_event(self):
+        # What format 2 had after the block of the home.
+        saved = upgraded()
+        purchase = saved["events"][0]
+        purchase["canada"] = {"municipality": purchase["home"].pop("municipality"), "first_time_buyer": False}
+        expected = upgraded()
+        expected["events"][0]["first_time_buyer"] = False
+        self.assertEqual(self.call("upgrade", saved), expected)
+
+    def test_the_last_year_in_a_home_that_was_in_the_tax_history(self):
+        # Where format 2 had it after the accounts and the household's list.
+        saved = upgraded()
+        (person,) = saved["people"]
+        person["tax_history"]["canada"]["last_lived_in_own_home"] = person.pop("last_lived_in_own_home")
+        self.assertEqual(self.call("upgrade", saved), upgraded())
 
     def test_it_can_be_simulated(self):
         outcome = self.call("run", self.call("upgrade", SAVED))

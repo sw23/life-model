@@ -266,12 +266,12 @@ describe("household edits", () => {
   });
 
   it("removes a removed person's choices on a tax return, and leaves the other's history alone", () => {
-    const tax_history = { canada: { last_lived_in_own_home: 2024, designated_years: [2020] } };
+    const tax_history = { canada: { designated_years: [2020] } };
     const tax_elections = ["john", "jane"].map((person) => ({ election: "child_benefit_recipient", person }));
-    const household = { ...updatePerson(couple, 1, { tax_history }), tax_elections };
+    const household = { ...updatePerson(couple, 1, { tax_history, last_lived_in_own_home: 2024 }), tax_elections };
     const next = removePerson(household, 0);
     expect(next.tax_elections).toEqual([tax_elections[1]]);
-    expect(next.people[0].tax_history).toEqual(tax_history);
+    expect(next.people[0]).toMatchObject({ tax_history, last_lived_in_own_home: 2024 });
     expect(removePerson({ ...household, tax_elections: [tax_elections[0]] }, 0)).not.toHaveProperty("tax_elections");
   });
 

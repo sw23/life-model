@@ -683,7 +683,7 @@ COMMANDS: list[Command] = [
     Command("explain", "explain one simulated year (income, bills, payments, taxes)", _explain_add, _explain),
     Command(
         "reconcile",
-        "compare a simulated year with the household's filed return, W-2s, 1099s and statements",
+        "compare a simulated year with the household's filed return, W-2s, 1099s and statements (U.S. households only)",
         _reconcile_add,
         _reconcile,
     ),

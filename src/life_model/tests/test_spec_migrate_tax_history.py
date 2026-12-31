@@ -77,7 +77,7 @@ people:
       canada:
         returns: [{year: 2025, net_income: 20000, rent_annual: 12000}]
         designated_years: [2015, 2016]
-        last_lived_in_own_home: 2016
+    last_lived_in_own_home: 2016
 tax_elections:
   - {election: child_benefit_recipient, person: kim}
 """
@@ -103,7 +103,7 @@ class TestTheHouseholdsBlock(unittest.TestCase):
                 "canada.earlier_returns[1] (person: kim)": "people[1].tax_history.canada.returns[0]",
                 "canada.earlier_returns[2] (person: pat)": "people[0].tax_history.canada.returns[1]",
                 "canada.designated_years[0] (person: kim)": "people[1].tax_history.canada.designated_years",
-                "canada.last_lived_in_own_home[0] (person: kim)": "people[1].tax_history.canada.last_lived_in_own_home",
+                "canada.last_lived_in_own_home[0] (person: kim)": "people[1].last_lived_in_own_home",
                 "canada.child_benefit_recipients[0] (person: kim)": "tax_elections[0] (election: child_benefit_recipient)",
             },
         )
@@ -142,23 +142,32 @@ class TestTheHouseholdsBlock(unittest.TestCase):
 
     def test_a_person_who_already_has_a_history(self):
         data = household(canada={"last_lived_in_own_home": [{"person": "pat", "year": 2020}]})
-        for given, expected in (
-            ({}, {"canada": {"last_lived_in_own_home": 2020}}),
-            ({"us": {}}, {"us": {}, "canada": {"last_lived_in_own_home": 2020}}),
-            (
-                {"canada": {"designated_years": [2019]}},
-                {"canada": {"designated_years": [2019], "last_lived_in_own_home": 2020}},
-            ),
+        years = household(canada={"designated_years": [{"person": "pat", "years": [2020]}]})
+        block = {"designated_years": [2020]}
+        returns = [{"year": 2025, "net_income": 1}]
+        for start, given, expected, lived in (
+            (data, {"us": {}}, {"us": {}}, 2020),
+            (data, {"canada": {"designated_years": [2019]}}, {"canada": {"designated_years": [2019]}}, 2020),
+            (years, {}, {"canada": block}, None),
+            (years, {"us": {}}, {"us": {}, "canada": block}, None),
+            (years, {"canada": {"returns": returns}}, {"canada": {"returns": returns, **block}}, None),
         ):
-            with self.subTest(given=given):
-                both = copy.deepcopy(data)
+            with self.subTest(given=given, lived=lived):
+                both = copy.deepcopy(start)
                 both["people"][0]["tax_history"] = given
-                self.assertEqual(migrate_data(both)[0]["people"][0]["tax_history"], expected)
                 moved = migrate_text(yaml.safe_dump(both, sort_keys=False))
-                self.assertEqual(yaml.safe_load(moved.text)["people"][0]["tax_history"], expected)
-        data["people"][0]["tax_history"] = {"canada": {"last_lived_in_own_home": 2019}}
-        with self.assertRaisesRegex(MigrationError, r"tax_history\.canada\.last_lived_in_own_home is given.*keep one"):
-            migrate_data(data)
+                for found in (migrate_data(both)[0], yaml.safe_load(moved.text)):
+                    (person,) = found["people"]
+                    self.assertEqual((person["tax_history"], person.get("last_lived_in_own_home")), (expected, lived))
+        for earlier in (
+            {"tax_history": {"canada": {"last_lived_in_own_home": 2019}}},
+            {"last_lived_in_own_home": 2019},
+        ):
+            with self.subTest(earlier=earlier):
+                both = copy.deepcopy(data)
+                both["people"][0] |= earlier
+                with self.assertRaisesRegex(MigrationError, r"last_lived_in_own_home is given.*keep one"):
+                    migrate_data(both)
 
     def test_what_cannot_be_placed_is_refused(self):
         lee = {"person": "lee", "year": 2020}
@@ -184,10 +193,11 @@ class TestTheHouseholdsBlock(unittest.TestCase):
         data = household()
         data["people"][0]["accounts"] = [account]
         found, (change,) = migrate_data(data)
-        self.assertEqual(found["people"][0]["tax_history"], {"canada": {"last_lived_in_own_home": 2020}})
+        self.assertEqual(found["people"][0]["last_lived_in_own_home"], 2020)
+        self.assertNotIn("tax_history", found["people"][0])
         self.assertNotIn("canada", found)
         self.assertEqual(change.old, "people[0].accounts[0].canada.last_lived_in_own_home")
-        self.assertEqual(change.new, "people[0].tax_history.canada.last_lived_in_own_home")
+        self.assertEqual(change.new, "people[0].last_lived_in_own_home")
 
 
 class TestTheUSField(unittest.TestCase):

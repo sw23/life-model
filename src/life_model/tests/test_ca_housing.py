@@ -43,11 +43,12 @@ def home(key: str, price: float, **fields) -> dict:
     } | fields
 
 
-def purchase(price: float, down: float, *, years: int = 25, month: int = 3, **canada) -> dict:
+def purchase(price: float, down: float, *, years: int = 25, month: int = 3, municipality=None, **more) -> dict:
     mortgage = {"original_amount": price - down, "rate_pct": 4, "term_years": years}
     event = {"action": "buy_home", "person": "pat", "at": {"year": 2026, "month": month}, "down_payment": down}
-    event |= {"closing_cost_pct": 0, "home": home("condo", price, **({"mortgage": mortgage} if down < price else {}))}
-    return event | ({"canada": canada} if canada else {})
+    fields = {"mortgage": mortgage} if down < price else {}
+    fields |= {"municipality": municipality} if municipality else {}
+    return event | {"closing_cost_pct": 0, "home": home("condo", price, **fields), **more}
 
 
 class TestTheAmounts(unittest.TestCase):
@@ -505,14 +506,14 @@ class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
         self.assertEqual(list(designated(self.saved(spec, 24))), ["pat"])
 
     def test_the_findings(self):
-        for block, code in (
-            ({"designated_years": [2027]}, "designated_year"),
+        for fields, code in (
+            ({"tax_history": {"canada": {"designated_years": [2027]}}}, "designated_year"),
             ({"last_lived_in_own_home": 2027}, "last_lived_in_own_home_year"),
         ):
-            with self.subTest(block=block):
-                self.assertIn(code, codes(household([HOUSE], tax_history={"canada": block})))
-        right = {"designated_years": [2020, 2025], "last_lived_in_own_home": 2026}
-        spec = household([HOUSE], tax_history={"canada": right})
+            with self.subTest(fields=fields):
+                self.assertIn(code, codes(household([HOUSE], **fields)))
+        right = {"designated_years": [2020, 2025]}
+        spec = household([HOUSE], tax_history={"canada": right}, last_lived_in_own_home=2026)
         self.assertFalse([f for f in validate_spec(spec) if f.level == "error"])
 
 

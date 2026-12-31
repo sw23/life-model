@@ -3,8 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the public pension entries, the tax elections, the blocks on a person's tax history, home
-purchases, jobs and accounts, and the Canadian events.
+"""The Canadian spec models: the public pension entries, the tax elections, the blocks on a person's tax history, jobs and accounts, and the Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
 validator refuses a spec that uses a field or event whose feature is not filled in (``country_data_incomplete``).
@@ -39,7 +38,6 @@ class CASpecModels(NamedTuple):
     ChildBenefitRecipientElection: Any
     EarlierReturn: Any
     CanadaTaxHistory: Any
-    CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
     CanadaBrokerage: Any
@@ -226,10 +224,10 @@ def models() -> CASpecModels:
         )
 
     class CanadaTaxHistory(s.SpecModel):
-        """What a person's Canadian returns from before the run leave for it, and what the rules on homes look back at
+        """What a person's Canadian returns from before the run leave for it, and the years that homes sold before it used
         (people[].tax_history.canada)."""
 
-        _OMIT_WHEN_NONE = ("returns", "designated_years", "last_lived_in_own_home")
+        _OMIT_WHEN_NONE = ("returns", "designated_years")
 
         returns: list[EarlierReturn] | None = s.spec_field(
             None,
@@ -242,26 +240,6 @@ def models() -> CASpecModels:
             description="The years the principal residence exemption of homes sold before the run used (Form T2091(IND)), the "
             "person's or, for a year they were married throughout, their spouse's: no other home can have them. Each of a couple "
             "gives theirs: the spouse's are not read for the person. Unset: none.",
-        )
-        last_lived_in_own_home: s.Year | None = s.spec_field(
-            None,
-            description="The last year the person lived in a home they owned that was sold before the run, and so is not in the "
-            "spec; each owner of a joint one gives it. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from "
-            "one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none.",
-            unit="year",
-        )
-
-    class CanadaHomePurchase(s.SpecModel):
-        """Canadian fields of a home purchase (a buy_home event's canada)."""
-
-        municipality: str | None = s.spec_field(
-            None,
-            description="The municipality the home is in, for a municipal land transfer tax (Toronto's).",
-        )
-
-        first_time_buyer: bool | None = s.spec_field(
-            None,
-            description="The buyer qualifies as a first-time home buyer (the land transfer tax refunds).",
         )
 
     class CanadaJob(s.SpecModel):
@@ -432,7 +410,6 @@ def models() -> CASpecModels:
         ChildBenefitRecipientElection,
         EarlierReturn,
         CanadaTaxHistory,
-        CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,
         CanadaBrokerage,
