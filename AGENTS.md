@@ -166,7 +166,8 @@ match looks harmless, ask the owner.
   (`PayrollDeductions`, `start_year` / `end_year`, `Bonus`, `raises`, existing RSU grants, `ESPP`).
   Recurring contributions, the yearly surplus sweep and Roth conversions are standing policies on the
   person (`life_model/policies.py`: `ContributionPlan`, `SavingsPolicy`; the U.S. `RothConversionPolicy` and
-  `convert_to_roth` are in `countries/us/policies.py`, also importable from `policies`), changeable between months; a `ContributionPlan` has a `start`/`end` window. Bank
+  `convert_to_roth` are in `countries/us/policies.py`, also importable from `policies`), changeable between months; a `ContributionPlan` has a `start`/`end` window, and two spouses whose cash is short divide
+  it by what each still wants (`policies._share_cash`), whoever is listed first. Bank
   and brokerage accounts can be joint between spouses (`joint_owner=`; registered under the titled
   owner, usable by both, income split 50/50, passed to the survivor at a death). Constructors take canonical keyword names (`owner=`,
   `*_pct`, `*_annual`) and are keyword-only past the owner. A future rename keeps the old name for one
@@ -430,7 +431,7 @@ notes go in the git-ignored `CLAUDE.local.md`.
   with no state files in `DEFAULT` (a flat 6% of the federal-style base);
   taxes are paid as a December lump unless a job withholds or the person pays estimates. An unknown
   state code is an error (`UnknownStateError`), never a silent fallback. The spec validator warns or
-  errors on these (a spec keeps a warning on purpose with `meta.accepted_warnings`); direct
+  errors on these (a spec keeps a warning on purpose with `meta.accepted_warnings`: a code, or `code@path` for one place); direct
   construction does not. See [docs/constructor-cheatsheet.md](docs/constructor-cheatsheet.md).
 - Bank-sourced contribution plans hold back the tax the year's income still owes (and last year's
   balance due until April), so a plan contributes less than its amount when taxes are not withheld.

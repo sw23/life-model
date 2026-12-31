@@ -6,16 +6,17 @@
 """What a spec's events add and need, and the order the events of one day fire in: the compiler
 (:mod:`life_model.spec.events`) and the validator read the same order here."""
 
-from collections.abc import Callable, Iterable
-from typing import Any
+import functools
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, cast
 
+from .fragments import event_account_fields
 from .schema import (
     AddAccountEvent,
     BuyHomeEvent,
     ChangeContributionEvent,
     ChangeJobEvent,
     ContributeEvent,
-    ConvertToRothEvent,
     EndRentalEvent,
     Job401k,
     MortgageMaturityEvent,
@@ -29,10 +30,29 @@ from .schema import (
     StopContributionEvent,
 )
 
-__all__ = ["ADDED", "FiringOrder", "account_targets", "event_items", "event_targets"]
+__all__ = ["ADDED", "FiringOrder", "account_targets", "along", "event_items", "event_targets"]
 
 #: What the collections an event can add to hold.
 ADDED = {"housing": "home", "accounts": "account", "jobs": "job"}
+
+
+def along(event: Any, by_id: Mapping[str, Any], known: dict[int, Any], figure: Callable[[Any, Any], Any]) -> Any:
+    """``figure(event, that of its anchor)``: a fact of an ``event`` that can be timed relative to another, its anchor, which can be
+    too. The anchor's is None for an event with a date of its own, for an anchor there is not, and where a chain goes round a
+    circle. ``known`` keeps the fact of each event by its ``id()``, so a chain is walked once (and without recursion:
+    it can be long)."""
+
+    def anchor(event: Any) -> Any:
+        return None if event.at.relative is None else by_id.get(event.at.relative.after)
+
+    chain: dict[int, Any] = {}
+    here = event
+    while here is not None and id(here) not in known and id(here) not in chain:
+        chain[id(here)] = here
+        here = anchor(here)
+    for key, each in reversed(chain.items()):
+        known[key] = figure(each, known.get(id(anchor(each))))
+    return known[id(event)]
 
 
 def event_items(event: Any) -> list[tuple[str, Any]]:
@@ -62,12 +82,12 @@ def event_targets(event: Any) -> list[tuple[str, str]]:
         found = [("account", event.account)]
     elif isinstance(event, ReserveCashEvent):
         found = [("bank", event.bank)]
-    elif isinstance(event, ConvertToRothEvent):
-        found = [("source", event.source), ("target", event.target)]
     elif isinstance(event, ChangeJobEvent):
         found = [("job", event.job)]
     elif isinstance(event, AddAccountEvent):
         found = [(f"account.{field}", target) for field, target in account_targets(event.account)]
+    else:  # a country's own event says which of its fields name accounts
+        found = [(field, getattr(event, field)) for field in event_account_fields(event.action)]
     return [(field, target) for field, target in found if target is not None]
 
 
@@ -90,7 +110,7 @@ class FiringOrder:
 
     def __init__(self, events: Iterable[Any], natural: Callable[[Any], tuple[Any, tuple] | None]):
         self.natural = natural
-        events = list(events)
+        self._events = events = list(events)
         self._by_id = {event.id: event for event in events if event.id is not None}
         self._added_by = {
             item.id: event
@@ -106,17 +126,33 @@ class FiringOrder:
             found.append(self._by_id.get(event.at.relative.after))
         return list({id(other): other for other in found if other is not None and other is not event}.values())
 
-    def key(self, event: Any, _following: tuple[int, ...] = ()) -> tuple | None:
-        """The sort key of ``event`` (None: its date does not resolve). It is the natural one, or that of the event it
-        follows with ``1`` and its own after it. Of two events that each follow the other, one keeps its place."""
-        found = self.natural(event)
-        if found is None:
-            return None
-        day, natural = found
-        key = natural
-        for other in self._before(event):
-            theirs = None if id(other) in _following else self.natural(other)
-            if theirs is not None and theirs[0] == day:
-                after = self.key(other, (*_following, id(event)))
-                key = max(key, (*(after or ()), 1, *natural))
-        return key
+    @functools.cached_property
+    def _keys(self) -> dict[int, tuple]:
+        """The key of each dated event, by its ``id()``. Every event is placed once, after those it follows (a walk without
+        recursion: a chain can be long). Of events that follow one another round a circle, the first to fire by the
+        natural order goes after the rest."""
+        placed = {id(event): self.natural(event) for event in self._events}
+        dated = [(found, event) for event in self._events if (found := placed[id(event)]) is not None]
+        keys: dict[int, tuple] = {}
+        for _, event in sorted(dated, key=lambda item: item[0][1]):
+            waiting = [] if id(event) in keys else [event]
+            begun: dict[int, list[Any]] = {}
+            while waiting:
+                current = waiting[-1]
+                day, natural = cast(tuple, placed[id(current)])
+                if id(current) not in begun:
+                    same_day = [other for other in self._before(current) if (at := placed[id(other)]) and at[0] == day]
+                    begun[id(current)] = same_day
+                    waiting += [other for other in same_day if id(other) not in keys and id(other) not in begun]
+                    continue
+                waiting.pop()
+                if id(current) in keys:
+                    continue
+                after = [(*keys[id(other)], 1, *natural) for other in begun[id(current)] if id(other) in keys]
+                keys[id(current)] = max((natural, *after))
+        return keys
+
+    def key(self, event: Any) -> tuple | None:
+        """The sort key of ``event`` (None: its date does not resolve). It is the natural one, or that of the last event it
+        follows with ``1`` and its own after it."""
+        return self._keys.get(id(event))
