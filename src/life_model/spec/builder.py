@@ -1311,12 +1311,13 @@ class _Builder:
             coverage=coverage_for(insurance_type, **terms),
             company=policy.company,
             premium_annual=policy.premium_annual,
-            coverage_amount=policy.coverage_amount,
-            deductible=policy.deductible,
+            # The spec has a limit, a deductible and a number of claims only where a run files a claim.
+            coverage_amount=getattr(policy, "benefit_annual", 0.0),
+            deductible=getattr(policy, "deductible", 0.0),
             coverage_start_age=policy.coverage_start_age,
             coverage_end_age=policy.coverage_end_age,
             premium_increase_pct=policy.premium_increase_pct,
-            max_claims_per_year=policy.max_claims_per_year,
+            max_claims_per_year=getattr(policy, "max_claims_per_year", None),
             **_situs(policy),
         )
 

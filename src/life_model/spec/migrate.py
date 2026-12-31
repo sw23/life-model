@@ -40,6 +40,10 @@ Format 1 (``people[]``)                                   Format 2
 ``accounts[].company_match_pct``                          ``match_tiers``
 ``accounts[].match_on_bonus``                             ``bonus_is_plan_pay``
 ``insurance[]`` fields of another kind of policy          dropped (they set nothing)
+``insurance[].coverage_amount``                           ``benefit_annual`` of an ``ltc`` policy, else dropped (it set
+                                                          nothing)
+``insurance[].deductible``, ``max_claims_per_year``       dropped where they set nothing: the first but on ``health``
+                                                          and ``ltc``, the second but on ``ltc``
 ``insurance[].benefits_taxable``                          ``premiums_pretax``
 ``giving[].tax_deductible``                               ``qualified_charity``
 ``unpaid_bills_debt``                                     ``debts[]``, ``kind: unpaid_bills_debt``
@@ -60,7 +64,8 @@ one event for each (:func:`_plan_moves`), and the filed forms of ``actuals`` are
 **Earlier spellings of format 2.** A file with ``spec_version: 2`` can have fields under a name that format 2 no longer has:
 the two shares of cash and ``home.canada`` above, ``accounts[].canada.last_lived_in_own_home`` (now
 ``canada.last_lived_in_own_home[]``, by person) and ``canada.home_purchases[]`` (now the month in the home's
-``purchase_year``). Households that the web app saved in a browser have them. They are moved like those of format 1.
+``purchase_year``), and the limits of the insurance policies above. Households that
+the web app saved in a browser have them. They are moved like those of format 1.
 
 The first pass (:func:`_migrate_person`, :class:`_TextMigration`) takes the country blocks apart. The second plans the
 other moves from the data, a stage at a time (:data:`_STAGES`), as steps that the data and the text each apply
@@ -519,7 +524,7 @@ class _Move:
     steps: tuple[Any, ...]
 
 
-#: The fields only one kind of policy (two for the elimination period) has.
+#: The fields only some kinds of policy have, under their name in the earlier file.
 _POLICY_FIELDS = {
     "oop_max_annual": ("health",),
     "coinsurance_pct": ("health",),
@@ -532,6 +537,9 @@ _POLICY_FIELDS = {
     "benefit_growth_pct": ("ltc",),
     "lifetime_benefit_max": ("ltc",),
     "waive_premium_in_claim": ("ltc",),
+    "coverage_amount": ("ltc",),
+    "deductible": ("health", "ltc"),
+    "max_claims_per_year": ("ltc",),
 }
 
 
@@ -881,6 +889,8 @@ def _plan(data: Mapping) -> "Iterator[_Move]":
                 yield _drop(path, key, f"it sets nothing on {policy.get('kind')} insurance")
         if "benefits_taxable" in policy and policy.get("kind") == "disability":
             yield _rename(path, "benefits_taxable", "premiums_pretax")
+        if "coverage_amount" in policy and policy.get("kind") == "ltc":
+            yield _rename(path, "coverage_amount", "benefit_annual")
     for i, person in _items(data, "people"):
         for k, _ in ((k, item) for k, item in _items(person, "giving") if "tax_deductible" in item):
             yield _rename(("people", i, "giving", k), "tax_deductible", "qualified_charity")

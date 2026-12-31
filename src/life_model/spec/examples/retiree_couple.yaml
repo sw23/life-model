@@ -55,7 +55,7 @@ people:
   - kind: ltc
     company: Example Life
     premium_annual: 3200
-    coverage_amount: 150000
+    benefit_annual: 150000
   public_pensions:
     - program: social_security
       claim_age: 67

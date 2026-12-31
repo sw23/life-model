@@ -45,7 +45,6 @@ def _enrollee(income: float, advance_monthly: "float | None", age: int) -> dict:
                     {
                         "kind": "health",
                         "premium_annual": PREMIUM,
-                        "coverage_amount": 1000000,
                         "marketplace": {"slcsp_monthly": 600, "advance_monthly": advance_monthly},
                     }
                 ],

@@ -70,7 +70,6 @@ def _rich() -> dict:
         {
             "kind": "health",
             "premium_annual": 6000,
-            "coverage_amount": 1000000,
             "deductible": 1500,
             "oop_max_annual": 6000,
             "coinsurance_pct": 20,
@@ -78,7 +77,6 @@ def _rich() -> dict:
         {
             "kind": "disability",
             "premium_annual": 900,
-            "coverage_amount": 0,
             "benefit_pct": 60,
             "benefit_max_monthly": 6000,
         },

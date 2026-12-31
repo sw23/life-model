@@ -92,6 +92,8 @@ list, `<<: [*a, *b]`.
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
 | `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
 | `insurance[]` fields of another kind of policy | Gone: they set nothing |
+| `insurance[].coverage_amount` of an `ltc` policy | `insurance[].benefit_annual` |
+| `insurance[].coverage_amount` of any other policy, `deductible` and `max_claims_per_year` where they do nothing | Gone: they set nothing |
 | `insurance[].benefits_taxable` (disability) | `insurance[].premiums_pretax` |
 | `giving[].tax_deductible` | `giving[].qualified_charity` |
 | `people[].unpaid_bills_debt` | An item of `people[].debts[]` with `kind: unpaid_bills_debt` and its `balance` |
@@ -496,6 +498,25 @@ the benefit percentage and end age for `disability`, the benefit growth and life
 any of them on any policy and ignored the ones that did not apply. The script drops those, and lists each one: check
 that it was not meant for another policy.
 
+The coverage limits are among them. A run claims only for long-term care, for medical costs and for lost pay, so a car, home
+or umbrella policy is its premium:
+
+```yaml
+# Format 1
+insurance:
+  - {kind: ltc, premium_annual: 3000, coverage_amount: 60000}
+  - {kind: health, premium_annual: 6000, coverage_amount: 1000000, deductible: 1500, oop_max_annual: 6000}
+  - {kind: renters, premium_annual: 180, coverage_amount: 30000, deductible: 500}
+
+# Format 2
+insurance:
+  - {kind: ltc, premium_annual: 3000, benefit_annual: 60000}
+  - {kind: health, premium_annual: 6000, deductible: 1500, oop_max_annual: 6000}
+  - {kind: renters, premium_annual: 180}
+```
+
+`deductible` stays on `health` and `ltc`, and `max_claims_per_year` on `ltc`.
+
 ### Files from before the release
 
 Format 2 changed a little before 0.7.0 was released. A file with `spec_version: 2` from the web app or from a development version
@@ -509,6 +530,8 @@ household, from a file or as it was saved in the browser.
 | `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
 | `housing[].canada` | Gone: it set nothing |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
+| `insurance[].coverage_amount` of an `ltc` policy | `benefit_annual` |
+| `insurance[].coverage_amount` of any other policy, `deductible` but on `health` and `ltc`, `max_claims_per_year` but on `ltc` | Gone: they set nothing |
 
 ```yaml
 # Earlier

@@ -72,8 +72,6 @@ people:
   - kind: renters
     company: Example Mutual
     premium_annual: 180
-    coverage_amount: 30000
-    deductible: 500
   public_pensions:
     - program: social_security
       claim_age: 67

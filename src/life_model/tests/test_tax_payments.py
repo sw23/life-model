@@ -570,7 +570,6 @@ class TestSpecFields(unittest.TestCase):
                 {
                     "kind": "health",
                     "premium_annual": 9000,
-                    "coverage_amount": 1000000,
                     "marketplace": {"slcsp_monthly": 700, "advance_monthly": "estimate"},
                 }
             ],

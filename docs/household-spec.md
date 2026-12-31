@@ -1249,12 +1249,10 @@ Builds: `Insurance + HealthCoverage`.
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
 | `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
-| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
-| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
-| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `deductible` | number | money | `0.0` | `Insurance.deductible` | The medical costs of a year the person pays in full, before coinsurance_pct. |
 | `oop_max_annual` | number (optional) | money/year | — | `HealthCoverage.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
 | `coinsurance_pct` | number (optional) | percent (warns up to 1) | — | `HealthCoverage.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
 | `marketplace` | [Marketplace](#marketplace) (optional) |  | — | `HealthCoverage.marketplace` | Bought on the ACA marketplace (premium paid monthly while covered, net of any advance credit; the premium tax credit on the return). |
@@ -1284,12 +1282,9 @@ Builds: `Insurance + DisabilityCoverage`.
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
 | `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
-| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
-| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
-| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
 | `benefit_pct` | number (optional) | percent (warns up to 1) | — | `DisabilityCoverage.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
 | `benefit_max_monthly` | number (optional) | money/month | — | `DisabilityCoverage.benefit_max_monthly` | Monthly benefit cap. |
 | `elimination_months` | integer | months | `3` | `DisabilityCoverage.elimination_months` | Months before benefits start. |
@@ -1300,7 +1295,7 @@ Builds: `Insurance + DisabilityCoverage`.
 
 ## LongTermCareInsurance
 
-A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care (``healthcare.long_term_care``).
+A long-term care policy: it pays for the care the person needs (``healthcare.long_term_care``).
 
 Builds: `Insurance + LongTermCareCoverage`.
 
@@ -1310,14 +1305,14 @@ Builds: `Insurance + LongTermCareCoverage`.
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
 | `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
-| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
-| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
-| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
+| `benefit_annual` | number | money/year | **required** | `Insurance.coverage_amount` | The most the policy pays for one year's care. |
+| `deductible` | number | money | `0.0` | `Insurance.deductible` | The part of a year's claim the policy does not pay. |
+| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. A year's care is one claim, so 0 pays nothing and any other number changes nothing. |
 | `elimination_months` | integer | months | `3` | `LongTermCareCoverage.elimination_months` | Care months before benefits start (met once). |
-| `benefit_growth_pct` | number | percent (warns up to 0.25) | `0.0` | `LongTermCareCoverage.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
+| `benefit_growth_pct` | number | percent (warns up to 0.25) | `0.0` | `LongTermCareCoverage.benefit_growth_pct` | Inflation rider; benefit_annual and the lifetime maximum grow by this percent a year, compounded. |
 | `lifetime_benefit_max` | number (optional) | money | — | `LongTermCareCoverage.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
 | `waive_premium_in_claim` | boolean |  | `True` | `LongTermCareCoverage.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
@@ -1325,7 +1320,7 @@ Builds: `Insurance + LongTermCareCoverage`.
 
 ## GeneralInsurance
 
-A property or liability policy (premium-only in core except for claims).
+A property or liability policy: the run charges its premium and has no losses to claim.
 
 Builds: `Insurance`.
 
@@ -1335,12 +1330,9 @@ Builds: `Insurance`.
 | `id` | string (optional) |  | — |  | Optional identifier for this policy, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `company` | string |  | `"Insurer"` | `Insurance.company` | Insurer. |
 | `premium_annual` | number | money/year | **required** | `Insurance.annual_premium` | Annual premium. |
-| `coverage_amount` | number | money | **required** | `Insurance.coverage_amount` | Coverage limit (long-term care: the yearly benefit). |
-| `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
 | `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
-| `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 

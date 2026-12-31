@@ -38,7 +38,6 @@ people:
     id: ann_health
     company: Example Mutual
     premium_annual: 22000
-    coverage_amount: 1000000
     premium_increase_pct: 0
     marketplace:
       slcsp_monthly: 1700

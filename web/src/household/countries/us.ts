@@ -103,7 +103,7 @@ export function setOwnInsurance(household: Household, index: number, premium_ann
     return updatePerson(household, index, { insurance: others.length > 0 ? others : undefined });
   if (typeof old === "object") return changeOwnInsurance(household, index, { premium_annual });
   const policy = merge<InsurancePolicy>(
-    { kind: "health", premium_annual, coverage_amount: 1000000, coverage_end_age: MEDICARE_AGE - 1 },
+    { kind: "health", premium_annual, coverage_end_age: MEDICARE_AGE - 1 },
     { coverage_start_age: insuranceStart(person) },
   );
   return updatePerson(household, index, { insurance: [...others, policy] });

@@ -67,7 +67,9 @@ def _child(born: int, **costs) -> dict[str, Any]:
 
 
 def _policy(kind: str, premium: float, **terms) -> dict[str, Any]:
-    return {"kind": kind, "company": "Mutual", "premium_annual": premium, "coverage_amount": 60_000, **terms}
+    if kind == "ltc":
+        terms["benefit_annual"] = 60_000
+    return {"kind": kind, "company": "Mutual", "premium_annual": premium, **terms}
 
 
 def _life(**terms) -> dict[str, Any]:
@@ -500,7 +502,7 @@ class TestTheAmountsOfASavedHousehold(unittest.TestCase):
         policy.stat_claims_paid_out = 50_000.0
         (written,) = _saved(model).people[0].insurance
         # Five years of the rider at 3%, on the benefit and on the pool, less what the policy has paid.
-        self.assertAlmostEqual(written.coverage_amount, 60_000 * 1.03**5, places=2)
+        self.assertAlmostEqual(written.benefit_annual, 60_000 * 1.03**5, places=2)
         self.assertAlmostEqual(written.lifetime_benefit_max, 200_000 * 1.03**5 - 50_000, places=2)
 
     def test_the_refresher_of_a_year_that_has_begun_is_not_given_again(self):

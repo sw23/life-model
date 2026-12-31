@@ -33,7 +33,7 @@ def _event(**fields) -> dict:
 
 NEXT = {"id": "next", "company": "Next", "salary_annual": 10000, "raise_pct": 1}
 
-HEALTH = {"kind": "health", "premium_annual": 1200, "coverage_amount": 0}
+HEALTH = {"kind": "health", "premium_annual": 1200}
 REFINANCE = {
     "action": "refinance",
     "person": "alex",
@@ -105,7 +105,7 @@ UNUSED = {
     "an assessment without a tax": ("housing", {**HOME, "expenses": {}}, {"expenses": {"assessed_value": 9}}),
     "the last age of no benefit": (
         "insurance",
-        {"kind": "disability", "premium_annual": 600, "coverage_amount": 30000},
+        {"kind": "disability", "premium_annual": 600},
         {"benefit_end_age": 61},
     ),
     "a payment on a line of credit": (
@@ -174,7 +174,7 @@ UNUSED = {
     "a share of costs that are not there": ("insurance", HEALTH, {"coinsurance_pct": 20}),
     "a cap on no benefit": (
         "insurance",
-        {"kind": "disability", "premium_annual": 600, "coverage_amount": 30000},
+        {"kind": "disability", "premium_annual": 600},
         {"benefit_max_monthly": 500},
     ),
     "months of a paycheck's share": (

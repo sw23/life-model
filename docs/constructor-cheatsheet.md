@@ -88,11 +88,11 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | HomeExpenses | `HomeExpenses` | — | `property_tax_pct=0.0`, `insurance_pct=0.0`, `property_tax_growth_pct='economy'`, `insurance_growth_pct='economy'`, `maintenance_annual=0.0`, `maintenance_growth_pct=0.0`, `improvement_annual=0.0`, `improvement_growth_pct=0.0`, `hoa_monthly=0.0`, `hoa_growth_pct=0.0` |
 | Rental (`kind: rental`) | `Apartment` | `rent_monthly` | `name='Apartment'`, `rent_growth_pct=5.0`, `kept_by_heir=False` |
 | LifeInsurance (`kind: life`) | `LifeInsurance` | `policy`, `death_benefit`, `premium_monthly` | `premium_schedule='level'`, `group=False` |
-| HealthInsurance (`kind: health`) | `Insurance + HealthCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
+| HealthInsurance (`kind: health`) | `Insurance + HealthCoverage` | `premium_annual` | `company='Insurer'`, `deductible=0.0` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
-| DisabilityInsurance (`kind: disability`) | `Insurance + DisabilityCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
-| LongTermCareInsurance (`kind: ltc`) | `Insurance + LongTermCareCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
-| GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
+| DisabilityInsurance (`kind: disability`) | `Insurance + DisabilityCoverage` | `premium_annual` | `company='Insurer'`, `elimination_months=3`, `premiums_pretax=False` |
+| LongTermCareInsurance (`kind: ltc`) | `Insurance + LongTermCareCoverage` | `premium_annual`, `benefit_annual` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
+| GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual` | `company='Insurer'` |
 | SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
 | Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `qualified_charity=True`, `frequency_years=1` |
 | Child | `Child` | `name`, `birth_year` | `care_expenses_annual=0.0`, `interest_annual=0.0`, `dividends_annual=0.0` |

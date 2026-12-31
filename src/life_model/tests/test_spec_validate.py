@@ -285,7 +285,7 @@ class TestSpecWarnings(unittest.TestCase):
     def test_ltc_policy_without_the_care_model(self):
         """An ltc policy whose holder has no long_term_care model only pays premiums: warn."""
         data = minimal()
-        data["people"][0]["insurance"] = [{"kind": "ltc", "premium_annual": 3000, "coverage_amount": 100000}]
+        data["people"][0]["insurance"] = [{"kind": "ltc", "premium_annual": 3000, "benefit_annual": 100000}]
         (finding,) = [f for f in validate_spec(data) if f.code == "ltc_policy_without_care"]
         self.assertEqual(finding.level, WARNING)
         self.assertEqual(finding.path, "people[0].healthcare.long_term_care")

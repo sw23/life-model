@@ -2983,12 +2983,6 @@ class InsurancePolicy(SpecModel):
     premium_annual: NonNegativeMoney = spec_field(
         description="Annual premium.", unit="money/year", core="Insurance.annual_premium"
     )
-    coverage_amount: NonNegativeMoney = spec_field(
-        description="Coverage limit (long-term care: the yearly benefit).",
-        unit="money",
-        core="Insurance.coverage_amount",
-    )
-    deductible: NonNegativeMoney = spec_field(0.0, description="Deductible.", unit="money", core="Insurance.deductible")
     coverage_start_age: Age | None = spec_field(
         None, description="Coverage start age (immediate when unset).", unit="age", core="Insurance.coverage_start_age"
     )
@@ -3002,9 +2996,6 @@ class InsurancePolicy(SpecModel):
         core="Insurance.premium_increase_rate",
         fraction_up_to=0.25,
     )
-    max_claims_per_year: int | None = spec_field(
-        None, description="Claims allowed per year.", core="Insurance.max_claims_per_year", ge=0
-    )
 
 
 @situs_fields("policy")
@@ -3014,6 +3005,12 @@ class HealthInsurance(InsurancePolicy):
     CORE_CLASS = "Insurance + HealthCoverage"
 
     kind: Literal["health"]
+    deductible: NonNegativeMoney = spec_field(
+        0.0,
+        description="The medical costs of a year the person pays in full, before coinsurance_pct.",
+        unit="money",
+        core="Insurance.deductible",
+    )
     oop_max_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's "
@@ -3079,12 +3076,27 @@ class DisabilityInsurance(InsurancePolicy):
 
 @situs_fields("policy")
 class LongTermCareInsurance(InsurancePolicy):
-    """A long-term care policy: ``coverage_amount`` is the yearly benefit while the person needs care
-    (``healthcare.long_term_care``)."""
+    """A long-term care policy: it pays for the care the person needs (``healthcare.long_term_care``)."""
 
     CORE_CLASS = "Insurance + LongTermCareCoverage"
 
     kind: Literal["ltc"]
+    benefit_annual: NonNegativeMoney = spec_field(
+        description="The most the policy pays for one year's care.", unit="money/year", core="Insurance.coverage_amount"
+    )
+    deductible: NonNegativeMoney = spec_field(
+        0.0,
+        description="The part of a year's claim the policy does not pay.",
+        unit="money",
+        core="Insurance.deductible",
+    )
+    max_claims_per_year: int | None = spec_field(
+        None,
+        description="Claims allowed per year. A year's care is one claim, so 0 pays nothing and any other number changes "
+        "nothing.",
+        core="Insurance.max_claims_per_year",
+        ge=0,
+    )
     elimination_months: int = spec_field(
         3,
         description="Care months before benefits start (met once).",
@@ -3095,8 +3107,7 @@ class LongTermCareInsurance(InsurancePolicy):
     )
     benefit_growth_pct: NonNegativePercent = spec_field(
         0.0,
-        description="Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this "
-        "percent a year, compounded.",
+        description="Inflation rider; benefit_annual and the lifetime maximum grow by this percent a year, compounded.",
         unit="percent",
         core="LongTermCareCoverage.benefit_growth_pct",
         fraction_up_to=0.25,
@@ -3116,7 +3127,7 @@ class LongTermCareInsurance(InsurancePolicy):
 
 @situs_fields("policy")
 class GeneralInsurance(InsurancePolicy):
-    """A property or liability policy (premium-only in core except for claims)."""
+    """A property or liability policy: the run charges its premium and has no losses to claim."""
 
     kind: Literal["umbrella", "auto", "home", "renters", "flood", "earthquake"]
 

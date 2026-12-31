@@ -1425,25 +1425,28 @@ class _Extractor:
             model: Any = _POLICY_MODELS.get(kind, s.GeneralInsurance)
             coverage = policy.coverage
             terms = {name: getattr(coverage, name) for name in COVERAGE_TERMS if name in model.model_fields}
-            amount = policy.coverage_amount
-            if self.stepped and kind == "ltc":  # the inflation rider's growth so far, and what is left of the pool
-                amount *= coverage.benefit_growth_factor
-                if coverage.lifetime_benefit_max is not None:
-                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
+            if "deductible" in model.model_fields:
+                terms["deductible"] = policy.deductible
+            if kind == "ltc":
+                terms["benefit_annual"] = policy.coverage_amount
+                terms["max_claims_per_year"] = _none_if(
+                    policy.max_claims_per_year, general_cfg.default_max_claims_per_year
+                )
+                if self.stepped:  # the inflation rider's growth so far, and what is left of the pool
+                    terms["benefit_annual"] *= coverage.benefit_growth_factor
+                    if coverage.lifetime_benefit_max is not None:
+                        terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
             out.append(
                 model(
                     kind=cast(Any, kind),
                     id=self.item_id(policy),
                     company=policy.company,
                     premium_annual=policy.annual_premium,
-                    coverage_amount=amount,
-                    deductible=policy.deductible,
                     coverage_start_age=_none_if(policy.coverage_start_age, person.age),
                     coverage_end_age=policy.coverage_end_age,
                     premium_increase_pct=_none_if(
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
-                    max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
                     **terms,
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
