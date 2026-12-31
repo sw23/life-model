@@ -42,6 +42,7 @@ __all__ = [
     "CAPITAL_LOSS_NETTING_SOURCE",
     "EMPLOYER_HSA_MEMO",
     "FUND_SALE_SOURCE",
+    "GROWTH_SOURCE",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
     "OTHER_UNTAXED_DISTRIBUTIONS",
@@ -133,10 +134,17 @@ NET_INVESTMENT_TYPES = frozenset(
 #: The income sources of a U.S. person's fund outside the U.S. (:mod:`~life_model.countries.us.foreign_funds`), all ordinary
 #: income: the year-end inclusion, its dividends and its sales. They are net investment income (26 CFR §1.1411-10(c)(2)(ii):
 #: "Amounts included in gross income under section 1296(a)(1) and amounts allowed as a deduction under section 1296(a)(2) are taken
-#: into account in determining net gain attributable to the disposition of property"; §1411(c)(1)(A)(i) and (iii) for the others).
+#: into account in determining net gain attributable to the disposition of property"; §1411(c)(1)(A)(i) and (iii) for the others). A
+#: deduction above the year's gains comes off the other investment income too, as the instructions of Form 8960 (line 6) have it; the
+#: regulation has it in net gain, which "may not be less than zero", with the excess allowed for "losses described in section 165"
+#: (§1.1411-4(d)(2), (f)(4)(i)).
 PFIC_SOURCE = "pfic_mark_to_market"
 FUND_SALE_SOURCE = "brokerage_sale"
-_FUND_SOURCES = frozenset({PFIC_SOURCE, FUND_SALE_SOURCE, "dividend"})
+#: The year's growth of a plan under another country's law that no treaty defers for the U.S., taxed as the mark-to-market of the funds in
+#: it, and net investment income as that is: such a plan is no "qualified plan or arrangement", which are those of §§401(a), 403(a),
+#: 403(b), 408, 408A and 457(b) (26 CFR §1.1411-8(a)).
+GROWTH_SOURCE = "foreign_account_growth"
+_FUND_SOURCES = frozenset({PFIC_SOURCE, FUND_SALE_SOURCE, "dividend", GROWTH_SOURCE})
 
 #: Pre-tax retirement distributions and pensions: the base of a state's retirement-income exclusion.
 RETIREMENT_INCOME_TYPES = (IncomeType.PRETAX_DISTRIBUTION, IncomeType.PENSION)
@@ -162,7 +170,7 @@ def preferential_income(entries: "Iterable[IncomeEntry]") -> float:
 def net_investment_income(entries: "Iterable[IncomeEntry]", previewed_gains: float = 0.0) -> float:
     """Net investment income for the §1411 surtax base (never negative), less the net capital loss deducted against
     other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1), with the ordinary income and deductions of a U.S.
-    person's foreign funds (:data:`PFIC_SOURCE`). ``previewed_gains`` are gains a sale
+    person's foreign funds and plans (:data:`PFIC_SOURCE`, :data:`GROWTH_SOURCE`). ``previewed_gains`` are gains a sale
     being sized would add: a loss already realized comes off them, as it will once the sale is made."""
     realized = sum(
         e.amount

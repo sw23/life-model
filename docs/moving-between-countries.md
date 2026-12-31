@@ -351,7 +351,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | A deemed disposition | Every account in scope at its value in the move month; exemptions are predicates. | Elections to defer, security posting and property brought in by a short-term resident (the exemption covers all of their accounts). |
 | A basis reset | Each account in scope to its value in the arrival month. | Per-property elections. |
 | A system's basis of a lot in another currency | The cost at the rate of the lot's acquisition month; a lot acquired before the run at the run's first month's rate. | The rate history before the run (a statement's basis in the system's currency). |
-| The foreign-account default | Growth taxed each year (prorated by the months taxed), withdrawals untaxed. | Tracking which part of a withdrawal was taxed before arrival. |
+| The foreign-account default | Growth taxed each year (prorated by the months taxed), withdrawals untaxed. On a U.S. return the growth is net investment income, also a TFSA's, an RRSP's or an employer's plan's: the exception for qualified plans is for those of IRC §§401(a), 403(a), 403(b), 408, 408A and 457(b) (26 CFR §1.1411-8(a)), and a plan under another country's law is none of them. | Tracking which part of a withdrawal was taxed before arrival. |
 | A treaty's deferral recognition | Growth not taxed; withdrawals of earnings ordinary, of contributions free. | Contributions after arrival undoing the recognition. |
 | Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |
 | Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
@@ -374,6 +374,15 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Medicare abroad | Part B is taken to be dropped while abroad; the penalty counts the full 12-month periods from leaving (or 65) to the return. | Keeping Part B abroad, the general enrollment period's wait, and Part A premiums. |
 | Totalized Social Security | The pro rata PIA of 20 CFR 404.1918 (relative earnings position, theoretical record and PIA, U.S. quarters over the coverage lifetime), with the model's wage index for years not yet published. | The agreement's own minimum of U.S. quarters, the average wages before 1951, the death and disability computations, and the other agreement's benefit formulas. |
 | Exchange gains on a loan (the stub ZY's) | The year's principal repaid (`Loan.principal_repaid_by_origination`: payments, a payoff at a sale, and the old loan's balance at a refinance, by the month each loan was borrowed), valued at the rate when borrowed less the year's average. | Each payment at its own month's rate; a home equity line's repayments. |
+
+### A fall of a foreign fund and the net investment income tax
+
+26 CFR §1.1411-10(c)(2)(ii) takes the mark-to-market deduction (§1296(a)(2)) "into account in determining net gain", which "may not be less
+than zero" (§1.1411-4(d)(2)); what is above the year's gains is then a deduction only if it is one of the "losses described in section
+165" (§1.1411-4(f)(4)(i)). §1296(c)(1)(B) treats the deduction as an ordinary loss, but it is §1296, not §165, that allows it, so by the
+regulation alone it can be read either way. The model follows the instructions of Form 8960 (line 6): "deduct from NII any amounts deducted
+from income for regular income tax purposes under section 1296(a)(2)". A deduction larger than the year's gains lowers interest and
+dividends too, and never makes the total negative. A preparer who reads the regulation strictly has more of the tax in such a year.
 
 ### The foreign fund of somebody who becomes a U.S. person
 

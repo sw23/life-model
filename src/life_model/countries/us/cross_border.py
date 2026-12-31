@@ -68,7 +68,7 @@ from ...cross_border import (
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
 from . import foreign_funds
-from .income_rules import FUND_SALE_SOURCE, PFIC_SOURCE, US_TAX_CURRENCY
+from .income_rules import FUND_SALE_SOURCE, GROWTH_SOURCE, PFIC_SOURCE, US_TAX_CURRENCY
 from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
@@ -169,8 +169,7 @@ US_FX_GAIN_RULE = FxGainRule(taxable=True, losses_deductible=False, per="transac
 #: The U.S. treatment of a foreign account kind it has no rule for and no treaty recognizes: growth taxed each year
 #: (as ordinary income: the PFIC mark-to-market default), withdrawals free.
 US_FOREIGN_ACCOUNT_DEFAULT = ForeignAccountDefault()
-#: The income sources of the entries the U.S. adds for a U.S. person (all ordinary, in December).
-GROWTH_SOURCE = "foreign_account_growth"
+#: The income source of the exchange gain on repaying a loan, which the U.S. adds for a U.S. person (ordinary, in December).
 FX_GAIN_SOURCE = "foreign_currency_loan_gain"
 #: The sources of the entries the U.S. adds at the year's end (booked in December).
 YEAR_END_SOURCES = frozenset({PFIC_SOURCE, GROWTH_SOURCE, FX_GAIN_SOURCE})
