@@ -1096,6 +1096,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `mortgage_insurance_ltv(home)` | The loan-to-value percents at which mortgage insurance is cancelled (by the balance) and terminated (on the original schedule), read by `Home.pmi_active()`; None, the default: it runs while the loan does (the U.S.: 80% and 78%). |
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
+| `financed_fee_pct` | The most that a fee the household's new mortgage lends besides the price can be, in percent of the rest of the loan (the U.S.: 3.3, the highest VA funding fee). The validator takes a loan above the price less the down payment by up to that as such a fee (`financed_fee`), and refuses a larger one. Default: 0. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country, whether or not somebody inherits (`estate.inheritor` is None when nobody does). |
 | `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 

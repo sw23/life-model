@@ -364,9 +364,11 @@ def _account_features(account: Any) -> Iterator[tuple[str, str]]:
 
 
 def check_spec(spec, config) -> list:
-    """The Canadian findings for ``spec`` (see the module docstring); none for a spec without a Canadian link."""
+    """The Canadian findings for ``spec`` (see the module docstring); none for a spec without a Canadian link, or whose run
+    has no months."""
     references = list(_event_account_findings(spec))
-    if not _involves_canada(spec):
+    first, last = _run_months(spec)
+    if last < first or not _involves_canada(spec):
         return references
     from ...spec.validate import ERROR, WARNING, Finding
 
@@ -654,7 +656,8 @@ def _purchase_findings(spec, config) -> Iterator:
     """What a home purchase in Canada gets wrong or leaves out: the municipality given where the tax does not read it, a down
     payment too small for a lender, and Toronto's tax with a down payment sized from bank cash."""
     from ...spec import schema as s
-    from ...spec.validate import ERROR, WARNING, Finding
+    from ...spec.loans import down_payment
+    from ...spec.validate import ERROR, WARNING, Finding, _SpecChecker
 
     first = first_law(config)
     law = None if first is None else first.housing
@@ -685,7 +688,8 @@ def _purchase_findings(spec, config) -> Iterator:
             continue
         price = float(event.home.purchase_price)
         least = 0.0 if law is None else minimum_down_payment(price, law)
-        if float(event.down_payment) < least - 1:
+        down = down_payment(event, _SpecChecker(spec, config).event_date(event))
+        if down is not None and down < least - 1:
             yield Finding(
                 WARNING,
                 f"{path}.down_payment",

@@ -28,13 +28,19 @@ life-model validate my-models/household.yaml
 - Comments and layout are kept: a comment moves with the field it is on. The script checks that the edited text reads
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), it
   writes the file out again without comments, and says so.
-- The migration does not change results, with one exception: a home with `purchase: true`
-  (see "Buying a home" below). Every shipped example and golden household gives identical output in both formats.
+- The migration does not change results, with two exceptions, both under "Buying a home" below: a home with
+  `purchase: true`, and a purchase whose price was not all paid for. Every shipped example and golden household gives
+  identical output in both formats.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
 - A file that is already in format 2 is left as it is, so running the command twice is safe.
 
 A format 1 file is refused with the error `outdated_spec` until it is migrated. So is a spec with no `spec_version` that
-uses one of the moved fields.
+uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `newer_spec`:
+upgrade life-model.
+
+A file that gives one key twice in one place, such as two `accounts:` lists for a person, is refused too, by the migration
+and when it is loaded (`duplicate_key`). YAML keeps only the last of the two. That includes two merge keys (`<<`) in one mapping: write one with a
+list, `<<: [*a, *b]`.
 
 ## What moves where
 
@@ -67,6 +73,7 @@ uses one of the moved fields.
 | `relationships.marriages[].filing_status: separate`, and the same on a `marry` event | `tax_elections[]` with `election: married_filing_separately` |
 | `filing_status: joint` | Nothing: a married couple files jointly without an election |
 | `housing[].pmi`, `housing[].pmi_monthly` | The same field on `housing[].mortgage` |
+| `home.pmi`, `home.pmi_monthly` of a `buy_home` event with `cash_funding` | The same field of `cash_funding`, which makes the mortgage |
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
 | `housing[]` with `purchase: true` | A `buy_home` event in the first month |
 | `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |
@@ -303,6 +310,17 @@ A home in `housing` is one the person already owns, so what it once cost to buy 
 up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
 penalty, while the spouse had cash. The event pays from the accounts of both.
 
+**The whole price is paid.** Format 1 took a `down_payment` that was not given as 0, and what the mortgage and the down
+payment did not cover of the price cost nothing: a $400,000 home with neither was free. In format 2 a `buy_home` event
+without a `down_payment` pays the price less the mortgage. The script leaves out a `down_payment` of 0. It keeps any other,
+and the validator then refuses the file when the two do not add up to the price (`purchase_price_not_covered`) and says what
+would: correct the down payment or the mortgage.
+
+**A loan that pays its own fee** (an FHA upfront premium, a VA funding fee, a USDA guarantee fee) is larger than the rest of
+the price by the fee: a $400,000 home bought with $14,000 down and a loan of $392,755 has a fee of $6,755. The file runs as
+it did, with a warning (`financed_fee`) that says how the amounts were read. Keep the `down_payment` in the file, since
+without one the household would pay only what the whole loan leaves of the price.
+
 The script stops when a HELOC or a bridge line in `debts` is on a home with `purchase: true`: the line cannot come
 before the home. Write the home as already owned, without `purchase`, and lower the bank balance by what was paid.
 
@@ -483,9 +501,10 @@ result = life_model.run(spec, seed=1)
 ```
 
 **Conflicts.** The script stops, and changes nothing, when a file gives one value in two places (`social_security` and
-`us.social_security`, `canada.tfsa_room` and the account's `opening_room`, or `company_match_pct` and `match_tiers`).
-Delete one and run it again. It also stops when a person files separately in one marriage and jointly in another: replace
-`filing_status` with an election that has `from` and `until` years.
+`us.social_security`, or either and an entry of `public_pensions` for the same program, `canada.tfsa_room` and the
+account's `opening_room`, or `company_match_pct` and `match_tiers`). Delete one and run it again. It also stops when a
+person files separately in one marriage and jointly in another: replace `filing_status` with an election that has `from`
+and `until` years.
 
 **Saved scripts and paths.** Paths into a format 1 file change with it: `events[<id>].sell_home` is now the `home` of the
 event `<id>_sell_home`, and `actuals.2025.w2[0]` one of `actuals.2025.documents`.

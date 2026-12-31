@@ -10,6 +10,7 @@
 * **mortgage default insurance** is private mortgage insurance (PMI): a year's premium (a twelfth paid each month)
   while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination loan-to-value percents,
   ``mortgage_insurance_ltv``), the statement's ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
+* a new mortgage can lend the upfront fee of its government program (:data:`FINANCED_FEE_PCT`);
 * there is **no transfer tax** at closing (state and local transfer taxes are left in the closing costs) and **no
   probate fee** modeled;
 * what spouses acquire while living in one of the nine :data:`COMMUNITY_PROPERTY_STATES` is **community property**.
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "COMMUNITY_PROPERTY_STATES",
+    "FINANCED_FEE_PCT",
     "US_PROPERTY_RULES",
     "HomeSaleExclusion",
     "USPropertyRules",
@@ -54,11 +56,20 @@ TWO_YEARS = 24
 COMMUNITY_PROPERTY_STATES = frozenset({"AZ", "CA", "ID", "LA", "NV", "NM", "TX", "WA", "WI"})
 
 
+#: The highest upfront fee that a mortgage program charges on a purchase and lets the loan pay, in percent of the loan
+#: before it: the VA funding fee on a veteran's later loans with less than 5% down (2.15% on the first). The FHA's upfront
+#: mortgage insurance premium is 1.75%, the USDA's guarantee fee 1%.
+# vintage: 2026, source: 38 U.S.C. 3729(b)(2) (April 7, 2023 to June 8, 2034); HUD Mortgagee Letter 2023-05 and Handbook
+# 4000.1, Appendix 1.0; 7 CFR 3555.107 and USDA HB-1-3555, chapter 16 (fiscal year 2026)
+FINANCED_FEE_PCT = 3.3
+
+
 class USPropertyRules(PropertyRulesDefaults):
     """The U.S. property rules (see the module docstring)."""
 
     country = "US"
     currency = "USD"
+    financed_fee_pct = FINANCED_FEE_PCT
 
     def mortgage_insurance(self, home: Any, year: int) -> float:
         """The year's PMI premium on ``home`` (0 once it is cancelled or terminated)."""

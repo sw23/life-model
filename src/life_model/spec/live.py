@@ -154,8 +154,10 @@ def _validated(model: "LifeModel", built, event: "dict | s.EventBase") -> s.Even
             f"{validated.action!r} cannot be applied to a running model: {NOT_LIVE[validated.action]}"
         )
     config = model.financial_config
-    before = {_key(f) for f in validate_spec(_spec_with(built), config=config)}
-    added = [f for f in validate_spec(_spec_with(built, validated), config=config) if _key(f) not in before]
+    live = len(built.live_events)
+    before = {_key(f) for f in validate_spec(_spec_with(built), config=config, live_events=live)}
+    now = validate_spec(_spec_with(built, validated), config=config, live_events=live + 1)
+    added = [f for f in now if _key(f) not in before]
     errors = [f for f in added if f.level == ERROR]
     if errors:
         raise SpecValidationError(errors)

@@ -23,7 +23,9 @@ inherits its day, so it can follow an anchor that fires after day 1.
 (built last). They fire in the engine's ``events`` stage of their month, after the month's income
 and before its bills are paid, so an event's cash, salary, state and marriage effects apply from
 the month it is dated (and to that year's return). Events in the same month fire by day (default
-day 1), then anchors before their dependents, then in canonical order.
+day 1), then anchors before their dependents, then in canonical order, except that one which names an
+account or a job that another event of the day adds fires after it
+(:class:`~life_model.spec.firing.FiringOrder`; not the events a country fragment declares).
 The builder never creates a past-dated ``LifeEvent`` (see
 :mod:`life_model.spec.builder`).
 
@@ -55,6 +57,8 @@ from ..lifeevents import LifeEvent
 from ..model import Event
 from . import fragments
 from . import schema as s
+from .firing import FiringOrder
+from .loans import down_payment
 from .residence import household_default, residence_country, residences
 
 if TYPE_CHECKING:
@@ -268,7 +272,7 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
     """Compile future marriages and ``events[]`` into ``LifeEvent`` objects, in firing order."""
     spec = builder.spec
     compiled: list[tuple[tuple, LifeEvent]] = []
-    start = builder.model.start_year
+    start, first_month = builder.model.start_year, builder.model.start_month
 
     for index, marriage in enumerate(spec.relationships.marriages):
         if marriage.year is not None and marriage.year > start:
@@ -277,6 +281,8 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
             le = _life_event(marriage.year, name, marriage, _marry, builder, head, spouse, marriage)
             compiled.append(((marriage.year, 0, 1, 0, -1, index), le))
 
+    natural: dict[int, tuple[tuple, tuple]] = {}  # by event: its day, and its place by date, depth and canonical order
+    dated: list[tuple[Any, tuple[tuple, tuple], int, LifeEvent]] = []
     for index, event in enumerate(spec.events):
         if is_build_time(event):
             continue
@@ -287,9 +293,17 @@ def compile_events(builder: "_Builder", timing: EventTiming) -> list[LifeEvent]:
         for offset, life_event in enumerate(_compile_one(builder, timing, event, year)):
             fixed_month = getattr(life_event, "fixed_month", None)
             life_event.set_date(fixed_month or month, day if fixed_month in (None, month) else None)
-            compiled.append(
-                ((life_event.year, life_event.month or 0, life_event.day or 1, depth, index, offset), life_event)
-            )
+            on, of_month = life_event.year, life_event.day or 1
+            due = life_event.month or (first_month if on == start else 1)
+            stage = ACTION_STAGES.get(event.action, "events")
+            place = (on, due, stage, of_month), (on, life_event.month or 0, of_month, depth, index)
+            natural.setdefault(id(event), place)
+            dated.append((event, place, offset, life_event))
+    order = FiringOrder(spec.events, lambda event: natural.get(id(event)))
+    for event, place, offset, life_event in dated:
+        # (A recurring event's later years are not moved.)
+        key = order.key(event) if place == natural[id(event)] else place[1]
+        compiled.append(((*(key or ()), 0, offset), life_event))
 
     compiled.sort(key=lambda pair: pair[0])
     return [life_event for _, life_event in compiled]
@@ -563,7 +577,9 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
         if home.id is not None:
             builder.built.skipped_homes.add(home.id)
         return
-    purchase = HomePurchase(down_payment=event.down_payment, closing_cost_pct=event.closing_cost_pct)
+    # (None: the mortgage's terms are too few, which building it below refuses.)
+    paid = 0.0 if cash_funding is not None else down_payment(event, (builder.model.year, builder.model.month)) or 0.0
+    purchase = HomePurchase(down_payment=paid, closing_cost_pct=event.closing_cost_pct)
     builder.deliver_item_blocks(event, purchase)
     if cash_funding is not None:
         from ..housing.closing import ClosingShortfall, cash_funded_down_payment, closing_transfer_tax
@@ -606,6 +622,8 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
                 rate_pct=cash_funding.rate_pct,
                 rate_compounding=cash_funding.rate_compounding,
                 term_years=cash_funding.term_years,
+                pmi=cash_funding.pmi,
+                pmi_monthly=cash_funding.pmi_monthly,
             )
             if principal
             else None

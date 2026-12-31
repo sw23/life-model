@@ -307,7 +307,15 @@ NOT_INDEXED = {
     "what a paper of a past date says": {(model, None) for model in _REPORTED},
     "a loan's payments": {
         (model, name)
-        for model in ("CarLoan", "StudentLoan", "CreditCard", "HomeEquityLine", "Mortgage", "OriginalSchedule")
+        for model in (
+            "CarLoan",
+            "StudentLoan",
+            "CreditCard",
+            "HomeEquityLine",
+            "Mortgage",
+            "HomeCashFunding",
+            "OriginalSchedule",
+        )
         for name in ("payment_monthly", "extra_principal_monthly", "escrow_monthly", "pmi_monthly")
     },
     "an election or an amount withheld, in dollars of each year": {

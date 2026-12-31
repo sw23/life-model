@@ -1555,7 +1555,7 @@ class _Extractor:
         What the deceased were to do themselves is left out (``EventBase.ACTS_ON``), and so is a marriage to them. An
         event on something they had (a home, a loan, a bank account) names whoever has it now. A move of the deceased
         takes the surviving spouse along, so it is theirs."""
-        from .validate import _event_items
+        from .firing import event_items
 
         built = getattr(self.model, "household", None)
         gone = self.deceased()
@@ -1563,7 +1563,7 @@ class _Extractor:
             return sources
         renters = {id(rental): person for person in self.people() for rental in person.apartments}
         # What the living are still to buy, open or rent is theirs; the same event of the deceased makes nothing.
-        makers = {made.id: event.person for event in sources for _, made in _event_items(event) if made.id is not None}
+        makers = {made.id: event.person for event in sources for _, made in event_items(event) if made.id is not None}
 
         def holder(item_id: str | None) -> str | None:
             item = built.items.get(item_id)
