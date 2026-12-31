@@ -33,8 +33,8 @@ if they are married, since that changes their taxes. These fields are easy to ge
 | **Spare cash goes to** | Where money that is not spent goes. In the bank it hardly grows. |
 | **Their own insurance** | What health insurance costs between retirement and Medicare at 65. Without it, an early retirement looks better than it is. |
 
-Write decimals with a point, as in 6.5, and commas only between the thousands of an amount. A number that a field cannot
-take stays in it with the reason, and the simulation goes on with the number from before.
+Write decimals with a point, as in 6.5, and thousands as 70,000 or 70000. A point between thousands, as in 70.000, is
+refused. A number that a field cannot take stays in it with the reason, and the simulation goes on with the number from before.
 
 The arrows beside **Edit as text**, or at the bottom of a phone's screen, are **Undo** and **Redo**. Ctrl+Z and Ctrl+Y work
 too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, opening another one included, until you close or

@@ -54,7 +54,9 @@ interface NumberFieldProps {
 
 /** What a field takes, for the message about a text it does not. */
 function describeProblem(text: string, { money, whole, min = 0, max = Infinity }: NumberFieldProps): string {
-  if (money && text.includes(",")) return "Use commas only between thousands, as in 10,000.";
+  if (money && text.includes(",")) return "Use commas only between thousands, as in 10,000, or leave them out.";
+  if (money && readNumber(text) !== null && readNumber(text, true) === null)
+    return "Use a point only before cents, as in 10.50, and commas between thousands, as in 10,000.";
   if (!whole && text.includes(",")) return "Use a point for decimals, as in 6.5.";
   const number = whole ? "a whole number" : "a number";
   if (max !== Infinity) return `Enter ${number} from ${min} to ${max}.`;

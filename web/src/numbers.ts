@@ -6,12 +6,17 @@
  */
 const GROUPED = /^[-+]?[1-9]\d*(,\d{3,})+(\.\d*)?$/;
 
+/** A point that may stand between thousands, as in 70.000, for the same reason. */
+const POINT_BEFORE_THOUSANDS = /\.\d{3,}$/;
+
 /**
  * The number that `text` gives; null when it gives none. An amount of money can have commas between its thousands. Any
- * other comma may stand for a decimal point, as in 6,5, so it makes the text no number.
+ * other comma may stand for a decimal point, as in 6,5, and a point before three digits of an amount may stand between its
+ * thousands, so either makes the text no number.
  */
 export function readNumber(text: string, money = false): number | null {
   const bare = text.replace(/[%\s\p{Sc}]/gu, "");
+  if (money && POINT_BEFORE_THOUSANDS.test(bare)) return null;
   const digits = money && GROUPED.test(bare) ? bare.replaceAll(",", "") : bare;
   return digits !== "" && Number.isFinite(Number(digits)) ? Number(digits) : null;
 }
