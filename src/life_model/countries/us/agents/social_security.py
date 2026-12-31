@@ -1223,7 +1223,8 @@ class SocialSecurity(LifeModelAgent):
             # A U.S. program: benefits are in dollars and U.S.-source.
             self.person.income.add_social_security(benefit, currency="USD", source_country="US")
             self.person.receive_cash(benefit, source="Social Security", kind=FlowKind.BENEFIT, currency="USD")
-            self.person.stat_ss_income = snap_money(self.person.stat_ss_income + benefit)
+            received = self.person.in_reporting(benefit, "USD")
+            self.person.stat_ss_income = snap_money(self.person.stat_ss_income + received)
 
     def step(self):
         """Record the year's earnings so far (wages and self-employment) for the earnings test."""

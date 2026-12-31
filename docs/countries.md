@@ -565,6 +565,7 @@ A `TaxResult` is one filing unit's return in one system, in that system's `curre
 | `other_taxes` | Penalties and surtaxes that are not income tax. |
 | `total` | The year's tax. |
 | `withheld`, `instalments_paid`, `balance_due` | Paid during the year, and what is left (negative for a refund). |
+| `underpayment_penalty` | A penalty for paying too little during the year (the U.S. Form 2210): in `balance_due` and the `Income Tax` column, not in `total`. |
 | `marginal_rate` | Percent. |
 | `by_member` | Each member's share of `total`, by `unique_id`. |
 | `foreign_tax_paid_out` | The tax this system levied on income sourced here from non-residents, `{(category, source_country): amount}`: the next system's credit input. |

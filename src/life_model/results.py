@@ -99,6 +99,7 @@ _RESULT_MONEY = (
     "withheld",
     "instalments_paid",
     "balance_due",
+    "underpayment_penalty",
 )
 
 

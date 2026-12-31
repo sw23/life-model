@@ -343,6 +343,7 @@ class TaxReturn:
             withheld=withheld,
             instalments_paid=self.estimated_tax_payments,
             balance_due=self.total_tax + self.estimated_tax_penalty - withheld - self.estimated_tax_payments,
+            underpayment_penalty=self.estimated_tax_penalty,
             marginal_rate=self.marginal_rate,
             detail=self,
         )

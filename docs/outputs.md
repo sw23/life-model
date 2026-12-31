@@ -22,7 +22,8 @@ accumulates month by month over the year and restarts at 0 each January (an agen
 the year, such as a decedent, keeps its flows in that year's total); the others are balances read
 at the year end. In a model that holds more than one currency, each owner's money is converted into
 the reporting currency before it is summed (a flow at the year's average rate, a balance at the
-month's rate; a person's own stats are kept in the reporting currency as they accrue).
+month's rate; a person's own stats are kept in the reporting currency as they accrue, and what a
+U.S. return figures for the year is converted at the year's average rate).
 
 **Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default
 columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**
@@ -41,7 +42,7 @@ involves no country (no people) carries every country's columns. The data collec
 | 401k Balance | `stat_401k_balance` |  | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |
 | Useable Balance | `stat_useable_balance` |  | BankAccount, InheritedAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
 | Debt | `stat_debt` | STATS | Family | sum | yes |  |  | Unpaid-bills debt plus outstanding loan and mortgage balances. |
-| Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
+| Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes on the year's returns: federal (with penalties), state, payroll, NIIT, net of credits. |
 | Spending | `stat_money_spent` | STATS | Person | sum | yes | yes |  | Living expenses plus one-time expenses charged in the year. |
 | 401k Contrib | `stat_retirement_contrib` |  | Job | sum | yes | yes | US | Employee 401k deferrals (pre-tax and Roth) in the year. |
 | 401k Match | `stat_retirement_match` |  | Job | sum | yes | yes | US | Employer 401k match in the year. |
@@ -66,7 +67,7 @@ involves no country (no people) carries every country's columns. The data collec
 | Stock Unvested | `stat_stock_unvested` | EXTRA_STATS | StockPlan | sum | yes |  |  | Value of unvested stock grants at year end. |
 | Itemized Deductions | `stat_itemized_deductions` |  | Person | sum | yes | yes | US | Itemized deductions claimed (0 when standard was taken). |
 | Credits | `stat_tax_credits` |  | Person | sum | yes | yes | US | Tax credits (child tax credit, ...) claimed. |
-| Penalties | `stat_tax_penalties` |  | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties); part of Federal Taxes. |
+| Penalties | `stat_tax_penalties` |  | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties) and the estimated tax penalty; part of Federal Taxes. |
 | Net Worth | `stat_net_worth` | EXTRA_STATS | Person | sum | yes |  |  | Assets minus liabilities at year end (the household balance sheet the conservation check uses). |
 | Traditional IRA Balance | `stat_traditional_ira_balance` |  | TraditionalIRA | sum | yes |  | US | Traditional IRA balances at year end. |
 | Roth IRA Balance | `stat_roth_ira_balance` |  | RothIRA | sum | yes |  | US | Roth IRA balances at year end. |
@@ -101,7 +102,7 @@ Tax amounts convert at the year's average rate, balances at December's.
 
 | Column | Money | Flow | Description |
 | --- | --- | --- | --- |
-| Income Tax | yes | yes | Income tax on every system's returns for the year (national, regional and other taxes, net of credits), in the reporting currency. |
+| Income Tax | yes | yes | Income tax on every system's returns for the year (national, regional and other taxes and penalties, net of credits), in the reporting currency. |
 | Payroll Contributions | yes | yes | Payroll contributions for the year (on the returns, or withheld from pay), in the reporting currency. |
 | Foreign Tax Credit | yes | yes | Credits for foreign tax on the year's returns, in the reporting currency. |
 | Tax-Deferred Balance | yes |  | Year-end balances of the accounts the waterfall draws as tax_deferred, in the reporting currency. |

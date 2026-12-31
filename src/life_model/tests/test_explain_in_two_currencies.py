@@ -12,6 +12,7 @@ import unittest
 
 import pandas as pd
 
+from .. import api
 from ..results import RunResult
 from .ontario_households import ontario, quiet_run, two_currencies, us_citizen
 
@@ -21,6 +22,11 @@ def _rate(month: int, year: int = 2027) -> float:
     if year != 2027:
         return 1.4
     return 1.3 if (year, month) == (2027, 3) else 1.5
+
+
+def _average(year: int) -> float:
+    """The mean of the year's monthly rates."""
+    return sum(_rate(month, year) for month in range(1, 13)) / 12
 
 
 def _shown(text: str, start: str) -> float:
@@ -100,10 +106,11 @@ class TestUSTaxColumns(unittest.TestCase):
         result = quiet_run(us_citizen())
         frame = result.model_frame.set_index("Year")
         for (year, _), tax_return in result.tax_returns.items():
-            rate = _rate(12, year)
+            rate = _average(year)
+            penalty = tax_return.estimated_tax_penalty  # (part of the columns, and not of the return's total)
             for column, amount in (
-                ("Taxes", tax_return.total_tax),
-                ("Federal Taxes", tax_return.federal_tax),
+                ("Taxes", tax_return.total_tax + penalty),
+                ("Federal Taxes", tax_return.federal_tax + penalty),
                 ("AGI", tax_return.agi),
                 ("Taxable Income", tax_return.taxable_income),
             ):
@@ -113,6 +120,44 @@ class TestUSTaxColumns(unittest.TestCase):
         # 2026 has one rate all year, so the neutral column (at the year's average) is both countries' tax exactly.
         canadian = result.tax_returns.results[next(k for k in result.tax_returns.results if k[:2] == ("CA", 2026))]
         self.assertAlmostEqual(tax["Income Tax"], tax["Taxes"] + canadian.total - canadian.payroll_employee, places=2)
+
+    def test_the_deduction_taken_from_agi_leaves_the_taxable_income(self):
+        data = us_citizen()
+        data["people"][0]["giving"] = [{"kind": "donation", "charity": "Example Charity", "amount_annual": 30000}]
+        frame = quiet_run(data).model_frame.set_index("Year")
+        for year, row in frame.iterrows():
+            with self.subTest(year=year):
+                self.assertGreater(row["Itemized Deductions"], 20_000)
+                self.assertAlmostEqual(row["AGI"] - row["Itemized Deductions"], row["Taxable Income"], places=2)
+
+    def test_an_american_household_that_reports_in_another_currency(self):
+        data = api.example_spec("retiree_couple").model_dump(mode="json", exclude_none=True)
+        data["meta"].update(end_year=2027, reporting_currency="CAD")
+        data["economy"] = two_currencies()["economy"]
+        person = data["people"][0]
+        lots = [{"acquired_year": 2015, "value": 90000, "cost_basis": 30000}]
+        person["accounts"].append({"kind": "brokerage", "id": "lots", "company": "Example Broker", "lots": lots})
+        data["events"] = [{"at": 2027, "action": "one_time_expense", "person": person["id"], "amount": 400000}]
+        result = quiet_run(data, seed=1)
+        frame = result.model_frame.set_index("Year").loc[2027]
+        (tax_return,) = result.tax_returns.for_year(2027)
+        self.assertGreater(tax_return.long_term_gains, 50_000)
+        self.assertAlmostEqual(frame["Capital Gains"], tax_return.long_term_gains * _average(2027), places=2)
+        # The benefits are a flow as it accrues: each month's at its own rate, as the ledger's are.
+        rows = result.ledger
+        rows = rows[(rows["year"] == 2027) & (rows["source"] == "Social Security")]
+        self.assertGreater(len(rows), 11)
+        self.assertAlmostEqual(frame["SS Income"], sum(r.amount * _rate(r.month) for r in rows.itertuples()), places=2)
+
+    def test_the_us_and_the_neutral_columns_agree_when_the_rate_moves(self):
+        american = api.example_spec("single_renter").model_dump(mode="json", exclude_none=True)
+        american["meta"].update(end_year=2028, reporting_currency="CAD")
+        american["economy"] = two_currencies()["economy"]
+        frame = quiet_run(american, seed=1).model_frame.set_index("Year")
+        for year, row in frame.iterrows():
+            with self.subTest(year=year):
+                self.assertGreater(row["Taxes"], 1000)
+                self.assertAlmostEqual(row["Taxes"], row["Income Tax"] + row["Payroll Contributions"], places=2)
 
     def test_a_couples_us_columns_are_too(self):
         data = us_citizen(end_year=2026)

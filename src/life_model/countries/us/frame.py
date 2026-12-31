@@ -84,7 +84,7 @@ def us_frame_columns() -> tuple:
         money(
             "stat_taxes_paid",
             "Taxes",
-            "All taxes paid in the year: federal, state, payroll, NIIT, net of credits.",
+            "All taxes on the year's returns: federal (with penalties), state, payroll, NIIT, net of credits.",
             after="Debt",
             flow=True,
             default=True,
@@ -171,7 +171,7 @@ def us_frame_columns() -> tuple:
         money(
             "stat_tax_penalties",
             "Penalties",
-            "Additional taxes (early-withdrawal penalties); part of Federal Taxes.",
+            "Additional taxes (early-withdrawal penalties) and the estimated tax penalty; part of Federal Taxes.",
             after="Credits",
             flow=True,
             owners=PERSON,

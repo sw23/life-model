@@ -1541,7 +1541,7 @@ class USFilingUnit:
         # when it took the standard one.
         shares = self._member_shares() if len(self.members) > 1 else {self.members[0].unique_id: 1.0}
         for member in self.members:
-            member.stat_itemized_deductions = itemized_claimed * shares[member.unique_id]
+            member.stat_itemized_deductions = _yearly_stat(member, itemized_claimed * shares[member.unique_id])
         self._fold_decedent_stats()
 
     def _payments_summary(self, taxes: TaxesDue, form2210, estimated_q4: float = 0.0) -> dict:
@@ -1723,12 +1723,13 @@ class USFilingUnit:
         are each member's own; the unit's income taxes (federal, state, NIIT), credits and claimed
         itemized deductions are split pro rata by each member's share of the return's income
         (:meth:`_member_shares`). The shares sum to 1, so model-level totals equal the return's.
-        A one-person unit gets the return's figures unchanged.
+        A one-person unit gets the return's figures unchanged. The estimated tax penalty (Form 2210), which the
+        return's total tax leaves out, counts as a penalty of the member who pays it.
         """
         for member in self.members:
             totals = member.income.totals_by_type()
-            member.stat_capital_gains = (
-                totals[IncomeType.SHORT_TERM_CAPITAL_GAIN] + totals[IncomeType.LONG_TERM_CAPITAL_GAIN]
+            member.stat_capital_gains = _yearly_stat(
+                member, totals[IncomeType.SHORT_TERM_CAPITAL_GAIN] + totals[IncomeType.LONG_TERM_CAPITAL_GAIN]
             )
 
         for member in self.members:
@@ -1740,20 +1741,20 @@ class USFilingUnit:
             head = self.members[0]
 
             def reported(amount: float) -> float:
-                return head.in_reporting(amount, US_TAX_CURRENCY)
+                return _yearly_stat(head, amount)
 
             if tax_return is not None:
                 head.stat_agi = reported(tax_return.agi)
                 head.stat_taxable_income = reported(tax_return.taxable_income)
-            head.stat_taxes_paid = reported(taxes.total)
-            head.stat_taxes_paid_federal = reported(taxes.federal)
+            head.stat_taxes_paid = reported(taxes.total + taxes.estimated_tax_penalty)
+            head.stat_taxes_paid_federal = reported(taxes.federal + taxes.estimated_tax_penalty)
             head.stat_taxes_paid_state = reported(taxes.state)
             # Self-employment tax is the self-employed person's Social Security and Medicare tax.
             head.stat_taxes_paid_ss = reported(taxes.ss + sum(se.social_security for se in taxes.se_by_worker))
             head.stat_taxes_paid_medicare = reported(taxes.medicare + sum(se.medicare for se in taxes.se_by_worker))
             head.stat_taxes_paid_niit = reported(taxes.niit)
             head.stat_tax_credits = reported(taxes.credits)
-            head.stat_tax_penalties = reported(taxes.penalties)
+            head.stat_tax_penalties = reported(taxes.penalties + taxes.estimated_tax_penalty)
             return
 
         shares = self._member_shares()
@@ -1788,6 +1789,8 @@ class USFilingUnit:
         for index, member in enumerate(self.members):
             share = shares[member.unique_id]
             penalties = member.income.penalties
+            if index == 0:
+                penalties += taxes.estimated_tax_penalty  # the first member pays it (_settle_paid_as_you_go)
             federal = share * income_federal + penalties
             state = share * taxes.state
             niit = share * taxes.niit
@@ -1803,7 +1806,7 @@ class USFilingUnit:
                     medicare += taxes.additional_medicare_se * se.net_earnings / se_total
 
             def reported(amount: float, member: "Person" = member) -> float:
-                return member.in_reporting(amount, US_TAX_CURRENCY)
+                return _yearly_stat(member, amount)
 
             member.stat_taxes_paid_federal = reported(federal)
             member.stat_taxes_paid_state = reported(state)
@@ -1816,6 +1819,15 @@ class USFilingUnit:
                 member.stat_agi = reported(share * tax_return.agi)
                 member.stat_taxable_income = reported(share * tax_return.taxable_income)
             member.stat_taxes_paid = reported(federal + state + ss + medicare + niit - credits)
+
+
+def _yearly_stat(member: "Person", amount: float) -> float:
+    """``amount``, dollars of the year's return, in the reporting currency at the year's average rate, as the neutral
+    columns convert the same tax (``amount`` itself in a one-currency model)."""
+    model = member.model
+    if not model.multi_currency or model.reporting_currency == US_TAX_CURRENCY:
+        return amount
+    return amount * model.fx.annual_average(US_TAX_CURRENCY, model.reporting_currency, model.year)
 
 
 def tax_for_estimates(taxes: TaxesDue) -> float:
