@@ -47,7 +47,8 @@ The optional rules (off by default, all on in :func:`full_zy_system`):
   next July (:data:`ZY_CALENDAR`'s ``benefit_years``), to the spouse with the lower id.
 * ``average_cost``: gains on an **average-cost pool** per account, ZY's own basis record (``keeps_basis``) in place
   of the engine's lots: a sale of ``x`` from an account worth ``V`` with ZY cost ``C`` uses ``C x / V``. Accounts of
-  one owner that name the same ``security`` share one pool (``V`` and ``C`` are theirs together).
+  one owner that name the same ``security`` share one pool (``V`` and ``C`` are theirs together). A December sale that
+  pays the year's tax is sized on the pool's gain (``prospective_gain``).
 * ``departure_tax_pct``: on **emigration** every brokerage account is deemed sold at its value, the gain over ZY's
   cost taxed at this percent (``other_taxes``), and on **immigration** ZY's cost of every brokerage account steps up
   to its value (a :class:`~life_model.cross_border.DeemedDisposition` and a
@@ -808,6 +809,11 @@ class ZYTaxSystem(TaxSystemDefaults):
         """Keep ZY's average-cost pool of the account (created at the engine's basis when first seen;
         :class:`~life_model.cross_border.PoolBasis`)."""
         self.basis(change.account.model).record(change)
+
+    def prospective_gain(self, account, amount):
+        """The gain a sale of ``amount`` would have on the account's pool, with ``average_cost`` (None without it: ZY taxes
+        the engine's gain)."""
+        return self.basis(account.model).prospective_gain(account, amount) if self.average_cost else None
 
     # -- moves ----------------------------------------------------------------------------------------
 

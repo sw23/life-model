@@ -92,6 +92,8 @@ class PersonExtract:
     item: Any = None
     #: The people written, at the ``household`` stage.
     people: tuple = ()
+    #: The household written, at the ``events`` stage.
+    household: "s.HouseholdSpec | None" = None
     #: The spec ids of the person's jobs, by the job's ``unique_id`` (the jobs written so far at the ``job`` stage).
     job_ids: dict[int, str] = field(default_factory=dict)
 
@@ -148,10 +150,10 @@ class _Extractor:
             out.update(extract(PersonExtract(self, person, pid, **context)) or {})
         return out
 
-    def fragment_items(self, stage: str, person: Any, **context: Any) -> list:
-        """The items every fragment's extractor at ``stage`` lists (accounts), in fragment order."""
+    def fragment_items(self, stage: str, person: Any = None, **context: Any) -> list:
+        """The items every fragment's extractor at ``stage`` lists (accounts, events), in fragment order."""
         out: list = []
-        pid = self.person_ids.get(person.unique_id)
+        pid = self.person_ids.get(person.unique_id) if person is not None else None
         for extract in fragments.extractor_functions(stage):
             out.extend(extract(PersonExtract(self, person, pid, **context)) or ())
         return out
@@ -355,7 +357,7 @@ class _Extractor:
             raise ValueError("the model has no living people to extract")
         self.assign_person_ids(people)
         person_specs = [self.person(p) for p in people]
-        return s.HouseholdSpec(
+        household = s.HouseholdSpec(
             meta=self.meta(),
             economy=self.economy(),
             people=person_specs,
@@ -366,6 +368,10 @@ class _Extractor:
             **self.fragment_fields("household", people=tuple(people)),
             events=self.events(),
         )
+        if not self.stepped or not household.events:
+            return household
+        spent = self.fragment_items("events", household=household)
+        return household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
 
     def withdrawal_order(self) -> list | None:
         from ..people.family import Family
@@ -926,6 +932,10 @@ class _Extractor:
                     joint=getattr(account, "joint_owner", None) is not None,
                     security=account.security,
                     community_property=self.community_property(account, account.joint_owner is not None),
+                    **{
+                        **self.item_blocks(account, "BrokerageAccount"),
+                        **self.fragment_fields("account", person, item=account),
+                    },
                     **_invest(account),
                     **self.situs(account),
                 )
@@ -1650,6 +1660,22 @@ def _job_month(month: "tuple[int, int]", *, first: bool) -> "int | str":
     if month[1] == (1 if first else 12):
         return month[0]
     return _ym(month)
+
+
+def _without(events: list, spent: list) -> list:
+    """``events`` without the ``spent`` ones. An event timed by one of those has its date instead (an event to come is timed by
+    another only on the same date: :meth:`_Extractor.pending_sources`)."""
+    left_out = {id(event) for event in spent}
+    dates = {event.id: event.at for event in spent if event.id is not None}
+    kept = []
+    for event in events:
+        if id(event) in left_out:
+            continue
+        at = event.at
+        while at.relative is not None and at.relative.after in dates:
+            at = dates[at.relative.after]
+        kept.append(event if at is event.at else event.model_copy(update={"at": at}))
+    return kept
 
 
 def _invest(account) -> dict:

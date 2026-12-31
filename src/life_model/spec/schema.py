@@ -4412,7 +4412,8 @@ class HouseholdSpec(SpecModel):
     )
     withdrawal_floors: dict[WithdrawalFloorSource, NonNegativeMoney] | None = spec_field(
         None,
-        description="Household-wide minimum combined balance to keep in each named non-bank waterfall source "
+        description="Household-wide minimum combined balance to keep in each named non-bank waterfall source, in the "
+        "reporting currency (an account in another currency counts at the month's exchange rate) "
         "('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and "
         "'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws "
         "for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical "

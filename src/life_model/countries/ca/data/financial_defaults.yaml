@@ -324,6 +324,10 @@ tax_years:
       #   of 2026-01-06: the monthly tax)
       tfsa:
         annual_limit: 7000
+        # Income Tax Act, s.207.01(1), "TFSA dollar limit": 5,000 adjusted for each year after 2009 as s.117.1 does, then to the
+        #   nearest 500. The upper limit of the first federal bracket has been adjusted by the same factors since it was 40,726 in
+        #   2009 (Budget 2009, Annex 5), so before rounding it is 5,000 x 58,523 / 40,726.
+        annual_limit_before_rounding: 7185
         eligibility_age: 18
         over_contribution_tax_pct_per_month: 1.0
       # CRA, First Home Savings Account pages: "Participating in your FHSAs" (limits and carryforward; its examples use
@@ -334,6 +338,7 @@ tax_years:
         annual_limit: 8000
         lifetime_limit: 40000
         carry_forward_max: 8000
+        first_opening_year: 2023  # an arrangement entered into after March 31, 2023: CRA, "FHSA application package"
         opening_age: 18
         maximum_participation_years: 15
         closing_age: 71
@@ -637,6 +642,7 @@ tax_years:
       rrsp:
         earned_income_pct: 18.0
         dollar_limit: 35390
+        next_dollar_limit: 36390  # 2028's: the same page (of 2026-12-01), which gives nothing else for that year
         over_contribution_allowance: 2000
         # Income Tax Act, s.204.2(1.1), C: "attained 18 years of age in a preceding taxation year" (Form T1-OVP (25), line 10).
         over_contribution_allowance_age: 18
@@ -654,6 +660,10 @@ tax_years:
       #   of 2026-01-06: the monthly tax)
       tfsa:
         annual_limit: 7500
+        # Income Tax Act, s.207.01(1), "TFSA dollar limit": 5,000 adjusted for each year after 2009 as s.117.1 does, then to the
+        #   nearest 500. The upper limit of the first federal bracket has been adjusted by the same factors since it was 40,726 in
+        #   2009 (Budget 2009, Annex 5), so before rounding it is 5,000 x 60,044 / 40,726.
+        annual_limit_before_rounding: 7372
         eligibility_age: 18
         over_contribution_tax_pct_per_month: 1.0
       # CRA, First Home Savings Account pages: "Participating in your FHSAs" (limits and carryforward; its examples use
@@ -664,6 +674,7 @@ tax_years:
         annual_limit: 8000
         lifetime_limit: 40000
         carry_forward_max: 8000
+        first_opening_year: 2023  # an arrangement entered into after March 31, 2023: CRA, "FHSA application package"
         opening_age: 18
         maximum_participation_years: 15
         closing_age: 71

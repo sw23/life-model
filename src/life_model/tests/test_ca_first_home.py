@@ -240,10 +240,12 @@ class TestTheEnd(unittest.TestCase):
         self.assertAlmostEqual(room(pat, 2028, "rrsp"), 0, places=6)
 
     def test_the_fifteenth_year(self):
-        old = account("fhsa", balance=5000, canada={"opened": 2012, "contributed": 5000})
-        model, _ = lived(saver(old, end=2027))
+        old = account("fhsa", balance=5000, canada={"opened": 2023, "contributed": 5000})
+        spec = saver(old, end=2038)
+        spec["meta"]["accepted_warnings"].append("cash_not_invested")
+        model, _ = lived(spec)
         (converted,) = [e for e in model.event_log.list if e.kind == "account_converted"]
-        self.assertEqual((converted.year, converted.details["to_kind"]), (2027, "rrsp"))
+        self.assertEqual((converted.year, converted.details["to_kind"]), (2038, "rrsp"))
 
     def test_at_71_it_becomes_a_rrif(self):
         spec = saver(OLD_FHSA, birth="1955-06", retirement_age=60)
@@ -467,7 +469,7 @@ class TestTheRepayments(unittest.TestCase):
 
     def test_after_71_the_share_is_income(self):
         spec = saver(owing(13200, 2021), birth="1953-06", retirement_age=60)
-        spec["people"][0]["accounts"][1]["kind"] = "spousal_rrsp"
+        spec["people"][0]["accounts"][1]["kind"] = "rrif"
         _, pat = lived(spec)
         self.assertAlmostEqual(lines(pat)["T1:12900"], 1100, places=6)
 

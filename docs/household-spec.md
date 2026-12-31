@@ -97,7 +97,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount).
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -115,7 +115,7 @@ A complete household: metadata, optional economy overrides, people, relationship
 | `people` | list[[Person](#person)] |  | **required** |  | The people in the household (one family). |
 | `relationships` | [Relationships](#relationships) |  | {} |  | Marriages. |
 | `withdrawal_order` | list[`"cash"` \\| `"fixed_income"` \\| `"taxable"` \\| `"tax_free_basis"` \\| `"tax_deferred"` \\| `"tax_free_earnings"` \\| `"reserve"` \\| `"bank"` \\| `"brokerage"` \\| `"roth_basis"` \\| `"pretax"` \\| `"roth_earnings"`] (optional) |  | — | `Family.withdrawal_order` | Household payment waterfall: the order the treatment classes are drawn to pay bills and taxes, across every member. Each source exactly once, starting with 'cash'. Defaults to cash, fixed_income, taxable, tax_free_basis, tax_deferred, tax_free_earnings, reserve (fixed_income and reserve may be left out: they then take those places). The legacy names bank, brokerage, roth_basis, pretax and roth_earnings are aliases of cash, taxable, tax_free_basis, tax_deferred and tax_free_earnings. |
-| `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
+| `withdrawal_floors` | map[`"fixed_income"` \\| `"taxable"` \\| `"tax_deferred"` \\| `"tax_free"` \\| `"reserve"` \\| `"brokerage"` \\| `"pretax"` \\| `"roth"` → number] (optional) | money | — | `Family.withdrawal_floors` | Household-wide minimum combined balance to keep in each named non-bank waterfall source, in the reporting currency (an account in another currency counts at the month's exchange rate) ('tax_free', or 'roth', covers both tax-free classes against the combined Roth balance; 'brokerage' and 'pretax' are aliases of 'taxable' and 'tax_deferred'). Waterfall draws for bills and taxes stop at each floor and spill to the next source; statutory RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events still run. For cash floors, use a reserve bank account or SavingsPolicy.cash_floor. |
 | `tax_elections` | list[one of: [ForeignEarnedIncomeExclusion](#foreignearnedincomeexclusion), [NonresidentSpouseAsResident](#nonresidentspouseasresident), [MarriedFilingSeparately](#marriedfilingseparately), [PensionSplitElection](#pensionsplitelection), [RrifSpouseAgeElection](#rrifspouseageelection), [HbpRepaymentElection](#hbprepaymentelection), [FhsaDeductionElection](#fhsadeductionelection)] |  | [] |  | Choices made on a country's tax return, each by one person for some tax years, discriminated by 'election'. |
 | `estimated_payments` | list[[EstimatedPayments](#estimatedpayments)] (optional) |  | — | `Person.estimated_payments` | Federal estimated tax payments, one entry for each person who pays them. |
 | `events` | list[one of: [MarryEvent](#marryevent), [DivorceEvent](#divorceevent), [RetireEvent](#retireevent), [ChangeJobEvent](#changejobevent), [MoveEvent](#moveevent), [BuyHomeEvent](#buyhomeevent), [SellHomeEvent](#sellhomeevent), [StartRentalEvent](#startrentalevent), [EndRentalEvent](#endrentalevent), [OneTimeExpenseEvent](#onetimeexpenseevent), [RecurringExpenseEvent](#recurringexpenseevent), [ChangeSpendingEvent](#changespendingevent), [AddAccountEvent](#addaccountevent), [ReserveCashEvent](#reservecashevent), [ContributeEvent](#contributeevent), [StopContributionEvent](#stopcontributionevent), [ChangeContributionEvent](#changecontributionevent), [ConvertToRothEvent](#converttorothevent), [ClaimSocialSecurityEvent](#claimsocialsecurityevent), [ClaimPublicPensionEvent](#claimpublicpensionevent), [DieEvent](#dieevent), [RefinanceEvent](#refinanceevent), [MortgageRenewalEvent](#mortgagerenewalevent), [MortgageMaturityEvent](#mortgagematurityevent), [MortgagePrepaymentEvent](#mortgageprepaymentevent), [HelocDrawEvent](#helocdrawevent), [DrawBridgeEvent](#drawbridgeevent), [RepayBridgeEvent](#repaybridgeevent), [DisabilityEvent](#disabilityevent), [ExpatriateEvent](#expatriateevent), [ConvertRrspToRrifEvent](#convertrrsptorrifevent), [HbpWithdrawalEvent](#hbpwithdrawalevent), [FhsaWithdrawalEvent](#fhsawithdrawalevent), [FhsaTransferEvent](#fhsatransferevent)] |  | [] |  | Dated life events. |
@@ -567,6 +567,7 @@ Builds: `BrokerageAccount`.
 | `community_property` | boolean (optional) |  | — | `BrokerageAccount.community_property` | Whether a joint account is community property: the whole basis moves to its value at the first death, not half. Unset: true when the couple lived in Arizona, California, Idaho, Louisiana, Nevada, New Mexico, Texas, Washington or Wisconsin at the start (or when the account was opened); a later move does not change it. Set false for property owned before the marriage, inherited or brought from another state; true for a couple who chose it where the law lets them (Alaska, Florida, Kentucky, South Dakota, Tennessee), or whose state is DEFAULT. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
+| `canada` | [CanadaBrokerage](#canadabrokerage) (optional) |  | — |  | Canada (CA) fields of this brokerageaccount. |
 
 ## TaxLot
 
@@ -578,6 +579,14 @@ One brokerage tax lot.
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
+
+## CanadaBrokerage
+
+Canadian fields of a brokerage account (accounts[].canada). A household saved during a run has them.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `adjusted_cost_base` | number (optional) | CAD | — |  | The adjusted cost base of what the account holds, in CAD whatever the account's currency (the broker's statement, or the owner's record; for a security held in several accounts, this account's part of the average cost by value). Canada's gains are figured on it in place of the cost of the lots. Unset: the lots' cost, each at the exchange rate of the month it was acquired, or of the run's first month for one from before it. Read by the non_registered_acb feature. |
 
 ## Job401k
 
@@ -869,7 +878,7 @@ Builds: `RegisteredAccount`.
 
 ## CanadaAccount
 
-Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and last_lived_in_own_home on any of them. A household saved during a run has them.
+Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it is about, and last_lived_in_own_home on any of them. The account is one held at the start of the run, not one an add_account event opens. A household saved during a run has them.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -886,7 +895,9 @@ Canadian fields of a registered account (accounts[].canada): what its owner had 
 | `hbp_first_withdrawal` | integer (optional) |  | — |  | The year of the first withdrawal of a Home Buyers' Plan participation still being repaid. Read by the hbp feature. |
 | `hbp_balance` | number | CAD | `0` |  | What is still to be repaid to the Home Buyers' Plan at the start of the run. |
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
+| `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what one person can withdraw. |
 | `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none. |
+| `taken_over_birth_year` | integer (optional) | year | — |  | For a rrif that the owner took over from a spouse who died: the birth year its minimum goes on by, that of the spouse who died, or the owner's when the spouse had chosen the owner's younger age. What the fund pays is then pension income at any age (the pension income amount, and pension splitting). Unset: a RRIF of the owner's own. Read by the rrif feature. |
 
 ## CarLoan
 

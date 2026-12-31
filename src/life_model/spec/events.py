@@ -688,6 +688,7 @@ def _add_account(builder: "_Builder", event: s.AddAccountEvent) -> None:
         builder.model.event_log.add(Event(f"new {event.account.kind} account skipped: {person.name} has died"))
         return
     agent = builder.build_account(person, builder.spec.person(event.person), event.account)
+    builder.deliver_item_blocks(event.account, agent)
     if event.account.id is not None:
         builder.built.items[event.account.id] = agent
         agent.spec_id = event.account.id

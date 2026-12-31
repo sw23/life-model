@@ -148,12 +148,69 @@ class ProspectiveWithdrawal:
         return self.amount - self.basis
 
 
+@dataclass(frozen=True)
+class ProspectiveSale:
+    """A sale the waterfall is sizing from ``person``'s brokerage accounts, to bring ``amount`` into their bank (in the bank's
+    currency): the ``origin`` of the hypothetical long-term gain entry that has the engine's gain on it (the short-term one
+    follows it)."""
+
+    person: Any
+    amount: float
+
+    def parts(self) -> "list[tuple[Any, float]]":
+        """``(account, amount)`` as the sale takes them (``Person.withdraw_from_brokerage_accounts``), each in the account's
+        currency: in a multi-currency model the accounts in the bank's currency come first, and any other gives what converts
+        into the money still wanted."""
+        person, model = self.person, self.person.model
+        accounts, ledger, bank = list(person.brokerage_accounts), model.ledger, person.cash_destination
+        converting = model.multi_currency
+        if converting:
+            home = ledger.currency_of(bank)
+            accounts.sort(key=lambda account: (ledger.currency_of(account) or home) != home)
+        parts, remaining = [], self.amount
+        for account in accounts:
+            if remaining <= 0:
+                break
+            take = min(ledger.source_amount_for(remaining, account, bank) if converting else remaining, account.balance)
+            if take > 0:
+                parts.append((account, take))
+                remaining -= ledger.received_for(take, account, bank) if converting else take
+        return parts
+
+
+def _sales_as_booked(system: Any, entries: Any) -> Any:
+    """The hypothetical ``entries`` with the gains on a :class:`ProspectiveSale` from ``system``'s own record of basis
+    (:meth:`~life_model.tax_system.TaxSystem.prospective_gain`), each owner of an account with their share, in place of the
+    engine's; ``entries`` itself when nothing is replaced."""
+    if not getattr(system, "keeps_basis", False):
+        return entries
+    out: list = []
+    sold: set[int] = set()
+    for member, entry in entries:
+        if isinstance(entry.origin, ProspectiveSale):
+            gains = [(account, system.prospective_gain(account, amount)) for account, amount in entry.origin.parts()]
+            if all(gain is not None for _, gain in gains):
+                sold.add(id(member))
+                out += [
+                    (who, IncomeEntry(entry.income_type, gain * share, currency=system.currency))
+                    for account, gain in gains
+                    for who, share in account.income_owners()
+                ]
+                continue
+        elif id(member) in sold and entry.income_type is IncomeType.SHORT_TERM_CAPITAL_GAIN:
+            continue
+        out.append((member, entry))
+    return out if sold else entries
+
+
 def prospective_entries_for(system: Any, entries: Any) -> Any:
     """The hypothetical ``(person, IncomeEntry)`` pairs ``entries`` as ``system`` books them: a prospective withdrawal
     (an entry whose ``origin`` is a :class:`ProspectiveWithdrawal`) from another country's kind that the system taxes
     differently from the kind's own country is booked by the system's own treatment, one entry per taxed part, in
     place of the entries the kind's country books (:func:`withdrawal_entries`' rule). ``entries`` itself when nothing
-    changes."""
+    changes. The gain on a prospective sale is the system's own where it keeps a record of basis
+    (:func:`_sales_as_booked`)."""
+    entries = _sales_as_booked(system, entries)
     if not any(isinstance(entry.origin, ProspectiveWithdrawal) for _, entry in entries):
         return entries
     from ..countries import get_country

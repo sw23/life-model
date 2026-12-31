@@ -18,7 +18,7 @@ reports each one that is not filled in:
   without a tax pack;
 * ``country_year_not_published`` (an error) for a run that starts before the first year of the ``tax_years`` table;
 * ``unknown_reference`` (an error) for a Canadian event whose account is not one of the event's person of the right kind
-  (:data:`_EVENT_ACCOUNTS`);
+  (:data:`EVENT_ACCOUNTS`);
 * ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
 * ``purchase_municipality_misplaced`` (an error), ``down_payment_below_minimum`` and
@@ -34,7 +34,8 @@ reports each one that is not filled in:
 * ``public_pension_not_claimed`` (a warning) for someone who passes the last age it pays to wait for without claiming;
 * ``us_tax_without_credit`` (a warning) for a U.S. person who lives in Canada: the U.S. tax has no credit for Canada's.
 
-The checks of the first-home plans are in :mod:`~life_model.countries.ca.validate_first_home`.
+The checks of the first-home plans are in :mod:`~life_model.countries.ca.validate_first_home`, and those of the owners' ages and
+of RRSPs that have become RRIFs in :mod:`~life_model.countries.ca.validate_accounts`.
 
 What needs which feature is :func:`needed_features`; each feature's ``needed_by`` text in ``features.py`` says the
 same in words, and the two should change together. A spec with no Canadian residence, item or block gets no
@@ -54,7 +55,7 @@ from .features import DONE, GUIDE, MISSING, PARTIAL, feature
 from .property import is_toronto, minimum_down_payment
 from .provinces import PROVINCES
 
-__all__ = ["check_spec", "first_law", "needed_features"]
+__all__ = ["EVENT_ACCOUNTS", "check_spec", "first_law", "needed_features"]
 
 CA = "CA"
 US = "US"
@@ -74,7 +75,7 @@ _US_ACCOUNT_MODELS = (
 _CHILD_COSTS = "a child's cost bands"
 _RRSP_KINDS = ("rrsp", "spousal_rrsp")
 #: The accounts each Canadian event names: its fields, and the kinds each may be.
-_EVENT_ACCOUNTS = {
+EVENT_ACCOUNTS = {
     "convert_rrsp_to_rrif": {"account": _RRSP_KINDS},
     "hbp_withdrawal": {"account": _RRSP_KINDS},
     "fhsa_withdrawal": {"account": ("fhsa",)},
@@ -142,6 +143,7 @@ def _citizenships(person) -> list[tuple[int, str]]:
 
 
 def _involves_canada(spec) -> bool:
+    from ...spec.firing import event_items as _event_items
     from ...spec.residence import residences
 
     if spec.canada is not None:
@@ -156,12 +158,12 @@ def _involves_canada(spec) -> bool:
         for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
             if any(getattr(item, "country", None) == CA for item in getattr(person, collection)):
                 return True
-        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing)):
+        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing, *person.accounts)):
             return True
     if any(made.election in _ELECTION_FEATURES for made in spec.tax_elections):
         return True
     for event in spec.events:
-        if getattr(event, "country", None) == CA or getattr(getattr(event, "account", None), "country", None) == CA:
+        if any(getattr(item, "country", None) == CA for item in (event, *(item for _, item in _event_items(event)))):
             return True
         if any(getattr(item, "canada", None) is not None for item in (event, getattr(event, "home", None))):
             return True
@@ -174,6 +176,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
     """Each feature ``spec`` needs, with ``(path, why)`` for every use, in the order found (``config``: the
     ``FinancialConfig`` it runs with, for the Canadian year table; the packaged one when None)."""
     from ...spec import schema as s
+    from ...spec.firing import event_items as _event_items
 
     needs: dict[str, list[tuple[str, str]]] = {}
 
@@ -215,7 +218,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 if country == CA:
                     # Canada connects to its citizens wherever they live, so its non-resident rules are asked.
                     need("cross_border", f"{path}.citizenship[{k}]", "Canadian citizenship of a non-resident")
-            for collection in ("jobs", "housing"):
+            for collection in ("jobs", "accounts", "housing"):
                 for k, item in enumerate(getattr(person, collection)):
                     if getattr(item, "canada", None) is not None:
                         need("cross_border", f"{path}.{collection}[{k}].canada", "Canadian fields of a non-resident")
@@ -284,6 +287,12 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
     for i, event in enumerate(spec.events):
         path = f"events[{i}]"
         program = _claimed_program(event)
+        for name, item in _items_by_field(event, _event_items(event)):
+            where = getattr(item, "country", None)
+            if event.person not in residents and where == CA:
+                need("cross_border", f"{path}.{name}", "a Canadian item of a non-resident")
+            elif event.person in residents and where not in (None, CA) and name != "account":
+                need("cross_border", f"{path}.{name}", f"an item in {where}")
         if event.person not in residents:
             if isinstance(event, s.MoveEvent) and event.country == CA:
                 need("cross_border", path, "a move to Canada")
@@ -331,6 +340,14 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if published and last // 12 > published[-1]:
             need("indexation", "meta.end_year", f"years after {published[-1]}, the last in tax_years")
     return needs
+
+
+def _items_by_field(event: Any, items: list) -> Iterator[tuple[str, Any]]:
+    """``items``, what ``event`` opens, buys or starts, each with the event's field it is given in."""
+    for name in type(event).model_fields:
+        for _, item in items:
+            if getattr(event, name) is item:
+                yield name, item
 
 
 def _account_features(account: Any) -> Iterator[tuple[str, str]]:
@@ -915,9 +932,9 @@ def _not_claimed(person, path: str, name: str, age: int, program: str):
 
 
 def _event_account_findings(spec) -> Iterator:
-    """A Canadian event's accounts must be the event's person's, of a kind it takes (:data:`_EVENT_ACCOUNTS`): one of their
+    """A Canadian event's accounts must be the event's person's, of a kind it takes (:data:`EVENT_ACCOUNTS`): one of their
     accounts, or one an ``add_account`` event of theirs opens."""
-    if not any(event.action in _EVENT_ACCOUNTS for event in spec.events):
+    if not any(event.action in EVENT_ACCOUNTS for event in spec.events):
         return
     from ...spec import schema as s
     from ...spec.validate import ERROR, Finding
@@ -928,7 +945,7 @@ def _event_account_findings(spec) -> Iterator:
         if isinstance(account, s.RegisteredAccount) and account.country == CA and account.id is not None:
             held.setdefault(account.id, (owner, account.kind))
     for i, event in enumerate(spec.events):
-        fields = _EVENT_ACCOUNTS.get(event.action, {})
+        fields = EVENT_ACCOUNTS.get(event.action, {})
         for name, kinds in fields.items():
             key = getattr(event, name)
             if key is None:
