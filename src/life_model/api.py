@@ -765,14 +765,14 @@ def parse_assignment(text: str) -> tuple[str, Any]:
     and flow collections such as ``{action: retire, ...}``)."""
     import yaml
 
-    from .spec.text import DuplicateKeyError, read_text
+    from .spec.text import read_text
 
     if "=" not in text:
         raise InputError(f"Expected PATH=VALUE, got {text!r}")
     path, raw = text.split("=", 1)
     try:
         value = read_text(raw, "yaml") if raw.strip() else ""
-    except (yaml.YAMLError, DuplicateKeyError) as error:
+    except (yaml.YAMLError, ValueError) as error:
         raise InputError(f"Cannot read the value of {path!r}: {unreadable(error)}") from None
     return path.strip(), value
 
