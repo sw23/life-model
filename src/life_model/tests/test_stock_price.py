@@ -169,6 +169,76 @@ class TestStockPlanPrice(unittest.TestCase):
         LifeEvents(plan.model, [LifeEvent(2026, "The stock halves", halve, month=6)])
         self._assert_vests(plan, {2027: 5000})
 
+    def test_a_run_from_july_values_its_grants_and_options_in_july(self):
+        # Half a year of growth to the first January, 1.1 ** (6 / 12), and a year to each later one.
+        half = 1.1 ** (6 / 12)
+        grant = StockGrant(
+            value_at_grant=80000, grant_year=2024, schedule=VestingSchedule([0.25] * 4), unvested_value=60000
+        )
+        plan = StockPlan(_job("2026-07"), growth_pct=10, existing_grants=[grant])
+        self.assertAlmostEqual(plan.unvested_value, 60000)
+        self.assertAlmostEqual(30000 * half, 31464.27, places=2)
+        self._assert_vests(plan, {2027: 30000 * half, 2028: 30000 * half * 1.1})
+
+        unvalued = StockGrant(value_at_grant=80000, grant_year=2024, schedule=VestingSchedule([0.25] * 4))
+        plan = StockPlan(_job("2026-07"), growth_pct=10, existing_grants=[unvalued])
+        self._assert_vests(plan, {2027: 20000 * half, 2028: 20000 * half * 1.1})
+
+        plan = StockPlan(_job("2026-07"), signon_value=40000, growth_pct=10)
+        self._assert_vests(plan, {2027 + n: 10000 * half * 1.1**n for n in range(4)})
+
+        option = StockOption("nso", 2027, exercise_cost=0, value=50000, sell_at_exercise=True)
+        plan = StockPlan(_job("2026-07"), growth_pct=10, options=[option])
+        plan.model.run()
+        self.assertAlmostEqual(self._exercised(plan)[2027], 50000 * half)
+        self.assertAlmostEqual(50000 * half, 52440.44, places=2)
+
+    def test_a_change_of_growth_in_the_first_year_leaves_the_starting_value_alone(self):
+        # 40,000 in July 2026; from September the stock no longer grows.
+        plan = StockPlan(_job("2026-07"), signon_value=40000, growth_pct=10)
+        change = lambda: setattr(plan, "growth_rate", 0.0)
+        LifeEvents(plan.model, [LifeEvent(2026, "The stock stops growing", change, month=9)])
+        self._assert_vests(plan, {2027 + n: 10000 for n in range(4)})
+
+    def test_a_household_saved_in_any_month_vests_and_exercises_the_same(self):
+        def plan(start: str) -> StockPlan:
+            four_years = VestingSchedule([0.25] * 4)
+            return StockPlan(
+                _job(start, end_year=2032),
+                signon_value=40000,
+                refresher_value=20000,
+                growth_pct=10,
+                existing_grants=[
+                    StockGrant(value_at_grant=80000, grant_year=2024, schedule=four_years, unvested_value=60000),
+                    StockGrant(value_at_grant=20000, grant_year=2025, schedule=four_years),
+                ],
+                options=[
+                    StockOption("nso", 2028, exercise_cost=10000, value=50000, sell_at_exercise=True),
+                    StockOption("nso", 2030, exercise_cost=0, value=30000, sell_at_exercise=True),
+                ],
+            )
+
+        for start in ("2026-01", "2026-07"):
+            whole = plan(start)
+            vested = self._vests(whole)
+            exercised = self._exercised(whole)
+            self.assertEqual(list(exercised), [2028, 2030])
+            for months in (0, 1, 3, 5, 6, 12, 17, 18, 24, 29, 30, 45):
+                with self.subTest(start=start, months=months):
+                    saving = plan(start)
+                    for _ in range(months):
+                        saving.model.step()
+                    first = saving.model.year if saving.model.month == 1 else saving.model.year + 1
+                    saved = build_model(spec_from_model(saving.model), config=fixture_config())
+                    (job,) = (agent for agent in saved.agents if isinstance(agent, Job))
+                    for found, expected in (
+                        (self._vests(job.stock_plan), vested),
+                        (self._exercised(job.stock_plan), exercised),
+                    ):
+                        self.assertEqual(list(found), [y for y in expected if y >= first])
+                        for year, amount in found.items():
+                            self.assertAlmostEqual(amount, expected[year], delta=0.05, msg=str(year))
+
     def test_a_job_that_starts_later_grants_when_it_starts(self):
         plan = StockPlan(_job(end_year=2032, job_start=2028), signon_value=40000, refresher_value=20000, growth_pct=10)
         self.assertEqual(plan.unvested_value, 0)
