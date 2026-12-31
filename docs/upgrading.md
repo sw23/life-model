@@ -194,6 +194,7 @@ file: `people[0].accounts[0].balance`, not `people[0].accounts[0].bank.balance`.
 | `purchase_price_not_covered` | A `buy_home` event whose down payment and mortgage do not add up to the price, or a mortgage above the price | Set `down_payment` to what is missing, or leave it out |
 | `duplicate_key` | A key given twice in one place, such as two `accounts:` lists. Only the last was read | Join the two |
 | `duplicate_contribution_plan` | Two `contribution_plans` for one account. The second replaced the first: a plan of $1,200 a year to 2026 and one of $2,400 from 2027 paid nothing in 2026 | Use one plan, and a `change_contribution` event |
+| `deferral_twice` | A 401(k) with a deferral percent of its own and a contribution plan into the same bucket (pre-tax, Roth or after-tax). The plan replaced the percent for the whole run: 5% on the account and a plan of 10% put in 10%, and nothing before the plan's `start`. `spec_from_model` wrote both | Remove the percent to keep the result. Or keep it, and use a `change_contribution` event |
 | `purchase_after_start` | A home in `housing` with a `purchase_year` after the start of the run | Correct the year, or buy it with a `buy_home` event |
 | `event_home_purchase_year` | A `purchase_year` on the home of a `buy_home` event that says another date than the event. It was ignored. (One that repeats the date is a warning) | Leave it out |
 | `acquired_after_start` | A tax lot or a holding dated after it enters the run | Correct the date |

@@ -259,6 +259,7 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
         check_bracket(checker, p, rc.fill_bracket_pct, f"{path}.roth_conversion", _conversion_years(checker, p))
     check_business_plan(checker, p, path)
+    check_deferrals(checker, p, path)
     check_ira_compensation(checker, p, path)
     check_deducted_after_70_half(checker, p, path)
     check_payroll(checker, p, path)
@@ -408,6 +409,30 @@ def check_business_plan(checker: Any, p: Any, path: str) -> None:
         limit = checker.config.tax.self_employment.max_plan_rate
         if plan.profit_pct > limit:
             checker.error(f"{where}.profit_pct", f"the plan rate is at most {limit:g} (IRC §404(a)(8)).")
+
+
+def check_deferrals(checker: Any, p: Any, path: str) -> None:
+    """A 401(k) deferral is given once for each bucket: by the account's own percent, or by a contribution plan, which would
+    take its place for the whole run."""
+    plans = {
+        (plan.account, plan.bucket or "pretax"): k
+        for k, plan in enumerate(p.contribution_plans or ())
+        if plan.profit_pct is None
+    }
+    for j, account in enumerate(p.accounts):
+        if account.kind != "401k" or account.id is None:
+            continue
+        for bucket in ("pretax", "roth", "after_tax"):
+            field, k = f"{bucket}_contrib_pct", plans.get((account.id, bucket))
+            if k is not None and getattr(account, field):
+                checker.error(
+                    f"{path}.accounts[{j}].{field}",
+                    f"the deferral is given twice: by the account's {field} and by contribution_plans[{k}], which would "
+                    "take its place for the whole run, also in the months outside the plan's own.",
+                    f"keep one: remove {field}, or the plan. For a percent that changes later, keep {field} and add a "
+                    "change_contribution event.",
+                    "deferral_twice",
+                )
 
 
 def check_payroll(checker: Any, p: Any, path: str) -> None:

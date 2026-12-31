@@ -3546,7 +3546,10 @@ class ContributionPlan(SpecModel):
         core="ContributionPlan.source",
     )
     bucket: Literal["pretax", "roth", "after_tax"] | None = spec_field(
-        None, description="For a 401k: which bucket (default pretax).", core="ContributionPlan.bucket"
+        None,
+        description="For a 401k: which bucket (default pretax). The account's own percent for that bucket (pretax_contrib_pct, "
+        "roth_contrib_pct, after_tax_contrib_pct) must then be left out: giving both is a validation error (deferral_twice).",
+        core="ContributionPlan.bucket",
     )
     months: Annotated[int, Field(ge=1, le=12)] | list[Annotated[int, Field(ge=1, le=12)]] = spec_field(
         12,

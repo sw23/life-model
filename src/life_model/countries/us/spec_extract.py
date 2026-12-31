@@ -229,6 +229,13 @@ def accounts(context: Any) -> list:
     cfg = extractor.model.config
     growth, invest, situs, item_id = context.growth, context.invest, context.situs, context.item_id
     out: list = []
+
+    def own_pct(account: Any, bucket: str) -> float:
+        """The account's own deferral percent: none for a bucket whose percent a contribution plan sets."""
+        if any(plan.elects and plan.account is account and plan.bucket == bucket for plan in person.contribution_plans):
+            return 0.0
+        return getattr(account, f"{bucket}_contrib_percent")
+
     for account in person.all_retirement_accounts:
         job = account.job
         out.append(
@@ -238,8 +245,8 @@ def accounts(context: Any) -> list:
                 job=job_ids.get(job.unique_id) if job is not None else None,
                 pretax_balance=account.pretax_balance,
                 roth_balance=account.roth_balance,
-                pretax_contrib_pct=account.pretax_contrib_percent,
-                roth_contrib_pct=account.roth_contrib_percent,
+                pretax_contrib_pct=own_pct(account, "pretax"),
+                roth_contrib_pct=own_pct(account, "roth"),
                 growth_pct=growth(account._growth_rate_override),
                 match_tiers=match_tiers(account),
                 bonus_is_plan_pay=account.bonus_is_plan_pay,
@@ -248,7 +255,7 @@ def accounts(context: Any) -> list:
                 after_tax_basis=None
                 if abs(account.after_tax_basis - account.after_tax_balance) < 0.005
                 else account.after_tax_basis,
-                after_tax_contrib_pct=account.after_tax_contrib_percent,
+                after_tax_contrib_pct=own_pct(account, "after_tax"),
                 in_plan_roth_conversion=account.in_plan_roth_conversion,
                 roth_basis=account.roth_basis,
                 **invest(account),
