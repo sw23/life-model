@@ -66,6 +66,9 @@ class USProfile(CountryProfile):
         #: A full year's Form 2210 tax for the same years, with a full year of the costs its deductions and credits count:
         #: the next year's estimated tax safe harbor.
         self.full_year_tax: dict[int, float] = {}
+        #: The person's part of the tax on their joint return, ``(tax year, 0 to 1)``, when the two spouses file apart the
+        #: year after (:mod:`~life_model.countries.us.prior_year_tax`).
+        self.part_of_joint_tax: tuple[int, float] | None = None
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
         self.agi_estimate: tuple[int, float] | None = None
@@ -126,12 +129,20 @@ class USProfile(CountryProfile):
         self.charitable_distributions_ytd: float = 0.0
 
     def last_year_for_estimates(self, year: int) -> tuple[float, float] | None:
-        """The Form 2210 tax and the AGI of the return for the year before ``year``, a full year's when it covers fewer
-        months: what the safe harbor of ``year``'s estimated tax goes by. None without such a return."""
-        last = self.tax_returns.get(year - 1)
-        if last is None:
+        """The tax and the AGI of the year before ``year`` that the estimated tax of the person's return of ``year`` goes by:
+        those of its return, or after a change of who files together the two spouses' or the person's part
+        (:func:`~life_model.countries.us.prior_year_tax.last_year_for_estimates`). None without a return."""
+        from .prior_year_tax import last_year_for_estimates
+
+        person = self.person
+        if person is None:
             return None
-        return self.full_year_tax.get(last.year, last.tax_for_estimates), self.full_year_agi.get(last.year, last.agi)
+        spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
+        joint = spouse is not None and self.filing_status is FilingStatus.MARRIED_FILING_JOINTLY
+        # (Between two years, the spouse who died in the one before is still on record.)
+        if joint and (spouse.death_period is None or spouse.death_period[0] >= year):
+            return last_year_for_estimates([person, spouse], year)
+        return last_year_for_estimates([person], year)
 
     def on_year_end(self) -> None:
         """Start the next year's limits empty."""

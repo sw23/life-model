@@ -55,6 +55,7 @@ from .income_rules import (
     set_taxable_social_security,
     special_distributions,
 )
+from .prior_year_tax import last_year_for_estimates, parts_of_joint_tax
 from .profile import us_profile, us_record
 from .tax.deductions import (
     additional_standard_deduction,
@@ -443,11 +444,12 @@ class USFilingUnit:
     def _standard_deduction(self, spouse_itemizes: "bool | None" = None) -> float:
         """The return's standard deduction with the §63(f) amount for each member 65+. ``spouse_itemizes`` is for a
         separate return, whose standard deduction is then zero (§63(c)(6)(A)); None asks
-        ``person_rules.standard_deduction``, which compares the spouse's two deductions."""
+        ``person_rules.standard_deduction``, which compares the spouse's two deductions, for somebody who elected one."""
         standard_deduction = get_federal_standard_deduction(self.filing_status, self.config)
         if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
             if spouse_itemizes is None:
-                standard_deduction = person_rules.standard_deduction(self.members[0])
+                if us_profile(self.members[0]).filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
+                    standard_deduction = person_rules.standard_deduction(self.members[0])
             elif spouse_itemizes:
                 standard_deduction = 0.0
         if self.abroad is not None and self.abroad.dual_status:
@@ -538,7 +540,7 @@ class USFilingUnit:
 
     def _record_agi(self, year: int, agi: float) -> None:
         """Record the settled return's ``agi`` and household on every member, and a full year's AGI and tax when it covers
-        fewer months."""
+        fewer months; after a joint return that is the last for now, each member's part of its tax."""
         full = None
         if self.members[0].model.months_in_year(year) < 12:
             # The foreign tax credit that the return leaves for :meth:`USReturnAbroad.record` is the return's own.
@@ -546,8 +548,11 @@ class USFilingUnit:
             with self._full_year_income(settled=True):
                 self._choose_deductions()
                 full = self.agi(), tax_for_estimates(self.get_income_taxes_due())
+                parts = parts_of_joint_tax(self)
             if self.abroad is not None:
                 self.abroad.credit = credit
+        else:
+            parts = parts_of_joint_tax(self)
         household = household_of(self)
         for member in self.members:
             record = us_profile(member)
@@ -555,6 +560,8 @@ class USFilingUnit:
             record.return_households[year] = household
             if full is not None:
                 record.full_year_agi[year], record.full_year_tax[year] = full
+            if parts is not None:
+                record.part_of_joint_tax = (year, parts[member.unique_id])
 
     def annual_agi(self, *, settled: bool = False) -> float:
         """The return's AGI at this month's rate of income, for a program that measures a year's income when no return
@@ -1411,7 +1418,7 @@ class USFilingUnit:
         if policy.quarterly is not None:
             return float(policy.quarterly[index])
         year = member.model.year
-        required = self._required_annual_payment(member, policy, projected=True)
+        required = self._required_annual_payment(policy, projected=True)
         simulated = member.model.months_in_year(year)
         months = max(1, simulated - (12 - member.model.month))
         withheld = self._withholding_for_estimates(year) * simulated / months
@@ -1425,12 +1432,12 @@ class USFilingUnit:
 
         return first_installment(self.members[0].model.first_month_of_year)
 
-    def _required_annual_payment(self, member: "Person", policy, *, projected: bool, taxes=None) -> float:
+    def _required_annual_payment(self, policy, *, projected: bool, taxes=None) -> float:
         """What ``policy`` aims to pay for the year (withholding included): last year's tax (100%, 110% over
         the AGI threshold) or 90% of this year's tax (projected from the year so far, or ``taxes``)."""
         rules = self.config.tax.federal.estimated_tax
         if policy.policy == "safe_harbor":
-            prior_tax, prior_agi = self._prior_year(member)
+            prior_tax, prior_agi = self._prior_year()
             if prior_tax is None:
                 return 0.0
             threshold = rules.high_income_agi / (2 if self.filing_status.name == "MARRIED_FILING_SEPARATELY" else 1)
@@ -1441,18 +1448,34 @@ class USFilingUnit:
         )
         return current * rules.required_current_pct / 100
 
-    def _prior_year(self, member: "Person") -> "tuple[float | None, float | None]":
-        """Last year's Form 2210 tax and AGI: from last year's return (a full year's figures, when the return covers
-        fewer months), else the policy's inputs. In a part-year first year, the tax for the months simulated."""
-        year = member.model.year
-        prior = us_profile(member).last_year_for_estimates(year)
+    def _prior_year(self) -> "tuple[float | None, float | None]":
+        """Last year's Form 2210 tax and AGI for this return: from last year's returns
+        (:func:`~life_model.countries.us.prior_year_tax.last_year_for_estimates`), else the policies' inputs (of both
+        spouses, when each filed their own before a wedding this year). In a part-year first year, the tax for the months
+        simulated."""
+        model = self.members[0].model
+        prior = last_year_for_estimates(self.members, model.year)
         if prior is not None:
             return prior
-        for m in self.members:
-            policy = getattr(us_record(m), "estimated_payments", None)
-            if policy is not None and policy.prior_year_tax is not None:
-                return policy.prior_year_tax * member.model.months_in_year(year) / 12, policy.prior_year_agi
-        return None, None
+        policies = [getattr(us_record(m), "estimated_payments", None) for m in self.members]
+        given = [
+            (p.prior_year_tax, p.prior_year_agi) for p in policies if p is not None and p.prior_year_tax is not None
+        ]
+        if not given:
+            return None, None
+        tax, agi = given[0]
+        if len(given) > 1 and self._married_this_year():
+            tax, agi = sum(tax for tax, _ in given), sum(agi or 0.0 for _, agi in given)
+        return tax * model.months_in_year(model.year) / 12, agi
+
+    def _married_this_year(self) -> bool:
+        """Whether the two members married in this year of the run."""
+        model = self.members[0].model
+        start = (model.start_year, model.start_month)
+        return len(self.members) == 2 and any(
+            spouse is self.members[1] and wedding is not None and wedding >= start and wedding[0] == model.year
+            for spouse, wedding in us_profile(self.members[0]).marriages
+        )
 
     def _withholding_for_estimates(self, year: int) -> float:
         """Withholding that counts as estimated tax so far this year: federal income tax and the Additional
@@ -1724,7 +1747,7 @@ class USFilingUnit:
             if policy.quarterly is not None:
                 q4 = float(policy.quarterly[3])
             else:
-                required = self._required_annual_payment(member, policy, projected=False, taxes=taxes)
+                required = self._required_annual_payment(policy, projected=False, taxes=taxes)
                 paid = sum(payments_of(m, year).estimated_total for m in self.members) + estimated_q4
                 q4 = max(0.0, required - self._withholding_for_estimates(year) - paid)
             if q4 > 0.005:
@@ -1735,7 +1758,7 @@ class USFilingUnit:
         estimated = [item for r in records for item in r.estimated]
         if estimated_q4:
             estimated.append((3, estimated_q4))
-        prior_tax, prior_agi = self._prior_year(self.members[0])
+        prior_tax, prior_agi = self._prior_year()
         form2210 = underpayment_penalty(
             year,
             tax_for_estimates(taxes),

@@ -3211,7 +3211,8 @@ class EstimatedPayments(SpecModel):
     prior_year_tax: NonNegativeMoney | None = spec_field(
         None,
         description="Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when "
-        "the run starts mid-year. A household saved during a run has that of its last return.",
+        "the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has "
+        "that of its last return.",
         unit="money",
         core="EstimatedPayments.prior_year_tax",
     )

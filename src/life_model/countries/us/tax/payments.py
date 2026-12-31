@@ -310,7 +310,8 @@ class EstimatedPayments:
     90% of this year's tax projected from the year so far (its income and its deductions), each less the withholding
     expected for the year.
     ``prior_year_tax`` / ``prior_year_agi`` describe the year before the first simulated year (Form 2210's
-    prior-year safe harbor; without them the first year's penalty assumes the prior-year safe harbor was met).
+    prior-year safe harbor; without them the first year's penalty assumes the prior-year safe harbor was met): for two
+    people who marry in that year each one's own, and for a couple married before it their joint return's.
     """
 
     quarterly: "tuple[float, float, float, float] | float | None" = None
