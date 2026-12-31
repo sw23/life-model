@@ -596,17 +596,27 @@ export function setMarried(household: Household, a: string, b: string, married: 
   const ended = over.flatMap(({ spouses }) => spouses);
   const single = [...new Set(ended)].reduce((left, id) => onTheirOwn(left, id, notes), next);
   const pointless = (single.events ?? []).filter((event) => {
-    const { action, person, spouse, home } = event;
+    const { action, person, home } = event;
     // They are married now, and to nobody else while both live.
-    if (married) return action === "marry" && isKeptFrom(household, [person, String(spouse)], couple);
+    if (married) return action === "marry" && isKeptFrom(household, coupleOf(event), couple);
     // What the law gives someone whose spouse buys a home, such as a withdrawal for it.
     return action !== "sell_home" && typeof home === "string" && couple.includes(person) && isOfSpouse(single, home, person, couple);
   });
-  if (pointless.length === 0) return single;
-  notes.push(`${count(pointless.length, "event", "events")} that no longer ${pointless.length === 1 ? "applies" : "apply"} went too.`);
-  const left = setEvents(single, (single.events ?? []).filter((event) => !pointless.includes(event)));
-  return withoutUsesOf(left, idsIn(pointless), notes);
+  return withoutPointless(single, pointless, notes);
 }
+
+/** Without events that an edit has left without a point, and what depends on them. */
+function withoutPointless(household: Household, pointless: LifeEvent[], notes: Notes): Household {
+  if (pointless.length === 0) return household;
+  const events = household.events ?? [];
+  const left = withoutUsesOf(setEvents(household, events.filter((event) => !pointless.includes(event))), idsIn(pointless), notes);
+  const gone = events.length - (left.events?.length ?? 0);
+  notes.push(`${count(gone, "event", "events")} that no longer ${gone === 1 ? "applies" : "apply"} went too.`);
+  return left;
+}
+
+/** Who a wedding is of. */
+const coupleOf = ({ person, spouse }: LifeEvent): string[] => [person, String(spouse)];
 
 /** Whether the marriage of a couple leaves no room for a wedding: it is theirs, or one of them has a spouse who does not die. */
 function isKeptFrom({ people, events = [] }: Household, wedding: string[], couple: string[]): boolean {
@@ -848,8 +858,14 @@ export function followPay(
   return household;
 }
 
-/** Remove an event and what depends on it: the events timed after it or about what it brings, and savings in an account it opens. */
+/** Remove an event and what depends on it: the events timed after it or about what it brings, savings in an account it opens,
+ * and the wedding that a death makes room for. */
 export function removeEvent(household: Household, position: number, notes: Notes = []): Household {
   const events = household.events ?? [];
-  return withoutUsesOf(setEvents(household, removeAt(events, position)), idsIn(events[position]), notes);
+  const next = withoutUsesOf(setEvents(household, removeAt(events, position)), idsIn(events[position]), notes);
+  const weddings = (next.events ?? []).filter(({ action }) => action === "marry");
+  const couples = [...(next.relationships?.marriages ?? []).map(({ spouses }) => spouses), ...weddings.map(coupleOf)];
+  const isOff = (wedding: string[]) =>
+    couples.some((couple) => isKeptFrom(next, wedding, couple) && !isKeptFrom(household, wedding, couple));
+  return withoutPointless(next, weddings.filter((event) => isOff(coupleOf(event))), notes);
 }
