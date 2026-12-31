@@ -52,6 +52,7 @@ WARNING_CODES = (
     "fsa_over_limit",
     "fsa_without_care",
     "ira_without_compensation",
+    "lot_figures_unused",
     "medicare_part_b_gap",
     "no_health_coverage",
     "no_spousal_benefit",

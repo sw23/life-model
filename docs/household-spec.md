@@ -88,6 +88,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
+- Blocks: `us` of [TaxLot](#taxlot).
 - Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
@@ -148,7 +149,7 @@ Builds: `LifeModel`.
 **Codes of the warnings** (`accepted_warnings`; any other is an error):
 
 - `allocation_ignored`, `birth_assumed`, `bonds_as_bank`, `bridge_without_repayment`, `cash_not_invested`, `child_birth_month_assumed`, `citizenship_unspecified`, `contribution_plan_never_runs`, `default_child_costs`, `default_rent_growth`, `event_after_end`, `event_home_purchase_year`, `financed_fee`, `fixed_growth`, `foreign_account_default_treatment`, `fraction_percent`, `health_coverage_gap`, `inherited_basis_over_balance`, `ltc_policy_without_care`, `marriage_after_death`, `marriage_while_married`, `missing_cash_yield`, `missing_fixed_income_series`, `mortgage_inconsistent`, `no_disability_policy`, `no_end_of_life_costs`, `no_mortality_table`, `no_primary_bank`, `no_property_rules`, `no_public_health_model`, `opening_room_not_used`, `prior_residence_too_long`, `release_after_run`, `spending_converted_on_move`, `unmarried_adults`, `unmatched_accepted_warning`, `unused_economy`, `unused_field`, `unused_withdrawal_floor`, `zero_growth`.
-- United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `ss_fra_by_birth_year`, `withholding_suggested`.
+- United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `lot_figures_unused`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `ss_fra_by_birth_year`, `withholding_suggested`.
 - Canada: `country_data_partial`, `cpp_child_credit_not_modeled`, `cpp_record_counted_twice`, `cpp_record_not_given`, `cpp_statement_above_maximum`, `down_payment_below_minimum`, `earlier_returns_not_given`, `fhsa_contributed_above_limits`, `first_home_money_after_closing`, `first_time_buyer_contradicted`, `first_time_buyer_not_given`, `hbp_limit_exceeded`, `municipal_tax_not_in_closing_cash`, `oas_residence_not_given`, `oas_residence_too_short`, `opening_room_not_given`, `public_pension_not_claimed`, `spousal_contributor_not_modeled`, `us_tax_without_credit`.
 
 ## Economy
@@ -588,6 +589,28 @@ One brokerage tax lot.
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
+| `us` | [USTaxLot](#ustaxlot) (optional) |  | — |  | United States (US) fields of this taxlot. |
+
+## USTaxLot
+
+U.S. figures of a tax lot (accounts[].lots[].us) in an account outside the U.S. that a U.S. person owns, whose change in value the U.S. taxes each year (IRC §1296, Form 8621). A household saved during a run has them. They are of the whole lot; of a joint account each owner who is a U.S. person has half.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `adjusted_basis` | number (optional) | USD | — |  | The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was acquired or of the run's first month for one from before it, with included and gain_before_us_person. |
+| `included` | number | USD | `0` |  | What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction. |
+| `gain_before_us_person` | number | USD | `0` |  | What of the adjusted basis is the lot's rise from before the first day of the year in which the owner became a U.S. person (IRC §1296(l)): no income of the years since, and a capital gain when the lot is sold (26 CFR §1.1296-1(d)(5)(ii)). For a run that starts in a later year, or later in that one. |
+| `joint_owner` | [USTaxLotFigures](#ustaxlotfigures) (optional) |  | — |  | The figures of the half of the owner a joint account is not titled to, when they differ (also of one who is no U.S. person: the cost), as if the whole lot had them; the others are then the titled owner's. Unset: both owners who are U.S. persons have the same, and any other the cost. |
+
+## USTaxLotFigures
+
+The U.S. figures of the joint owner's half of a tax lot (accounts[].lots[].us.joint_owner).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `adjusted_basis` | number (optional) | USD | — |  | The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was acquired or of the run's first month for one from before it, with included and gain_before_us_person. |
+| `included` | number | USD | `0` |  | What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction. |
+| `gain_before_us_person` | number | USD | `0` |  | What of the adjusted basis is the lot's rise from before the first day of the year in which the owner became a U.S. person (IRC §1296(l)): no income of the years since, and a capital gain when the lot is sold (26 CFR §1.1296-1(d)(5)(ii)). For a run that starts in a later year, or later in that one. |
 
 ## CanadaBrokerage
 
@@ -2241,6 +2264,7 @@ Canadian fields of the household (canada, at the top level).
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
+| `child_benefit_recipients` | list[[ChildBenefitRecipient](#childbenefitrecipient)] (optional) |  | — |  | Who of a couple is paid the Canada Child Benefit and the Ontario Child Benefit, one entry for each couple. Unset: the mother, when exactly one of the two is female (people[].gender), as the CRA presumes; else the first spouse of the marriage. The amounts are the same. |
 | `designated_years` | list[[DesignatedYears](#designatedyears)] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used: no other home can have them. Unset: none. |
 | `last_lived_in_own_home` | list[[LastOwnHome](#lastownhome)] (optional) |  | — |  | The last year each person lived in a home they owned that was sold before the run. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
 
@@ -2255,6 +2279,14 @@ What the benefits of the run's first months are figured on, of a person's return
 | `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
 | `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
 | `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
+
+## ChildBenefitRecipient
+
+The one of a couple who is primarily responsible for the care and upbringing of the children (feature ccb).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who it is. |
 
 ## DesignatedYears
 

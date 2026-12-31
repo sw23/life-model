@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...config.models import CostLevels, CountryConfigModel
+from ...cross_border import entries_for
 from ...currency import format_money
 from ...tax.income import IncomeEntry
 from ...tax_system import FilingUnit, Segment, TaxInputs
@@ -126,7 +127,9 @@ def booked(member: Any, unit: FilingUnit, inputs: TaxInputs, currency: str, conv
     ``currency`` at the rate of its own month (a hypothetical one, without a month, at the current month's), or by
     ``conversion`` (a :class:`~life_model.cross_border.FxConversion`) when given; each is what ``unit``'s system
     taxes of it (:meth:`~life_model.tax.income.IncomeEntry.taxable_for`)."""
-    yield from booked_entries(member, member.income.entries, currency, conversion, unit.system)
+    yield from booked_entries(
+        member, entries_for(unit.system, member.income.entries, member.model), currency, conversion, unit.system
+    )
     yield from booked_entries(
         member, (entry for who, entry in inputs.hypothetical if who is member), currency, conversion, unit.system
     )

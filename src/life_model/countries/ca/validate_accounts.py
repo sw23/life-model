@@ -6,14 +6,15 @@
 """The validator checks of what a registered account's owner may have by their age, and of the events that come too late for an
 RRSP (among the neutral checks: the CA fragment's ``SpecFragment.check_points``). All are errors:
 
-* ``rrsp_past_conversion_age``: an RRSP held after the year its owner reaches the conversion age (Income Tax Act,
-  s.146(2)(b.4));
-* ``tfsa_before_eligibility_age``: money in a TFSA before the year its owner reaches the age for one (s.146.2(1),
-  "qualifying arrangement");
-* ``rrif_takes_no_contributions``: a contribution plan into a RRIF (s.146.3(2)(f));
+* ``rrsp_past_conversion_age``: an RRSP held after the year its owner reaches the conversion age (Information Circular
+  IC72-22, paragraph 11, on s.146(2)(b.4) of the Income Tax Act);
+* ``tfsa_before_eligibility_age``: money in a TFSA before the year its owner reaches the age for one (Information
+  Circular IC18-1, paragraph 13, on "qualifying arrangement" in s.146.2(1));
+* ``rrif_takes_no_contributions``: a contribution plan into a RRIF, or an event that contributes to one (Information Circular
+  IC78-18, paragraph 19, on s.146.3(2)(f): it accepts only what is transferred from another plan);
 * ``taken_over_birth_year_misplaced``: the field on an account that is not a RRIF of the start of the run;
-* ``event_after_rrsp_became_rrif``: a conversion of an RRSP, or a Home Buyers' Plan withdrawal or a transfer to an FHSA from it,
-  once it is a RRIF: after the conversion age, or after an event that converted it.
+* ``event_after_rrsp_became_rrif``: a conversion of an RRSP, a contribution to it, or a Home Buyers' Plan withdrawal or a transfer
+  to an FHSA from it, once it is a RRIF: after the conversion age, or after an event that converted it.
 """
 
 from collections.abc import Iterator
@@ -28,6 +29,8 @@ _RRSP_KINDS = ("rrsp", "spousal_rrsp")
 _CONVERT = "convert_rrsp_to_rrif"
 #: The events that take an RRSP, named by their ``account``.
 _RRSP_EVENTS = (_CONVERT, "hbp_withdrawal", "fhsa_transfer")
+#: The events that pay into the account they name, or start to: once, from anybody's bank, or as a plan.
+_CONTRIBUTIONS = ("contribute", "change_contribution")
 
 
 def check_accounts(checker: Any) -> None:
@@ -117,7 +120,8 @@ def _taken_over(held: list) -> Iterator:
 
 
 def _plans(checker: Any, held: list) -> Iterator:
-    """The contribution plans of each person into a RRIF of theirs. (One into an RRSP ends when it becomes a RRIF.)"""
+    """The contribution plans of each person into a RRIF of theirs, and the events that contribute to a RRIF. (A plan into an
+    RRSP ends when it becomes a RRIF.)"""
     from ...spec.validate import ERROR, Finding
 
     rrifs = {(owner.id, account.id) for _, owner, account, _ in held if account.kind == "rrif"}
@@ -131,6 +135,16 @@ def _plans(checker: Any, held: list) -> Iterator:
                     "remove the plan, or save in an rrsp (up to the year of the conversion age), a tfsa or a brokerage account.",
                     "rrif_takes_no_contributions",
                 )
+    named = {account for _, account in rrifs if account is not None}
+    for i, event in enumerate(checker.spec.events):
+        if event.action in _CONTRIBUTIONS and event.account in named:
+            yield Finding(
+                ERROR,
+                f"events[{i}].account",
+                f"{event.account!r} is a RRIF, which takes no contributions: the event would do nothing.",
+                "remove the event, or name an rrsp (up to the year of the conversion age), a tfsa or a brokerage account.",
+                "rrif_takes_no_contributions",
+            )
 
 
 def _events(checker: Any, held: list) -> Iterator:
@@ -138,20 +152,20 @@ def _events(checker: Any, held: list) -> Iterator:
     from ...spec.validate import ERROR, Finding
 
     last_age = conversion_age()
-    for i, event, by_age, since in late_events(checker, held):
+    for i, event, owner, by_age, since in late_events(checker, held):
         what = "the person's RRSPs have been RRIFs" if event.account is None else f"{event.account!r} has been a RRIF"
-        how = f"since the end of {by_age}, the year {checker.people[event.person].name} turned {last_age}"
+        how = f"since the end of {by_age}, the year {checker.people[owner].name} turned {last_age}"
         yield Finding(
             ERROR,
             f"events[{i}]",
-            f"the {event.action} comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
+            f"the event ({event.action!r}) comes too late: {what} {how if since == by_age else f'since the conversion in {since}'}.",
             "remove the event, or date it before the account becomes a RRIF.",
             "event_after_rrsp_became_rrif",
         )
 
 
-def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int, Any, int, int]]:
-    """``(index, event, by_age, since)`` of each event on an RRSP that is a RRIF by then: the year its owner reaches the
+def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int, Any, str, int, int]]:
+    """``(index, event, owner, by_age, since)`` of each event on an RRSP that is a RRIF by then: its owner, the year they reach the
     conversion age, and the year it became one in (that, or that of an earlier event). ``held``: :func:`_registered`'s."""
     from ...spec import schema as s
 
@@ -165,7 +179,7 @@ def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int,
     dated = []
     for i, event in enumerate(checker.spec.events):
         opens = isinstance(event, s.AddAccountEvent) and getattr(event.account, "id", None) in rrsps
-        if (opens or event.action in _RRSP_EVENTS) and event.person in checker.people:
+        if (opens or event.action in (*_RRSP_EVENTS, *_CONTRIBUTIONS)) and event.person in checker.people:
             order = checker.firing_order(event, by_id, i)
             if order is not None:
                 dated.append((order, i, event))
@@ -176,11 +190,12 @@ def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int,
             there.add(event.account.id)
             continue
         year, key = _year(checker, event, by_id), event.account
-        if key is not None and rrsps.get(key) != event.person:
+        owner = event.person if key is None else rrsps.get(key)
+        if owner is None or (owner != event.person and event.action != "contribute"):
             continue  # an fhsa, or an account that is not the person's (``unknown_reference``)
-        by_age = _birth_year(checker, checker.people[event.person]) + conversion_age()
+        by_age = _birth_year(checker, checker.people[owner]) + conversion_age()
         if year > by_age or key in converted:
-            yield i, event, by_age, min(by_age, converted.get(key, by_age))
+            yield i, event, owner, by_age, min(by_age, converted.get(key, by_age))
         elif event.action == _CONVERT:
             mine = [one for one, owner in rrsps.items() if owner == event.person] if key is None else [key]
             converted.update(dict.fromkeys(there.intersection(mine), year))
@@ -188,19 +203,24 @@ def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int,
 
 def spent_events(extract: Any) -> list:
     """The events of a household being saved that do nothing by now (the CA fragment's ``events`` extractor): on an account of the
-    person's that is no longer of a kind the event takes (an RRSP that became a RRIF, an FHSA that closed), or that will be a RRIF
+    person's that is no longer of a kind the event takes (an RRSP that became a RRIF, an FHSA that closed), a contribution to a
+    RRIF, or that will be a RRIF
     by its date."""
     from ...spec.validate import _SpecChecker
     from .validate import EVENT_ACCOUNTS
 
     spec = extract.household
-    if not any(event.action in EVENT_ACCOUNTS for event in spec.events):
+    if not any(event.action in EVENT_ACCOUNTS or event.action in _CONTRIBUTIONS for event in spec.events):
         return []
     checker = _SpecChecker(spec, extract.extractor.config)
     held = list(_registered(checker))
     kinds = {(owner.id, account.id): account.kind for _, owner, account, _ in held if account.id is not None}
 
+    rrifs = {account for (_, account), kind in kinds.items() if kind == "rrif"}
+
     def changed(event: Any) -> bool:
+        if event.action in _CONTRIBUTIONS:
+            return event.account in rrifs
         fields = EVENT_ACCOUNTS.get(event.action, {}).items()
         named = [(kinds.get((event.person, getattr(event, name))), taken) for name, taken in fields]
         if any(kind is not None and kind not in taken for kind, taken in named):
@@ -210,5 +230,5 @@ def spent_events(extract: Any) -> list:
             event.action == "fhsa_transfer" and None not in (ends := [kind for kind, _ in named]) and "fhsa" not in ends
         )
 
-    late = [event for _, event, _, _ in late_events(checker, held)]
+    late = [event for _, event, *_ in late_events(checker, held)]
     return late + [event for event in spec.events if changed(event)]

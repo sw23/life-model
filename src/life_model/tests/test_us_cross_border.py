@@ -170,6 +170,7 @@ from ..countries.us.agents.roth_ira import RothIRA
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.cross_border import US_NONRESIDENT, joint_filing_allowed, resourced_category, us_kinds
 from ..countries.us.filing_unit import us_filing_units
+from ..countries.us.foreign_funds import marks
 from ..cross_border import ForeignTaxCredit, SeenEntry
 from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
@@ -488,11 +489,13 @@ class TestForeignAccounts(unittest.TestCase):
             model.run()
         self.assertEqual(model.invariant_violations, [])
         first, second = (model.tax_returns[(year, sam.unique_id)] for year in (2026, 2027))
-        profile = sam.profile("US")
+        ((mark,),) = (marks(fund, lot, sam, 1.0) for lot in fund.lots)
         self.assertAlmostEqual(first.total_income, 1_000.0, places=4)
         self.assertAlmostEqual(second.total_income, -1_000.0, places=4)
-        self.assertAlmostEqual(profile.pfic_unrealized[fund.unique_id], 0.0, places=4)
-        self.assertAlmostEqual(profile.pfic_inclusions[fund.unique_id], 0.0, places=4)
+        self.assertAlmostEqual(
+            mark.basis, first.total_income * 10, places=4
+        )  # the cost: the fund rose by a tenth of it
+        self.assertAlmostEqual(mark.inclusions, 0.0, places=4)
 
     def _registered(self, kind, *, citizen: bool, treaty: bool, balance: float, withdraw: float = 0.0):
         from ..account.registered import RegisteredAccount

@@ -37,6 +37,7 @@ class CASpecModels(NamedTuple):
     HbpRepaymentElection: Any
     FhsaDeductionElection: Any
     EarlierReturn: Any
+    ChildBenefitRecipient: Any
     DesignatedYears: Any
     LastOwnHome: Any
     CanadaHousehold: Any
@@ -218,6 +219,11 @@ def models() -> CASpecModels:
             0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
         )
 
+    class ChildBenefitRecipient(s.SpecModel):
+        """The one of a couple who is primarily responsible for the care and upbringing of the children (feature ccb)."""
+
+        person: s.Identifier = s.spec_field(description="Who it is.")
+
     class DesignatedYears(s.SpecModel):
         """The years a person can no longer designate a home as their principal residence for (feature housing)."""
 
@@ -238,13 +244,19 @@ def models() -> CASpecModels:
     class CanadaHousehold(s.SpecModel):
         """Canadian fields of the household (canada, at the top level)."""
 
-        _OMIT_WHEN_NONE = ("designated_years", "last_lived_in_own_home")
+        _OMIT_WHEN_NONE = ("child_benefit_recipients", "designated_years", "last_lived_in_own_home")
 
         earlier_returns: list[EarlierReturn] = s.spec_field(
             default_factory=list,
             description="The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the "
             "Ontario benefits are paid from July of one year to June of the next on the return of the year before. "
             "Without these nothing is paid until July of the second year.",
+        )
+        child_benefit_recipients: list[ChildBenefitRecipient] | None = s.spec_field(
+            None,
+            description="Who of a couple is paid the Canada Child Benefit and the Ontario Child Benefit, one entry for each couple. "
+            "Unset: the mother, when exactly one of the two is female (people[].gender), as the CRA presumes; else the first "
+            "spouse of the marriage. The amounts are the same.",
         )
         designated_years: list[DesignatedYears] | None = s.spec_field(
             None,
@@ -437,6 +449,7 @@ def models() -> CASpecModels:
         HbpRepaymentElection,
         FhsaDeductionElection,
         EarlierReturn,
+        ChildBenefitRecipient,
         DesignatedYears,
         LastOwnHome,
         CanadaHousehold,

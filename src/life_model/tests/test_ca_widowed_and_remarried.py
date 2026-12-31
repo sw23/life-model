@@ -15,9 +15,9 @@ At the end of the year they have a spouse, the new one, so their return is a cou
 * the unused age and pension amounts move between the two (line 32600: "you had a spouse or common-law partner at the
   end of the year").
 
-The one who died had a spouse in the year too. Their last return can claim what that spouse does not give the new one
-(the CRA's line 32600 "for someone who died": the unused amounts go "to the deceased's final return"), and the child
-care paid by the death (Form T778, page 2).
+The one who died had a spouse in the year too. Their last return can claim the unused amounts that spouse does not give the new
+one (the CRA's line 32600 "for someone who died": the unused amounts go "to the deceased's final return"), the spouse amount
+(CRA document 2003-0050255: beside the new spouse's), and the child care paid by the death (Form T778, page 2).
 """
 
 import unittest
@@ -112,17 +112,17 @@ class TestTheLastReturn(unittest.TestCase):
                 self.assertAlmostEqual(claimed["robin"], 4000, places=6)
                 self.assertAlmostEqual(claimed["pat"] + claimed["sam"], 12000, places=6)
 
-    def test_the_spouse_amount_when_the_new_spouse_does_not_claim_it(self):
+    def test_the_spouse_amount(self):
         # Robin was paid 90,000 x 11/12 and supported Pat, who has 5,000 of income. Pat claims nobody and Sam, with
         # less, has nothing to claim: 16,452 - 5,000 on Robin's return.
         pat = person("pat", "1986-01", **job("pat", 5000))
         robin = person("robin", "1986-01", **job("robin", 90000))
         found = lines(family(pat, robin, person("sam", "1986-01"), died=11, married=12))
         self.assertAlmostEqual(found["robin"]["T1:30300"], 16452 - found["pat"]["T1:23600"], places=6)
-        # Sam's income is the higher one here, and Sam's return claims Pat: once is enough.
+        # Sam's income is the higher one here, and Sam's return claims Pat too.
         found = lines(family(pat, robin, person("sam", "1986-01", **job("sam", 60000)), died=11, married=12))
         self.assertIn("T1:30300", found["sam"])
-        self.assertNotIn("T1:30300", found["robin"])
+        self.assertAlmostEqual(found["robin"]["T1:30300"], found["sam"]["T1:30300"], places=6)
 
 
 class TestACoupleWhoInherit(unittest.TestCase):

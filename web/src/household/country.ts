@@ -11,6 +11,8 @@ export interface Lost {
   events: LifeEvent[];
   /** Whether someone who could die at a random age now lives through the whole simulation. */
   randomDeaths: boolean;
+  /** Whether lots that it keeps had tax figures of the old country. */
+  lotFigures: boolean;
 }
 
 type Owned = "pensions" | "events" | "insurance" | "fields";
@@ -63,7 +65,10 @@ export function setCountry(household: Household, country: Country): { household:
   const kept = new Set(next.events?.map(({ id }) => id));
   const events = (household.events ?? []).filter((event) => goes(event) || (event.id !== undefined && !kept.has(event.id)));
   const randomDeaths = !COUNTRIES[country].lifeTable && household.people.some(({ mortality }) => mortality === "stochastic");
-  return { household: next, lost: { accounts, insurance, events, randomDeaths } };
+  const lotFigures = household.people.some(({ accounts: held = [] }) =>
+    held.some((item) => !foreign.isAccount(item) && Array.isArray(item.lots) && item.lots.some((lot: object) => foreign.fields.some((field) => field in lot))),
+  );
+  return { household: next, lost: { accounts, insurance, events, randomDeaths, lotFigures } };
 }
 
 const without = <T extends object>(item: T, fields: string[]): T =>
@@ -86,13 +91,15 @@ const withParts = (event: LifeEvent, change: (part: object) => object): LifeEven
 function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
   const here = <T extends object>(item: T) => without(item, [...foreign.fields, ...PLACE]);
+  const account = (item: Account) =>
+    Array.isArray(item.lots) ? { ...here(item), lots: item.lots.map((lot: object) => without(lot, foreign.fields)) } : here(item);
   const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind)).map(here);
   return merge(without(person, foreign.fields), {
     residency: undefined,
     prior_residence: undefined,
     public_pensions: undefined,
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
-    accounts: person.accounts?.filter((account) => !foreign.isAccount(account)).map(here),
+    accounts: person.accounts?.filter((item) => !foreign.isAccount(item)).map(account),
     insurance: insurance?.length ? insurance : undefined,
     jobs: person.jobs?.map(here),
     debts: person.debts?.map(here),

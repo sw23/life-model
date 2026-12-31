@@ -325,19 +325,20 @@ class TestAFamilyThatChanges(unittest.TestCase):
         self.assertAlmostEqual(paid(model, "gst_credit")[(2026, 10)], 281, places=2)
 
     def test_the_only_parent_dies(self):
-        """The child goes to Robin, the heir, who has the benefit from the next month on Robin's own income."""
+        """The child goes to Robin, the heir, who has the benefit from the next month on Robin's own income. Pat's estate has
+        September's."""
         spec = parent(kit(2015), canada=returns(y2024=0, y2025=0))
         spec = with_robin(spec, married=False, canada=returns(y2024=0, y2025=45000))
         model = ran(dies(spec, "pat", 2026, 9))
         found = paid(model, "ccb")
         self.assertAlmostEqual(found[(2026, 8)], 6883 / 12, places=2)
-        self.assertNotIn((2026, 9), found)  # due to Pat's estate
+        self.assertAlmostEqual(found[(2026, 9)], 6883 / 12, places=2)
         self.assertAlmostEqual(found[(2026, 10)], (6883 - 473.41) / 12, places=2)
 
     def test_nobody_is_left(self):
         spec = dies(parent(kit(2015), canada=returns(y2024=0, y2025=0)), "pat", 2026, 9)
         model = ran(spec)
-        self.assertEqual(max(paid(model, "ccb")), (2026, 8))
+        self.assertEqual(max(paid(model, "ccb")), (2026, 9))
         self.assertFalse([when for when in model.scheduled_benefits if when > (2026, 9)])
 
     def test_a_marriage(self):

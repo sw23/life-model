@@ -9,8 +9,8 @@ comes too late for the account it names.
 The sources: the CRA's First Home Savings Account pages ("Participating in your FHSAs", "Definitions for FHSAs"; an FHSA is an
 arrangement entered into after March 31, 2023, "FHSA application package"), "How to participate in the Home Buyers' Plan" (60,000
 for a participation), "Opening a TFSA" (18, or 19 where that is the age to enter a contract), Guide T4040 (an RRSP ends by December
-31 of the year its owner turns 71; nothing can be contributed to a RRIF) and the Income Tax Act, s.146(2)(b.4), 146.3(2)(f) and
-146.6(1).
+31 of the year its owner turns 71; nothing can be contributed to a RRIF), Information Circulars IC72-22 (paragraph 11), IC78-18
+(paragraph 19) and IC18-1 (paragraph 13), and the Income Tax Act, s.146.6(1).
 """
 
 import unittest

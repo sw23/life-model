@@ -37,6 +37,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
+from ...cross_border import entries_for
 from ...ledger import FlowKind
 from ...property_rules import HomeSaleShare, HousingItems
 from ...tax.income import IncomeEntry, IncomeType
@@ -59,7 +60,16 @@ from ...tax_system import (
     YearEndSettlement,
 )
 from .accounts import CA_TREATMENTS, KIND_FEATURES, excess_tax
-from .benefits import after_death, ccb_payments, family_of, gst_payments, housing_paid, trillium_payments
+from .benefits import (
+    after_death,
+    ccb_payments,
+    family_of,
+    gst_payments,
+    housing_paid,
+    pay_the_estate,
+    repay_what_was_ahead,
+    trillium_payments,
+)
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS
 from .children import leave_children, require_costs
 from .config import CATaxYear
@@ -82,6 +92,7 @@ from .estate import (
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import missing
 from .first_home import keep_homes
+from .gifts import claimed_gifts, saved_the_year_before
 from .on428 import ontario_return
 from .payroll import (
     CPP,
@@ -186,7 +197,8 @@ class CATaxSystem(TaxSystemDefaults):
         Canada's own part (``IncomeEntry.taxable_for``): the principal residence exemption and the gain on the other
         owner's return, and nothing of a pension.
 
-        A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains.
+        A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains. What another
+        country's return posted for itself is left out (:func:`~life_model.cross_border.entries_for`).
 
         The CRA's own rule for foreign-currency income (the rate on the day, or the year's average) is the ``cross_border`` feature's to set."""
         model = member.model
@@ -209,7 +221,8 @@ class CATaxSystem(TaxSystemDefaults):
                 entry.amount_in(self.currency, fx, field="gross"),
             )
 
-        items = [item(entry) for entry in member.income.entries if not sale_gain(entry)]
+        entries = entries_for(self.country, member.income.entries, model)
+        items = [item(entry) for entry in entries if not sale_gain(entry)]
         items += [item(entry) for who, entry in inputs.hypothetical if who is member]
         pools = ca_profile(member).acb_pools
         for month, gain, source in pools.gains.get((member.unique_id, year), ()):
@@ -251,7 +264,8 @@ class CATaxSystem(TaxSystemDefaults):
         payments = ca_profile(member).payments.get(year)
         withheld = payments.withheld if payments is not None else 0.0
         instalments = payments.instalments if payments is not None else 0.0
-        parts = (federal, provincial, registered)
+        year_before = self.gifts_the_year_before(member, year, income, federal)
+        parts = (federal, provincial, registered, year_before)
         total = sum(part.total for part in parts) + payroll.total
         return TaxResult(
             self.country,
@@ -280,6 +294,7 @@ class CATaxSystem(TaxSystemDefaults):
                 withheld,
                 instalments,
                 registered,
+                year_before,
             ),
         )
 
@@ -290,7 +305,8 @@ class CATaxSystem(TaxSystemDefaults):
 
     def federal_tax(self, member: Any, year: int, income: CAIncome, inputs: TaxInputs) -> TaxPart:
         """The federal part of ``member``'s T1 for ``year`` (:func:`~life_model.countries.ca.t1.federal_return`, on the
-        terms the household pass settled), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`. The
+        terms the household pass settled, claiming the gifts that lower the tax,
+        :func:`~life_model.countries.ca.gifts.claimed_gifts`), whose ``detail`` is the :class:`~life_model.countries.ca.t1.T1Return`. The
         OAS pension repaid is its ``other_taxes``.
 
         Raises:
@@ -299,7 +315,10 @@ class CATaxSystem(TaxSystemDefaults):
         """
         law = year_law(member, year)
         facts = t1_facts(member, year, income, law, ca_profile(member).carried_into(year))
-        figured = federal_return(facts, inputs.household.get("terms", SINGLE), law.federal, law.pensions)
+        terms = inputs.household.get("terms", SINGLE)
+        if facts.gifts:
+            facts = replace(facts, gifts=claimed_gifts(facts, terms, law))
+        figured = federal_return(facts, terms, law.federal, law.pensions)
         return TaxPart(
             tax=figured.tax,
             other_taxes=figured.recovery_tax,
@@ -364,6 +383,18 @@ class CATaxSystem(TaxSystemDefaults):
             taxes["T3"] = estate_income_tax(left, year_law(member, year))
         return TaxPart(other_taxes=sum(taxes.values()), lines=taxes) if taxes else NO_PART
 
+    def gifts_the_year_before(self, member: Any, year: int, income: CAIncome, federal: TaxPart) -> TaxPart:
+        """What the gifts that ``member``'s last return leaves give back of the tax of the year before, as a refundable credit
+        (:func:`~life_model.countries.ca.gifts.saved_the_year_before`): nothing when the run has no return for that year."""
+        settled = ca_profile(member).settled_on
+        if federal.detail is None or not member.is_deceased or settled is None or settled[0] != year - 1:
+            return NO_PART
+        given = t1_facts(member, year, income, year_law(member, year), ca_profile(member).carried_into(year)).gifts
+        left = given - federal.detail.gifts_first_tier - federal.detail.gifts_above
+        _, facts, terms = settled
+        saved = saved_the_year_before(facts, terms, year_law(member, year - 1), left)
+        return TaxPart(credits_refundable=saved, lines={"T1-ADJ:refund": saved}) if saved > 0 else NO_PART
+
     def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
         """Settle who reports the year's withdrawals from spousal plans, the member's and their spouse's
         (:func:`~life_model.countries.ca.spousal.settle_attribution`). At a death that was done then."""
@@ -388,11 +419,23 @@ class CATaxSystem(TaxSystemDefaults):
             law, carried = year_law(member, year), profile.carried_into(year)
             facts = t1_facts(member, year, result.detail.income, law, carried)
             profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
+            claimed = replace(facts, gifts=federal.gifts_first_tier + federal.gifts_above)
+            profile.settled_on = (year, claimed, inputs.household.get("terms", SINGLE))
+            # The frame's gains are whole, as every country's are: line 12700 has the included part. Somebody who died is not
+            # reported on their own: theirs are the heir's who settles the return.
+            heir = member.settled_by if member.is_deceased else None
+            holder = member if heir is None else heir
+            holder.stat_capital_gains += facts.capital_gains * self._yearly_rate(member.model, year)
             attributed = spousal_income(member, result.detail.income)
             if attributed:
                 profile.attributed[year] = attributed
         line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
         return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
+
+    @staticmethod
+    def _yearly_rate(model: Any, year: int) -> float:
+        """What a CAD of a year's return is in the reporting currency, at the year's average rate (``frame_columns``)."""
+        return model.fx.annual_average("CAD", model.reporting_currency, year) if model.multi_currency else 1.0
 
     def household_pass(
         self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"
@@ -749,8 +792,12 @@ class CATaxSystem(TaxSystemDefaults):
 
     def instalments(self, unit: FilingUnit, year: int, month: int) -> list[Instalment]:
         """Each due date's quarter of what last year's return came to: net tax owing and CPP payable (the CRA's
-        prior-year option). A year with no return before it (the run's first) has none."""
+        prior-year option). A year with no return before it (the run's first) has none, and nor has somebody who has
+        died: "instalment payments due on or after the date of death do not have to be paid" (CRA, "Payment due dates -
+        Required tax instalments for individuals"). A death comes at the start of its month, before the due date."""
         (member,) = unit.members
+        if member.is_deceased:
+            return []
         profile = ca_profile(member)
         last = profile.returns.get(year - 1)
         if last is None or not self.pays_instalments(member):
@@ -826,7 +873,8 @@ class CATaxSystem(TaxSystemDefaults):
     def benefit_recipient(self, payment: ScheduledPayment, recipient: Any, when: tuple[int, int]) -> Any:
         """A Canadian benefit is paid for a month only to someone resident in Canada at its start (ITA s.122.6,
         s.122.61(1), s.122.5): nobody once the recipient has left. In the month a recipient dies their surviving spouse is
-        paid (the later months are figured again at the death, :func:`~life_model.countries.ca.benefits.after_death`)."""
+        paid, and without one the estate was, at the death (:func:`~life_model.countries.ca.benefits.pay_the_estate`). The
+        later months are figured again then (:func:`~life_model.countries.ca.benefits.after_death`)."""
         if recipient.is_deceased:
             recipient = recipient.spouse
             if recipient is None or recipient.is_deceased:
@@ -883,7 +931,10 @@ class CATaxSystem(TaxSystemDefaults):
         return shares
 
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
-        """Value the estate that passes by the will, before anything passes (for the Estate Administration Tax), settle the
+        """Pay the estate the month's benefits when there is no spouse to have them
+        (:func:`~life_model.countries.ca.benefits.pay_the_estate`), value what
+        passes by the will, before anything passes (for the Estate Administration Tax), repay the benefits paid ahead
+        (:func:`~life_model.countries.ca.benefits.repay_what_was_ahead`), settle the
         years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
         spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over
         and the homes the two had.
@@ -893,7 +944,9 @@ class CATaxSystem(TaxSystemDefaults):
         :func:`~life_model.countries.ca.estate.pass_tfsa_excess`), the CPP survivor's pension starts and the death
         benefit is paid (:func:`~life_model.countries.ca.pensions.settle_cpp_at_death`), and the family's benefits are
         figured again for who is left."""
+        pay_the_estate(person)
         ca_profile(person).probate_value = probate_value(person)
+        repay_what_was_ahead(person)
         designate_homes(person)
         settle_at_death(person, month[0])
         pass_funds(person)

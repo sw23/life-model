@@ -49,10 +49,12 @@ class TestSharesInDollars(unittest.TestCase):
                     self.assertAlmostEqual(charity.loc[year], 10_000, places=2)
 
     def test_the_us_return_deducts_the_shares_in_dollars(self):
+        """CA$14,000 at 1.40 is US$10,000 of shares, a ninth of 90,000. They are of a foreign fund, whose sale gives ordinary income, so
+        the deduction is their cost (IRC §170(e)(1)(A)): a ninth of 30,000."""
         result = quiet_run(_shares_household(us_citizen, amount_annual=14_000), seed=1, years=1, checks="off")
         ((_, member),) = [(a.unique_id, a) for a in result._model.agents if isinstance(a, Person)]
         cash, _, shares = _gifts([member])
-        self.assertAlmostEqual(shares, 10_000, places=2)
+        self.assertAlmostEqual(shares, 3_333.33, places=2)
         self.assertEqual(cash, 0)
 
 
@@ -71,7 +73,8 @@ class TestGiftsOfADonorAbroad(unittest.TestCase):
         return BrokerageAccount(self.abe, company="Broker", lots=lots, growth_pct=0, currency=currency)
 
     def test_several_accounts_and_the_rest_in_cash(self):
-        """40,000 ZZD wanted: $2,000 of shares (8,000 ZZD), 12,000 ZZD of shares, and 20,000 ZZD in cash."""
+        """40,000 ZZD wanted: $2,000 of shares (8,000 ZZD), 12,000 ZZD of shares, and 20,000 ZZD in cash. The U.S.
+        deducts what the shares cost, a quarter of $5,000, since a sale of a foreign fund gives ordinary income (IRC §170(e)(1)(A))."""
         dollars, local = self._shares(2_000, "USD"), self._shares(12_000, "ZZD")
         gift = Donation(self.abe, "Charity", 40_000, donation_type=DonationType.STOCK)
         self.assertAlmostEqual(gift.make_donation(), 40_000, places=6)
@@ -79,7 +82,7 @@ class TestGiftsOfADonorAbroad(unittest.TestCase):
         self.assertEqual(gift.property_by_currency, {"USD": 2_000, "ZZD": 12_000})
         self.assertEqual((gift.property_given_this_year, gift.cash_given_this_year), (20_000, 20_000))
         cash, _, shares = _gifts([self.abe])
-        self.assertEqual((cash, shares), (5_000, 5_000))
+        self.assertEqual((cash, shares), (5_000, 1_250))
         self.assertIn("Abe donated $10,000 to Charity", [e.message for e in self.model.event_log.list])
 
     def test_a_gift_to_someone_who_is_no_charity_is_not_deducted(self):

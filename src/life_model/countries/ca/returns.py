@@ -114,12 +114,14 @@ class CAReturn:
     instalments: float = 0.0
     #: The taxes on over-contributions to registered plans, on returns of their own (not part of the T1's lines).
     registered: TaxPart = NO_PART
+    #: What a last return's gifts give back of the year before's tax (a T1 adjustment, not part of this T1's lines).
+    year_before: TaxPart = NO_PART
 
     @property
     def lines(self) -> dict[str, float]:
         """Every form line the parts report (the federal part's first), then the return's own: total payable (43500), tax
         deducted (43700), instalments (47600), provincial credits (47900) and the balance owing or refund (48500), then the
-        taxes with returns of their own (T1-OVP, RC243)."""
+        taxes with returns of their own (T1-OVP, RC243) and the adjustment of the return of the year before."""
         credits = self.provincial.credits_refundable
         payable = self.federal.total + self.provincial.total + credits + self.payroll.other_taxes
         balance = payable - self.payroll.credits_refundable - self.withheld - self.instalments - credits
@@ -132,6 +134,7 @@ class CAReturn:
             out["T1:47900"] = credits
         out["T1:48500"] = balance
         out.update(self.registered.lines)
+        out.update(self.year_before.lines)
         return out
 
     def explain_lines(self) -> list[str]:
@@ -141,6 +144,11 @@ class CAReturn:
             f"- Federal tax {money(self.federal.total)}; {self.province} tax {money(self.provincial.total)}"
             + (f"; payroll on the return {money(self.payroll.total)}" if self.payroll.lines else "")
             + (f"; over-contributions {money(self.registered.total)}" if self.registered is not NO_PART else "")
+            + (
+                f"; gifts claimed on the year before's return {money(self.year_before.total)}"
+                if self.year_before.lines
+                else ""
+            )
         ]
         out += [f"- {key}: {money(value)}" for key, value in self.lines.items()]
         return out
@@ -156,6 +164,7 @@ class CAReturn:
             "provincial": self.provincial.total,
             "payroll": self.payroll.total,
             "registered": self.registered.total,
+            **({"year_before": self.year_before.total} if self.year_before.lines else {}),
             "withheld": self.withheld,
             "instalments": self.instalments,
             "lines": self.lines,

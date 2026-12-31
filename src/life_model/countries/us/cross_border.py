@@ -49,7 +49,8 @@ withholding; the rest is due with the return.
 ``docs/moving-between-countries.md`` lists every simplification.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -66,7 +67,8 @@ from ...cross_border import (
 )
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
-from .income_rules import US_TAX_CURRENCY
+from . import foreign_funds
+from .income_rules import FUND_SALE_SOURCE, GROWTH_SOURCE, PFIC_SOURCE, US_TAX_CURRENCY
 from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
@@ -80,6 +82,7 @@ __all__ = [
     "US_PERSON_KINDS",
     "USIncomeView",
     "USReturnAbroad",
+    "ever_us_person",
     "feie",
     "fica_covered",
     "install_views",
@@ -166,9 +169,7 @@ US_FX_GAIN_RULE = FxGainRule(taxable=True, losses_deductible=False, per="transac
 #: The U.S. treatment of a foreign account kind it has no rule for and no treaty recognizes: growth taxed each year
 #: (as ordinary income: the PFIC mark-to-market default), withdrawals free.
 US_FOREIGN_ACCOUNT_DEFAULT = ForeignAccountDefault()
-#: The income sources of the entries the U.S. adds for a U.S. person (all ordinary, in December).
-PFIC_SOURCE = "pfic_mark_to_market"
-GROWTH_SOURCE = "foreign_account_growth"
+#: The income source of the exchange gain on repaying a loan, which the U.S. adds for a U.S. person (ordinary, in December).
 FX_GAIN_SOURCE = "foreign_currency_loan_gain"
 #: The sources of the entries the U.S. adds at the year's end (booked in December).
 YEAR_END_SOURCES = frozenset({PFIC_SOURCE, GROWTH_SOURCE, FX_GAIN_SOURCE})
@@ -177,7 +178,7 @@ _PASSIVE_ADDITIONS = YEAR_END_SOURCES
 _PFIC_TYPES = frozenset(
     {IncomeType.QUALIFIED_DIVIDEND, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN}
 )
-_PFIC_SOURCES = frozenset({"dividend", "brokerage_sale"})
+_PFIC_SOURCES = frozenset({"dividend", FUND_SALE_SOURCE})
 #: The election of the foreign earned income exclusion (Form 2555).
 FEIE_ELECTION = "foreign_earned_income_exclusion"
 #: The §6013(g)/(h) election to treat a non-resident alien spouse as a U.S. resident.
@@ -211,8 +212,12 @@ def _holds_us_status(person: Any, year: int, month: int) -> bool:
 
 def _elected_resident(person: Any, year: int) -> bool:
     """Whether a non-resident alien married to a U.S. person is treated as a U.S. person for ``year`` by the
-    §6013(g)/(h) election (:data:`RESIDENT_SPOUSE_ELECTION`, made by either spouse)."""
+    §6013(g)/(h) election (:data:`RESIDENT_SPOUSE_ELECTION`, made by either spouse). It holds for all of the year in which one of
+    them dies (§6013(g)(4)(B))."""
     spouse = getattr(person, "spouse", None)
+    died = getattr(person, "spouse_death_year", None)
+    if spouse is None and died is not None and year <= died:
+        spouse = person.late_spouse
     if spouse is None:
         return False
     if not any(us_election(member, RESIDENT_SPOUSE_ELECTION, year) for member in (person, spouse)):
@@ -221,9 +226,21 @@ def _elected_resident(person: Any, year: int) -> bool:
 
 
 def is_us_person(person: Any, year: int, month: int) -> bool:
-    """Whether ``person`` is taxed by the U.S. on worldwide income in ``year``-``month`` wherever they live: a citizen,
-    a green-card holder, or a spouse under the joint-filing election."""
-    return _holds_us_status(person, year, month) or _elected_resident(person, year)
+    """Whether ``person`` is taxed by the U.S. on worldwide income in ``year``-``month`` (:func:`us_kinds`): a citizen or a
+    green-card holder wherever they live, somebody who lives in the U.S., or a spouse under the joint-filing election."""
+    return us_kinds(person, year)[month - 1] is not NONRESIDENT
+
+
+def ever_us_person(person: Any) -> bool:
+    """Whether ``person`` is a U.S. person in some month, so far as is known now: by a citizenship or a green card, a residence, or
+    the joint-filing election of either spouse."""
+    if any(c.country == US and c.kind in US_PERSON_KINDS for c in person.citizenships):
+        return True
+    if any(place.country == US for _, place in person._residency):
+        return True
+    couple = (person, person.spouse or person.late_spouse)
+    records = [us_record(member) for member in couple if member is not None]
+    return any(term.name == RESIDENT_SPOUSE_ELECTION for one in records if one is not None for term in one.elections)
 
 
 def us_kinds(person: Any, year: int) -> "list[ConnectionKind]":
@@ -417,14 +434,23 @@ class USIncomeView:
         earned_abroad = 0.0
         us_person = self.us_person
         set_aside, rebooked = self.withdrawals() if us_person else (frozenset(), [])
+        sold_from: set[int] = set()
+        if us_person and person.income.lot_sales:
+            sold_from = {id(sale.account) for sale in person.income.lot_sales}
+            sales = foreign_funds.sold(person)
+            rebooked = [*rebooked, *(sale for sale in sales if self.kind_in(sale.month) is not NONRESIDENT)]
         for entry in (*entries, *rebooked) if rebooked else entries:
             if not self.keeps(entry):
                 continue
             month = entry.month if entry.month is not None else person.model.month
             if us_person and entry.source_country not in (None, US):
-                if entry.source in set_aside and not any(entry is r for r in rebooked):
+                as_booked = not any(entry is r for r in rebooked)
+                again = entry.source in set_aside or (
+                    entry.source == FUND_SALE_SOURCE and id(entry.origin) in sold_from
+                )
+                if again and as_booked:
                     continue  # booked again under the U.S. treatment
-                if entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
+                if as_booked and entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
                     entry = replace(entry, income_type=IncomeType.ORDINARY)
                 if self.kind_in(month) is RESIDENT:
                     included = residence_inclusion(US, entry)
@@ -476,11 +502,12 @@ class USIncomeView:
     def foreign_accounts(self) -> "list[tuple[Any, str]]":
         """The person's registered accounts of another country's kinds, each with the source of its U.S.
         treatment (``"treaty"`` or ``"default"``; accounts with no U.S. view are left out)."""
+        from ...cross_border import accounts_of_the_year
         from . import tax_system
 
         year = self.person.model.year
         found = []
-        for account in self.person.registered_accounts:
+        for account in accounts_of_the_year(self.person):
             if account.kind.country == US:
                 continue
             source = tax_system.US_TAX_SYSTEM.treatment_source(account.kind, self.person, year)
@@ -545,28 +572,20 @@ class USIncomeView:
             profile.foreign_pension_basis[key] = share
         return profile.foreign_pension_basis[key]
 
-    def foreign_brokerage(self) -> list:
-        """The person's taxable brokerage accounts outside the U.S. (funds: PFICs for a U.S. person)."""
-        return [a for a in self.person.brokerage_accounts if a.jurisdiction.country != US]
-
-    def pfic_inclusion(self, account: Any) -> float:
-        """The year's mark-to-market inclusion of a foreign fund account (IRC §1296), in dollars: the change in its
-        unrealized gain since the last year's end (its value at this month's rate less its dollar basis: each lot's
-        cost at the rate of the month it was bought, the run's first month for a lot bought before the run), a loss
-        only up to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary income too,
-        so the year's total is the fund's return."""
-        from ...cross_border import LotBasis
-
-        profile = us_profile(self.person)
-        model = self.person.model
-        unrealized = account.balance - account.cost_basis
-        if account.currency != US_TAX_CURRENCY:
-            value = model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
-            unrealized = value - LotBasis(US_TAX_CURRENCY).cost(account)
-        change = unrealized - profile.pfic_unrealized.get(account.unique_id, 0.0)
-        if change < 0:
-            change = max(change, -profile.pfic_inclusions.get(account.unique_id, 0.0))
-        return change
+    def foreign_brokerage(self) -> "list[tuple[Any, float]]":
+        """The taxable brokerage accounts outside the U.S. the person owns, each with their share of it (funds: PFICs for a
+        U.S. person): their own, and half of one held jointly, whichever owner it is titled to."""
+        person = self.person
+        if person.is_deceased:
+            return []  # the last return has the sales alone (foreign_funds.leave)
+        titled = person.brokerage_accounts
+        accounts = person.model.registries.brokerage_accounts.get_all_items()
+        joint = [a for a in accounts if a.joint_owner is person and not any(a is mine for mine in titled)]
+        return [
+            (account, sum(share for owner, share in account.income_owners() if owner is person))
+            for account in (*titled, *joint)
+            if account.jurisdiction.country != US
+        ]
 
     def fx_gains(self) -> "list[float]":
         """The year's exchange gains, in dollars, on repaying each of the person's loans in another currency
@@ -603,10 +622,10 @@ class USIncomeView:
 
         model = self.person.model
         added = []
-        for account in self.foreign_brokerage():
-            inclusion = self.pfic_inclusion(account)
-            if inclusion:
-                added.append(_december(inclusion, PFIC_SOURCE, account.jurisdiction.country))
+        for account, share in self.foreign_brokerage():
+            included = foreign_funds.inclusion(account, self.person, share)
+            if included:
+                added.append(_december(included, PFIC_SOURCE, account.jurisdiction.country))
         for account, source in self.foreign_accounts():
             if source != "default":
                 continue
@@ -621,16 +640,11 @@ class USIncomeView:
         return added
 
     def record(self) -> None:
-        """Write the settled year's foreign fund state: each fund's unrealized gain taxed so far and its net
-        inclusions."""
+        """Move the marks of the person's foreign funds by the settled year's inclusions."""
         if not self.us_person:
             return
-        profile = us_profile(self.person)
-        for account in self.foreign_brokerage():
-            inclusion = self.pfic_inclusion(account)
-            key = account.unique_id
-            profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion
-            profile.pfic_inclusions[key] = profile.pfic_inclusions.get(key, 0.0) + inclusion
+        for account, share in self.foreign_brokerage():
+            foreign_funds.record(account, self.person, share)
         for account, source in self.foreign_accounts():
             if source == "treaty":
                 self.excluded_basis_share(account)
@@ -680,7 +694,7 @@ def us_category(entry: IncomeEntry) -> str:
     loan's exchange gain) and a foreign fund's sale as capital gains."""
     if entry.source in _PASSIVE_ADDITIONS:
         return "dividends"
-    if entry.source == "brokerage_sale" and entry.income_type is IncomeType.ORDINARY:
+    if entry.source == FUND_SALE_SOURCE and entry.income_type is IncomeType.ORDINARY:
         return "capital_gains"
     return income_category(entry)
 
@@ -749,6 +763,66 @@ class USReturnAbroad:
                 category = us_category(entry)
                 income[category] = income.get(category, 0.0) + entry.amount
         return income
+
+    @contextmanager
+    def with_foreign_sale(self, sale: "list[tuple[Any, IncomeEntry]]"):
+        """The previewed ``sale`` (long- and short-term gain entries, in dollars) with what it takes from the members'
+        foreign funds booked while the context lasts, as settlement will find it: the gain on each lot sold on its owners'
+        ledgers, and the fund's lots and balance without what is sold, whose gain its mark-to-market inclusion then no
+        longer has. Gives the entries for the rest of the sale: each member's share of the gains the return sees
+        (:meth:`USIncomeView.keeps`). A return that sees all of a sale without a foreign fund gets ``sale`` itself."""
+        from ...cross_border.accounts import ProspectiveSale
+        from ...tax.income import preserved_income
+
+        sales = {id(entry.origin): entry.origin for _, entry in sale if isinstance(entry.origin, ProspectiveSale)}
+        parts = [part for one in sales.values() for part in one.parts()]
+        views = {id(view.person): view for view in self.views()}
+        funds = {id(a) for view in views.values() if view.us_person for a, _ in view.foreign_brokerage()}
+
+        def sees(owner: Any, account: Any) -> bool:
+            view, country = views.get(id(owner)), account.jurisdiction.country
+            return view is None or view.keeps(
+                IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, 0.0, source_country=country)
+            )
+
+        mine = [
+            [(owner, share) for owner, share in account.income_owners() if owner in self.unit.members]
+            for account, _ in parts
+        ]
+        if not any(
+            id(account) in funds or not all(sees(owner, account) for owner, _ in owners)
+            for (account, _), owners in zip(parts, mine, strict=True)
+        ):
+            yield sale
+            return
+        fx = self.unit.members[0].model.fx
+        rest: list[tuple[Any, IncomeEntry]] = []
+        held = []
+        owners = {id(who): who for account, _ in parts for who, _ in account.income_owners()}
+        with preserved_income([*self.unit.members, *(o for o in owners.values() if o not in self.unit.members)]):
+            try:
+                for (account, amount), ours in zip(parts, mine, strict=True):
+                    kinds = (IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN)
+                    gains = list(zip(kinds, account.preview_gain(amount), strict=True))
+                    if id(account) in funds:
+                        for kind, gain in gains:
+                            if gain:
+                                account.add_income(kind, gain, source=FUND_SALE_SOURCE)
+                        account.note_sale(amount)
+                        held.append((account, account.lots, account.balance))
+                        account.lots = account.lots_after(amount)
+                        account.balance -= amount
+                        continue
+                    for owner, share in ours:
+                        if not sees(owner, account):
+                            continue
+                        for kind, gain in gains:
+                            dollars = fx.convert(gain * share, account.currency, US_TAX_CURRENCY)
+                            rest.append((owner, IncomeEntry(kind, dollars, currency=US_TAX_CURRENCY)))
+                yield rest
+            finally:
+                for account, lots, balance in reversed(held):
+                    account.lots, account.balance = lots, balance
 
     def by_source(self) -> "dict[tuple[str, str], float]":
         """The return's income by ``(income category, source country)``, in dollars (the exclusion out)."""
@@ -859,6 +933,21 @@ class USReturnAbroad:
             US_FOREIGN_TAX_CREDIT.record(us_profile(self.unit.members[0]), year, self.credit)
         for view in self.views():
             view.record()
+
+    def recorded_once(self, record: "Callable[[], None]") -> "Callable[[], None]":
+        """``record``, which writes the return's yearly stats, without the capital gains of a member who lived abroad in the
+        year when their residence country's return has reported some (``Person.stat_capital_gains``): the two returns
+        have the same gains, and this one has a foreign fund's as ordinary income."""
+
+        def recorded() -> None:
+            abroad = [view.person for view in self.views() if view.crosses]
+            holders = [who for member in abroad for who in (member, member.settled_by) if who is not None]
+            reported = [(who, who.stat_capital_gains) for who in holders if who.stat_capital_gains]
+            record()
+            for who, gains in reported:
+                who.stat_capital_gains = gains
+
+        return recorded
 
     def finish(self, taxes: Any) -> None:
         """Add the non-resident months' FDAP tax to the federal tax as an additional tax (after the credits, which

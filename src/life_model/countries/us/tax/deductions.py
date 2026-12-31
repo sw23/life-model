@@ -209,7 +209,10 @@ def _property_carryforwards(member: "Person") -> list:
 
 
 def _gifts(members: "list[Person]") -> tuple[float, float, float]:
-    """``(cash, cash to public charities, long-term property at FMV)`` given this year, in dollars."""
+    """``(cash, cash to public charities, long-term property)`` given this year, in dollars: the property at its fair market value, but
+    shares of a foreign fund at their adjusted basis, if less (:func:`~life_model.countries.us.foreign_funds.deductible`)."""
+    from ..foreign_funds import deductible, is_foreign_fund
+
     cash = sum(_charitable_deductions(member) for member in members)
     public = 0.0
     prop = 0.0
@@ -221,6 +224,11 @@ def _gifts(members: "list[Person]") -> tuple[float, float, float]:
             given = getattr(donation, "get_property_deduction_amount", lambda: 0.0)()
             if given:  # (none for a gift to somebody who is no charity)
                 prop += booked_in_dollars(model, given, getattr(donation, "property_by_currency", None))
+                for owner, gift in getattr(donation, "shares_given", ()):
+                    if is_foreign_fund(gift.account):
+                        value = sum(lot.value for lot, _ in gift.lots) * gift.share
+                        prop += deductible(owner, gift) - in_dollars(model, value, gift.account.currency)
+                prop = max(0.0, prop)
     return cash, public, prop
 
 
