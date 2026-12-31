@@ -769,9 +769,9 @@ class _Extractor:
         signon_schedule = _pcts(plan.signon_schedule)
         signon = 0.0
         signon_grant = None
-        if self.model.year == plan.start_year:
-            # The sign-on grant: issued in the plan's first year and not yet vesting (existing grants were
-            # given their pre-start vests).
+        if self.model.year <= plan.start_year:
+            # The sign-on grant: issued in the plan's first year (still to come for a job that starts later) and not yet
+            # vesting (existing grants were given their pre-start vests).
             signon_grant = next(
                 (g for g in reversed(plan.grants) if g.grant_year == plan.start_year and g.vested_through_year is None),
                 None,

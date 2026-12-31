@@ -198,6 +198,19 @@ class TestStockPlanPrice(unittest.TestCase):
                 for y, amount in found.items():
                     self.assertAlmostEqual(amount, expected[y], delta=0.05, msg=str(y))
 
+    def test_a_sign_on_grant_is_saved_as_one_until_it_is_made(self):
+        plan = StockPlan(_job(job_start=2028), signon_value=40000, growth_pct=10)
+        for months in range(36):
+            with self.subTest(year=plan.model.year, month=plan.model.month):
+                (person,) = spec_from_model(plan.model).people
+                saved = person.jobs[0].stock_plan
+                if months <= 24:  # through January 2028, the month it is made in
+                    self.assertEqual((saved.signon_value, saved.existing_grants), (40000, None))
+                else:
+                    self.assertEqual(saved.signon_value, 0)
+                    self.assertEqual([(g.grant_year, g.value) for g in saved.existing_grants], [(2028, 40000)])
+            plan.model.step()
+
 
 if __name__ == "__main__":
     unittest.main()
