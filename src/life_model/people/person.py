@@ -25,6 +25,8 @@ from .types import GenderAtBirth, MortalityMode
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from ..account.bank import BankAccount
+    from ..account.brokerage import BrokerageAccount
     from ..dependents.child import Child
 
 
@@ -1548,15 +1550,21 @@ class Person(LifeModelAgent):
             max_reduction=max_reduction,
         )
 
-    def draw_reserves(self, amount: float, *, max_reduction: float | None = None) -> float:
+    def draw_reserves(
+        self,
+        amount: float,
+        *,
+        max_reduction: float | None = None,
+        accounts: "list[tuple[BankAccount, float]] | None" = None,
+    ) -> float:
         """Move up to ``amount`` from emergency reserves into the primary bank: reserve bank accounts
-        first, then reserve fixed-income holdings. Returns the cash raised."""
+        first, then reserve fixed-income holdings. Returns the cash raised. ``accounts``: the bank accounts to draw instead
+        of this person's, in order, each with the most to take from it."""
         primary = self.primary_bank_account
-        reserves = [
-            a for a in self.bank_accounts if getattr(a, "reserve", False) and a.balance > 0 and a is not primary
-        ]
+        if accounts is None:
+            accounts = [(a, a.balance) for a in self.bank_accounts if getattr(a, "reserve", False)]
         raised = self._draw_to_bank(
-            [(a, a.withdraw) for a in reserves],
+            [(a, partial(_withdraw_at_most, a, most)) for a, most in accounts if most > 0 and a is not primary],
             amount,
             FlowKind.TRANSFER,
             "reserve draw",
@@ -1567,8 +1575,11 @@ class Person(LifeModelAgent):
             raised += self.redeem_fixed_income(amount - raised, reserve=True, max_reduction=remaining_reduction)
         return raised
 
-    def withdraw_from_brokerage_accounts(self, amount: float) -> float:
-        """Withdraws money from brokerage accounts into the bank account.
+    def withdraw_from_brokerage_accounts(
+        self, amount: float, *, accounts: "list[tuple[BrokerageAccount, float]] | None" = None
+    ) -> float:
+        """Withdraws money from brokerage accounts into the bank account: this person's in order, or ``accounts``, each
+        with the most to take from it.
 
         Accounts are looped explicitly rather than through ``_withdraw_sequence`` because each
         account posts its own realized capital gains to the income ledger from its own tax lots;
@@ -1577,8 +1588,12 @@ class Person(LifeModelAgent):
         Returns:
             float: Amount actually withdrawn.
         """
+        if accounts is None:
+            draws: list = [(account, account.withdraw) for account in self.brokerage_accounts]
+        else:
+            draws = [(account, partial(_withdraw_at_most, account, most)) for account, most in accounts]
         return self._draw_to_bank(
-            [(account, account.withdraw) for account in self.brokerage_accounts],
+            draws,
             amount,
             FlowKind.SALE,
             "brokerage sale",
@@ -2964,6 +2979,10 @@ class Person(LifeModelAgent):
         self._tax_of_last_year = self.stat_taxes_paid
         for record in self._records():
             record.on_year_end()
+
+
+def _withdraw_at_most(account, most: float, amount: float) -> float:
+    return account.withdraw(min(amount, most))
 
 
 def _line_terms(line: "SpendingLine") -> tuple:

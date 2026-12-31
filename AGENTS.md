@@ -114,10 +114,14 @@ match looks harmless, ask the owner.
   build order decides nothing but which one money without a named destination goes to (`PersonRegistry.first`); optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
-  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). In December, payment units whose sale can book a
-  gain on another unit's return (the title holders of a joint brokerage account) settle first
-  (`PaymentUnit.in_settlement_order`). Settlement is order-independent:
-  `tests/test_construction_order.py` builds households in shuffled construction orders and requires
+  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Payment units that can use the same account
+  (a couple who pay separately, with a joint bank or brokerage account or reserve) take the waterfall's steps together
+  (`people/shared_settlement.py`): before each step a joint account is divided by what each still needs beyond their own
+  money, so neither borrows or draws an IRA while there is money in it, and in December their sales are sized together,
+  because each books half of a joint account's gain on the other's return. `Person.cash` (money of somebody without a
+  bank account) pays like a bank account. Settlement is order-independent:
+  `tests/test_construction_order.py`, `tests/test_like_accounts_order.py` and
+  `tests/test_couples_who_pay_separately.py` build households in shuffled construction orders and require
   identical frames.
 - **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
   waterfall sizes against; the return-level rules live in `countries/us/tax/`: `household.py` (deduction choice

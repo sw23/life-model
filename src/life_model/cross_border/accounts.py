@@ -156,22 +156,31 @@ class ProspectiveSale:
 
     person: Any
     amount: float
+    #: The accounts the sale takes, in order, each with the most to take from it (None: all of the person's).
+    accounts: "list[tuple[Any, float]] | None" = None
+    #: Whether ``accounts`` has just what is sold from each.
+    exact: bool = False
 
     def parts(self) -> "list[tuple[Any, float]]":
         """``(account, amount)`` as the sale takes them (``Person.withdraw_from_brokerage_accounts``), each in the account's
         currency: in a multi-currency model the accounts in the bank's currency come first, and any other gives what converts
         into the money still wanted."""
         person, model = self.person, self.person.model
-        accounts, ledger, bank = list(person.brokerage_accounts), model.ledger, person.cash_destination
+        if self.exact:
+            return list(self.accounts or ())
+        ledger, bank = model.ledger, person.cash_destination
+        limits = self.accounts
+        if limits is None:
+            limits = [(account, account.balance) for account in person.brokerage_accounts]
         converting = model.multi_currency
         if converting:
             home = ledger.currency_of(bank)
-            accounts.sort(key=lambda account: (ledger.currency_of(account) or home) != home)
+            limits = sorted(limits, key=lambda one: (ledger.currency_of(one[0]) or home) != home)
         parts, remaining = [], self.amount
-        for account in accounts:
+        for account, most in limits:
             if remaining <= 0:
                 break
-            take = min(ledger.source_amount_for(remaining, account, bank) if converting else remaining, account.balance)
+            take = min(ledger.source_amount_for(remaining, account, bank) if converting else remaining, most)
             if take > 0:
                 parts.append((account, take))
                 remaining -= ledger.received_for(take, account, bank) if converting else take
