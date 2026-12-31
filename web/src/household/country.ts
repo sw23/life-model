@@ -86,13 +86,15 @@ const withParts = (event: LifeEvent, change: (part: object) => object): LifeEven
 function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
   const here = <T extends object>(item: T) => without(item, [...foreign.fields, ...PLACE]);
+  const account = (item: Account) =>
+    Array.isArray(item.lots) ? { ...here(item), lots: item.lots.map((lot: object) => without(lot, foreign.fields)) } : here(item);
   const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind)).map(here);
   return merge(without(person, foreign.fields), {
     residency: undefined,
     prior_residence: undefined,
     public_pensions: undefined,
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
-    accounts: person.accounts?.filter((account) => !foreign.isAccount(account)).map(here),
+    accounts: person.accounts?.filter((item) => !foreign.isAccount(item)).map(account),
     insurance: insurance?.length ? insurance : undefined,
     jobs: person.jobs?.map(here),
     debts: person.debts?.map(here),
