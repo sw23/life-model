@@ -103,13 +103,16 @@ class TestFieldsGivenBothWays(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(MigrationError, f"{name} is given.*keep one"):
                 migrate_data(_person(**fields))
 
-    def test_the_buyers_block_of_a_home_replaces_no_block_of_the_event(self):
+    def test_the_buyers_block_of_a_home_joins_that_of_the_event(self):
         data = _person()
         home = {"kind": "home", "id": "h", "purchase_price": 300000, "expenses": {}}
         event = {"action": "buy_home", "person": "alex", "at": {"year": 2026}, "home": home}
         home["canada"] = {"first_time_buyer": True}
         data["events"] = [{**event, "canada": {"municipality": "Toronto"}}]
-        with self.assertRaisesRegex(MigrationError, "canada is given.*keep one"):
+        both = {"municipality": "Toronto", "first_time_buyer": True}
+        self.assertEqual(migrate_data(data)[0]["events"][0]["canada"], both)
+        data["events"][0]["canada"] = {"first_time_buyer": False}
+        with self.assertRaisesRegex(MigrationError, "canada.first_time_buyer is given.*keep one"):
             migrate_data(data)
 
     def test_an_agreement_of_the_job_is_kept(self):

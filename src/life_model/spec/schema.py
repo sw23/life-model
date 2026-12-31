@@ -58,6 +58,7 @@ NYS_KEY = "x-not-yet-supported"
 UNIT_KEY = "x-unit"
 CORE_KEY = "x-core"
 ABOVE_ONE_KEY = "x-typical-above-one"
+DOUBTFUL_ONE_KEY = "x-doubtful-one"
 
 
 def spec_field(
@@ -68,6 +69,7 @@ def spec_field(
     core: str | None = None,
     not_yet_supported: str | None = None,
     typical_above_one: bool = False,
+    doubtful_one: bool = False,
     **kwargs: Any,
 ) -> Any:
     """A ``pydantic.Field`` carrying the spec metadata (unit, core mapping, support status).
@@ -85,6 +87,8 @@ def spec_field(
             for the field while the marker is present.
         typical_above_one: For ``_pct`` fields whose real-world values are normally above 1
             (growth, contribution, interest rates): a value in ``(0, 1)`` triggers a warning.
+        doubtful_one: With ``typical_above_one``, for a share that is normally all of something: 1 triggers the
+            warning too, as it can be meant as 100%.
     """
     extra: dict[str, Any] = {}
     if unit is not None:
@@ -96,6 +100,8 @@ def spec_field(
         description = f"{description} NOT YET SUPPORTED ({not_yet_supported}): rejected by the validator."
     if typical_above_one:
         extra[ABOVE_ONE_KEY] = True
+    if doubtful_one:
+        extra[DOUBTFUL_ONE_KEY] = True
     return Field(default, description=description, json_schema_extra=extra or None, **kwargs)
 
 
@@ -2593,7 +2599,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property",)
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2627,11 +2633,13 @@ class Home(SpecModel):
         unit="money",
         core="Home.cost_basis",
     )
-    purchase_year: Year | None = spec_field(
+    purchase_year: Year | YearMonth | None = spec_field(
         None,
-        description="Year purchased: a sale less than two years later gets no Section 121 exclusion (unset for a "
-        "home owned before the start: the test passes). For a home that becomes the main one later, the gain is divided "
-        "by the time since then (unset: since the start).",
+        description="Year purchased, or its YYYY-MM month (a year alone counts from January). Give the month of a home "
+        "bought in the last few years. In the U.S. a sale less than two years later gets no Section 121 exclusion (unset for a "
+        "home owned before the start: the test passes), and for a home that becomes the main one later, the gain is divided "
+        "by the time since then (unset: since the start). In Canada a home sold within twelve months of its purchase has no "
+        "exemption. The home of a buy_home event is bought in the event's month: leave this out there.",
         unit="year",
         core="Home.purchase_year",
     )
@@ -2650,6 +2658,15 @@ class Home(SpecModel):
         "community_property) at the start, or when they bought it in the run. Set it for a home in another state than "
         "the one they lived in.",
         core="Home.community_property",
+    )
+    inherited_from: Literal["late_spouse", "other"] | None = spec_field(
+        None,
+        description="Who left this person the home at their death. In the U.S. a gain on it is then long-term, however soon "
+        "it is sold. 'other': somebody other than a spouse; purchase_year is the month of that death, cost_basis the value "
+        "then, and joint: false says that it is not a spouse's too. 'late_spouse': a spouse whose own it was, or with whom it "
+        "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
+        "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
+        core="Home.inherited_from",
     )
 
     @model_validator(mode="after")
@@ -3895,11 +3912,16 @@ class HomeCashFunding(SpecModel):
         "monthly", description="Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent)."
     )
     term_years: int = spec_field(description="Mortgage amortization in years.", unit="years", ge=1)
-    down_payment_fraction: float = spec_field(
-        1.0, description="Share of available cash to put down after costs and retained cash (0 to 1).", ge=0, le=1
+    cash_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
+        100.0,
+        description="Percent of the bank cash left after the closing costs, cash_floor and the year's unpaid tax to put "
+        "down (not a percent of the price). minimum_down_payment is put down in any case.",
+        unit="percent",
+        typical_above_one=True,
+        doubtful_one=True,
     )
     extra_down_payment: ClosingMoney = spec_field(
-        0.0, description="Cash to add to the chosen share, subject to available funds.", unit="money"
+        0.0, description="Cash to put down on top of cash_pct, subject to available funds.", unit="money"
     )
     pmi: bool = spec_field(
         True,
@@ -4271,8 +4293,12 @@ class MortgagePrepaymentEvent(EventBase):
 
     action: Literal["prepay_mortgage"]
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
-    cash_fraction: float = spec_field(
-        1.0, description="Fraction of cash above the tax holdback and floor to pay, from zero to one.", ge=0, le=1
+    cash_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
+        100.0,
+        description="Percent of the bank cash above the tax holdback and cash_floor to pay.",
+        unit="percent",
+        typical_above_one=True,
+        doubtful_one=True,
     )
     cash_floor: NonNegativeMoney = spec_field(
         0.0, description="Spendable cash to retain in addition to the tax holdback.", unit="money", allow_inf_nan=False

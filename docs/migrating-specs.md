@@ -32,7 +32,9 @@ life-model validate my-models/household.yaml
   `purchase: true`, and a purchase whose price was not all paid for. Every shipped example and golden household gives
   identical output in both formats.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
-- A file that is already in format 2 is left as it is, so running the command twice is safe.
+- A file that is already in format 2 is left as it is, so running the command twice is safe. One that the web app or a
+  development version of 0.7.0 wrote before the release can have a few fields under earlier names, and the command moves those
+  too: see [Files from before the release](#files-from-before-the-release).
 
 A format 1 file is refused with the error `outdated_spec` until it is migrated. So is a spec with no `spec_version` that
 uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `newer_spec`:
@@ -59,7 +61,7 @@ list, `<<: [*a, *b]`.
 | `us.healthcare`, `us.roth_conversion` | The same field, directly on the person |
 | `us.widowed_year`, `us.estimated_payments`, `us.self_employment` | As in the next table |
 
-`jobs[].canada` and `housing[].canada` are unchanged.
+`jobs[].canada` is unchanged.
 
 **Everything else:**
 
@@ -77,7 +79,10 @@ list, `<<: [*a, *b]`.
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
 | `housing[]` with `purchase: true` | A `buy_home` event in the first month |
 | `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |
-| `home.canada.first_time_buyer` of a `buy_home` event | `canada.first_time_buyer` of the event |
+| `home.canada` of a `buy_home` event (`first_time_buyer`, `municipality`) | The same fields in the `canada` block of the event |
+| `housing[].canada` of a home already owned | Gone: it set nothing |
+| `cash_funding.down_payment_fraction: 0.5` of a `buy_home` event | `cash_funding.cash_pct: 50` |
+| `cash_fraction: 0.5` of a `prepay_mortgage` event | `cash_pct: 50` |
 | `down_payment`, `closing_cost_pct` and `purchase: false` of a home already owned | Gone: they set nothing |
 | `jobs[].stock_plan.espp_*` | `jobs[].espp`, without the prefix |
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
@@ -304,7 +309,26 @@ events:
 ```
 
 A home in `housing` is one the person already owns, so what it once cost to buy is not asked. `purchase_price` and
-`purchase_year` stay on the home: mortgage insurance and the tax on a sale depend on them.
+`purchase_year` stay on the home: mortgage insurance and the tax on a sale depend on them. `purchase_year` can now have the
+month too, `2024-11`, and a year alone still counts from January. Give the month of a home bought in the last few years: with
+`2024` for one bought in November 2024 and sold in May 2026, the U.S. exclusion takes 18 months for more than two years.
+
+**How much of the cash goes in** is a percent, like every rate of a spec. It is a percent of the cash that is left, not of the
+price:
+
+```yaml
+# Format 1
+events:
+  - {action: buy_home, ..., cash_funding: {cash_floor: 20000, down_payment_fraction: 0.35, ...}}
+  - {action: prepay_mortgage, ..., cash_floor: 5000, cash_fraction: 0.5}
+
+# Format 2
+events:
+  - {action: buy_home, ..., cash_funding: {cash_floor: 20000, cash_pct: 35, ...}}
+  - {action: prepay_mortgage, ..., cash_floor: 5000, cash_pct: 50}
+```
+
+**A municipality** (`canada.municipality: Toronto`) is on the purchase, whose land transfer tax it decides.
 
 **Results can change for a home with `purchase: true`.** Format 1 paid for it while the household was still being set
 up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
@@ -461,6 +485,44 @@ Each kind of policy now takes only its own fields: `oop_max_annual`, `coinsuranc
 the benefit percentage and end age for `disability`, the benefit growth and lifetime maximum for `ltc`. Format 1 accepted
 any of them on any policy and ignored the ones that did not apply. The script drops those, and lists each one: check
 that it was not meant for another policy.
+
+### Files from before the release
+
+Format 2 changed a little before 0.7.0 was released. A file with `spec_version: 2` from the web app or from a development version
+can have these fields under their earlier names. `life-model migrate` moves them, and the web app does it when it opens such a
+household, from a file or as it was saved in the browser.
+
+| Earlier | Now |
+|---|---|
+| `canada.home_purchases[]` with `home` and `month` | The month in that home's `purchase_year` |
+| `accounts[].canada.last_lived_in_own_home` | `canada.last_lived_in_own_home[]` with `person` and `year` |
+| `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
+| `housing[].canada` | Gone: it set nothing |
+| `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
+
+```yaml
+# Earlier
+people:
+  - id: alex
+    accounts:
+      - {kind: tfsa, country: CA, balance: 20000, canada: {last_lived_in_own_home: 2023}}
+    housing:
+      - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025, expenses: {property_tax_pct: 1}}
+canada:
+  home_purchases: [{home: house, month: 2025-11}]
+
+# Now
+people:
+  - id: alex
+    accounts:
+      - {kind: tfsa, country: CA, balance: 20000}
+    housing:
+      - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025-11, expenses: {property_tax_pct: 1}}
+canada:
+  last_lived_in_own_home: [{person: alex, year: 2023}]
+```
+
+Each person who owned a home that was sold before the run now has an entry, with or without a registered account.
 
 ## What to update by hand
 
