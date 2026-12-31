@@ -1685,7 +1685,7 @@ Buy a home: the down payment and closing costs are paid from the household's acc
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"buy_home"` |  | **required** |  |  |
 | `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
-| `down_payment` | number | money | `0.0` | `HomePurchase.down_payment` | Down payment. |
+| `down_payment` | number (optional) | money | — | `HomePurchase.down_payment` | Down payment, in the home's currency: with the mortgage it adds up to the price. Unset: the price less the mortgage, so all of it without one. |
 | `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada, and not by the U.S. too, they join the home's cost: leave out prepaid property tax and the costs of the mortgage. |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
 | `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |

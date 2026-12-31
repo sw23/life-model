@@ -28,8 +28,9 @@ life-model validate my-models/household.yaml
 - Comments and layout are kept: a comment moves with the field it is on. The script checks that the edited text reads
   back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), it
   writes the file out again without comments, and says so.
-- The migration does not change results, with one exception: a home with `purchase: true`
-  (see "Buying a home" below). Every shipped example and golden household gives identical output in both formats.
+- The migration does not change results, with two exceptions, both under "Buying a home" below: a home with
+  `purchase: true`, and a purchase whose price was not all paid for. Every shipped example and golden household gives
+  identical output in both formats.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
 - A file that is already in format 2 is left as it is, so running the command twice is safe.
 
@@ -303,6 +304,12 @@ A home in `housing` is one the person already owns, so what it once cost to buy 
 **Results can change for a home with `purchase: true`.** Format 1 paid for it while the household was still being set
 up, before the spouse's accounts were there, so it could draw on the buyer's retirement account, with its tax and
 penalty, while the spouse had cash. The event pays from the accounts of both.
+
+**The whole price is paid.** Format 1 took a `down_payment` that was not given as 0, and what the mortgage and the down
+payment did not cover of the price cost nothing: a $400,000 home with neither was free. In format 2 a `buy_home` event
+without a `down_payment` pays the price less the mortgage. The script leaves out a `down_payment` of 0. It keeps any other,
+and the validator then refuses the file when the two do not add up to the price (`purchase_price_not_covered`) and says what
+would: correct the down payment or the mortgage.
 
 The script stops when a HELOC or a bridge line in `debts` is on a home with `purchase: true`: the line cannot come
 before the home. Write the home as already owned, without `purchase`, and lower the bank balance by what was paid.

@@ -3907,8 +3907,12 @@ class BuyHomeEvent(EventBase):
 
     action: Literal["buy_home"]
     home: Home = spec_field(description="The home bought, with the mortgage that pays for the rest of the price.")
-    down_payment: NonNegativeMoney = spec_field(
-        0.0, description="Down payment.", unit="money", core="HomePurchase.down_payment"
+    down_payment: NonNegativeMoney | None = spec_field(
+        None,
+        description="Down payment, in the home's currency: with the mortgage it adds up to the price. Unset: the price "
+        "less the mortgage, so all of it without one.",
+        unit="money",
+        core="HomePurchase.down_payment",
     )
     closing_cost_pct: NonNegativePercent | None = spec_field(
         None,

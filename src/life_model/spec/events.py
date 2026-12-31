@@ -55,6 +55,7 @@ from ..lifeevents import LifeEvent
 from ..model import Event
 from . import fragments
 from . import schema as s
+from .loans import down_payment
 from .residence import household_default, residence_country, residences
 
 if TYPE_CHECKING:
@@ -563,7 +564,9 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
         if home.id is not None:
             builder.built.skipped_homes.add(home.id)
         return
-    purchase = HomePurchase(down_payment=event.down_payment, closing_cost_pct=event.closing_cost_pct)
+    # (None: the mortgage's terms are too few, which building it below refuses.)
+    paid = 0.0 if cash_funding is not None else down_payment(event, (builder.model.year, builder.model.month)) or 0.0
+    purchase = HomePurchase(down_payment=paid, closing_cost_pct=event.closing_cost_pct)
     builder.deliver_item_blocks(event, purchase)
     if cash_funding is not None:
         from ..housing.closing import ClosingShortfall, cash_funded_down_payment, closing_transfer_tax

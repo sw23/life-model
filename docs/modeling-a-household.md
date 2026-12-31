@@ -143,7 +143,8 @@ bank's surviving owner funds it. The validator warns (`release_after_run`) when 
 after the run ends.
 
 A home in `housing` is already owned. To buy one, even in the first month, use a `buy_home` event: the `home` with its
-`mortgage`, the `down_payment` and the `closing_cost_pct`. The mortgage's first payment is in the month after the
+`mortgage`, the `down_payment` and the `closing_cost_pct`. The mortgage and the down payment add up to the price; without a
+`down_payment` the household pays the price less the mortgage. The mortgage's first payment is in the month after the
 purchase.
 
 In the year of a purchase or a sale, the U.S. return deducts the mortgage interest and the property tax of the months the
@@ -212,7 +213,8 @@ so in those later years the deduction can be too large on a balance over $750,00
 
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
-loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.
+loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote), `term_years`, and `pmi: false` or
+`pmi_monthly` when the lender's quote says so.
 The required down payment, the larger of the minimum and the price above the mortgage limit, can
 use all bank cash above the costs and floor. `down_payment_fraction` and `extra_down_payment` add
 an optional share from cash left after the year's unpaid tax. The mortgage covers the rest of the

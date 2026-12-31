@@ -13,7 +13,8 @@ so households written in Python get them as well.
 Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 
 Errors (the builder refuses to build): schema errors, unknown state pack, person without a bank
-account, negative balance, event before the start year, ``retirement_age < age`` for a person who
+account, negative balance, a home purchase whose price the mortgage and the down payment do not cover, event before the
+start year, ``retirement_age < age`` for a person who
 still has a job, Social Security claim age below 62, a ``not_yet_supported`` field set, duplicate
 ids and dangling references.
 
@@ -30,7 +31,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -63,6 +64,9 @@ from .residence import (
     residences,
 )
 
+if TYPE_CHECKING:
+    from ..debt.terms import LoanTerms
+
 Level = Literal["error", "warning"]
 ERROR: Level = "error"
 WARNING: Level = "warning"
@@ -88,6 +92,8 @@ ADULT_AGE = 18
 MORTGAGE_BALANCE_TOLERANCE = 0.15
 #: Relative difference between an entered payment and the computed P&I payment that warns.
 MORTGAGE_PAYMENT_TOLERANCE = 0.05
+#: How far, in units of the home's currency, a mortgage and a stated down payment may be from the price (cents left out).
+PURCHASE_PRICE_TOLERANCE = 1.0
 #: Bank account names/types that look like a stand-in for a fixed-income holding.
 _BOND_LIKE = re.compile(r"\b(bonds?|treasur(y|ies)|t-?bills?|cds?|certificates?|i-?bonds?)\b", re.IGNORECASE)
 #: The core account kinds a savings sweep moves cash into (a country's kind takes a sweep when its rules take cash
@@ -2320,50 +2326,30 @@ class _SpecChecker:
         path: str,
         *,
         as_of: tuple[int, int] | None = None,
-        rate_pct: float | None = None,
         currency: str | None = None,
-    ) -> bool:
+    ) -> "LoanTerms | None":
         """Resolve a loan's statement inputs like the builder does; an inconsistency is an error naming the
-        field, with its amounts in ``currency`` (the loan's). Returns True when the loan resolved."""
-        from ..debt.terms import LoanTermsError, resolve_loan_terms
+        field, with its amounts in ``currency`` (the loan's). Returns the terms, or None after an error."""
+        from ..debt.terms import LoanTermsError
+        from .loans import loan_terms
 
-        payment = m.payment_monthly
         escrow = getattr(m, "escrow_monthly", None)
-        if escrow is not None and payment is not None:
-            if escrow > payment:
-                self.error(
-                    f"{path}.escrow_monthly", "escrow is larger than the payment it is part of.", code="loan_terms"
-                )
-                return False
-            payment -= escrow
-        term = m.term_months if m.term_months is not None else (None if m.term_years is None else m.term_years * 12)
+        if escrow is not None and m.payment_monthly is not None and escrow > m.payment_monthly:
+            self.error(f"{path}.escrow_monthly", "escrow is larger than the payment it is part of.", code="loan_terms")
+            return None
         try:
-            resolve_loan_terms(
-                rate_pct=m.rate_pct if rate_pct is None else rate_pct,
-                as_of=as_of or (self.start, self.start_month),
-                original_amount=m.original_amount,
-                term_months=term,
-                origination=m.origination,
-                payments_made=m.payments_made,
-                remaining_months=m.remaining_months,
-                current_balance=m.balance,
-                monthly_payment=payment,
-                names=_LOAN_FIELD_NAMES,
-                schedule=m.schedule,
-                currency=currency,
-            )
+            return loan_terms(m, as_of or (self.start, self.start_month), currency=currency)
         except LoanTermsError as exc:
             field = exc.field
             message = str(exc).split(": ", 1)[-1]
             self.error(f"{path}.{field}", message, _loan_fix(field, message, m), "loan_terms")
-            return False
-        return True
+            return None
 
     def check_mortgage(
         self, m: s.Mortgage, path: str, *, as_of: tuple[int, int] | None = None, currency: str | None = None
-    ) -> None:
-        """Check a mortgage's terms (:meth:`check_loan`) and whether its payment and balance agree with them; amounts
-        are written in ``currency`` (the mortgage's)."""
+    ) -> "LoanTerms | None":
+        """Check a mortgage's terms (:meth:`check_loan`, which this returns) and whether its payment and balance agree
+        with them; amounts are written in ``currency`` (the mortgage's)."""
         from datetime import date
 
         from ..debt.terms import mortgage_rate_on_monthly_basis
@@ -2379,11 +2365,10 @@ class _SpecChecker:
             except ValueError as error:
                 self.error(f"{path}.prepayment_privilege", str(error))
 
+        terms = self.check_loan(m, path, as_of=as_of, currency=currency)
+        if terms is None or m.original_amount is None or m.term_years is None or m.origination is not None:
+            return terms  # statement inputs: resolved (and checked) above
         rate_pct = mortgage_rate_on_monthly_basis(m.rate_pct, m.rate_compounding)
-        if not self.check_loan(m, path, as_of=as_of, rate_pct=rate_pct, currency=currency):
-            return
-        if m.original_amount is None or m.term_years is None or m.origination is not None:
-            return  # statement inputs: resolved (and checked) above
         # A new loan: its payment is the amortized one, unless the statement's includes escrow.
         payment = _amortized_payment(m.original_amount, rate_pct, m.term_years)
         payment_off = m.payment_monthly is not None and payment > 0 and abs(m.payment_monthly - payment) / payment
@@ -2396,6 +2381,46 @@ class _SpecChecker:
                 "enter principal and interest only, give escrow_monthly, or leave payment_monthly unset.",
                 "mortgage_inconsistent",
             )
+        return terms
+
+    def check_purchase(self, event: s.BuyHomeEvent, path: str, as_of: tuple[int, int]) -> None:
+        """The terms of the mortgage a home is bought with in the month ``as_of``, and that the mortgage and a stated down
+        payment add up to the price (``purchase_price_not_covered``). Bank cash (``cash_funding``) sizes both itself."""
+        if event.cash_funding is not None:
+            return
+        person, price = self.people.get(event.person), event.home.purchase_price
+        currency = None if person is None else self.item_currency(event.home, person)
+        owed = 0.0
+        if event.home.mortgage is not None:
+            terms = self.check_mortgage(event.home.mortgage, f"{path}.home.mortgage", as_of=as_of, currency=currency)
+            if terms is None:
+                return
+            owed = terms.current_balance
+
+        def money(amount: float) -> str:
+            return format_amount(amount, currency)
+
+        if owed > price + PURCHASE_PRICE_TOLERANCE:
+            self.error(
+                f"{path}.home.mortgage",
+                f"the mortgage of {money(owed)} is more than the price of the home, {money(price)}.",
+                "lower the mortgage's original_amount (or balance), or correct purchase_price.",
+                "purchase_price_not_covered",
+            )
+            return
+        down = event.down_payment
+        if down is None or abs(price - owed - down) <= PURCHASE_PRICE_TOLERANCE:
+            return
+        gap = price - owed - down
+        self.error(
+            f"{path}.down_payment",
+            f"the down payment of {money(down)}{f' and the mortgage of {money(owed)} are' if owed else ' is'} "
+            f"{money(abs(gap))} {'less' if gap > 0 else 'more'} than the price of {money(price)}"
+            f"{'' if owed else ', and the home has no mortgage'}.",
+            f"set down_payment to {money(price - owed)}, or leave it out: it is then the price less the mortgage"
+            + (f". Or give the home a mortgage of {money(price - down)}." if down < price else "."),
+            "purchase_price_not_covered",
+        )
 
     # --- marriages and events ---
 
@@ -2687,6 +2712,9 @@ class _SpecChecker:
                 )
             if isinstance(event, s.MarryEvent):
                 self.check_person_ref(event.spouse, f"{path}.spouse")
+            if isinstance(event, s.BuyHomeEvent) and year is not None:
+                first = self.start_month if year == self.start else 1
+                self.check_purchase(event, path, (year, self.event_month(event, by_id) or first))
             if isinstance(event, s.ChangeJobEvent):
                 if event.job is not None and item_ids.get(event.job, (None, None))[1] != "jobs":
                     self.error(f"{path}.job", f"unknown job {event.job!r}", code="unknown_reference")
@@ -2958,19 +2986,6 @@ def _loan_fix(field: str, message: str, loan) -> str:
     if "exceed" in message:
         return "the loan is paid off by the start: remove it, or recheck term_* and origination."
     return "recheck it against the statement (see docs/units-and-conventions.md, loans)."
-
-
-#: Core argument names (as :func:`~life_model.debt.terms.resolve_loan_terms` reports them) to spec fields.
-_LOAN_FIELD_NAMES = {
-    "original_amount": "original_amount",
-    "current_balance": "balance",
-    "monthly_payment": "payment_monthly",
-    "rate_pct": "rate_pct",
-    "term_months": "term_months",
-    "origination": "origination",
-    "payments_made": "payments_made",
-    "remaining_months": "remaining_months",
-}
 
 
 def _event_items(event) -> list[tuple[str, Any]]:

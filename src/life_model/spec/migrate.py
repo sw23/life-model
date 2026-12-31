@@ -905,8 +905,11 @@ def _plan_purchases(data: Mapping) -> "Iterator[_Move]":
         for key, nothing in _PURCHASE_FIELDS.items():
             if key not in home:
                 continue
-            if home[key] is None or home[key] == nothing:
-                yield _drop(path, key, "it is unset" if home[key] is None else f"it is {nothing}, as without it")
+            if home[key] is None:
+                yield _drop(path, key, "it is unset")
+            elif home[key] == nothing:
+                unpaid = "it is 0: without one the event pays the price less the mortgage"
+                yield _drop(path, key, unpaid if bought else "it is 0, as without it")
             elif not bought:
                 yield _drop(path, key, "it was paid before the run, and set nothing")
             elif data["events"][path[1]].get(key) is not None:
@@ -968,7 +971,7 @@ def _plan_start_purchases(data: Mapping) -> "Iterator[_Move]":
         moved = {"purchase", *_PURCHASE_FIELDS}
         kept = {key: value for key, value in home.items() if key not in moved}
         event = {"at": at, "person": person.get("id"), "action": "buy_home", "home": kept}
-        event |= {key: home[key] for key in _PURCHASE_FIELDS if home.get(key) is not None}
+        event |= {key: home[key] for key, nothing in _PURCHASE_FIELDS.items() if home.get(key) not in (None, nothing)}
         for block, fields, own in _buyer_blocks(home):
             event[block] = own
             others = {key: value for key, value in fields.items() if key not in own}
