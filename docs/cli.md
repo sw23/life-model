@@ -282,10 +282,15 @@ claude mcp add life-model -- life-model mcp       # Claude Code; or python -m li
 | `list_examples` | The example specs (`include_spec` for their YAML) and the scenarios. |
 
 Each tool takes the household as exactly one of `spec` (an object or YAML/JSON text), `spec_path`
-(a file the server can read) or `example`, and returns an object with `ok`, mirroring `--json`
-(a failure carries `error.kind`, `error.message` and `findings`, and is not marked `isError`). The other arguments are
+(a file the server can read) or `example`, and returns an object with `ok`, mirroring `--json`. The other arguments are
 those of the matching command, and each is described in the tool's schema. `real_terms` reports start-year money
-(`real_dollars` is its alias). An argument the tool does not have, or one of the wrong type, is refused with `isError`.
+(`real_dollars` is its alias).
+
+**A failed call** has `ok: false` with `error.kind`, `error.message` and `findings`, and its result is marked `isError`,
+so a client can tell without reading the body. A household that is not valid fails every tool that runs it. It does not
+fail `validate_household`, whose answer it is: that call has `ok: true`, `valid: false` and the findings, also for a spec
+that does not match the schema or is not YAML (a file that does not exist is a failure). An argument the tool does not
+have, or one of the wrong type, is refused before the tool runs: `isError` with a message in plain text, not an object.
 
 **Several calls, and long ones.** The tools run one at a time, so a call waits for the one before it; the server
 answers pings meanwhile. `montecarlo` is at most 1,000 trials of each household, in at most 4 worker processes: use

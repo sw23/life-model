@@ -24,18 +24,21 @@ Tools (thin wrappers over :mod:`life_model.api`; no simulation logic lives here)
 Every tool that takes a household takes it as exactly one of ``spec`` (an object or YAML/JSON text),
 ``spec_path`` (a file the server can read) or ``example`` (a shipped example name), and returns a
 JSON object with ``ok``; a failure has ``error`` (``kind`` ``validation`` or ``runtime``,
-``message``) and ``findings``, mirroring ``life-model --json``. An argument a tool does not have, or one of the wrong
-type, is refused (``isError``).
+``message``) and ``findings``, mirroring ``life-model --json``, and its result is marked ``isError``. A household that is
+not valid fails every tool but ``validate_household``, whose answer it is (``valid`` and ``findings``). An argument a
+tool does not have, or one of the wrong type, is refused by the SDK (``isError``, and text that is not JSON).
 
 The tools run one at a time, on a worker thread: collecting a call's warnings changes state the whole process shares.
 The server goes on answering pings while one runs. A call the client cancels, or leaves open when it disconnects, is
 abandoned: one that has not started never does, its Monte Carlo study ends after the trials that are running, and a
-single run (seconds) finishes unread before the next call starts or the server ends. A study has at most :data:`MAX_TRIALS` trials and :data:`MAX_WORKERS` worker processes.
+single run (seconds) finishes unread before the next call starts or the server ends. A study has at most
+:data:`MAX_TRIALS` trials and :data:`MAX_WORKERS` worker processes.
 """
 
 import contextlib
 import functools
 import inspect
+import json
 import logging
 import signal
 import sys
@@ -387,13 +390,26 @@ def _server_class():
         ) from error
 
 
+def _answer(body: dict[str, Any]) -> Any:
+    """What the server returns for a tool's ``body``: the body, and for a failure (``ok`` false) a result marked
+    ``isError`` that holds it as the SDK writes any other, in the text and in ``structuredContent``."""
+    if body["ok"]:
+        return body
+    from mcp.types import CallToolResult
+
+    text = json.dumps(body, indent=2, ensure_ascii=False, default=str)
+    return CallToolResult.model_validate(
+        {"content": [{"type": "text", "text": text}], "structuredContent": json.loads(text), "isError": True}
+    )
+
+
 def _served(tool: Callable[..., dict[str, Any]], turn: Any) -> Callable[..., Any]:
     """``tool`` as the server calls it: on a worker thread once it is its ``turn`` (an async lock), and abandoned when
     the client cancels the call or disconnects."""
     import anyio.to_thread
 
     @functools.wraps(tool)
-    async def call(**arguments: Any) -> dict[str, Any]:
+    async def call(**arguments: Any) -> Any:
         stop = threading.Event()
 
         def body() -> dict[str, Any]:
@@ -402,7 +418,7 @@ def _served(tool: Callable[..., dict[str, Any]], turn: Any) -> Callable[..., Any
 
         async with turn:
             try:
-                return await anyio.to_thread.run_sync(body, abandon_on_cancel=True)
+                return _answer(await anyio.to_thread.run_sync(body, abandon_on_cancel=True))
             finally:
                 stop.set()
 
