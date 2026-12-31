@@ -93,7 +93,8 @@ def _pension(pension: Pension) -> Iterator[UnusedField]:
         yield from _each(pension, "final_average_years", why, "leave it out, or give the formula's fields.")
     if pension.lump_sum_option:
         why = "the benefit is taken as a lump sum"
-        yield from _each(pension, "survivor_pct survivor_reduction_pct", why, "leave it out.")
+        # (survivor_pct counts: the spouse has that share when the owner dies before the lump sum is paid.)
+        yield from _each(pension, "survivor_reduction_pct", why, "leave it out.")
         if pension.lump_sum_amount is not None:
             why = "lump_sum_amount says what the lump sum is"
             yield from _each(pension, "lump_sum_rate_pct", why, "leave out one of the two.")

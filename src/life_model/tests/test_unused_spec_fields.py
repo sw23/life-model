@@ -17,6 +17,7 @@ LOAN = {"original_amount": 390000, "rate_pct": 6, "term_years": 30, "origination
 TAX = {"property_tax_annual": 4000, "insurance_annual": 1500}
 CD = {"kind": "fixed_income", "face": 50000, "rate_pct": 4, "maturity": "2030-06"}
 PENSION = {"kind": "pension", "company": "Plan", "vesting_years": 5, "start_age": 62, "benefit_annual": 12000}
+LUMP_SUM = {**PENSION, "lump_sum_option": True, "lump_sum_amount": 90000, "survivor_pct": 50}
 FORMULA = {"benefit_multiplier_pct": 1.5, "final_salary_annual": 90000, "years_of_service": 20}
 PLAN = {"kind": "401k", "id": "plan", "job": "job", "pretax_balance": 5000}
 ANNUITY = {"kind": "annuity", "annuity_type": "deferred", "balance": 50000, "payout_start_age": 62}
@@ -77,11 +78,42 @@ UNUSED = {
         {**PENSION, "lump_sum_option": True, "lump_sum_amount": 90000},
         {"lump_sum_rate_pct": 9},
     ),
-    "a survivor of a lump sum": (
+    "a rate beside the amount, with a survivor's share": ("accounts", LUMP_SUM, {"lump_sum_rate_pct": 9}),
+    "the reduction for the survivor of a lump sum": ("accounts", LUMP_SUM, {"survivor_reduction_pct": 10}),
+    "a raise of a lump sum, with a survivor's share": ("accounts", LUMP_SUM, {"cola_pct": 3}),
+    "an early start of a lump sum": (
         "accounts",
-        {**PENSION, "lump_sum_option": True, "lump_sum_amount": 90000},
-        {"survivor_pct": 50},
+        LUMP_SUM,
+        {"early_retirement_reduction_pct": 5, "normal_retirement_age": 65},
     ),
+    "the interest of loans on term life": (
+        "insurance",
+        {"kind": "life", "policy": "term", "term_years": 10, "death_benefit": 100000, "premium_monthly": 50},
+        {"loan_interest_pct": 9},
+    ),
+    "a second annuitant of one life": ("accounts", ANNUITY, {"joint_annuitant": "alex"}),
+    "a growth of no grant": (
+        "job",
+        {"stock_plan": {"signon_value": 20000}},
+        {"stock_plan": {"signon_value": 20000, "refresher_growth_pct": 9}},
+    ),
+    "a cap beside the tax bill": (
+        "housing",
+        {**HOME, "expenses": TAX},
+        {"expenses": {**TAX, "assessment_growth_cap_pct": 2}},
+    ),
+    "an assessment without a tax": ("housing", {**HOME, "expenses": {}}, {"expenses": {"assessed_value": 9}}),
+    "the last age of no benefit": (
+        "insurance",
+        {"kind": "disability", "premium_annual": 600, "coverage_amount": 30000},
+        {"benefit_end_age": 61},
+    ),
+    "a payment on a line of credit": (
+        "debts",
+        {"kind": "heloc", "home": "home", "credit_limit": 90000, "balance": 50000, "rate_pct": 8},
+        {"payment_monthly": 900},
+    ),
+    "an IRA for no lump sum": ("accounts", PENSION, {"rollover_account": "ira"}),
     "a reduction for no survivor": ("accounts", PENSION, {"survivor_reduction_pct": 10}),
     "an age without its reduction": ("accounts", PENSION, {"normal_retirement_age": 65}),
     "a survivor of one life": ("accounts", ANNUITY, {"survivor_pct": 50}),
@@ -169,7 +201,24 @@ def _household(place: str, item: dict) -> dict:
     else:
         if place == "contribution_plans":
             person["accounts"].append(dict(PLAN))
+        if item.get("home") == "home":
+            person["housing"] = [{**HOME, "expenses": {}}]
+        if item.get("kind") == "pension":
+            person["accounts"].append({"kind": "traditional_ira", "id": "ira", "balance": 0})
         person.setdefault(place, []).append(copy.deepcopy(item))
+    return data
+
+
+def _dying(data: dict, at: str, married: bool) -> dict:
+    """The household whose first person dies at ``at``, alone or leaving a spouse."""
+    data = copy.deepcopy(data)
+    if married:
+        spouse = copy.deepcopy(minimal(age=58, retirement_age=64)["people"][0])
+        spouse |= {"id": "sam", "name": "Sam"}
+        spouse["jobs"][0]["id"] = "sams"
+        data["people"].append(spouse)
+        data["relationships"] = {"marriages": [{"spouses": ["alex", "sam"]}]}
+    data.setdefault("events", []).append({"action": "die", "person": "alex", "at": at})
     return data
 
 
@@ -192,6 +241,28 @@ class TestFieldsThatChangeNothing(unittest.TestCase):
                 (path,) = _found(with_it)
                 self.assertTrue(path.endswith(next(iter(extra))) or isinstance(next(iter(extra.values())), dict), path)
                 self.assertTrue(_frame(without).equals(_frame(with_it)))
+
+    def test_nor_do_they_when_the_owner_dies(self):
+        """Before the item's date (an event's, or the age a pension, an annuity or a death is at) and after it, with a spouse
+        and without."""
+        for name, (place, item, extra) in UNUSED.items():
+            for at in ("2026-08", "2027-02", "2028-11"):
+                for married in (False, True):
+                    with self.subTest(name, at=at, married=married):
+                        without, with_it = (
+                            _dying(_household(place, one), at, married) for one in (item, {**item, **extra})
+                        )
+                        self.assertEqual(len(_found(with_it)), 1)
+                        self.assertTrue(_frame(without).equals(_frame(with_it)))
+
+    def test_the_survivors_share_of_a_lump_sum(self):
+        """A spouse has it when the owner dies before the lump sum is paid."""
+        pension = {**PENSION, "lump_sum_option": True, "lump_sum_amount": 90000}
+        without, with_it = (
+            _dying(_household("accounts", one), "2027-02", True) for one in (pension, {**pension, "survivor_pct": 50})
+        )
+        self.assertEqual((_found(without), _found(with_it)), ([], []))
+        self.assertGreater(_frame(with_it)["Net Worth"].iloc[-1], _frame(without)["Net Worth"].iloc[-1] + 1000)
 
     def test_an_event_that_changes_nothing(self):
         self.assertEqual(_found(_household("events", _event(job="job"))), ["events[0]"])
