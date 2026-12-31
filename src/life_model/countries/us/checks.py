@@ -194,8 +194,10 @@ def check_bracket(checker: Any, p: Any, rate_pct: float | None, path: str, years
 
 def _statuses(checker: Any, p: Any, year: int) -> set:
     """The filing statuses the spec person ``p`` can have in ``year``, as far as the spec tells (one too many rather than one
-    too few): a joint or separate return while married, and else that of a head of household with somebody who qualifies them."""
+    too few): a joint or separate return while married, and else what the return's own rule
+    (:func:`~life_model.countries.us.filing_unit.status_alone`) gives for the children, dependents and deaths there can be."""
     from ...spec import schema as s
+    from .filing_unit import status_alone
     from .tax.federal import FilingStatus
 
     spec = checker.spec
@@ -206,19 +208,27 @@ def _statuses(checker: Any, p: Any, year: int) -> set:
     if partners:
         joint = bool(_joint_partners(checker, p))
         if joint:
-            found.add(FilingStatus.MARRIED_FILING_JOINTLY)  # (whose brackets a surviving spouse with a child has too)
+            found.add(FilingStatus.MARRIED_FILING_JOINTLY)
         if abroad or spec.tax_elections or not joint:
             found.add(FilingStatus.MARRIED_FILING_SEPARATELY)
         changes = any(isinstance(event, s.DieEvent | s.DivorceEvent | s.MarryEvent) for event in spec.events)
         if not changes and not abroad and all(one.mortality == "immortal" for one in couple):
             return found
-    ages = [year - child.birth_year for child in p.children if child.birth_year <= year]
-    minor = any(age < 18 for age in ages)
-    if minor or p.dependents or any(age < 24 for age in ages):
-        found.add(FilingStatus.HEAD_OF_HOUSEHOLD)
-    if partners or abroad or not minor:
+    if abroad:
         found.add(FilingStatus.SINGLE)
-    return found
+    # A spouse's children and dependents can pass to ``p``, and ``p``'s own to a spouse.
+    ages = [year - child.birth_year for one in couple for child in one.children if child.birth_year <= year]
+    children = {any(age < 24 for age in ages), any(age < 18 for age in ages) and not partners}
+    relatives = {False, any(one.dependents for one in couple)}
+    deaths = {widowed.year for widowed in spec.relationships.widowed or () if widowed.person == p.id} or {None}
+    if partners:
+        deaths |= {None, *range(max(checker.start, year - 2), year)}
+    return found | {
+        status_alone(year, child=child, relative=relative, spouse_death_year=died)
+        for child in children
+        for relative in relatives
+        for died in deaths
+    }
 
 
 def _conversion_years(checker: Any, p: Any) -> range:
