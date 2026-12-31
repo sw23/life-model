@@ -117,6 +117,31 @@ class TestTheAdjustedCostBase(unittest.TestCase):
         sell(model, "fund", 50000)
         self.assertAlmostEqual(line(until(model, 2027), "T1:12700", 2026), 10000, places=6)
 
+    def test_it_can_be_given_for_an_account_opened_in_the_run(self):
+        """The same fund as at the start, brought in in February."""
+        fields = fund("fund", 0, 0, canada={"adjusted_cost_base": 120000}) | {"lots": LOTS}
+        opening = {"action": "add_account", "person": "pat", "at": {"year": 2026, "month": 2}, "account": fields}
+        model = until(build(yaml.safe_dump(saver(events=[opening])), seed=1), 2026, 3)
+        self.assertAlmostEqual(pools(model).cost(built(model, "fund")), 120000, places=6)
+        sell(model, "fund", 50000)
+        self.assertAlmostEqual(line(until(model, 2027), "T1:12700", 2026), 10000, places=6)
+
+    def test_an_account_opened_in_the_run_of_a_security_held_already(self):
+        """10,000 that cost 4,000, sold from in January, and 10,000 that cost 8,000, or 9,000 by the figure given."""
+        for given, cost in ((None, 8000), ({"adjusted_cost_base": 9000}, 9000)):
+            with self.subTest(given=given):
+                later = fund("b", 10000, 8000, security="XYZ", canada=given)
+                opening = {"action": "add_account", "person": "pat", "at": {"year": 2026, "month": 3}, "account": later}
+                spec = saver(fund("a", 10000, 4000, security="XYZ"), events=[opening], end=2027)
+                model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+                model.step()
+                sell(model, "a", 5000)  # half of the cost of 4,000
+                until(model, 2026, 4)
+                held = [built(model, key) for key in ("a", "b")]
+                self.assertAlmostEqual(sum(pools(model).cost(one) for one in held), 2000 + cost, places=6)
+                sell(model, "b", 3000)  # a fifth of what the two are worth, so of the cost of both
+                self.assertAlmostEqual(sum(pools(model).cost(one) for one in held), (2000 + cost) * 0.8, places=6)
+
     def test_it_is_canadas(self):
         spec = saver(fund("fund", 1000, 1000, canada={"adjusted_cost_base": 900}))
         self.assertEqual(errors(spec), [])

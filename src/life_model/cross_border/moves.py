@@ -198,7 +198,7 @@ class PoolBasis(_BasisRecord):
 
     With ``by_security``, an account that names its ``security`` shares one pool with the owner's other accounts of
     the same security (identical property pooled across accounts): ``V`` is the value of all of them, in one currency, and a pool
-    starts at the engine's basis of all of them when the first is seen. An account without a security is its own
+    has the engine's basis of each from when it is first seen. An account without a security is its own
     pool."""
 
     def __init__(self, currency: str, *, by_security: bool = False):
@@ -208,6 +208,8 @@ class PoolBasis(_BasisRecord):
         #: pool key -> ``[account, cost]``, the cost in the system's currency (the key is ``id(account)``, or
         #: ``(owner id, security)`` for a pooled security; the account is the first one seen).
         self.pools: dict[Any, list] = {}
+        #: key of a shared pool -> ``id(account) -> account``: the accounts whose cost is in it.
+        self._counted: dict[Any, dict[int, Any]] = {}
 
     def _members(self, account: Any) -> list:
         """The accounts sharing ``account``'s pool (itself alone unless pooled by security)."""
@@ -221,15 +223,21 @@ class PoolBasis(_BasisRecord):
         return id(account) if security is None else (account.person.unique_id, security)
 
     def _pool(self, account: Any, basis: float, month: "YearMonth | None") -> list:
+        """``account``'s pool. The cost of an account that shares one joins it when the account is first seen, which can be
+        after the pool was started (an account opened later)."""
         key = self._key(account)
         pool = self.pools.get(key)
+        if key == id(account):
+            if pool is None:
+                pool = self.pools[key] = [account, self._seed(account, basis, month)]
+            return pool
         if pool is None:
-            members = self._members(account)
-            if len(members) == 1:
-                cost = self._seed(account, basis, month)
-            else:
-                cost = sum(self._seed(member, member.cost_basis, month) for member in members)
-            pool = self.pools[key] = [account, cost]
+            pool = self.pools[key] = [account, 0.0]
+        counted = self._counted.setdefault(key, {})
+        for member in self._members(account):
+            if id(member) not in counted:
+                counted[id(member)] = member
+                pool[1] += self._seed(member, member.cost_basis, month)
         return pool
 
     def _value(self, account: Any, value: float, month: "YearMonth | None" = None) -> float:

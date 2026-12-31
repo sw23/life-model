@@ -186,6 +186,7 @@ class ACBPools(PoolBasis):
             same = [other for other in heir.brokerage_accounts if other.security == security and other is not account]
             self.pools[key] = self._pool(same[0], same[0].cost_basis, month) if same else [account, 0.0]
         self.pools[key][1] += cost
+        self._counted.setdefault(key, {})[id(account)] = account
 
     def _affiliated(self, account: Any) -> "list[tuple[ACBPools, Any, Any]]":
         """``(pools, pool key, account)`` of the holders whose purchases of ``account``'s security count: the owner, and a
