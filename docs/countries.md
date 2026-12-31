@@ -1563,8 +1563,8 @@ of both spouses:
   excess is the contribution of a spouse who takes the account over. In a run that starts part-way through a year the tax is
   for the months from its start, like a RRIF's minimum.
   An RRSP becomes a RRIF at the end of the year its owner turns 71, and the plans that paid into it end. The validator refuses an
-  RRSP held after that year, a plan into a RRIF, an event on an RRSP that is a RRIF by then
-  (`event_after_rrsp_became_rrif`), and money in a TFSA before the year its owner turns 18.
+  RRSP held after that year, a plan or an event that contributes to a RRIF (`rrif_takes_no_contributions`), an event on an RRSP
+  that is a RRIF by then (`event_after_rrsp_became_rrif`), and money in a TFSA before the year its owner turns 18.
   A contribution that was never deducted is income when it is withdrawn, and can still be deducted later: the deduction for
   withdrawing it instead (Form T746) is not claimed.
   Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions
