@@ -38,7 +38,8 @@ class Family(LifeModelAgent):
                 default: bank, fixed_income, brokerage, roth_basis, pretax, roth_earnings, reserve).
                 Keyword-only.
             withdrawal_floors (Mapping[str, float], optional): Household-wide minimum combined
-                balance to keep in each named non-bank waterfall source (``"roth"`` covers both
+                balance to keep in each named non-bank waterfall source, in the reporting currency (an
+                account in another currency counts at the month's exchange rate; ``"roth"`` covers both
                 ``"roth_basis"`` and ``"roth_earnings"``). Waterfall draws stop at each floor and
                 spill to the next source; statutory RMDs, HSA medical reimbursements, Roth
                 conversions, contribution plans and explicit events still run. Keyword-only.

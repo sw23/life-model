@@ -674,13 +674,13 @@ class PaymentUnit:
     @classmethod
     def allocate_floor_budgets(cls, units: "list[PaymentUnit]") -> None:
         """Partition each household withdrawal floor across ``units`` in proportion to each unit's
-        balance in that source so settlement order does not change which unit gets the spare."""
+        balance in that source (:meth:`_source_value`) so settlement order does not change which unit gets the spare."""
         if len(units) <= 1 or not units[0]._floors:
             return
         floors = units[0]._floors
         allocated: list[dict[str, float]] = [{} for _ in units]
         for source, floor in floors.items():
-            balances = [math.fsum(cls._source_balance(m, source) for m in unit.members) for unit in units]
+            balances = [math.fsum(cls._source_value(m, source) for m in unit.members) for unit in units]
             total = math.fsum(balances)
             for unit_floors, unit_balance in zip(allocated, balances, strict=True):
                 unit_floors[source] = unit_balance if total <= floor else floor * (unit_balance / total)
@@ -688,20 +688,26 @@ class PaymentUnit:
             unit._allocated_floors = unit_floors
 
     def _available_for(self, source: str) -> float | None:
-        """Maximum the waterfall may draw from ``source`` above its floor, or None when uncapped."""
+        """Maximum the waterfall may draw from ``source`` above its floor, or None when uncapped. The floor and what is
+        held against it (:meth:`_source_value`) are in the reporting currency, the answer in the payment currency."""
         key = _floor_key(source)
         if self._allocated_floors is not None:
             floor = self._allocated_floors.get(key)
             if floor is None:
                 return None
-            spare = math.fsum(self._source_balance(member, source) for member in self.members) - floor
-            return 0.0 if spare < 0.005 else spare
+            spare = math.fsum(self._source_value(member, source) for member in self.members) - floor
+            return 0.0 if spare < 0.005 else self._from_reporting(spare)
         floor = self._floors.get(key, 0.0)
         if floor <= 0:
             return None
         members = self._floor_members if self._floor_members is not None else self.members
-        spare = math.fsum(self._source_balance(member, source) for member in members) - floor
-        return 0.0 if spare < 0.005 else spare
+        spare = math.fsum(self._source_value(member, source) for member in members) - floor
+        return 0.0 if spare < 0.005 else self._from_reporting(spare)
+
+    def _from_reporting(self, amount: float) -> float:
+        """``amount`` of the reporting currency in the payment currency at this month's rate."""
+        model = self.members[0].model
+        return self._to_unit(amount, model.reporting_currency) if model.multi_currency else amount
 
     def _raise_cash(self, source: str, amount: float, *, surplus: float = 0.0) -> float:
         """Move up to ``amount`` from ``source`` (a non-bank waterfall step) into members' banks,
@@ -722,29 +728,26 @@ class PaymentUnit:
             if raised >= amount or (remaining_reduction is not None and remaining_reduction < 0.005):
                 break
             want = amount - raised
-            # A member's draws land in their own bank: in a multi-currency model, ask in its currency.
+            # A member's draws land in their own bank: in a multi-currency model, ask (and cap) in its currency.
             landing = _currency_of(member.cash_destination, self.currency) if multi else None
+            most = remaining_reduction
             if landing is not None and landing != self.currency:
                 want = model.fx.convert(want, self.currency, landing)
+                most = None if most is None else model.fx.convert(most, self.currency, landing)
             got = 0.0
             if source == "taxable":
                 got = member.withdraw_from_brokerage_accounts(want)
             elif kinded:
                 got = withdraw_from_class(member, source, want, steps=steps)
-            elif source == "fixed_income":
-                member_before = self._source_balance(member, source)
-                got = member.redeem_fixed_income(want, reserve=False, max_reduction=remaining_reduction)
+            elif source in ("fixed_income", "reserve"):
+                member_before = self._source_value(member, source)
+                if source == "fixed_income":
+                    got = member.redeem_fixed_income(want, reserve=False, max_reduction=most)
+                else:
+                    got = member.draw_reserves(want, max_reduction=most)
                 if remaining_reduction is not None:
-                    remaining_reduction = max(
-                        0.0, remaining_reduction - (member_before - self._source_balance(member, source))
-                    )
-            elif source == "reserve":
-                member_before = self._source_balance(member, source)
-                got = member.draw_reserves(want, max_reduction=remaining_reduction)
-                if remaining_reduction is not None:
-                    remaining_reduction = max(
-                        0.0, remaining_reduction - (member_before - self._source_balance(member, source))
-                    )
+                    taken = self._from_reporting(member_before - self._source_value(member, source))
+                    remaining_reduction = max(0.0, remaining_reduction - taken)
             else:  # pragma: no cover - validated in __init__
                 raise ValueError(f"Unknown withdrawal source {source!r}")
             raised += got if landing is None else self._to_unit(got, landing)
@@ -1061,7 +1064,9 @@ class PaymentUnit:
             if raised >= amount or (room is not None and room < 0.005):
                 break
             landing = _currency_of(member.cash_destination, self.currency)
-            want = self.members[0].model.fx.convert(amount - raised, self.currency, landing)
+            fx = self.members[0].model.fx
+            want = fx.convert(amount - raised, self.currency, landing)
+            most = None if room is None else fx.convert(room, self.currency, landing)
             got = 0.0
             if reserve:
                 primary = member.primary_bank_account
@@ -1070,13 +1075,14 @@ class PaymentUnit:
                     for a in member.bank_accounts
                     if getattr(a, "reserve", False) and a is not primary
                 )
-                got = min(want, held) if room is None else min(want, held, room)
-                room = None if room is None else room - got
+                got = min(want, held) if most is None else min(want, held, most)
+                most = None if most is None else most - got
             if want > got:
-                cash, taken = member.preview_redemption(want - got, reserve=reserve, max_reduction=room)
+                cash, taken = member.preview_redemption(want - got, reserve=reserve, max_reduction=most)
                 got += cash
-                room = None if room is None else room - taken
+                most = None if most is None else most - taken
             raised += self._to_unit(got, landing)
+            room = None if most is None else self._to_unit(most, landing)
         return raised
 
     # ------------------------------------------------------------------
