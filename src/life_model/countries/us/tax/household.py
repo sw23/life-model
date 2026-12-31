@@ -29,7 +29,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ....tax.income import IncomeType
+from ....tax.income import IncomeType, preserved_income
 from ..ages import age_at_year_end, attained_age
 from ..compensation import compensation_known
 from ..income_rules import (
@@ -955,7 +955,7 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     """:func:`_apply_ira_phaseouts` at the return's income as it stands: post what of the traditional contributions is not
     deductible, beyond what was posted before (``IRAYear.nondeductible``), tax the year's IRA distributions, and return the
     Roth contributions over the limit. Returns whether that added income to the return."""
-    params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
+    params = unit.config.tax.federal.ira_phaseouts
     forms = {member.unique_id: Form8606(member) for member in _by_death(unit.members)}
     contributions = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
     limited = {member.unique_id: ira_deduction_can_be_cut(unit, member) for member in unit.members}
@@ -1003,18 +1003,74 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
     taxed = False
     for member, limit, roth in roth_contributions:
-        range_ = (
-            params.separate
-            if status == FilingStatus.MARRIED_FILING_SEPARATELY
-            else params.roth_joint
-            if status.joint_rates
-            else params.roth_single
-        )
-        fraction = range_.fraction_allowed(roth_magi)
-        allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
+        allowed = min(roth, _roth_limit_at(unit, limit, roth_magi))
         if roth - allowed > 0.005:
             taxed = return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI) or taxed
     return taxed
+
+
+def _roth_limit_at(unit: "USFilingUnit", limit: float, magi: float) -> float:
+    """What the income limit leaves at ``magi`` of the ``limit`` on somebody's Roth contributions (§408A(c)(3))."""
+    params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
+    range_ = (
+        params.separate
+        if status == FilingStatus.MARRIED_FILING_SEPARATELY
+        else params.roth_joint
+        if status.joint_rates
+        else params.roth_single
+    )
+    fraction = range_.fraction_allowed(magi)
+    return _round_ira_limit(limit * fraction) if fraction > 0 else 0.0
+
+
+def will_return_contributions(unit: "USFilingUnit") -> bool:
+    """Whether the year's IRA contributions as they stand are over the compensation or, those to Roth IRAs, over what the
+    income without a conversion allows, on a return whose traditional contributions are all deductible."""
+    from ..agents.traditional_ira import ira_contribution_limit
+
+    traditional = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
+    roth = {member.unique_id: _ira_contributions(member, "roth") for member in unit.members}
+    if not any(traditional.values()) and not any(roth.values()):
+        return False
+    with preserved_income(unit.members):
+        _post_self_employment_deductions(unit)
+        limits = {member.unique_id: ira_compensation_limit(unit, member) for member in unit.members}
+        if any(traditional[key] + roth[key] - limit > 0.005 for key, limit in limits.items()):
+            return True
+        if unit.config.tax.federal.ira_phaseouts is None or not any(roth.values()):
+            return False
+        with unit.capital_losses_netted():
+            recorded = sum(ledger_taxable_social_security(m.income) for m in unit.members)
+            magi = unit.agi() - recorded + unit.taxable_social_security() - _roth_ira_conversion_income(unit)
+        abroad = getattr(unit, "abroad", None)
+        if abroad is not None:
+            magi += max(0.0, abroad.excluded)
+        return any(
+            roth[member.unique_id]
+            - _roth_limit_at(
+                unit, min(ira_contribution_limit(member, member.model.year), limits[member.unique_id]), magi
+            )
+            > 0.005
+            for member in unit.members
+            if roth[member.unique_id] > 0
+        )
+
+
+def settle_before_conversion(unit: "USFilingUnit") -> None:
+    """Make those of the year-end adjustments (:func:`post_year_end_adjustments`) that a conversion to the top of a bracket
+    has to know of, as they are without it: half the self-employment tax, and of the IRA contributions what is not
+    deductible and what is returned with its net income. The year end makes them again with the conversion. Before the
+    year's last contributions (an event of December) only those over the year's compensation are returned; in any other
+    month nothing is known yet."""
+    model = unit.members[0].model
+    if model.month != 12 or model.current_stage not in ("events", "on_year_end"):
+        return
+    if model.current_stage == "events":
+        _return_contributions_over_compensation(unit)
+        return
+    adjust_returns_of_ira_owners(unit)
+    _post_self_employment_deductions(unit)
+    _apply_ira_phaseouts(unit)
 
 
 def conversion_income(unit: "USFilingUnit", member: "Person", gross: float) -> float:
@@ -1037,7 +1093,9 @@ def conversion_income(unit: "USFilingUnit", member: "Person", gross: float) -> f
             counted += out - form.untaxed_before_the_deduction(contributed, more)
         people.append((person, form, more, contributed if range_ is not None else None, out))
     with unit.capital_losses_netted():
-        magi = sum(_agi_before_ira_deduction(unit)) + counted - now
+        base, _ = _agi_before_ira_deduction(unit)
+        added = sum(_ira_deducted(m) for m in unit.members) + counted - now
+        magi = base + counted - now + unit.taxable_social_security(additional_income=added)
     income = -now
     for person, form, more, contributed, out in people:
         nondeductible = None

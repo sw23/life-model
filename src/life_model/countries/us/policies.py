@@ -145,11 +145,14 @@ def _conversion_room(person: "Person", rate_pct: float) -> float:
 
 def _has_ira_basis_or_limit(person: "Person") -> bool:
     """Whether what the return taxes of a conversion depends on more than its amount: the person's IRAs hold basis, or the
-    year has contributions whose deduction the return can cut (:func:`~.tax.household.conversion_income`)."""
-    from .tax.household import ira_deduction_can_be_cut
+    year has contributions whose deduction the return can cut (:func:`~.tax.household.conversion_income`) or that December
+    returns with their net income."""
+    from .tax.household import ira_deduction_can_be_cut, will_return_contributions
 
     unit = us_return_of(person)
-    return Form8606(person).basis > 0 or any(ira_deduction_can_be_cut(unit, member) for member in unit.members)
+    if Form8606(person).basis > 0 or any(ira_deduction_can_be_cut(unit, member) for member in unit.members):
+        return True
+    return person.model.month == 12 and will_return_contributions(unit)
 
 
 def _gross_to_fill(person: "Person", rate_pct: float, available: float) -> float:
@@ -204,10 +207,12 @@ def convert_to_roth(
     """
     from .agents.job401k import Job401kAccount
     from .agents.traditional_ira import ira_basis_ratio
+    from .tax.household import settle_before_conversion
 
     if (amount is None) == (fill_bracket_pct is None):
         raise ValueError("give exactly one of amount or fill_bracket_pct")
     model = person.model
+    fills_with_basis = False
     if isinstance(source, Job401kAccount):
         # The plan's required distribution of the year is not an eligible rollover distribution either (IRC
         # §402(c)(4)(B)), and the year's first distributions are its required one (Treas. Reg. §1.402(c)-2 Q&A-7):
@@ -216,6 +221,9 @@ def convert_to_roth(
         taxable_fraction = 1.0
         available = source.pretax_balance
     else:
+        fills_with_basis = fill_bracket_pct is not None and _has_ira_basis_or_limit(person)
+        if fills_with_basis:
+            settle_before_conversion(us_return_of(person))
         sources = [source] if source is not None else list(person.traditional_iras)
         for ira in person.traditional_iras:
             # The year's required distribution is not convertible, from any of the IRAs until their total is paid:
@@ -226,7 +234,7 @@ def convert_to_roth(
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
-    if fill_bracket_pct is not None and not isinstance(source, Job401kAccount) and _has_ira_basis_or_limit(person):
+    if fills_with_basis:
         gross = _gross_to_fill(person, fill_bracket_pct, available)
     elif fill_bracket_pct is not None:
         room = conversion_room(person, fill_bracket_pct, refresh_ledger=True)
