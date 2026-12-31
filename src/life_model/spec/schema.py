@@ -1539,7 +1539,7 @@ class HealthSavingsAccount(SpecModel):
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Override of this account's annual contribution limit, whatever the person's other HSAs and their "
-        "spouse's take.",
+        "spouse's plan to take; money that comes after theirs is held to what they have left of the family limit.",
         unit="money/year",
         core="HealthSavingsAccount.contribution_limit",
     )
@@ -3311,8 +3311,9 @@ class Donation(SpecModel):
         description="What is given: 'cash'; 'stock' (appreciated long-term shares from the person's brokerage "
         "accounts, deducted at fair market value up to 30% of AGI with no capital gain; any shortfall in cash); "
         "'qcd' (a qualified charitable distribution from the person's traditional IRAs from age 70½, up to the "
-        "year's limit: not income, counts toward the RMD, not deductible; cash before then); 'property' and "
-        "'other' are deducted like cash.",
+        "year's limit: it counts toward the RMD and is neither income nor deductible, but for as much as the IRA "
+        "contributions deducted since that age offset; what the IRAs hold only basis for is a cash gift; cash before "
+        "that age); 'property' and 'other' are deducted like cash.",
         core="Donation.donation_type",
     )
     qualified_charity: bool = spec_field(
@@ -3418,6 +3419,7 @@ class Child(SpecModel):
     """
 
     CORE_CLASS = "Child"
+    _OMIT_WHEN_NONE = ("other_parent",)
 
     id: Identifier | None = _id_field("child")
     name: str = spec_field(description="Child's name.", core="Child.name")
@@ -3431,6 +3433,13 @@ class Child(SpecModel):
         "Unset: January is assumed, so they change in January of the birthday year.",
         unit="month",
         core="Child.birth_month",
+    )
+    other_parent: Identifier | None = spec_field(
+        None,
+        description="Person id of the child's other parent, by birth or adoption. U.S. Social Security pays a spouse or "
+        "widow(er) who has a child with the worker without the usual length of marriage. Unset: a child born while the "
+        "parent is married counts as the couple's, one born before the wedding does not.",
+        core="Child.other_parent",
     )
     cost_override_annual: NonNegativeMoney | None = spec_field(
         None,
@@ -3768,11 +3777,26 @@ class Citizenship(SpecModel):
     )
 
 
+class TaxHistory(SpecModel):
+    """What a person's earlier U.S. returns leave for later ones."""
+
+    _OMIT_WHEN_NONE = ("ira_deducted_after_70_half",)
+
+    ira_deducted_after_70_half: NonNegativeMoney | None = spec_field(
+        None,
+        description="Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that "
+        "have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, "
+        "IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed.",
+        unit="money",
+        core="USProfile.deducted_after_70_half",
+    )
+
+
 class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence")
+    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_history")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3886,6 +3910,9 @@ class Person(SpecModel):
         None,
         description="A standing yearly Roth conversion (person.roth_conversion_policy).",
         core="RothConversionPolicy",
+    )
+    tax_history: TaxHistory | None = spec_field(
+        None, description="What the person's earlier U.S. returns leave for later ones.", core="USProfile"
     )
 
     @model_validator(mode="before")
@@ -4602,7 +4629,16 @@ class DieEvent(EventBase):
     """Death in the event's month, before that year's birthday or after it; without a month, in the person's birth
     month. Until then the person does not die (it replaces their ``mortality``)."""
 
+    _OMIT_WHEN_NONE = ("accidental",)
+
     action: Literal["die"]
+    accidental: bool | None = spec_field(
+        None,
+        description="Whether the death was an accident: some public pension rules treat a short marriage differently after "
+        "one, and set conditions on it (the U.S.: the death came within three months of the injury, and at the wedding the "
+        "person could be expected to live nine months). Unset: it was not.",
+        core="Person.accidental_death",
+    )
 
 
 # ``Event``, the union of every event discriminated by ``action``, and ``EVENT_ACTIONS`` are assembled from

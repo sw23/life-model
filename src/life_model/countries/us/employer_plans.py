@@ -366,6 +366,17 @@ class USSelfEmployedPlan(EmployerPlan):
         """Whether the plan contributes: a SEP gives way to a solo 401(k) on the same job."""
         return self.solo or self.job.retirement_account is None
 
+    def contributes_in_december(self) -> bool:
+        """Whether the plan is to take a contribution from December's payment, still to come this year."""
+        job = self.job
+        if not self.active or job.model.month == 12 or 12 not in job.pay_months_left():
+            return False
+        percent = job.pay.plan_contribution_percent
+        if self.solo:
+            percent += self.account.pretax_contrib_percent + self.account.roth_contrib_percent
+        profit = job.year_to_date.gross + job.pay.this_month().gross * len(job.pay_months_left())
+        return percent > 0 and profit > 0
+
     def elective_room(self, person: Any, year: int) -> float:
         """A solo 401(k)'s room: the person's 402(g) room left this year (a SEP takes no elective deferrals)."""
         return remaining_401k_elective_room(person) if self.solo else 0.0

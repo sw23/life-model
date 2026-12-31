@@ -34,7 +34,7 @@ produces those results. They run once a year, at the year end (after December's 
 A country pack adds its own rules with ``Country.invariants``, ``(name, check, after)`` triples run for a model that
 involves the country, each after the invariant ``after`` names (:func:`invariants_for`). The U.S. pack's
 (:mod:`life_model.countries.us.invariants`) are ``contribution_limits`` (after ``no_draw_above_cash_floor``), then
-``rmd_minimum``, ``taxes_non_negative``, ``deduction_choice`` and ``return_identities`` (after
+``rmd_minimum``, ``ira_basis``, ``taxes_non_negative``, ``deduction_choice`` and ``return_identities`` (after
 ``payroll_maximums``). A check that needs the state of the year's start is marked with
 :func:`snapshots_at_year_start`.
 

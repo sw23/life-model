@@ -88,7 +88,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -272,6 +272,7 @@ Builds: `Person`.
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan), the most important first: each month those paid from the bank are made in the order listed, while the month's spendable cash lasts, and what is left of a yearly limit that two of them share (a traditional and a Roth IRA). Two spouses whose cash cannot pay for all their plans each use their own money first and divide a joint account by what each still wants, up to what its account can take. Plans never use the cash that the year's tax still owed needs: when that leaves less than the two would take, both take the same part of it. Money to be kept from the plans needs a bank account with reserve: true. One plan an account (and bucket of a 401k). |
 | `savings_policy` | [SavingsPolicy](#savingspolicy) (optional) |  | — | `SavingsPolicy` | Surplus sweep above a cash floor (person.savings_policy). |
 | `roth_conversion` | [RothConversion](#rothconversion) (optional) |  | — | `RothConversionPolicy` | A standing yearly Roth conversion (person.roth_conversion_policy). |
+| `tax_history` | [TaxHistory](#taxhistory) (optional) |  | — | `USProfile` | What the person's earlier U.S. returns leave for later ones. |
 
 ## Residence
 
@@ -687,7 +688,7 @@ Builds: `HealthSavingsAccount`.
 | `balance` | number | USD | `0.0` | `HealthSavingsAccount.balance` | Balance. |
 | `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HealthSavingsAccount.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `employer_contribution_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.employer_contribution` | Employer contribution per year, deposited at each year start while the person has an active job. Prefer the job's payroll.hsa_employer_annual (paid per paycheck, as on the pay stub) and leave this unset: unset adds only the configured accounts.hsa.default_employer_contribution, which is 0 in the packaged defaults, so nothing is counted twice. Giving both is a validation error (hsa_employer_twice). |
-| `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of this account's annual contribution limit, whatever the person's other HSAs and their spouse's take. |
+| `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of this account's annual contribution limit, whatever the person's other HSAs and their spouse's plan to take; money that comes after theirs is held to what they have left of the family limit. |
 | `hdhp_start` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_start` | First month of HDHP coverage (YYYY-MM). The year's limit and catch-up are a twelfth for each month covered (the last-month rule is not modelled). Unset: covered from before the run. |
 | `hdhp_end` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_end` | Last month of HDHP coverage, inclusive (YYYY-MM). Unset: covered from then on. |
 | `basis` | number (optional) | USD | — | `HealthSavingsAccount.basis` | Contribution basis (informational: HSA distributions are tax-free for medical costs). After a loss it can be more than the balance. |
@@ -1358,7 +1359,7 @@ Builds: `Donation`.
 | `id` | string (optional) |  | — |  | Optional identifier for this donation, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `charity` | string |  | **required** | `Donation.charity_name` | Charity name. |
 | `amount_annual` | number | money/year | **required** | `Donation.annual_amount` | Amount given each time (every frequency_years). |
-| `donation_type` | `"cash"` \\| `"stock"` \\| `"property"` \\| `"other"` \\| `"qcd"` |  | `"cash"` | `Donation.donation_type` | What is given: 'cash'; 'stock' (appreciated long-term shares from the person's brokerage accounts, deducted at fair market value up to 30% of AGI with no capital gain; any shortfall in cash); 'qcd' (a qualified charitable distribution from the person's traditional IRAs from age 70½, up to the year's limit: not income, counts toward the RMD, not deductible; cash before then); 'property' and 'other' are deducted like cash. |
+| `donation_type` | `"cash"` \\| `"stock"` \\| `"property"` \\| `"other"` \\| `"qcd"` |  | `"cash"` | `Donation.donation_type` | What is given: 'cash'; 'stock' (appreciated long-term shares from the person's brokerage accounts, deducted at fair market value up to 30% of AGI with no capital gain; any shortfall in cash); 'qcd' (a qualified charitable distribution from the person's traditional IRAs from age 70½, up to the year's limit: it counts toward the RMD and is neither income nor deductible, but for as much as the IRA contributions deducted since that age offset; what the IRAs hold only basis for is a cash gift; cash before that age); 'property' and 'other' are deducted like cash. |
 | `qualified_charity` | boolean |  | `True` | `Donation.qualified_charity` | The recipient is a charity gifts to which can be deducted (in the U.S. an IRC §170(c) organization). False: a person or another cause, whose gifts no return deducts. |
 | `frequency_years` | integer | years | `1` | `Donation.frequency_years` | Give every N years. |
 | `start_year` | integer (optional) | year | — | `Donation.start_year` | First year (defaults to start). |
@@ -1376,6 +1377,7 @@ Builds: `Child`.
 | `name` | string |  | **required** | `Child.name` | Child's name. |
 | `birth_year` | integer | year | **required** | `Child.birth_year` | Birth year (future years are planned births). |
 | `birth_month` | integer (optional) | month | — | `Child.birth_month` | Birth month (1-12). The cost bands, the college months and the end of care_expenses_annual follow the child's exact age: they change in the birthday month (care stops at the 13th birthday). Unset: January is assumed, so they change in January of the birthday year. |
+| `other_parent` | string (optional) |  | — | `Child.other_parent` | Person id of the child's other parent, by birth or adoption. U.S. Social Security pays a spouse or widow(er) who has a child with the worker without the usual length of marriage. Unset: a child born while the parent is married counts as the couple's, one born before the wedding does not. |
 | `cost_override_annual` | number (optional) | money/year | — | `Child.cost_annual` | This child's yearly cost while a dependent (birth to 18), in the parent's currency (start-year terms), instead of the configured childcare and school-age bands (see 'Child cost bands' below for their amounts). These costs are added on top of spending.amount_annual, which excludes modeled child costs: if the household budget already includes the child, set 0. Not counted as dependent care: use care_expenses_annual. |
 | `college_cost_annual` | number (optional) | money/year | — | `Child.college_cost_annual` | This child's yearly college cost (in the parent's currency, start-year terms) instead of the configured college band (see 'Child cost bands' below), paid from the child's 529 plans first. 0: no college costs. |
 | `care_expenses_annual` | number | money/year | `0.0` | `Child.care_expenses_annual` | Dependent care (after-school care, day camp) paid until the child's 13th birthday (the month of it with birth_month; January of that year without), on top of the age-band cost, in the parent's currency (start-year terms). The childcare band's cost (under 6) already counts as care expenses for the dependent care credit. |
@@ -1467,6 +1469,14 @@ Builds: `RothConversionPolicy`.
 | `source` | string (optional) |  | — |  | Source account id (a traditional IRA, or a 401k in plan); default every traditional IRA. |
 | `target` | string (optional) |  | — |  | Roth IRA id (default the first, opened if needed). |
 | `until_age` | integer (optional) |  | — |  | Stop converting once the person reaches this age. |
+
+## TaxHistory
+
+What a person's earlier U.S. returns leave for later ones.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `ira_deducted_after_70_half` | number (optional) | USD | — | `USProfile.deducted_after_70_half` | Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed. |
 
 ## Relationships
 
@@ -1938,6 +1948,7 @@ Death in the event's month, before that year's birthday or after it; without a m
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"die"` |  | **required** |  |  |
+| `accidental` | boolean (optional) |  | — | `Person.accidental_death` | Whether the death was an accident: some public pension rules treat a short marriage differently after one, and set conditions on it (the U.S.: the death came within three months of the injury, and at the wedding the person could be expected to live nine months). Unset: it was not. |
 
 ## RefinanceEvent
 

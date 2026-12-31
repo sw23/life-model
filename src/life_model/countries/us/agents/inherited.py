@@ -32,7 +32,6 @@ from ....ledger import FlowKind
 from ....model import Event, EventKind
 from ....parts import PartAttribute
 from ....people.person import Person
-from ....tax.income import IncomeType
 from ..accounts import (
     INHERITED_ACCOUNT_YEARS,
     INHERITED_PRETAX_YEARS,  # noqa: F401 (another name of the years, importable here)
@@ -40,6 +39,8 @@ from ..accounts import (
     US_INHERITED_ROTH,
 )
 from ..income_rules import OTHER_UNTAXED_DISTRIBUTIONS
+from ..ira_year import InheritedIRAYear, IRADistribution
+from ..profile import us_profile
 from .traditional_ira import Form8606Basis
 
 __all__ = ["InheritedAccount", "InheritedPretaxAccount", "InheritedRothAccount"]
@@ -98,6 +99,8 @@ class InheritedAccount(KindedAccount, Investment, ABC):
             currency=currency,
         )
         self.decedent_name = decedent_name
+        #: Those who died in the run and left it: the owner, then the heirs who paid themselves from it in the year they died.
+        self.left_by: list[Person] = []
         #: The year by whose end the account is empty.
         self.last_year = (self._next_year_start() if first_year is None else first_year) + years - 1
         self._register_kind()
@@ -129,6 +132,7 @@ class InheritedAccount(KindedAccount, Investment, ABC):
                 currency=account.currency,
                 **terms,
             )
+        inherited.left_by.append(decedent)
         inherited.invest_as(account)
         return inherited
 
@@ -221,8 +225,8 @@ class InheritedPretaxAccount(InheritedAccount):
 
     The owner's nondeductible IRA contributions stay with the money (IRS Pub. 590-B, "IRA with basis"), and so do the
     after-tax contributions of a 401(k), which is taken to move into an inherited IRA (IRC §402(c)(11)). They come back
-    pro rata: the ratio of this basis to the value of everything the heir inherited from the same person, apart from the
-    heir's own IRAs.
+    pro rata, by the year's Form 8606: the ratio of this basis to the value of everything the heir inherited from the same
+    person at the year end with the year's distributions, apart from the heir's own IRAs.
 
     Simplifications:
       * Even slices only; real beneficiaries may bunch or defer distributions within the ten years to manage brackets.
@@ -298,7 +302,7 @@ class InheritedPretaxAccount(InheritedAccount):
         return next(group for group in self.groups(self._registry.get_items(self.person)) if self in group)
 
     def basis_ratio(self) -> float:
-        """The share of a distribution that returns after-tax money now (Form 8606 lines 6-10, read at the distribution)."""
+        """The share of a distribution that returns after-tax money as things stand now (Form 8606 lines 6 to 10)."""
         accounts = self._from_the_same_owner()
         basis = sum(account.basis for account in accounts)
         if basis <= 0:
@@ -308,22 +312,25 @@ class InheritedPretaxAccount(InheritedAccount):
 
     def distribute(self, amount: float) -> float:
         """Withdraw up to ``amount``: the share that returns after-tax money is free, the rest ordinary income with no
-        additional tax. Returns the amount withdrawn (the caller moves and posts the cash)."""
+        additional tax. The share is this moment's (:meth:`basis_ratio`) until the year end
+        (:class:`~life_model.countries.us.ira_year.InheritedIRAYear`). Returns the amount withdrawn (the caller moves and
+        posts the cash)."""
         ratio = self.basis_ratio()
         withdrawn = self.withdraw(amount)
         if withdrawn <= 0:
             return 0.0
-        nontaxable = withdrawn * ratio
-        if nontaxable > 0:
-            accounts = self._from_the_same_owner()
-            total = sum(account.basis for account in accounts)
-            for account in accounts:
-                account.form_8606.recover(nontaxable * account.basis / total, self.model.year)
-            self.person.income.add_memo(OTHER_UNTAXED_DISTRIBUTIONS, nontaxable)
-        taxable = withdrawn - nontaxable
-        if taxable > 0:
-            self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="inherited", origin=self)
+        distribution = IRADistribution(
+            self.person, withdrawn, self.currency, source="inherited", memo=OTHER_UNTAXED_DISTRIBUTIONS, origin=self
+        )
+        self._form_of_the_year().book(distribution, withdrawn * ratio)
         return withdrawn
+
+    def _form_of_the_year(self) -> InheritedIRAYear:
+        """The year's Form 8606 of the money inherited from this owner."""
+        forms = us_profile(self.person).ira_year.inherited
+        form = forms.setdefault((self.decedent_name, self.currency), InheritedIRAYear())
+        form.hold(self._from_the_same_owner())
+        return form
 
     def pay_owners_minimum(self, amount: float) -> None:
         """Pay the heir ``amount``, the part of the owner's required minimum for the year of the death that the owner had
@@ -350,6 +357,8 @@ class InheritedPretaxAccount(InheritedAccount):
         """Pay out what is left and remove the account; after-tax money it still holds is recovered from the others
         inherited from the same person."""
         others = [account for account in self._from_the_same_owner() if account is not self]
+        if self.basis > 0:
+            self._form_of_the_year()
         super()._finish()
         if others and self.basis > 0:
             others[0].basis += self.basis

@@ -133,7 +133,8 @@ match looks harmless, ask the owner.
   with §63(f), the 2026 charitable floor / non-itemizer deduction / §68 limit, QBI; the Form 8814 tax;
   AMT; the year-end adjustments posted once before the waterfall: half of SE tax, taxable dependent
   care benefits, IRA and Roth phase-outs, student loan interest), `returned_contributions.py` (an IRA contribution over
-  the year's limit, taken out with its net income), `credits.py` (an ordered registry:
+  the year's limit, taken out with its net income; what each person contributed, the year's IRA distributions and the Form
+  8606 they are taxed by at the year end are `countries/us/ira_year.py`), `credits.py` (an ordered registry:
   EITC, dependent care, elderly, education, saver's, CTC/ODC with Schedule 8812 Part II, prior-year minimum
   tax credit; nonrefundable before refundable, each limited to the tax the earlier ones left),
   `amt.py`, `qbi.py`, `self_employment.py`, `deductions.py`, `ptc.py` (the ACA premium tax credit, Form
@@ -371,8 +372,8 @@ notes go in the git-ignored `CLAUDE.local.md`.
   `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
   (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
   A spec field sits on what it describes: there is one `Person`, with no block per country, so a choice on a return is
-  a `tax_elections` item, a pension record a `public_pensions` entry, and an employer's or an account's fact is on the
-  job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
+  a `tax_elections` item, a pension record a `public_pensions` entry, what a person's earlier U.S. returns leave for later
+  ones a `tax_history` field, and an employer's or an account's fact is on the job or account. Moving or renaming a spec field raises `SPEC_VERSION`: extend `spec/migrate.py`, run
   `life-model migrate --write` on the repo's own specs, and update `docs/migrating-specs.md`. A format that no release
   has shipped may still change without a new `SPEC_VERSION`: the same stages of `spec/migrate.py` move its earlier spellings.
   `people[].healthcare` is a neutral block (only its `medicare` and `medicaid` switches are U.S. fields). Where a spec

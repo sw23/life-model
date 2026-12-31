@@ -59,6 +59,7 @@ from ..income_rules import (
     ledger_self_employment_income,
     ledger_social_security_benefits,
 )
+from ..ira_year import from_dollars, in_dollars
 from ..profile import us_profile
 from ..social_security import US_SOCIAL_SECURITY, taxable_social_security
 
@@ -431,6 +432,41 @@ def _average_monthly(indexed_earnings: Iterable[float], years: int) -> float:
     return _to_the_dollar(sum(sorted(indexed_earnings, reverse=True)[:years]) / (years * 12))
 
 
+#: How long a marriage has lasted for a widow(er)'s benefit (42 U.S.C. 416(c)(1)(E), (g)(1)(E)).
+MONTHS_OF_MARRIAGE_FOR_A_WIDOW = 9
+
+
+def _births_to(person: Person, spouse: Person, married: tuple[int, int]) -> list[tuple[int, int]]:
+    """``(year, month)`` of birth of each child of both ``person`` and ``spouse``, who were ``married`` in that month: those
+    said to be of both (``Child.other_parent``) and, where nobody is named, those born from the wedding on."""
+    births = []
+    for child in dict.fromkeys([*person.children, *spouse.children]):
+        born = (child.birth_year, child.birth_month or 12)
+        if child.other_parent is not None:
+            if {person, spouse} == set(child.parents):
+                births.append(born)
+        elif born >= married:
+            births.append(born)
+    return births
+
+
+def _worth_of_estate(person: Person) -> float:
+    """What the estate of ``person``, who is dying, is worth in their currency: their cash, accounts and homes less what
+    they owe, without what passes to somebody by name."""
+    named = {id(account) for account, _ in person._designated_accounts()}
+    held = [(person.cash, person)]
+    held += [(getattr(a, "balance", 0.0), a) for a in person._owned_financial_agents() if id(a) not in named]
+    held += [
+        (max(0.0, h.home_value - (h.mortgage.principal if h.mortgage is not None else 0.0)), h) for h in person.homes
+    ]
+    worth = sum(person.in_reporting(value, getattr(holder, "currency", None)) for value, holder in held)
+    worth = max(0.0, worth - person._debts_of_estate())
+    model = person.model
+    if model.multi_currency and person.currency != model.reporting_currency:
+        worth = model.fx.convert(worth, model.reporting_currency, person.currency)
+    return worth
+
+
 class SurvivorBenefit:
     """A widow(er)'s benefit for the owner of ``claim`` on the record of a spouse who died this month, ``deceased``'s
     (42 U.S.C. 402(e)-(f); 20 CFR 404.335, 404.338).
@@ -751,17 +787,39 @@ class SocialSecurity(LifeModelAgent):
     def spousal_marriage_period(self) -> tuple[int, int]:
         """The first month the marriage lets a spousal benefit be paid for: that of the first anniversary (42 U.S.C.
         416(b), (f)); for somebody who could have had a widow(er)'s benefit the month before the wedding, the one after it
-        (that of the wedding has been paid by then); or that of the birth of the couple's child (20 CFR 404.330(a)). A
-        child born before the wedding is not known to be of both."""
+        (that of the wedding has been paid by then); or that of the birth of the couple's child, the month after the wedding for one they had before it (20 CFR
+        404.330(a); :func:`_births_to`)."""
         married = self.married_in
         if married is None:
             return _ALWAYS
         if self._widowed_before_marriage:
             return _next_month(married)
-        person = self.person
-        couple = [person] if person.spouse is None else [person, person.spouse]
-        births = [(child.birth_year, child.birth_month or 12) for parent in couple for child in parent.children]
-        return min([(married[0] + 1, married[1]), *(birth for birth in births if birth >= married)])
+        births = [] if self.person.spouse is None else _births_to(self.person, self.person.spouse, married)
+        return min([(married[0] + 1, married[1]), *(max(birth, _next_month(married)) for birth in births)])
+
+    def is_widowed_of(self, deceased: "SocialSecurity") -> bool:
+        """Whether the person counts as the widow(er) of ``deceased``'s owner, who dies or died this month, their spouse until
+        then: married at least nine months, or the parents of a child, or somebody who could have had a widow(er)'s benefit
+        the month before the wedding (42 U.S.C. 416(c)(1)(A)-(F), (g)(1); 20 CFR 404.335(a)). An accidental death makes
+        the nine months unnecessary (416(k)(1); ``Person.accidental_death``)."""
+        return self._widowed_before_marriage or deceased.counts_as_married_to(self.person, self.married_in)
+
+    def counts_as_married_to(self, survivor: Person, married: tuple[int, int] | None = None) -> bool:
+        """Whether ``survivor``, with or without a claim, was the spouse of this claim's owner, who dies or died this month, for
+        nine months, or has a child with them, or the owner died in an accident (:meth:`is_widowed_of`). ``married``: the
+        wedding, when the survivor's U.S. record has none."""
+        if self.person.accidental_death:
+            return True
+        for spouse, month in us_profile(survivor).marriages:
+            if spouse is self.person and month is not None:
+                married = month
+        married = married or self.married_in
+        if married is None:
+            return True
+        year, month = self.model.year, self.model.month
+        if (year - married[0]) * 12 + month - married[1] >= MONTHS_OF_MARRIAGE_FOR_A_WIDOW:
+            return True
+        return any(birth <= (year, month) for birth in _births_to(survivor, self.person, married))
 
     @property
     def is_spousal_undated(self) -> bool:
@@ -1347,32 +1405,52 @@ class SocialSecurity(LifeModelAgent):
     def settle_at_death(self) -> None:
         """Make the earnings test of the year the person dies in, with the whole year's exempt amount (42 U.S.C.
         403(f)(3)), unless they had reached full retirement age. What is then still to be withheld from them
-        (:attr:`withholding_due`) is recovered from the benefits the surviving spouse is paid on the same record, or
-        without a spouse from the estate's cash (42 U.S.C. 404(a)(1)(A); 20 CFR 404.502(b)). What the cash does not cover
-        is written off."""
-        year, person = self.model.year, self.person
+        (:attr:`withholding_due`) is recovered from the benefits the surviving spouse is paid on the same record, or, when
+        there are none, from the estate (42 U.S.C. 404(a)(1)(A); 20 CFR 404.502(b)): its cash, and what the cash does not
+        cover as a debt that goes with the other assets, at most what they are worth."""
+        year = self.model.year
         if self._tested_year != year and (year, self.model.month) < self._fra_period():
             self._tested_year = year
             self._note_earnings()
             self.charge_excess_earnings()
-        if self.withholding_due <= 0 or (person.spouse is not None and not person.spouse.is_deceased):
-            return
-        due, self.withholding_due = self.withholding_due, 0.0
+        if self.withholding_due > 0 and not self._is_owed_by_survivor():
+            due, self.withholding_due = self.withholding_due, 0.0
+            self._repay_from_estate(due)
+
+    def _is_owed_by_survivor(self) -> bool:
+        """Whether a surviving spouse is to be paid more on this record than their own benefit, from which what was
+        overpaid can be withheld."""
+        spouse = self.person.spouse
+        if spouse is None or spouse.is_deceased or self.is_survivor_only:
+            return False
+        claim = spouse.social_security
+        if claim is None:
+            return self.counts_as_married_to(spouse)  # USSocialSecurity.survivor_claim makes the claim
+        if not claim.is_widowed_of(self):
+            return False
+        own = claim.own_benefit() if claim.is_entitled else 0.0
+        return SurvivorBenefit(claim, self).monthly_amount() > own
+
+    def _repay_from_estate(self, due: float) -> None:
+        """Pay back ``due`` dollars of benefits out of what the person leaves."""
+        person, model = self.person, self.model
+        cause = "benefits overpaid before the death"
         unpaid = person.deduct_from_bank_accounts(
-            due,
-            kind=FlowKind.BENEFIT_REPAID,
-            sink="Social Security",
-            cause="benefits overpaid before the death",
-            currency="USD",
+            due, kind=FlowKind.BENEFIT_REPAID, sink="Social Security", cause=cause, currency="USD"
         )
+        if unpaid >= 0.005:
+            owed = min(from_dollars(model, unpaid, person.currency), _worth_of_estate(person))
+            if owed >= 0.005:
+                person.add_debt(owed, kind=FlowKind.BENEFIT_REPAID, sink="Social Security", cause=cause)
+                unpaid -= in_dollars(model, owed, person.currency)
         repaid = snap_money(due - unpaid)
         if repaid > 0:
             # The year's benefits are those received less those repaid, at least nothing (IRC §86(d)(2)(A)).
             off = min(repaid, max(0.0, ledger_social_security_benefits(person.income)))
             person.income.repay_social_security(off, currency="USD", source_country="US")
             person.stat_ss_income = snap_money(person.stat_ss_income - off)
-            money = self.model.format_money(repaid)
-            self.model.event_log.add(Event(f"{person.name}'s estate repaid {money} of Social Security benefits"))
+            money = model.format_money(repaid)
+            model.event_log.add(Event(f"{person.name}'s estate repaid {money} of Social Security benefits"))
 
     def step(self):
         """Record the year's earnings so far for the earnings test."""

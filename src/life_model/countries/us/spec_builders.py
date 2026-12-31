@@ -18,7 +18,7 @@
   * ``healthcare``: Medicare (``healthcare.medicare``);
   * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
-  * ``policies``: the standing Roth conversion (``roth_conversion``);
+  * ``policies``: the standing Roth conversion (``roth_conversion``) and the person's ``tax_history``;
   * ``marriage``: the date of a marriage from before the run, for Social Security and the HSA limit.
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
@@ -206,6 +206,16 @@ def build_estimated_payments(context: Any) -> None:
         us_profile(context.person).estimated_payments = estimated_payments(paid)
 
 
+def build_tax_history(context: Any) -> None:
+    """What the person's earlier returns left (``tax_history``)."""
+    history = context.spec.tax_history
+    if history is None:
+        return
+    from .profile import us_profile
+
+    us_profile(context.person).deducted_after_70_half = history.ira_deducted_after_70_half or 0.0
+
+
 def job_arguments(context: Any) -> dict[str, Any]:
     """A W-2 job's payroll deductions and withholding (``jobs[].payroll``), when any is set."""
     from .payroll_deductions import PayrollDeductions
@@ -362,6 +372,12 @@ def attach_roth_conversion(context: Any) -> None:
     )
 
 
+def attach_policies(context: Any) -> None:
+    """The person's standing Roth conversion and their tax history."""
+    attach_roth_conversion(context)
+    build_tax_history(context)
+
+
 #: The U.S. person builders by build stage (``SpecFragment.person_builders``).
 PERSON_BUILDERS = {
     "person": build_estimated_payments,
@@ -371,7 +387,7 @@ PERSON_BUILDERS = {
     "plans": attach_business_plan,
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
-    "policies": attach_roth_conversion,
+    "policies": attach_policies,
     "marriage": note_marriage_date,
 }
 
@@ -381,7 +397,8 @@ PERSON_BUILDERS = {
 
 def build_convert_to_roth(context: Any) -> list:
     """The ``convert_to_roth`` event: a conversion of ``amount``, or to the top of a bracket, in the event's year. One
-    that fills a bracket needs the year's income, so it fires in December, before the year's taxes."""
+    that fills a bracket needs the year's income, so it fires in December, and converts at the year end, before the year's
+    taxes (:func:`~life_model.countries.us.policies.convert_to_roth`)."""
     event, person = context.event, context.person
     if event.amount is not None:
         what = person.model.format_money(event.amount)

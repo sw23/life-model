@@ -41,6 +41,7 @@ from ..accounts import US_401K
 from ..income_rules import (
     CAPITAL_LOSS_CARRYFORWARD_SOURCE,
     CAPITAL_LOSS_NETTING_SOURCE,
+    CHARITABLE_DISTRIBUTION_SOURCE,
     OTHER_UNTAXED_DISTRIBUTIONS,
     UNTAXED_DISTRIBUTIONS,
     UNTAXED_PLAN_DISTRIBUTIONS,
@@ -597,7 +598,12 @@ def build_tax_return(unit: "USFilingUnit", taxes: "TaxesDue", payments: "dict | 
     distributions = sum(e.amount for e in pretax if not _from_plan(e))
     # On line 4a (gross) but not taxable (line 4b): qualified charitable distributions, after-tax and Roth money.
     untaxed_distributions = memos(UNTAXED_DISTRIBUTIONS, OTHER_UNTAXED_DISTRIBUTIONS)
-    qcd = sum(e.gross for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == "qcd")
+    # (What is taxed of a gift to charity is among the distributions.)
+    qcd = sum(
+        e.gross - e.amount
+        for e in entries
+        if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == CHARITABLE_DISTRIBUTION_SOURCE
+    )
     hsa_distributions = sum(
         e.amount for e in entries if e.income_type == IncomeType.PRETAX_DISTRIBUTION and e.source == "hsa"
     )

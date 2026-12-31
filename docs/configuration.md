@@ -460,7 +460,7 @@ The 2024-2027 entries also carry (each stamped with its Rev. Proc., IRS notice o
 | `eitc` | earned income credit: earned income amount, maximum credit, phase-out thresholds (joint and other) for 0-3+ children, the investment income limit | Rev. Proc. §32 table |
 | `dependent_care` | §129 exclusion ($5,000; $7,500 from 2026) and the §21 rate schedule (35%-20%; OBBBA's 50%-35%-20% from 2026) | IRC §21, §129; OBBBA §§70404-70405 |
 | `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026, 2026-66 for 2027); Form 8880 line 4 |
-| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts. A worker is covered in a year in which anything goes into the 401(k) or self-employed plan of one of their jobs, also one that ended in it (a plan that nobody pays into covers nobody), and in a year in which a job with a pension that still accrues pays them; on a separate return the spouse's coverage counts too (the $0-$10,000 range), since the model's spouses live together | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
+| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts. A worker is covered in a year in which anything goes into the 401(k) or self-employed plan of one of their jobs, also one that ended in it (a plan that nobody pays into covers nobody; a business's plan counts all year when December's payment is to bring a contribution), and in a year in which a job with a pension that still accrues pays them; on a separate return the spouse's coverage counts too (the $0-$10,000 range), since the model's spouses live together | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
 | `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security (which this deduction does not lower), plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet); IRC §86(b)(2)(A) |
 | `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k from 2026) and the minimum deduction ($400 in 2026, $415 in 2027) | Rev. Proc.; OBBBA §70105 |
@@ -632,13 +632,18 @@ Contribution limits are enforced per person per year and reset at year end:
   the bank at the year end, the Roth IRA's first, and is not deducted; what was converted to a Roth IRA in the meantime
   comes out of that one, and that part of the conversion is not income. So does a Roth contribution over the income
   limit. The contribution comes out with its net income (IRC §408(d)(4); Treas. Reg. §1.408-11, the last contributions
-  first), which is income of the year without the 10% additional tax. In a run that starts within a year, that year's
+  first), which is income of the year without the 10% additional tax. Money let in only because of a Python event is taken
+  back during the year too, before any other retirement money, when the cash does not cover the bills and nobody on the
+  return has been paid yet. The contributions of somebody who dies in the year keep their own limits, apart from a surviving
+  spouse's; what is over them comes out of the account of whoever has the money by then, with its net income as theirs.
+  In a run that starts within a year, that year's
   contributions are not held to the compensation, since the model does not know what was paid before the start. The
   validator warns of an IRA contribution that would put nothing in (`ira_without_compensation`).
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus
   `catch_up_amount` from `catch_up_age`. Employer contributions count against the same limit. It is
   one limit for all of a person's HSAs, and spouses of whom either has family coverage share one family limit
-  (IRC §223(b)(5)): half each, or what the other's paychecks, plans and cash do not use. An HSA inherited from a
+  (IRC §223(b)(5)): half each, or what the other's paychecks, plans and cash do not use, however late in the year the cash
+  comes. An HSA inherited from a
   spouse takes contributions under the survivor's own coverage, which their own HSAs state. Both limits are
   prorated by the months of HDHP coverage an HSA states (`hdhp_start` / `hdhp_end`): a twelfth for each
   month covered (IRC §223(b)(2); Form 8889, lines 3 and 7). The last-month rule is not modelled (the
@@ -661,7 +666,9 @@ brokerage holdings, then draws pre-tax 401ks and Traditional IRAs, sizing the dr
 penalty it triggers; emergency reserves come last. A CD or an I bond cashed early is cashed for the bill and the interest
 it forfeits. A traditional IRA distribution (or Roth conversion) is
 tax-free in proportion to the owner's Form 8606 basis (`nondeductible_basis`) over the value of all their
-traditional IRAs (the pro-rata rule); after-tax 401(k) money and Roth 401(k) money before 59.5 are taxed
+traditional IRAs (the pro-rata rule), figured for the whole year at the year end as the form does: the basis includes the
+year's own nondeductible contributions, and the value is that of December 31 with the year's distributions and conversions
+added back, so a nondeductible contribution converted in the same year is not taxed twice, in whatever month. After-tax 401(k) money and Roth 401(k) money before 59.5 are taxed
 on their earnings share.
 
 What happens to these accounts when the owner dies, and where the ten-year rule for an heir other than the spouse is
@@ -687,7 +694,7 @@ conventions rather than published figures, so they carry no `vintage` stamp.
 | `social_security.delayed_retirement_credit`, `delayed_retirement_credit_through_birth_year` | 8% a year; `[last birth year, percent a year]` rows for births before 1943 | 42 U.S.C. 402(w); 20 CFR 404.313 |
 | `social_security.min_eligible_credits` | 40 credits; a benefit, its reduction and delayed credits start no earlier than the first month of the quarter of the last one, a year's credits going to its first quarters | 42 U.S.C. 402(a), 414(a); 20 CFR 404.110, 404.143, 404.145 |
 | `social_security.spousal_benefit_percent` | half of the worker's PIA, less the person's own with their delayed credits (reduced 25/36 of 1% a month for 36 months, 5/12 beyond) | 42 U.S.C. 402(b), (k)(3), 402(q) |
-| `social_security.survivor_min_age`, `survivor_max_reduction_percent`, `survivor_limit_percent` | a widow(er)'s benefit from 60, 28.5% off at 60 in equal monthly steps from full retirement age; after an early claim by the deceased, at most the larger of their benefit and 82.5% of their PIA | 42 U.S.C. 402(e), 402(q)(1); 20 CFR 404.338, 404.410(c) |
+| `social_security.survivor_min_age`, `survivor_max_reduction_percent`, `survivor_limit_percent` | a widow(er)'s benefit from 60, 28.5% off at 60 in equal monthly steps from full retirement age; after an early claim by the deceased, at most the larger of their benefit and 82.5% of their PIA; the couple were married for nine months, or have a child (`children[].other_parent` for one born before the wedding), or the survivor could have had a widow(er)'s benefit before the wedding, or the death was an accident, within three months of the injury, of somebody who could be expected at the wedding to live nine months (`accidental: true` on the `die` event, which also serves for one in the line of duty in the uniformed services) | 42 U.S.C. 402(e), 402(q)(1), 416(c), (g), (k); 20 CFR 404.335, 404.338, 404.410(c) |
 | `social_security.earnings_test` | exempt amounts by year, the projection bases and the $1-for-$2 / $1-for-$3 ratios | SSA OACT rtea.html, rtdet.html |
 | `insurance.pension.simplified_method_single`, `simplified_method_joint` | anticipated payments for recovering an employee's after-tax pension basis | IRS Pub. 575 Tables 1-2 |
 | `insurance.pension.lump_sum_interest_rate` | rate for a lump sum's present value and the actuarial survivor reduction when a plan states neither (assumption) | — |

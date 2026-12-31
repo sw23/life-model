@@ -217,6 +217,7 @@ def apply_build_time_events(builder: "_Builder", timing: EventTiming) -> dict[tu
             person.death_age = timing.age_of(event.at, event.person)
             month = timing.month_of(event)
             person.death_month = None if month == person.birth_month else month
+            person.accidental_death = bool(event.accidental)
         else:
             program = event.claimed_program
             entry = builder.spec.person(event.person).public_pension(program)
