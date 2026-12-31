@@ -1138,8 +1138,13 @@ class Person(LifeModelAgent):
 
     @property
     def usable_bank_accounts(self) -> list:
-        """The bank accounts this person can pay from: their own, then the joint ones titled to the spouse."""
-        return [*self.bank_accounts, *self.joint_bank_accounts]
+        """What this person can pay from: the cash they hold outside a bank account, if any (:attr:`cash`, as a
+        :class:`~life_model.account.cash.Cash`), then their own bank accounts, then the joint ones titled to the spouse.
+        Whatever pays or takes from a person's bank accounts goes by this list, so somebody without one pays from cash."""
+        from ..account.cash import Cash
+
+        held = [Cash(self)] if self.cash > 0 else []
+        return [*held, *self.bank_accounts, *self.joint_bank_accounts]
 
     @property
     def usable_bank_balance(self) -> float:
@@ -1178,7 +1183,8 @@ class Person(LifeModelAgent):
         include_reserve: bool = True,
         currency: str | None = None,
     ) -> float:
-        """Deducts money from bank accounts.
+        """Deducts money from what the person can pay from (:attr:`usable_bank_accounts`: cash held outside a bank account
+        first, emergency reserves last).
 
         A bare call is a primitive: it moves money without posting it, for callers that post the
         flow themselves. Pass ``kind`` (keyword-only) to post what was paid to the ledger: to
@@ -1269,8 +1275,9 @@ class Person(LifeModelAgent):
 
     @property
     def spendable_bank_balance(self) -> float:
-        """Bank balances the waterfall's ``bank`` step spends (reserve accounts excluded)."""
-        return sum(a.balance for a in self.bank_accounts if not getattr(a, "reserve", False))
+        """What the waterfall's ``bank`` step spends of this person's own: bank balances (reserve accounts excluded) and
+        cash held outside a bank account."""
+        return sum(a.balance for a in self.bank_accounts if not getattr(a, "reserve", False)) + self.cash
 
     @property
     def cash_destination(self):
@@ -1409,12 +1416,13 @@ class Person(LifeModelAgent):
 
     @property
     def spendable_resources(self) -> float:
-        """Everything the payment waterfall can draw to pay this person's bills: bank and brokerage balances and the
-        accounts in the tax-deferred and tax-free classes."""
+        """Everything the payment waterfall can draw to pay this person's bills: cash, bank and brokerage balances,
+        fixed income that can be cashed, and the accounts in the tax-deferred and tax-free classes."""
         from ..account.classes import class_balance
 
         deferred = class_balance(self, "tax_deferred")
-        return self.bank_account_balance + self.brokerage_balance + deferred + class_balance(self, "tax_free")
+        held = self.bank_account_balance + self.cash + sum(h.redeemable for h in self.fixed_income_holdings)
+        return held + self.brokerage_balance + deferred + class_balance(self, "tax_free")
 
     def _kind_treatment(self, kind):
         """How ``kind``'s own country taxes this person's money in it this year (an ``AccountTreatment`` or None)."""

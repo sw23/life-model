@@ -23,6 +23,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from ..account.cash import Cash
 from ..account.classes import (
     FLOOR_ALIASES,
     FLOOR_CLASSES,
@@ -454,7 +455,7 @@ class PaymentUnit:
         returns the spouse's unit can pay from a joint account too), each once."""
         seen: dict[int, object] = {}
         for member in self.members:
-            for account in member.usable_bank_accounts:
+            for account in (*member.bank_accounts, *member.joint_bank_accounts):
                 seen.setdefault(id(account), account)
         return list(seen.values())
 
@@ -482,9 +483,9 @@ class PaymentUnit:
             if account.balance > balance:
                 self._shares[account] += account.balance - balance
 
-    def _cash_held(self) -> "list[_CashHeld]":
+    def _cash_held(self) -> list[Cash]:
         """The cash members hold outside any bank account, as accounts the unit pays from (none without any)."""
-        return [_CashHeld(member) for member in self.members if member.cash > 0]
+        return [Cash(member) for member in self.members if member.cash > 0]
 
     def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
         """Withdraw ``amount`` (what should reach the banks, in the payment currency) from the members' money in
@@ -2244,31 +2245,6 @@ def _loan_lines(
     return lines
 
 
-class _CashHeld:
-    """The cash ``person`` holds outside any bank account (:attr:`Person.cash`), as an account a payment unit pays from.
-    The ledger knows it by its label (:func:`_holder`)."""
-
-    joint_owner = None
-
-    def __init__(self, person: "Person"):
-        self.person = person
-        self.label = cash_label(person)
-        person.model.ledger.name_label(self.label, f"{person.name}'s cash")
-
-    @property
-    def balance(self) -> float:
-        return self.person.cash
-
-    @property
-    def currency(self) -> str:
-        return self.person.currency
-
-    def withdraw(self, amount: float) -> float:
-        taken = min(amount, self.person.cash)
-        self.person.cash -= taken
-        return taken
-
-
 def _gain_entries(owner, long_term: float, short_term: float, currency: str | None, sale) -> list:
     """The hypothetical entries of a previewed ``sale``'s gains for ``owner``."""
     return [
@@ -2279,7 +2255,7 @@ def _gain_entries(owner, long_term: float, short_term: float, currency: str | No
 
 def _holder(account):
     """What the ledger posts for ``account``: the account, or the label of cash held outside one."""
-    return account.label if isinstance(account, _CashHeld) else account
+    return cash_label(account.person) if isinstance(account, Cash) else account
 
 
 def _currency_of(account, default: str) -> str:
