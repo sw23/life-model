@@ -38,6 +38,7 @@ from datetime import date
 from typing import Any, Literal, cast
 
 from ..account.bank import COMPOUNDING_PERIODS
+from ..account.rules import contributed_to_room
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country
 from ..healthcare.inflation import medical_inflation_factor
@@ -346,7 +347,12 @@ class _Extractor:
                 if abs(state.available - default) >= 0.005:
                     opening_room = state.available
                 if self.year_under_way:
-                    so_far |= state.so_far(self.model.month)
+                    of_room = state.so_far(self.model.month)
+                    if abs(state.contributed - contributed_to_room(person, kind)) < _RESIDUE:
+                        of_room.pop("room_contributed", None)
+                    elif not state.contributed:
+                        of_room["room_contributed"] = 0.0
+                    so_far |= of_room
             of_countries = {
                 "opening_room": opening_room,
                 "year_to_date": so_far or None,

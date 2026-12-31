@@ -1026,7 +1026,7 @@ The year of a registered account before the start.
 | `withdrawn` | number (optional) | money | — | `RegisteredAccount.withdrawals_ytd` | Withdrawn so far. |
 | `transferred` | number (optional) | money | — | `RegisteredAccount.transferred_ytd` | Moved in directly from other registered accounts so far, less what was moved out. |
 | `withdrawals` | list[[WithdrawalSoFar](#withdrawalsofar)] (optional) |  | — | `RegisteredAccount.distributions` | Each withdrawal, for a person whom another country taxes too: it can tax the account by its own rules. |
-| `room_contributed` | number (optional) | money | — | `RoomState.contributed` | What counts of the year's contributions against opening_room, over all accounts that share the room and those of a spouse that the person paid into. On one of the accounts, as opening_room is. |
+| `room_contributed` | number (optional) | money | — | `RoomState.contributed` | What counts of the year's contributions against opening_room, over all accounts that share the room and those of a spouse that the person paid into. On one of the accounts, as opening_room is. Unset: what the person's accounts of the room have contributed. |
 | `room_withdrawn` | number (optional) | money | — | `RoomState.withdrawn` | The year's withdrawals from those accounts, where the kind gives their room back the next year. |
 | `room_excess` | map[integer → number] (optional) | money | — | `RoomState.excess_by_month` | The highest amount above the room in each month that had one. |
 
@@ -1653,7 +1653,7 @@ What a person has paid for their health this year before the start.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `medical_costs` | map[string → number] (optional) | money | — | `MedicalCosts.costs_by_currency` | Out-of-pocket medical costs, by currency (ISO 4217). |
-| `gross_medical_costs` | number (optional) | money | — | `MedicalCosts.gross_costs_ytd` | Medical costs before a health policy's cost sharing, which its deductible and out-of-pocket maximum count. |
+| `gross_medical_costs` | number (optional) | money | — | `MedicalCosts.gross_costs_ytd` | Medical costs before a health policy's cost sharing, which its deductible and out-of-pocket maximum count. Unset: medical_costs, without a policy. |
 | `costs_under_policy` | number (optional) | money | — | `MedicalCosts.oop_ytd` | The person's share of them under a policy with cost sharing. |
 | `final_medical_costs` | map[string → number] (optional) | money | — | `MedicalCosts.final_cost` | For somebody who died this year (relationships.final_returns): the medical costs of the end of life that their estate paid, by currency (ISO 4217). |
 | `care_months` | map[integer → number] (optional) | money | — | `LongTermCare.year_so_far` | What the person was charged for each long-term care month of the year, by its number over every episode (healthcare.care.months_so_far is the last one): claimed against an ltc policy in December. |

@@ -171,7 +171,8 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   of the months simulated. With `year_to_date` blocks, which say what happened in the months before (on the people, and on
   their jobs, accounts, loans, homes and policies), the first year is a whole one: its return, its limits and what is paid
   once a year count those months.
-- Money is never negative in a spec: a debt is a positive `balance`. In outputs, `Debt` and
+- Money is not negative in a spec, a debt being a positive `balance`, but for a loss or a deduction of the months before a
+  start (`net_profit` and `income` in a `year_to_date`). In outputs, `Debt` and
   `Mortgage Principal` are positive amounts owed and `Net Worth` is assets minus liabilities.
 
 ## Filing and residence

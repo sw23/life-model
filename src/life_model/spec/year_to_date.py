@@ -327,7 +327,8 @@ class RegisteredYearToDate(_Contributed, _Minimum):
     room_contributed: NonNegativeMoney | None = spec_field(
         None,
         description="What counts of the year's contributions against opening_room, over all accounts that share the room and "
-        "those of a spouse that the person paid into. On one of the accounts, as opening_room is.",
+        "those of a spouse that the person paid into. On one of the accounts, as opening_room is. Unset: what the person's "
+        "accounts of the room have contributed.",
         unit="money",
         core="RoomState.contributed",
     )
@@ -574,7 +575,7 @@ class HealthcareYearToDate(YearToDate):
     gross_medical_costs: NonNegativeMoney | None = spec_field(
         None,
         description="Medical costs before a health policy's cost sharing, which its deductible and out-of-pocket maximum "
-        "count.",
+        "count. Unset: medical_costs, without a policy.",
         unit="money",
         core="MedicalCosts.gross_costs_ytd",
     )

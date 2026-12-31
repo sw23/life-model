@@ -56,7 +56,8 @@ class TestTheYearsReturn(SavedHouseholdCase):
         self.assertEqual(sorted(block.pay[0].wages), [1, 2, 3, 4, 5, 6])
         self.assertAlmostEqual(block.fhsa_contributed, 3_000)
         rrsp = next(one for one in saved[6].people[0].accounts if one.kind == "rrsp")
-        self.assertAlmostEqual(rrsp.year_to_date.room_contributed, 3_000)
+        self.assertAlmostEqual(rrsp.year_to_date.contributed, 3_000)
+        self.assertIsNone(rrsp.year_to_date.room_contributed)  # the same
 
     def test_the_plans_of_somebody_who_died_in_the_year(self):
         """What Pat put in an RRSP and an FHSA before the death is deducted on the last return."""

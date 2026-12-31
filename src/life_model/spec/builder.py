@@ -1462,11 +1462,33 @@ class _Builder:
                     mortgage = getattr(agent, "mortgage", None)
                     if mortgage is not None:
                         mortgage.resume_year(figures(item.mortgage))
+            self.resume_rooms(p, person)
             self.resume_healthcare(person, figures(p.healthcare))
             written = (plan for plan in p.contribution_plans or () if plan.profit_pct is None)
             for spec_plan, plan in zip(written, person.contribution_plans, strict=True):
                 plan.resume_year(self.model.year, contributed_by_plan(p, spec_plan))
         self.build_stage_for_all("year_to_date")
+
+    @staticmethod
+    def resume_rooms(p: s.Person, person) -> None:
+        """Count what the person's registered accounts took in this year against the room they share, where no block says what
+        counts against it."""
+        from ..account.rules import contributed_to_room
+
+        said = set()
+        accounts = [one for one in p.accounts if isinstance(one, s.RegisteredAccount) and one.year_to_date is not None]
+        held = person.model.registries.registered_accounts.get_items(person)
+        kinds = {one.kind.code: one.kind for one in held}
+        for account in accounts:
+            if account.year_to_date.room_contributed is not None:
+                kind = kinds[account.kind]
+                said.add((kind.country, kind.room_key()))
+        for account in held:
+            key, state = (account.kind.country, account.kind.room_key()), account.room_state()
+            if state is not None and key not in said:
+                said.add(key)
+                state.contributed = contributed_to_room(person, account.kind)
+                state.lifetime += state.contributed
 
     def build_sold_home(self, person, sold: Any):
         """A home sold in an earlier month of a year under way, for what the year's return reads of it: what was paid on it,

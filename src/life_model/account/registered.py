@@ -191,7 +191,10 @@ class RegisteredAccount(KindedAccount, Investment):
         """The year's opening balance, contributions, withdrawals and required minimum. (The room is the owner's:
         :meth:`RoomState.so_far <life_model.account.rules.RoomState.so_far>`.) In a model of several countries, each
         withdrawal besides, for a system that taxes the kind by another treatment (:attr:`distributions`)."""
-        figures = {**self.minimum.so_far(), **super().year_so_far()}
+        minimum, figures = self.minimum.so_far(), super().year_so_far()
+        if not minimum and not self.model.multi_country:
+            figures.pop("opening_balance", None)  # (another country can tax the growth of the year by it)
+        figures = {**minimum, **figures}
         if self.model.multi_country and self.distributions:
             figures["withdrawals"] = [
                 {"month": one.month, "amount": one.amount, "contributions": one.basis, "required": one.required or None}

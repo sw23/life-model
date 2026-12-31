@@ -779,6 +779,13 @@ def find_kind(code: str) -> AccountKind | None:
     return None
 
 
+def contributed_to_room(person: Any, kind: AccountKind) -> float:
+    """What the accounts of ``person`` that share the room of ``kind`` took in this year."""
+    held = person.model.registries.registered_accounts.get_items(person)
+    key = (kind.country, kind.room_key())
+    return sum(one.contributions_ytd for one in held if (one.kind.country, one.kind.room_key()) == key)
+
+
 def track_excess(room: Any, state: RoomState, person: Any, year: int, month: int) -> None:
     """Record ``state``'s excess after a contribution or withdrawal in ``month``: the month's highest excess is the
     larger of what it already held (the excess it started with) and the excess now

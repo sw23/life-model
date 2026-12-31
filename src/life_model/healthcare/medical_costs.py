@@ -75,13 +75,21 @@ class MedicalCosts(LifeModelAgent):
     def year_so_far(self) -> dict:
         """The year's costs, and at a death the final ones that the estate pays (``final_costs``, by currency)."""
         amount, currency = self.final_cost
-        return {**super().year_so_far(), **({"final_costs": {currency: amount}} if amount and currency else {})}
+        figures = super().year_so_far()
+        if abs(figures.get("gross_costs", 0.0) - self._charged()) < 1e-6:
+            figures.pop("gross_costs", None)  # (nothing was shared with a policy)
+        return {**figures, **({"final_costs": {currency: amount}} if amount and currency else {})}
+
+    def _charged(self) -> float:
+        """The year's charges, in the currency of the last."""
+        return next(reversed(self.costs_by_currency.values()), 0.0)
 
     def resume_year(self, figures) -> None:
         figures = dict(figures)
         for currency, amount in figures.pop("final_costs", {}).items():
             self.final_cost = (amount, currency)
-        super().resume_year({**figures, "costs": dict(figures.get("costs", {}))})
+        self.costs_by_currency = dict(figures.get("costs", {}))
+        super().resume_year({"gross_costs": self._charged(), **figures, "costs": self.costs_by_currency})
         self.stat_medical_costs = sum(self.person.in_reporting(v, code) for code, v in self.costs_by_currency.items())
 
     def _band_cost(self, age: int) -> float:
