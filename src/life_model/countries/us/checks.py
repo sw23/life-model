@@ -566,11 +566,39 @@ def check_event(checker: Any, index: int, event: Any, path: str, year: int | Non
 
 
 def check_records(checker: Any) -> None:
-    """The filed records (:func:`check_actuals`, :func:`check_withholding_inputs`), then the tax inputs with a
+    """Who pays estimated tax (:func:`check_estimated_payers`), the filed records (:func:`check_actuals`,
+    :func:`check_withholding_inputs`), then the tax inputs with a
     surprising treatment (:func:`check_tax_inputs`)."""
+    check_estimated_payers(checker)
     check_actuals(checker)
     check_withholding_inputs(checker)
     check_tax_inputs(checker)
+
+
+def check_estimated_payers(checker: Any) -> None:
+    """Somebody who pays estimates (Form 1040-ES) has a U.S. return to pay them toward: they or a spouse live in the U.S. at
+    some time in the run, are its citizens or have a job, an account or another item there (``no_us_return``)."""
+    payers = checker.spec.estimated_payments or ()
+    if not payers:
+        return
+    people = checker.spec.people
+    owners = {f"people[{i}]": p.id for i, p in enumerate(people)}
+    owners |= {f"events[{i}]": event.person for i, event in enumerate(checker.spec.events)}
+    tied = {p.id for p in people if us_connected(checker, p)}
+    tied |= {owners[path.split(".")[0]] for path, item, _ in checker._situs_items() if item.country == US}
+    for i, entry in enumerate(payers):
+        p = checker.people.get(entry.person)
+        if p is None or not tied.isdisjoint({p.id, *_spouse_ids(checker, p)}):
+            continue
+        checker.error(
+            f"estimated_payments[{i}]",
+            f"{p.name} has no U.S. return to pay estimated tax toward: estimated_payments are the installments of the U.S. "
+            "income tax (Form 1040-ES), and neither they nor a spouse live in the U.S., are its citizens or have a job, an "
+            "account or a home there.",
+            "remove the entry (what is due on another country's return is paid when it is filed), or give the person's "
+            "citizenship or residency if they file a U.S. return.",
+            "no_us_return",
+        )
 
 
 def check_actuals(checker: Any) -> None:
