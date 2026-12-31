@@ -7,7 +7,9 @@
 ``year_to_date.canada`` block, the household's ``canada.benefits``, ``paid_at_once`` and ``carryovers``, and the
 ``accounts[].canada`` blocks (:mod:`life_model.countries.ca.year_so_far`)."""
 
+import copy
 import unittest
+import warnings
 from typing import Any
 
 from ..countries.ca.spousal import unreported
@@ -54,7 +56,7 @@ class TestTheYearsReturn(SavedHouseholdCase):
         block = saved[6].people[0].year_to_date.canada
         self.assertEqual([slip.employer for slip in block.pay], ["Example Analytics"])
         self.assertEqual(sorted(block.pay[0].wages), [1, 2, 3, 4, 5, 6])
-        self.assertAlmostEqual(block.fhsa_contributed, 3_000)
+        self.assertIsNone(block.fhsa_contributed)  # as the account has it
         rrsp = next(one for one in saved[6].people[0].accounts if one.kind == "rrsp")
         self.assertAlmostEqual(rrsp.year_to_date.contributed, 3_000)
         self.assertIsNone(rrsp.year_to_date.room_contributed)  # the same
@@ -312,6 +314,40 @@ class TestThePensions(SavedHouseholdCase):
 
 
 class TestAHouseholdDescribedInJuly(unittest.TestCase):
+    def test_a_pay_stub_and_what_went_into_the_plans(self):
+        """Pat's T4 slip so far and the statements of an RRSP and an FHSA give the whole year's return."""
+        accounts = [
+            bank(40_000, interest_pct=0),
+            plan("rrsp", 40_000, opening_room=20_000),
+            plan("fhsa", 8_000, canada={"opened": 2024}),
+        ]
+        plans = [{"account": kind, "amount_annual": 6_000} for kind in ("rrsp", "fhsa")]
+        pat = resident("Pat", "1988-06", accounts, jobs=[job(72_000)], contribution_plans=plans)
+        january = in_canada(pat, end=2027)
+        july = copy.deepcopy(january)
+        july["meta"]["start"] = "2026-07"
+        (person_,) = july["people"]
+        person_["age"] = 38
+        for account in person_["accounts"][1:]:
+            account["balance"] += 3_000
+            account["year_to_date"] = {"contributed": 3_000}
+        person_["jobs"][0]["year_to_date"] = {"gross_pay": 36_000}
+        # 5.95% of 36,000 less half of 3,500; 1.63% of 36,000 (the rates of 2026, canada.ca).
+        slip = {"employer": "Example Analytics", "wages": {month: 6_000 for month in range(1, 7)}}
+        slip |= {"cpp": 2_037.88, "cpp_wages": 34_250, "ei": 586.80, "ei_wages": 36_000}
+        person_["year_to_date"] = {"canada": {"income_tax_withheld": 4_000, "pay": [slip]}}
+        lines = []
+        for spec in (january, july):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                result = build_model(HouseholdSpec.model_validate(spec)).run()
+            ((key,),) = [[key for key in result.tax_returns.system_keys() if key[1] == 2026]]
+            detail = result.tax_returns.result(key).detail.federal.detail
+            lines.append({line: detail.lines[line] for line in ("T1:10100", "T1:20800", "T1:20805", "T1:26000")})
+        self.assertEqual([lines[0]["T1:20800"], lines[0]["T1:20805"]], [6_000, 6_000])
+        for line, amount in lines[0].items():
+            self.assertAlmostEqual(lines[1][line], amount, places=0, msg=line)
+
     def test_a_return_for_instalments_alone_is_allowed(self):
         filed = returned("pat", 2025, 80_000) | {"net_tax_owing": 12_000}
         spec = in_canada(resident("Pat", "1970-06", [bank(80_000)]), end=2027, canada={"earlier_returns": [filed]})

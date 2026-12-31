@@ -256,7 +256,6 @@ class TestTheBlock(unittest.TestCase):
         said = (fhsa.opening_room, fhsa.canada.opened, fhsa.canada.contributed, fhsa.canada.undeducted)
         self.assertEqual(said, (8000, 2026, 0, 0))
         self.assertEqual(fhsa.year_to_date.contributed, 5000)
-        self.assertEqual(spec.people[0].year_to_date.canada.fhsa_contributed, 5000)
         found = run_on(build(spec, seed=1), 2026, 2027, {})
         self.assertEqual([one["pat"]["T1:20805"] for one in found.values()], [5000, 0])
 

@@ -613,7 +613,10 @@ def models() -> CASpecModels:
             unit="money",
         )
         fhsa_contributed: s.NonNegativeMoney | None = s.spec_field(
-            None, description="Deductible FHSA contributions so far.", unit="money"
+            None,
+            description="Deductible FHSA contributions so far. Unset: what the person's FHSAs took in (accounts[].year_to_date), "
+            "less fhsa_transferred.",
+            unit="money",
         )
         fhsa_transferred: s.NonNegativeMoney | None = s.spec_field(
             None, description="Transferred from an RRSP to an FHSA so far.", unit="money"

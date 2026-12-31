@@ -21,7 +21,7 @@ the people of a new model, once all of them are built and married.
 from dataclasses import MISSING, dataclass, fields
 from typing import Any
 
-from ...account.rules import kind_for, room_state
+from ...account.rules import contributed_to_room, kind_for, room_state
 from ...tax.income import IncomeType
 from ...tax_system import ScheduledPayment, TaxResult
 from ...work.employer_pay import EmployerPay, EmployerPayment
@@ -77,7 +77,7 @@ def year_to_date(extract: Any) -> dict[str, Any]:
     if person.is_deceased:
         found["child_care_paid"] = {child.name: paid for child, paid in profile.care_paid}
         found["children_left"] = [child.name for child in profile.children_left]
-    said = {name: value for name, value in found.items() if value}
+    said = {name: value for name, value in found.items() if value or name == "fhsa_contributed"}
     earned = CA_CPP.record_for(person).entry(year)
     if abs((0.0 if earned is None else earned.amount) - _pensionable_so_far(person)) > HALF_CENT:
         said["pensionable_earnings"] = 0.0 if earned is None else earned.amount
@@ -132,13 +132,20 @@ def _plans(profile: CAProfile, year: int) -> dict[str, Any]:
         if profile.person is not None and profile.person.is_deceased:
             found["rrsp_deduction_limit"] = rrsp.available  # (the account that has it is the heir's)
     if fhsa is not None and fhsa.year == year:
-        found |= {"fhsa_contributed": fhsa.fresh, "fhsa_transferred": fhsa.transferred}
+        found["fhsa_transferred"] = fhsa.transferred
+        if abs(fhsa.fresh - _fhsa_contributed(profile.person, fhsa.transferred)) > HALF_CENT:
+            found["fhsa_contributed"] = fhsa.fresh
     return found | {
         "hbp_not_deductible": plan.not_deductible.get(year),
         "hbp_not_deductible_from": plan.lost_from.get(year),
         "hbp_not_deductible_in_spouses": plan.lost_in_spouses.get(year),
         "hbp_taken_over": plan.taken_over.get(year),
     }
+
+
+def _fhsa_contributed(person: Any, transferred: float) -> float:
+    """What the person's FHSAs say went in this year besides the ``transferred`` part."""
+    return max(0.0, contributed_to_room(person, kind_for(CA, "fhsa")) - transferred)
 
 
 def benefits_to_come(extract: Any) -> dict[str, Any]:
@@ -280,6 +287,11 @@ def resume(build: Any) -> None:
         record.add(earned, person.model.year)
     if so_far is not None:
         _resume_year(build, so_far)
+    contributed, transferred = (getattr(so_far, name, None) for name in ("fhsa_contributed", "fhsa_transferred"))
+    if contributed or transferred or "fhsa" in person.profile(CA).rooms:
+        fhsa = room_state(person, kind_for(CA, "fhsa"), person.model.year)
+        fhsa.transferred = transferred or 0.0
+        fhsa.fresh = _fhsa_contributed(person, fhsa.transferred) if contributed is None else contributed
 
 
 def _resume_household(build: Any, block: Any) -> None:
@@ -394,9 +406,6 @@ def _resume_year(build: Any, given: Any) -> None:
             rrsp.available = given.rrsp_deduction_limit
         own = given.rrsp_contributed_own or given.rrsp_contributed
         rrsp.given = {month: (total, own.get(month, 0.0)) for month, total in sorted(given.rrsp_contributed.items())}
-    if given.fhsa_contributed or given.fhsa_transferred or "fhsa" in profile.rooms:
-        fhsa = room_state(person, kind_for(CA, "fhsa"), year)
-        fhsa.fresh, fhsa.transferred = given.fhsa_contributed or 0.0, given.fhsa_transferred or 0.0
     if given.hbp_not_deductible:
         plan.not_deductible[year] = given.hbp_not_deductible
         plan.lost_from[year] = given.hbp_not_deductible_from or 1
