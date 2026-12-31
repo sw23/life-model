@@ -192,8 +192,8 @@ class TraditionalIRA(TaxAdvantagedAccount):
     def _make_qualified_charitable_distributions(self) -> float:
         """Pay this year's QCD donations of the owner from this IRA (up to the year's per-person limit
         across their IRAs), in the year's first month. The owner must be 70½ at the distribution (exact
-        age that month); a donor not yet 70½ gives in cash, and so does anybody to whom is no charity (§408(d)(8)(B)(i)).
-        Returns the amount distributed to charity."""
+        age that month); a donor not yet 70½ gives in cash, and what goes to somebody who is no charity
+        is cash too (§408(d)(8)(B)(i)). Returns the amount distributed to charity."""
         if self.person.is_deceased or self.person.age_years_fractional < self.QCD_MIN_AGE or self.balance <= 0:
             return 0.0
         limit = self.model.year_config.tax.federal.qcd_limit
