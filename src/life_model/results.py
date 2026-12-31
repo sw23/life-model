@@ -24,8 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from .currency import format_money, unit_name
-from .ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, LEDGER_COLUMNS
+from .currency import _default_currency_code, format_money, known_currencies, unit_name
+from .ledger import DISCHARGED_DEBTS, DISSOLVED_ESTATE, LEDGER_COLUMNS, LEDGER_CURRENCY_COLUMNS, FlowKind
 from .tax_returns import TaxReturns, legacy_return_system
 from .tax_system import TaxResult, neutral_explain_section, tax_result_from_dict, tax_result_to_dict
 
@@ -63,6 +63,12 @@ _POSITION_TEXT_COLUMNS = (
     "joint_owner_name",
     "joint_owner_spec_id",
 )
+#: Text columns of :attr:`RunResult.ledger` and :attr:`RunResult.events` (likewise: one with no value in it would be
+#: read as numbers).
+_ENTRY_TEXT_COLUMNS = {
+    "ledger": tuple(c for c in LEDGER_CURRENCY_COLUMNS if c not in ("seq", "year", "month", "amount", "agent_id")),
+    "events": ("kind", "person", "account", "account_name", "cause", "message", "details"),
+}
 #: Position types of balance-sheet lines that are not spec items of their own.
 _LINE_TYPES = {
     "Cash": "cash",
@@ -99,6 +105,7 @@ _RESULT_MONEY = (
     "withheld",
     "instalments_paid",
     "balance_due",
+    "underpayment_penalty",
 )
 
 
@@ -114,6 +121,17 @@ def scaled_tax_result(result: TaxResult, divisor: float) -> TaxResult:
     )
 
 
+#: The column of :meth:`RunResult._in_reporting` that keeps each ledger amount in its own currency.
+_OWN_AMOUNT = "own_amount"
+
+
+def _without_negative_zero(text: str) -> str:
+    """``text`` with no minus sign before a money amount that shows as zero (``-$0``, ``-CA$0.00``, ``-0 kr``)."""
+    symbols = "|".join(re.escape(currency.symbol) for currency in known_currencies())
+    zero = r"0(?:\.0+)?(?![\d.,]*\d)"
+    return re.sub(rf"(?<!\w)-(?=(?:{symbols}){zero}|{zero} (?:{symbols}))", "", text)
+
+
 def _label_system(label: str) -> str:
     """The system of a tax balance label: ``TaxDue:<id>:<cc>`` is country cc's; ``TaxDue:<id>`` the return of the
     system with the two-part return keys (:func:`~life_model.tax_returns.legacy_return_system`)."""
@@ -122,8 +140,10 @@ def _label_system(label: str) -> str:
 
 
 def _sum_by_system(rows: pd.DataFrame, column: str) -> dict[str, float]:
+    """The amounts of ``rows`` by the system of the tax balance label in ``column``, in the system's own currency."""
     sums: dict[str, float] = {}
-    for label, amount in zip(rows[column].fillna(""), rows["amount"], strict=True):
+    amounts = rows[_OWN_AMOUNT if _OWN_AMOUNT in rows.columns else "amount"]
+    for label, amount in zip(rows[column].fillna(""), amounts, strict=True):
         code = _label_system(label)
         sums[code] = sums.get(code, 0.0) + amount
     return sums
@@ -175,6 +195,17 @@ def _carried(model: "LifeModel", frame: pd.DataFrame) -> pd.DataFrame:
 
     dropped = [title for title in uninvolved_titles(model) if title in frame.columns]
     return frame.drop(columns=dropped) if dropped else frame
+
+
+def _one_type_a_column(frame: pd.DataFrame) -> pd.DataFrame:
+    """``frame`` with each column that mixes 0 and 1 with booleans made boolean, since a Parquet column has one type (a
+    yes-or-no stat is 0 in the months before the year end that sets it)."""
+    mixed = {}
+    for name in frame.columns[frame.dtypes == object]:
+        values = frame[name].dropna()
+        if set(values.map(type)) == {bool, int} and values.isin([0, 1]).all():
+            mixed[name] = frame[name].map(bool, na_action="ignore")
+    return frame.assign(**mixed) if mixed else frame
 
 
 def _require_parquet() -> None:
@@ -279,8 +310,10 @@ class RunResult:
         self.money_columns: tuple[str, ...] = tuple(money_columns)
         #: True when money is in start-year money (see :meth:`real_terms`).
         self.real = real
-        # The reporting currency of a result made from another (real_terms), which has no model.
+        # The reporting currency and the exchange rates (_exchange_rates) of a result made from another (real_terms)
+        # or loaded, which has no model.
         self._reporting: str | None = None
+        self._rates: dict[tuple[str, int, int], float] | None = None
 
     @classmethod
     def from_model(cls, model: "LifeModel", *, spec: Any | None = None) -> "RunResult":
@@ -561,6 +594,7 @@ class RunResult:
             real=True,
         )
         real._reporting = self._reporting_currency()
+        real._rates = self._exchange_rates()
         return real
 
     def real_dollars(self) -> "RunResult":
@@ -607,6 +641,16 @@ class RunResult:
             ]
         if self.monthly_positions is not None:
             meta["has_monthly_positions"] = True
+        # The output-shape rule: a result that reports in another currency than the default country's names it, and
+        # one that holds a second currency has the rates its ledger amounts convert at.
+        reporting = self._reporting_currency()
+        if reporting is not None and reporting != _default_currency_code():
+            meta["reporting_currency"] = reporting
+        rates = self._exchange_rates()
+        if rates:
+            meta["exchange_rates"] = {}  # {code: {"2027-03": rate}}
+            for (code, year, month), rate in rates.items():
+                meta["exchange_rates"].setdefault(code, {})[f"{year}-{month:02d}"] = rate
         return meta
 
     @staticmethod
@@ -646,6 +690,10 @@ class RunResult:
             "tax_returns": self.tax_returns_frame(),
         }
 
+    def file_names(self, suffix: str) -> list[str]:
+        """The names of the files :meth:`to_csv` (``suffix="csv"``) or :meth:`to_parquet` (``"parquet"``) writes."""
+        return [*(f"{name}.{suffix}" for name, frame in self._tables().items() if frame is not None), "meta.json"]
+
     def to_csv(self, directory: "str | os.PathLike") -> Path:
         """Write one CSV per table (``model.csv``, ``agents.csv``, ``ledger.csv``, ``events.csv``,
         ``balance_sheets.csv``, ``monthly_balance_sheets.csv``, ``tax_returns.csv``, and ``monthly.csv``
@@ -667,7 +715,7 @@ class RunResult:
         directory.mkdir(parents=True, exist_ok=True)
         for name, frame in self._tables().items():
             if frame is not None:
-                frame.to_parquet(directory / f"{name}.parquet", index=False)
+                _one_type_a_column(frame).to_parquet(directory / f"{name}.parquet", index=False)
         (directory / "meta.json").write_text(json.dumps(self._meta()))
         return directory
 
@@ -689,7 +737,7 @@ class RunResult:
             if name == "monthly_positions":
                 dtype = dict.fromkeys(_POSITION_TEXT_COLUMNS, str)
                 return pd.read_csv(path, dtype=dtype, keep_default_na=False, na_values=[""])
-            return pd.read_csv(path)
+            return pd.read_csv(path, dtype=dict.fromkeys(_ENTRY_TEXT_COLUMNS.get(name, ()), str))
 
         tax_returns = {}
         records = meta.get("tax_returns", [])
@@ -707,7 +755,7 @@ class RunResult:
             unit_id = record.pop("unit_id")
             result = tax_result_from_dict(record)
             tax_results[(result.system, result.year, unit_id)] = result
-        return cls(
+        result = cls(
             model_frame=read("model"),
             agent_frame=read("agents"),
             tax_returns=tax_returns,
@@ -724,6 +772,14 @@ class RunResult:
             money_columns=meta.get("money_columns", ()),
             real=meta.get("real", False),
         )
+        result._reporting = meta.get("reporting_currency")
+        if "exchange_rates" in meta:
+            result._rates = {
+                (code, *(int(part) for part in when.split("-"))): rate
+                for code, rates in meta["exchange_rates"].items()
+                for when, rate in rates.items()
+            }
+        return result
 
     # ------------------------------------------------------------------
     # Explain
@@ -736,23 +792,63 @@ class RunResult:
         if self._reporting is not None:
             return self._reporting
         meta = self.spec.get("meta") if isinstance(self.spec, dict) else getattr(self.spec, "meta", None)
-        if isinstance(meta, dict):
-            return meta.get("reporting_currency")
+        if isinstance(meta, dict):  # a loaded result's spec is plain data
+            from .countries import get_country
+            from .spec.residence import household_default
+
+            return meta.get("reporting_currency") or get_country(household_default(meta)).currency.code
         if meta is not None:
             from .spec.builder import reporting_currency_of
 
             return reporting_currency_of(meta)
         return None
 
+    def _exchange_rates(self) -> dict[tuple[str, int, int], float]:
+        """The reporting-currency value of a unit of each other currency in the ledger, by ``(code, year, month)``: the
+        model's rate in the month of the entry, as the conservation check converts it. Empty for a result in one
+        currency, and for one loaded from files that hold no rates."""
+        if self._rates is None:
+            self._rates = {}
+            if self._model is not None and self._model.multi_currency:
+                reporting, fx = self._model.reporting_currency, self._model.fx
+                for entry in self._model.ledger:
+                    key = (entry.currency, entry.year, entry.month)
+                    if entry.currency != reporting and key not in self._rates:
+                        self._rates[key] = fx.rate(entry.currency, reporting, entry.year, entry.month)
+        return self._rates
+
+    def _in_reporting(self, rows: pd.DataFrame) -> "tuple[pd.DataFrame, list[str]]":
+        """``rows`` of the ledger with ``amount`` in the reporting currency (and the entry's own amount in
+        ``own_amount``), and the currencies with no rate, whose amounts are left as they are. The rows of a result in
+        one currency, which have no ``currency``, are returned as they are."""
+        if "currency" not in rows.columns:
+            return rows, []
+        reporting, rates = self._reporting_currency() or _default_currency_code(), self._exchange_rates()
+        amounts, unknown = [], set()
+        for row in rows.itertuples(index=False):
+            rate = 1.0
+            if isinstance(row.currency, str) and row.currency != reporting:
+                rate = rates.get((row.currency, int(row.year), int(row.month)))
+                if rate is None:
+                    unknown.add(row.currency)
+                    rate = 1.0
+            amounts.append(row.amount * rate)
+        return rows.assign(**{_OWN_AMOUNT: rows["amount"], "amount": amounts}), sorted(unknown)
+
     def explain(self, year: int) -> str:
         """A markdown account of ``year``: income by source, bills by category, how they were paid
         (the waterfall, with every forced sale and pre-tax withdrawal and its cause), each tax
-        return's summary, the change in net worth, and every event."""
+        return's summary, the change in net worth, and every event. Money in another currency than the reporting one
+        is converted at the rate of the month it moved; a tax return, and the balance due on it, are in its system's
+        currency."""
         ledger = self.ledger
-        rows = ledger[ledger["year"] == year]
+        rows, unconverted = self._in_reporting(ledger[ledger["year"] == year])
         currency = self._reporting_currency()
         terms = "start-year" if self.real else "nominal"
         lines = [f"# {year}", "", f"All amounts in {terms} {unit_name(currency)}.", ""]
+        if unconverted:
+            codes = ", ".join(unconverted)
+            lines += [f"This result has no exchange rates, so amounts in {codes} are added as they are.", ""]
 
         def money(value: float) -> str:
             return format_money(value, currency)
@@ -760,10 +856,14 @@ class RunResult:
         # What a death with no one to inherit takes off the books is neither income nor a bill: it has its own section.
         dissolved = rows[(rows["kind"] == "forfeit") & (rows["sink"] == DISSOLVED_ESTATE)]
         discharged = rows[(rows["kind"] == "forfeit") & (rows["source"] == DISCHARGED_DEBTS)]
-        rows = rows.drop([*dissolved.index, *discharged.index])
+        # Nor is a conversion between the household's own accounts: the transfer it is part of shows what moved, once,
+        # where it arrives (its first leg ends in the ``FX:<currency>`` clearing account). Its spread is a bill.
+        conversions = rows[rows["kind"] == FlowKind.FX_CONVERSION]
+        rows = rows.drop([*dissolved.index, *discharged.index, *conversions.index])
         inflows = rows[rows["from_account"].isna() & rows["to_account"].notna()]
         outflows = rows[rows["from_account"].notna() & rows["to_account"].isna()]
         transfers = rows[rows["from_account"].notna() & rows["to_account"].notna()]
+        arriving = ~transfers["to_account"].str.startswith("FX:")
         people = {}
         if not self.events.empty:
             people = dict(zip(self.events["person_id"], self.events["person"], strict=False))
@@ -801,7 +901,7 @@ class RunResult:
         bills = outflows[~outflows["kind"].isin(["tax", "penalty"])]
         for kind, sink, amount in grouped(bills, ["kind", "sink"]):
             lines.append(f"- {kind.replace('_', ' ')}: {sink}: {money(amount)}")
-        principal = transfers[transfers["kind"].isin(["debt_service", "housing"])]
+        principal = transfers[transfers["kind"].isin(["debt_service", "housing"]) & arriving]
         for kind, cause, amount in grouped(principal, ["kind", "cause"]):
             lines.append(f"- {kind.replace('_', ' ')}: {cause}: {money(amount)}")
         if bills.empty and principal.empty:
@@ -878,7 +978,7 @@ class RunResult:
         paid = pd.concat([bills, principal, taxes.drop(accrued_rows.index), paid_by_estate])
         payer = paid["from_account"].str.split(":").str[0]
         interest = paid[payer == "Debt"]["amount"].sum()
-        direct = paid[~payer.isin(["BankAccount", "Cash", "Annuity", "Debt"])]
+        direct = paid[~payer.isin(["BankAccount", "Cash", "Annuity", "Debt", "FX"])]
         for source, amount in grouped(direct.assign(_from=name_of(direct, "from_name")), ["_from"]):
             drawn += amount
             lines.append(f"- directly from {source}: {money(amount)}")
@@ -932,7 +1032,7 @@ class RunResult:
             & transfers["from_account"].fillna("").str.match(r"^Inherited(Pretax|Roth)Account:")
             & transfers["cause"].fillna("").str.endswith(" distribution")
         )
-        contributions = transfers[transfers["kind"].isin(["contribution", "rmd"]) | scheduled]
+        contributions = transfers[(transfers["kind"].isin(["contribution", "rmd"]) & arriving) | scheduled]
         if not contributions.empty:
             lines += ["", "## Savings moves"]
             contributions = contributions.assign(_to=name_of(contributions, "to_name"))
@@ -984,4 +1084,4 @@ class RunResult:
             lines.append(f"- [{event.kind}] {event.message}")
         if events.empty:
             lines.append("- none")
-        return "\n".join(lines) + "\n"
+        return _without_negative_zero("\n".join(lines) + "\n")

@@ -24,7 +24,9 @@ def us_explain_section(result: "TaxResult", settlement_month: int) -> list[str]:
     def money(value: float) -> str:
         return format_money(value, result.currency)
 
-    lines = [f"### {', '.join(r.member_names)} ({r.filing_status.replace('_', ' ').lower()}, {r.state})"]
+    # (A citizen living abroad files in no state.)
+    filed = ", ".join(filter(None, (r.filing_status.replace("_", " ").lower(), r.state)))
+    lines = [f"### {', '.join(r.member_names)} ({filed})"]
     lines.append(
         f"- total income {money(r.total_income)}, adjustments {money(r.total_adjustments)}, AGI {money(r.agi)}"
     )

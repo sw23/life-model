@@ -24,12 +24,13 @@ spec's JSON Schema (``life_model.spec.json_schema()``) is their input schema.
 Errors: a spec that fails the schema or the validator raises
 :class:`~life_model.spec.SpecValidationError` (``.findings`` lists every problem); other bad input
 (an unknown example or scenario, a year outside the run, a bad ``--set`` path) raises
-:class:`InputError`. Both are ``ValueError`` subclasses. The command line maps them to exit code 2
-and anything else to exit code 1.
+:class:`InputError`. Both are ``ValueError`` subclasses. The command line maps them (and the others in
+:func:`invalid_input`) to exit code 2 and anything else to exit code 1.
 """
 
 import contextlib
 import copy
+import json
 import math
 import os
 import re
@@ -41,7 +42,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from .montecarlo import MonteCarloResult
+    from .montecarlo import MonteCarloResult, StopSignal
     from .results import RunResult
     from .spec import Finding, HouseholdSpec
 
@@ -57,15 +58,29 @@ CHECK_MODES = ("strict", "warn", "off")
 Collect = Literal["year", "month"]
 COLLECT_MODES = ("year", "month")
 
-#: Model-frame columns shown in summaries (when present).
+#: Model-frame columns shown in summaries (when present). ``Taxes`` counts every country's (:func:`_with_all_taxes`).
 SUMMARY_COLUMNS = ("Year", "Income", "Taxes", "Spending", "Housing", "Bank Balance", "Debt", "Net Worth")
+#: The columns that together hold every country's taxes, in the frame of any household but a U.S.-only one.
+NEUTRAL_TAX_COLUMNS = ("Income Tax", "Payroll Contributions")
 #: Event kind that marks a year the household could not pay its bills (carried as new debt).
 SHORTFALL_KIND = "shortfall_debt"
+
+
+#: A change to a spec: a JSON merge patch, or several to apply in order.
+Change = Mapping | Sequence[Mapping]
 
 
 class InputError(ValueError):
     """Bad input other than an invalid spec: unknown example or scenario, year outside the run, bad
     change path, refused output location."""
+
+
+def invalid_input() -> tuple[type[Exception], ...]:
+    """What bad input other than an invalid spec raises, which the command line (exit code 2) and the MCP server
+    report as ``validation`` with the error's one-line message."""
+    from .tools import UnsupportedJurisdictionError
+
+    return InputError, FileNotFoundError, UnsupportedJurisdictionError
 
 
 class CheckWarning(UserWarning):
@@ -111,17 +126,50 @@ def _looks_like_text(value: str) -> bool:
     return "\n" in value or stripped.startswith(("{", "spec_version"))
 
 
+def unreadable(error: Exception) -> str:
+    """Why a file or text could not be read as YAML or JSON, in one line. It says where, and does not quote the text."""
+    import yaml
+
+    if isinstance(error, json.JSONDecodeError):
+        return f"not valid JSON: line {error.lineno}, column {error.colno}: {error.msg}"
+    if isinstance(error, UnicodeDecodeError):
+        return "not valid YAML or JSON: it is not UTF-8 text"
+    mark, problem = getattr(error, "problem_mark", None), getattr(error, "problem", None)
+    if mark is not None and problem:
+        return f"not valid YAML: line {mark.line + 1}, column {mark.column + 1}: {problem}"
+    message = " ".join(str(error).split())
+    return f"not valid YAML: {message}" if isinstance(error, yaml.YAMLError) else message
+
+
+def _read_data(source: "str | Path", what: str) -> Any:
+    """The data of a YAML or JSON file, or of YAML or JSON text (``source`` a ``str``); ``what`` names it in errors."""
+    import yaml
+
+    name = what
+    try:
+        if isinstance(source, Path):
+            name = str(source)
+            if not source.is_file():
+                raise FileNotFoundError(f"No such {what} file: {source}")
+            source = source.read_text(encoding="utf-8")
+        return yaml.safe_load(source)
+    except (yaml.YAMLError, ValueError) as error:
+        raise InputError(f"{name}: {unreadable(error)}") from None
+
+
 def load_spec(spec: SpecLike) -> "HouseholdSpec":
     """Return a :class:`~life_model.spec.HouseholdSpec` from a spec, a dict, YAML/JSON text, or a
     ``.yaml``/``.yml``/``.json`` path.
 
     Raises:
-        SpecValidationError: The data does not match the schema (``findings`` lists every error).
+        SpecValidationError: The text is not YAML or JSON, or the data does not match the schema (``findings`` lists
+            every error).
         FileNotFoundError: A path that does not exist.
     """
+    import yaml
     from pydantic import ValidationError
 
-    from .spec import HouseholdSpec, SpecValidationError, load, loads
+    from .spec import ERROR, Finding, HouseholdSpec, SpecValidationError, load, loads
     from .spec.validate import _schema_findings
 
     if isinstance(spec, HouseholdSpec):
@@ -138,6 +186,10 @@ def load_spec(spec: SpecLike) -> "HouseholdSpec":
             return load(path)
     except ValidationError as error:
         raise SpecValidationError(_schema_findings(error)) from None
+    except SpecValidationError:
+        raise
+    except (yaml.YAMLError, ValueError) as error:
+        raise SpecValidationError([Finding(ERROR, "(root)", unreadable(error), None, "unreadable")]) from None
     raise TypeError(f"Cannot read a household spec from {type(spec).__name__}")
 
 
@@ -174,14 +226,14 @@ def list_examples() -> list[dict[str, Any]]:
 
 def _replace_meta(spec: "HouseholdSpec", **updates: Any) -> "HouseholdSpec":
     """``spec`` with ``meta`` fields replaced (``None`` values are skipped), re-validated."""
-    from .spec import HouseholdSpec, to_data
+    from .spec import to_data
 
     updates = {k: v for k, v in updates.items() if v is not None}
     if not updates:
         return spec
     data = to_data(spec)
     data["meta"] = {**data["meta"], **updates}
-    return HouseholdSpec.model_validate(data)
+    return load_spec(data)
 
 
 def _scenario_findings(spec: "HouseholdSpec") -> "list[Finding]":
@@ -200,6 +252,22 @@ def _scenario_findings(spec: "HouseholdSpec") -> "list[Finding]":
             "unknown_scenario",
         )
     ]
+
+
+def _check_span(spec: "HouseholdSpec") -> None:
+    start, end = spec.meta.start_year, spec.meta.end_year
+    if start is not None and end is not None and end < start:
+        raise InputError(f"the last year, {end}, is before the first year, {start}")
+
+
+def _check_seed(seed: int | None) -> None:
+    if seed is not None and seed < 0:
+        raise InputError(f"the seed must be 0 or more, got {seed}")
+
+
+def _check_workers(workers: int | None) -> None:
+    if workers is not None and workers < 1:
+        raise InputError(f"workers must be at least 1, got {workers}")
 
 
 def prepare_spec(
@@ -222,6 +290,8 @@ def prepare_spec(
             raise InputError("years must be at least 1")
         end_year = spec.meta.start_year + years - 1
     spec = _replace_meta(spec, end_year=end_year, scenario=scenario)
+    if end_year is not None:
+        _check_span(spec)
     findings = _scenario_findings(spec)
     if findings:
         raise SpecValidationError(findings)
@@ -273,6 +343,9 @@ def build(
     findings = _scenario_findings(spec)
     if findings:
         raise SpecValidationError(findings)
+    _check_seed(spec.meta.seed if seed is None else seed)
+    if checks == "off":
+        _check_span(spec)  # (the validator, which is skipped, or the caller of the override checks it otherwise)
     if checks == "strict":
         strict = [f for f in validate_spec(spec, include_assumptions=True) if f.level == WARNING]
         if strict:
@@ -397,6 +470,15 @@ def shortfall_years(result: "RunResult") -> list[int]:
     return sorted({int(y) for y in events.loc[events["kind"] == SHORTFALL_KIND, "year"]})
 
 
+def _with_all_taxes(frame):
+    """A model frame with every country's income tax and payroll contributions in ``Taxes``. That column of a U.S.
+    household's frame holds them already; beside the neutral columns it is the U.S. part only, and a frame without the
+    U.S. columns has none. A frame with no tax column stays without ``Taxes``."""
+    if not set(NEUTRAL_TAX_COLUMNS) <= set(frame.columns):
+        return frame
+    return frame.assign(Taxes=sum(frame[column] for column in NEUTRAL_TAX_COLUMNS))
+
+
 def _balance_columns(frame) -> list[str]:
     columns = [c for c in frame.columns if c.endswith(" Balance") and c != "Useable Balance"]
     return columns + [c for c in ("Home Equity", "Debt", "Mortgage Principal") if c in frame.columns]
@@ -457,22 +539,28 @@ def extremes(result: "RunResult") -> dict[str, Any]:
     return out
 
 
+def _spec_field(item: Any, name: str) -> Any:
+    """Field ``name`` of a part of a spec, or of a loaded result's spec, which is plain data."""
+    return item.get(name) if isinstance(item, Mapping) else getattr(item, name, None)
+
+
 def _all_retired_year(spec: Any) -> int | None:
     """The year the last person with a job (or business) reaches ``retirement_age``, from the spec (events
     that retire someone early are not considered); None without a spec or without workers."""
-    people = getattr(spec, "people", None)
-    meta = getattr(spec, "meta", None)
+    people = _spec_field(spec, "people")
+    meta = _spec_field(spec, "meta")
     if not people or meta is None:
         return None
     years = []
     for person in people:
-        if not person.jobs:
+        if not _spec_field(person, "jobs"):
             continue
-        if person.birth is not None:
-            birth_year, birth_month = (int(part) for part in person.birth.split("-"))
+        birth = _spec_field(person, "birth")
+        if birth is not None:
+            birth_year, birth_month = (int(part) for part in birth.split("-"))
         else:
-            birth_year, birth_month = meta.start_year - person.age, 1
-        months = birth_year * 12 + (birth_month - 1) + round(person.retirement_age * 12)
+            birth_year, birth_month = _spec_field(meta, "start_year") - _spec_field(person, "age"), 1
+        months = birth_year * 12 + (birth_month - 1) + round(_spec_field(person, "retirement_age") * 12)
         years.append(months // 12)
     return max(years) if years else None
 
@@ -481,7 +569,8 @@ def summarize(result: "RunResult", *, yearly: bool = True) -> dict[str, Any]:
     """A JSON-ready summary of a run: span, seed, final-year net worth and balances, run totals,
     shortfall years, conservation status (checked in nominal dollars), the net-worth peak and the
     lowest-cash year (each in nominal and start-year dollars, :func:`extremes`) and (with ``yearly``)
-    the key columns per year."""
+    the key columns per year. ``Taxes`` is the income tax and payroll contributions of every country, also where the
+    model frame's column of that name is the U.S. part of them."""
     frame = result.model_frame
     spec = result.spec
     name = None
@@ -503,6 +592,7 @@ def summarize(result: "RunResult", *, yearly: bool = True) -> dict[str, Any]:
         summary["months"] = len(monthly)
     if frame is None or frame.empty:
         return summary
+    frame = _with_all_taxes(frame)
     last = frame.iloc[-1]
     summary["final_year"] = int(last["Year"])
     summary["final_net_worth"] = _number(last.get("Net Worth"))
@@ -657,25 +747,31 @@ def parse_assignment(text: str) -> tuple[str, Any]:
     try:
         value = yaml.safe_load(raw) if raw.strip() else ""
     except yaml.YAMLError as error:
-        raise InputError(f"Cannot read the value of {path!r}: {error}") from None
+        raise InputError(f"Cannot read the value of {path!r}: {unreadable(error)}") from None
     return path.strip(), value
 
 
+def _patches(change: "Change | None") -> list[Mapping]:
+    """The merge patches of a change, in order."""
+    return list(change) if isinstance(change, (list, tuple)) else [change] if change else []
+
+
 def apply_change(
-    spec: SpecLike, change: Mapping | None = None, *, sets: Iterable[str | tuple[str, Any]] = ()
+    spec: SpecLike, change: "Change | None" = None, *, sets: Iterable[str | tuple[str, Any]] = ()
 ) -> "HouseholdSpec":
-    """``spec`` with a merge patch (:func:`merge_patch`) and then ``sets`` (``"path=value"``
-    strings or ``(path, value)`` pairs, see :func:`set_path`) applied, re-validated."""
+    """``spec`` with a merge patch (:func:`merge_patch`; or a sequence of them, each applied to what the one before it
+    left) and then ``sets`` (``"path=value"`` strings or ``(path, value)`` pairs, see :func:`set_path`) applied,
+    re-validated."""
     from pydantic import ValidationError
 
     from .spec import HouseholdSpec, SpecValidationError, to_data
     from .spec.validate import _schema_findings
 
     data = to_data(load_spec(spec))
-    if change:
-        if not isinstance(change, Mapping):
+    for patch in _patches(change):
+        if not isinstance(patch, Mapping):
             raise InputError("A change must be a mapping (a JSON merge patch)")
-        data = merge_patch(data, change)
+        data = merge_patch(data, patch)
     for item in sets:
         path, value = parse_assignment(item) if isinstance(item, str) else item
         data = set_path(data, path, value)
@@ -687,12 +783,8 @@ def apply_change(
 
 def load_change(path: "str | os.PathLike") -> dict:
     """Read a change file (YAML or JSON merge patch)."""
-    import yaml
-
     path = Path(path)
-    if not path.is_file():
-        raise FileNotFoundError(f"No such change file: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = _read_data(path, "change")
     if data is None:
         return {}
     if not isinstance(data, Mapping):
@@ -747,26 +839,30 @@ def run_montecarlo(
     checks: Checks = "warn",
     real_terms: bool = False,
     real_dollars: bool = False,
+    stop: "StopSignal | None" = None,
 ) -> "MonteCarloResult":
     """Run ``n`` trials of ``spec`` (validated once) that differ only in their seeds; events are
     kept so :func:`montecarlo_summary` can report the success rate. Trials only differ when the spec
     has random draws: ``economy.mode: stochastic`` (or ``scenario="stochastic"``), stochastic
     mortality, or long-term-care need. ``real_terms`` (alias ``real_dollars``) deflates every trial by its own
     realized inflation (``MonteCarloResult.real_terms()``). ``checks="strict"`` also runs the invariant
-    checker in every trial (``InvariantError`` at the first violation)."""
+    checker in every trial (``InvariantError`` at the first violation). Setting ``stop`` (a ``threading.Event``) from
+    another thread ends the study early with :class:`~life_model.montecarlo.StudyStopped`."""
     from .montecarlo import MonteCarlo
+    from .spec.builder import reporting_currency_of
 
+    if n < 1:
+        raise InputError(f"a study needs at least 1 trial, got {n}")
+    _check_workers(workers)
+    _check_seed(seed)
     spec = prepare_spec(spec, years=years, end_year=end_year, scenario=scenario)
     build(spec, checks=checks, collect_data=False)  # validate once, up front
     spec = _with_default_country(spec)
-    result = MonteCarlo(_SpecModelFactory(spec, checks), n=n, seed=seed, workers=workers, keep_events=True).run()
-    if real_terms or real_dollars:
-        result = result.real_terms()
-    from .spec.builder import reporting_currency_of
-
+    factory = _SpecModelFactory(spec, checks)
+    result = MonteCarlo(factory, n=n, seed=seed, workers=workers, keep_events=True, stop=stop).run()
     #: The currency the trials report in (``montecarlo_summary`` names it when it is not the default).
     result.reporting_currency = reporting_currency_of(spec.meta)
-    return result
+    return result.real_terms() if real_terms or real_dollars else result
 
 
 def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[float] = (10, 50, 90)) -> dict:
@@ -790,7 +886,7 @@ def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[floa
         "final_net_worth": {percentile_label(p): float(np.percentile(final, p)) for p in percentiles},
         "trials_differ": bool(final.size > 1 and np.ptp(final) > 0),
     }
-    _name_currency(summary, getattr(result, "reporting_currency", None))
+    _name_currency(summary, result.reporting_currency)
     return summary
 
 
@@ -818,12 +914,23 @@ class Comparison:
     changed: "RunResult"
     deltas: dict[str, Any]
     montecarlo: dict[str, Any] | None = None
-    #: What changed: ``{"patch": merge patch or None, "sets": ["path=value", ...]}``.
+    #: What changed: ``{"patch": merge patch (a list of several) or None, "sets": ["path=value", ...]}``.
     changes: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def note(self) -> str | None:
+        """That the change does nothing, when both runs, and both sets of Monte Carlo trials, are the same."""
+        if not self.base.model_frame.equals(self.changed.model_frame):
+            return None
+        if self.montecarlo is not None and self.montecarlo["base"] != self.montecarlo["changed"]:
+            return None
+        if self.base_spec == self.changed_spec:
+            return "the change leaves the household as it was"
+        return "the change makes no difference in these years"
 
     def to_dict(self, *, yearly: bool = False) -> dict[str, Any]:
         """JSON-ready: both summaries (with their yearly rows when ``yearly``; ``life-model compare --json``
-        includes them), the deltas, and the Monte Carlo block."""
+        includes them), the deltas, the Monte Carlo block and, when the change does nothing, a ``note`` that says so."""
         return {
             "seed": self.base.seed,
             "changes": copy.deepcopy(self.changes),
@@ -831,14 +938,18 @@ class Comparison:
             "changed": summarize(self.changed, yearly=yearly),
             "deltas": self.deltas,
             "montecarlo": self.montecarlo,
+            **({"note": self.note} if self.note else {}),
         }
 
 
-def _deltas(base: dict, changed: dict) -> dict[str, Any]:
-    balances = sorted(set(base.get("final_balances", {})) | set(changed.get("final_balances", {})))
+def _deltas(base: dict, changed: dict, one_sided: "set[str] | frozenset[str]" = frozenset()) -> dict[str, Any]:
+    """The differences of two summaries. A balance that is 0 in one run is left out of its summary, and counts as 0;
+    ``one_sided`` names the columns only one run's frame has, which have no difference."""
+    balances = sorted((set(base.get("final_balances", {})) | set(changed.get("final_balances", {}))) - one_sided)
+    taxes = [summary.get("totals", {}).get("Taxes") for summary in (base, changed)]
     return {
         "final_net_worth": changed.get("final_net_worth", 0.0) - base.get("final_net_worth", 0.0),
-        "total_taxes": changed.get("totals", {}).get("Taxes", 0.0) - base.get("totals", {}).get("Taxes", 0.0),
+        "total_taxes": None if None in taxes else taxes[1] - taxes[0],
         "final_balances": {
             column: changed.get("final_balances", {}).get(column, 0.0) - base.get("final_balances", {}).get(column, 0.0)
             for column in balances
@@ -857,7 +968,7 @@ def _deltas(base: dict, changed: dict) -> dict[str, Any]:
 
 def compare(
     spec: SpecLike,
-    change: Mapping | None = None,
+    change: "Change | None" = None,
     *,
     sets: Iterable[str | tuple[str, Any]] = (),
     seed: int | None = None,
@@ -869,16 +980,18 @@ def compare(
     montecarlo: int = 0,
     workers: int | None = None,
     real_dollars: bool = False,
+    stop: "StopSignal | None" = None,
 ) -> Comparison:
     """Run ``spec`` and ``spec`` with a change, and report the differences.
 
     Args:
         spec: The base household (anything :func:`load_spec` accepts).
         change: A JSON merge patch applied to the spec (:func:`merge_patch`, with the ``key+``
-            append and patch-by-id extensions).
+            append and patch-by-id extensions), or a sequence of them, applied in order.
         sets: ``"path=value"`` assignments applied after the patch (:func:`set_path`).
         montecarlo: With ``N > 0``, also run ``N`` paired trials of each (same master seed) and
             report both success rates and their difference.
+        stop: Ends the Monte Carlo trials early (as for :func:`run_montecarlo`).
         Other arguments: as for :func:`run`, applied to both runs.
 
     Returns:
@@ -890,6 +1003,10 @@ def compare(
     sets = list(sets)
     if not change and not sets:
         raise InputError("compare needs a change (a merge patch or at least one path=value)")
+    if montecarlo < 0:
+        raise InputError(f"montecarlo must be 0 or more trials, got {montecarlo}")
+    _check_workers(workers)
+    _check_seed(seed)
     changed_spec = apply_change(base_spec, change, sets=sets)
     changed_spec = prepare_spec(changed_spec)
     if seed is None:
@@ -900,9 +1017,11 @@ def compare(
     real_terms = real_terms or real_dollars
     base = run(base_spec, seed=seed, real_terms=real_terms, checks=checks)
     changed = run(changed_spec, seed=seed, real_terms=real_terms, checks=checks)
-    deltas = _deltas(summarize(base, yearly=False), summarize(changed, yearly=False))
+    one_sided = set(base.model_frame) ^ set(changed.model_frame)
+    deltas = _deltas(summarize(base, yearly=False), summarize(changed, yearly=False), one_sided)
+    patches = [copy.deepcopy(dict(patch)) for patch in _patches(change)]
     described = {
-        "patch": copy.deepcopy(dict(change)) if change else None,
+        "patch": patches if len(patches) > 1 else patches[0] if patches else None,
         "sets": [s if isinstance(s, str) else f"{s[0]}={s[1]!r}" for s in sets],
     }
     mc = None
@@ -914,6 +1033,7 @@ def compare(
             "workers": workers,
             "checks": checks,
             "real_terms": real_terms,
+            "stop": stop,
         }
         mc_base = montecarlo_summary(run_montecarlo(base_spec, **mc_kwargs))
         mc_changed = montecarlo_summary(run_montecarlo(changed_spec, **mc_kwargs))
@@ -934,7 +1054,6 @@ def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
     """Actual records from a path (YAML/JSON), YAML/JSON text, a mapping or an ``ActualRecords``:
     ``{year: records}``, a spec-like mapping with an ``actuals`` key, or one year's records (then
     ``year`` says which)."""
-    import yaml
     from pydantic import ValidationError
 
     from .spec import SpecValidationError
@@ -946,15 +1065,14 @@ def load_actuals(source: Any, year: int | None = None) -> "dict[int, Any]":
             raise InputError("one year's actual records need a year")
         return {year: source}
     if isinstance(source, str) and _looks_like_text(source):
-        source = yaml.safe_load(source)
+        source = _read_data(source, "the actual records")
     elif isinstance(source, (str, os.PathLike)):
-        path = Path(source)
-        if not path.is_file():
-            raise FileNotFoundError(f"No such actuals file: {path}")
-        source = yaml.safe_load(path.read_text(encoding="utf-8"))
+        source = _read_data(Path(source), "actuals")
+    if isinstance(source, Mapping):
+        source = source.get("actuals", source)
     if not isinstance(source, Mapping):
         raise InputError("actual records must be a mapping")
-    data = dict(source.get("actuals", source))
+    data = dict(source)
     try:
         if data and all(str(key).isdigit() for key in data):
             return {int(key): ActualRecords.model_validate(value) for key, value in data.items()}
@@ -990,13 +1108,19 @@ def reconcile(
         hold (the household's default country when they hold none): the U.S. pack's
         :class:`~life_model.countries.us.reconcile.reconciliation.ReconciliationReport` (``to_markdown()``,
         ``to_dict()``).
+
+    Raises:
+        UnsupportedJurisdictionError: The household involves a country whose pack does not reconcile (checked before the
+            records are read).
     """
     from .countries import get_country
     from .spec.residence import household_default, records_countries
+    from .tools import require_tool
 
     if checks not in CHECK_MODES:
         raise InputError(f"checks must be one of {CHECK_MODES}, got {checks!r}")
     spec = prepare_spec(spec, scenario=scenario)
+    require_tool("reconcile", spec)
     if year < spec.meta.start_year:
         raise InputError(
             f"Year {year} is before the spec's start_year {spec.meta.start_year}; describe the household as of "
@@ -1004,7 +1128,9 @@ def reconcile(
         )
     records = load_actuals(actuals, year).get(year) if actuals is not None else (spec.actuals or {}).get(year)
     if records is None:
-        raise InputError(f"No actual records for {year}: add actuals.{year} to the spec or pass --actuals FILE")
+        raise InputError(
+            f"No actual records for {year}: add actuals.{year} to the spec or pass actuals (--actuals FILE)"
+        )
     if checks == "strict":
         from .spec import WARNING, SpecValidationError, validate_spec
 

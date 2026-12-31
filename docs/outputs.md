@@ -22,7 +22,8 @@ accumulates month by month over the year and restarts at 0 each January (an agen
 the year, such as a decedent, keeps its flows in that year's total); the others are balances read
 at the year end. In a model that holds more than one currency, each owner's money is converted into
 the reporting currency before it is summed (a flow at the year's average rate, a balance at the
-month's rate; a person's own stats are kept in the reporting currency as they accrue).
+month's rate; a person's own stats are kept in the reporting currency as they accrue, and what a
+U.S. return figures for the year is converted at the year's average rate).
 
 **Set** names the core list that defines a column: `CORE_STATS` columns are `STATS`, the default
 columns of `get_yearly_stat_df`, and `CORE_EXTRA_STATS` columns are `EXTRA_STATS`. A **Country**
@@ -41,7 +42,7 @@ involves no country (no people) carries every country's columns. The data collec
 | 401k Balance | `stat_401k_balance` |  | Job401kAccount | sum | yes |  | US | 401k balances (pre-tax plus Roth) at year end. |
 | Useable Balance | `stat_useable_balance` |  | BankAccount, InheritedAccount, RetirementAccount | sum | yes |  | US | Balances usable without penalty (banks, 401ks past 59.5). |
 | Debt | `stat_debt` | STATS | Family | sum | yes |  |  | Unpaid-bills debt plus outstanding loan and mortgage balances. |
-| Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes paid in the year: federal, state, payroll, NIIT, net of credits. |
+| Taxes | `stat_taxes_paid` |  | Person | sum | yes | yes | US | All taxes on the year's returns: federal (with penalties), state, payroll, NIIT, net of credits. |
 | Spending | `stat_money_spent` | STATS | Person | sum | yes | yes |  | Living expenses plus one-time expenses charged in the year. |
 | 401k Contrib | `stat_retirement_contrib` |  | Job | sum | yes | yes | US | Employee 401k deferrals (pre-tax and Roth) in the year. |
 | 401k Match | `stat_retirement_match` |  | Job | sum | yes | yes | US | Employer 401k match in the year. |
@@ -66,7 +67,7 @@ involves no country (no people) carries every country's columns. The data collec
 | Stock Unvested | `stat_stock_unvested` | EXTRA_STATS | StockPlan | sum | yes |  |  | Value of unvested stock grants at year end. |
 | Itemized Deductions | `stat_itemized_deductions` |  | Person | sum | yes | yes | US | Itemized deductions claimed (0 when standard was taken). |
 | Credits | `stat_tax_credits` |  | Person | sum | yes | yes | US | Tax credits (child tax credit, ...) claimed. |
-| Penalties | `stat_tax_penalties` |  | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties); part of Federal Taxes. |
+| Penalties | `stat_tax_penalties` |  | Person | sum | yes | yes | US | Additional taxes (early-withdrawal penalties) and the estimated tax penalty; part of Federal Taxes. |
 | Net Worth | `stat_net_worth` | EXTRA_STATS | Person | sum | yes |  |  | Assets minus liabilities at year end (the household balance sheet the conservation check uses). |
 | Traditional IRA Balance | `stat_traditional_ira_balance` |  | TraditionalIRA | sum | yes |  | US | Traditional IRA balances at year end. |
 | Roth IRA Balance | `stat_roth_ira_balance` |  | RothIRA | sum | yes |  | US | Roth IRA balances at year end. |
@@ -101,7 +102,7 @@ Tax amounts convert at the year's average rate, balances at December's.
 
 | Column | Money | Flow | Description |
 | --- | --- | --- | --- |
-| Income Tax | yes | yes | Income tax on every system's returns for the year (national, regional and other taxes, net of credits), in the reporting currency. |
+| Income Tax | yes | yes | Income tax on every system's returns for the year (national, regional and other taxes and penalties, net of credits), in the reporting currency. |
 | Payroll Contributions | yes | yes | Payroll contributions for the year (on the returns, or withheld from pay), in the reporting currency. |
 | Foreign Tax Credit | yes | yes | Credits for foreign tax on the year's returns, in the reporting currency. |
 | Tax-Deferred Balance | yes |  | Year-end balances of the accounts the waterfall draws as tax_deferred, in the reporting currency. |
@@ -149,8 +150,12 @@ Other systems' results are written as
 `tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).
 `explain(year)` asks each return's tax system for its section (`TaxSystem.explain_section`): the
 U.S. return form by form, and by default a paragraph of neutral totals in the system's currency,
-with each system's settlement month from its calendar. Its amounts are in the reporting currency,
-named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD").
+with each system's settlement month from its calendar. The other amounts are in the reporting currency,
+named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD"): money that moved in
+another currency is converted at the rate of its month. A result that reports in another currency than the
+default country's is saved with `reporting_currency` in `result.json` and `meta.json`, and one that holds
+a second currency with `exchange_rates` (`{currency: {year-month: rate}}`, the reporting currency per
+unit), so a loaded result explains a year the same way.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -258,6 +263,18 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `ptc_slcsp_premiums` | `float` | Second-lowest-cost silver plan premiums for the coverage months (Form 1095-A column B). |
 | `ptc_repayment_limit` | `float` | Repayment limitation on excess advance payments (Form 8962 line 28; -1: no limit). |
 | `deduction_choice_saving` | `float` | What the deduction taken saves in total tax against the larger one (0 when it is the larger one). On separate returns, what the spouses' choice saves the two of them together, on both returns. |
+
+The keys of `itemized_components`, which add up to the itemized deductions before the §68 limit:
+
+| Key | Meaning |
+| --- | --- |
+| `mortgage_interest` | Home mortgage interest, on the debt the limit allows. |
+| `mortgage_insurance` | Mortgage insurance premiums, after their income phase-out (0 in a year that allows none). |
+| `salt` | State income tax and property tax, after the cap. |
+| `medical` | Medical costs over the income floor. |
+| `unrecovered_annuity_basis` | The after-tax money an annuity or pension had not returned when a death ended its payments. |
+| `charity` | Gifts of cash, after the 0.5% floor from 2026. |
+| `charity_noncash` | Gifts of property, after what is left of that floor. |
 
 ## Cash-flow ledger
 

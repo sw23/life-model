@@ -221,6 +221,7 @@ class USTaxSystem(TaxSystemDefaults):
         * ``withheld``: federal and state income tax, Social Security and Medicare withheld.
         * ``instalments_paid``: the estimated payments toward the year (with the January installment
           settlement decides).
+        * ``underpayment_penalty``: the Form 2210 penalty.
         * ``balance_due``: ``total`` plus the Form 2210 penalty, less ``withheld`` and ``instalments_paid``.
         * ``marginal_rate``: the rate of the last taxable ordinary dollar, in percent (as ``TaxReturn``).
         * ``by_member``: each member's dollars of ``total``, split by their share of the return's income as
@@ -266,6 +267,7 @@ class USTaxSystem(TaxSystemDefaults):
             withheld=withheld,
             instalments_paid=instalments,
             balance_due=total + taxes.estimated_tax_penalty - withheld - instalments,
+            underpayment_penalty=taxes.estimated_tax_penalty,
             marginal_rate=reached[-1][2] if reached else 0.0,
             by_member={uid: share * total for uid, share in shares.items()},
             detail=figures.tax_return,

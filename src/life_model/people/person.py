@@ -1088,6 +1088,14 @@ class Person(LifeModelAgent):
         total += sum(home.mortgage.principal for home in self.homes if home.mortgage is not None)
         return total
 
+    def debt_in_reporting(self) -> float:
+        """The unpaid bills and :attr:`outstanding_debt_balance`, each debt converted from its own currency into the
+        reporting currency at this month's rate."""
+        loans = [*self.all_debts, *(home.mortgage for home in self.homes if home.mortgage is not None)]
+        return self.in_reporting(self.debt, self.currency) + sum(
+            self.in_reporting(loan.principal, loan.currency) for loan in loans
+        )
+
     @property
     def all_retirement_accounts(self) -> list:
         """All 401k accounts owned by this person (registry-backed)."""

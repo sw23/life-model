@@ -141,7 +141,10 @@ class Family(LifeModelAgent):
     def collect_stats(self):
         # Debt stat reflects the unpaid-bills carryover plus outstanding balances on registered
         # debts and mortgages, so serviced debt is visible in net-worth reporting.
-        self.stat_debt = self.debt + sum(m.outstanding_debt_balance for m in self.members)
+        if self.model.multi_currency:
+            self.stat_debt = sum(m.debt_in_reporting() for m in self.members)
+        else:
+            self.stat_debt = self.debt + sum(m.outstanding_debt_balance for m in self.members)
 
 
 # A pack's legacy spellings on Family (the U.S. ``filing_status``, ``federal_deductions``, ...): its alias table.
