@@ -446,6 +446,9 @@ class Form8606:
 
         self.person = person
         self.record = us_profile(person).ira_year if record is None else record
+        #: What the form of a late spouse, whose IRAs the person has, will still add to the basis in them, in dollars: for a
+        #: year that is being figured and changes no account (:meth:`leaves`).
+        self.arriving = 0.0
 
     @property
     def distributed(self) -> float:
@@ -483,7 +486,7 @@ class Form8606:
             left = sum(in_dollars(model, i.nondeductible_basis, i.currency) for i in self.iras)
         else:
             left = self.record.at_death.basis + self.record.nondeductible
-        return left + self.record.recovered
+        return left + self.record.recovered + self.arriving
 
     def _given_from_basis(self, basis: float, to_come: float = 0.0) -> float:
         """The part of the gifts to charities (:attr:`given`) that is no qualified charitable distribution: what is over the
@@ -586,6 +589,13 @@ class Form8606:
         basis = self.basis
         untaxed = sum(in_dollars(model, d.untaxed, d.currency) for d in self.record.distributions)
         self._recover(self._recovered_by(untaxed, basis))
+
+    def leaves(self, untaxed: float, nondeductible: float | None = None) -> float:
+        """How much more basis than now the IRAs have once the distributions, with ``untaxed`` not taxed, are posted
+        (:meth:`finish`) and ``nondeductible`` contributions are recorded, in place of those noted."""
+        noted = self.record.nondeductible
+        basis = self.basis - noted + (noted if nondeductible is None else nondeductible)
+        return basis - self._recovered_by(untaxed, basis) - (self.basis - self.record.recovered)
 
     def _recovered_by(self, untaxed: float, basis: float) -> float:
         """What distributions with ``untaxed`` not taxed, and the gifts to charities, recover of a ``basis``: at most all of

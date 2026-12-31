@@ -1087,9 +1087,10 @@ def _post_ira_year(unit: "USFilingUnit", member: "Person", gross: float, target:
     deductions, what the year's Form 8606 makes of the earlier distributions, and the net income of the Roth contributions
     that then come out. Only the ledgers change."""
     income = {person.unique_id: _ira_distribution_income(person) for person in unit.members}
+    arriving: dict[int, float] = {}
     returned = 0.0
     while True:
-        _post_ira_income(unit, member, gross, income)
+        _post_ira_income(unit, member, gross, income, arriving)
         with unit.capital_losses_netted():
             base, _ = _agi_before_ira_deduction(unit)
             magi = base + _excluded_abroad(unit) + unit.taxable_social_security() - _roth_ira_conversion_income(unit)
@@ -1104,15 +1105,19 @@ def _post_ira_year(unit: "USFilingUnit", member: "Person", gross: float, target:
         member.income.add(IncomeType.PRETAX_DISTRIBUTION, more, source=RETURNED_INCOME_SOURCE, currency=US_TAX_CURRENCY)
 
 
-def _post_ira_income(unit: "USFilingUnit", member: "Person", gross: float, posted: "dict[int, float]") -> None:
-    """The part of :func:`_post_ira_year` about traditional IRAs. ``posted`` is the income of the year's distributions as
-    the ledgers have it, by ``unique_id``, and is kept up to date."""
+def _post_ira_income(
+    unit: "USFilingUnit", member: "Person", gross: float, posted: "dict[int, float]", arriving: "dict[int, float]"
+) -> None:
+    """The part of :func:`_post_ira_year` about traditional IRAs. By ``unique_id``, and kept up to date: ``posted`` is the
+    income of the year's distributions as the ledgers have it, and ``arriving`` what the form of a late spouse adds to the
+    basis in the IRAs that the survivor has from them (:attr:`Form8606.arriving`)."""
     from ..agents.traditional_ira import ira_contribution_limit
 
     people = []
     counted = -sum(posted.values())
-    for person in unit.members:
+    for person in _by_death(unit.members):
         form, more = Form8606(person), gross if person is member else 0.0
+        form.arriving = arriving.get(person.unique_id, 0.0)
         form.tax_gifts()
         contributed = _ira_contributions(person, "traditional")
         range_ = _ira_deduction_range(unit, person) if contributed > 0 else None
@@ -1127,6 +1132,7 @@ def _post_ira_income(unit: "USFilingUnit", member: "Person", gross: float, poste
         added = sum(_ira_deducted(m) for m in unit.members) + counted
         magi = base + counted + _excluded_abroad(unit) + unit.taxable_social_security(additional_income=added)
     for person, form, more, contributed, out in people:
+        form.arriving = arriving.get(person.unique_id, 0.0)
         nondeductible = None
         if contributed is not None:
             limit = ira_contribution_limit(person, person.model.year)
@@ -1136,7 +1142,11 @@ def _post_ira_income(unit: "USFilingUnit", member: "Person", gross: float, poste
             change = _ira_deducted(person) - allowed
             person.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
         form.tax_gifts(ira_deducted_after_70_half(person), nondeductible=nondeductible)
-        income = out - form.untaxed(contributed=contributed, nondeductible=nondeductible, more=more)
+        untaxed = form.untaxed(contributed=contributed, nondeductible=nondeductible, more=more)
+        if person.is_deceased:
+            for ira_owner in {ira.person for ira in form.iras if not ira.left_to_heir}:
+                arriving[ira_owner.unique_id] = form.leaves(untaxed, nondeductible)
+        income = out - untaxed
         source = "roth_conversion" if more > 0 else "ira"
         change = income - posted[person.unique_id]
         person.income.add(IncomeType.PRETAX_DISTRIBUTION, change, source=source, currency=US_TAX_CURRENCY)
