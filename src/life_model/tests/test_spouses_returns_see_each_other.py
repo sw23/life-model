@@ -14,6 +14,7 @@ from ..account.pension import Pension
 from ..countries import get_country
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.tax.federal import FilingStatus
+from ..jurisdiction import Jurisdiction
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
@@ -54,6 +55,7 @@ class TestSpousesReturnsSeeEachOther(unittest.TestCase):
 
         with mock.patch.object(system, "settle", figured), mock.patch.object(Person, "on_year_end", lambda _: None):
             model.run()
+        self.model, self.people = model, people
         for person in people.values():
             found[person.name].append(drawn(person.spouse))
         return found
@@ -65,10 +67,34 @@ class TestSpousesReturnsSeeEachOther(unittest.TestCase):
                     self.assertGreater(whole, 1000, name)
                     self.assertAlmostEqual(then, whole, places=2, msg=name)
 
-    def test_the_returns_are_settled_in_the_households_order(self):
-        """The money is raised in an order of its own; the returns and their ledger entries keep the household's."""
+    def test_the_tax_is_paid_in_the_households_order(self):
+        """The money is raised and the returns are figured in an order of their own; the ledger's entries keep the
+        household's."""
         for first, second in (("Kim", "Lee"), ("Lee", "Kim")):
-            self.assertEqual(list(self.seen(first)), [first, second])
+            self.seen(first)
+            ids = {person.unique_id: person.name for person in self.people.values()}
+            paid = [ids[e.agent_id] for e in self.model.ledger.entries if e.sink == "IRS: federal income tax"]
+            self.assertEqual(list(dict.fromkeys(paid)), [first, second])
+
+    def test_who_gets_a_canadian_familys_benefits(self):
+        """The spouse whose return is figured first is paid the GST credit, whoever is built first."""
+        paid = []
+        for names in (("Kim", "Lee"), ("Lee", "Kim")):
+            model = LifeModel(start_year=2026, end_year=2027, seed=1, checks="strict", default_country="CA")
+            family = Family(model, shared_waterfall=False)
+            people = []
+            for name in names:
+                budget = Spending(model, base_annual=12000)
+                person = Person(family, name, 50, 45, budget, jurisdiction=Jurisdiction("CA", "ON"))
+                BankAccount(person, company="Bank", balance=60000, interest_pct=1)
+                people.append(person)
+            people[0].get_married(people[1])
+            model.run()
+            ids = {person.unique_id: person.name for person in people}
+            entries = [e for e in model.ledger.entries if e.source == "CA: gst_credit"]
+            paid.append([(e.year, e.month, ids[e.agent_id], round(e.amount, 2)) for e in entries])
+        self.assertTrue(paid[0])
+        self.assertEqual(paid[0], paid[1])
 
 
 if __name__ == "__main__":

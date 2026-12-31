@@ -1792,6 +1792,12 @@ class PaymentUnit:
         postings use the accounts that funded them, falling back to :meth:`_payer_account` for unfunded
         amounts; a shortfall becomes debt.
         """
+        for _ in self.settling_year():
+            pass
+
+    def settling_year(self) -> "Iterator[None]":
+        """:meth:`settle_year`, stopping once when the year's returns are figured and recorded and before anything is paid or
+        accrued for them, so that units that settle together can do each part in its own order."""
         model = self.members[0].model
         year = model.year
         coordinator = self.coordinator
@@ -1799,7 +1805,9 @@ class PaymentUnit:
         self._prepare_year_end()
 
         if self.pays_during_year:
-            self._settle_year_paid_as_you_go()
+            settlements = coordinator.settle(paid_as_you_go=True)
+            yield
+            self._accrue_returns(settlements, paid_as_you_go=True)
             return
 
         bills = 0.0
@@ -1811,6 +1819,7 @@ class PaymentUnit:
 
         # The year's returns, from exactly the taxes about to be paid and the ledger they came from.
         settlements = coordinator.settle(paid_as_you_go=False)
+        yield
         bill_lines = [line for settlement in settlements for line in settlement.lines]
         if model.multi_currency:
             # Each system's lines are in its currency; pay them currency by currency.
@@ -1860,22 +1869,17 @@ class PaymentUnit:
         paid_as_you_go = self.pays_during_year
         if not paid_as_you_go:
             self.coordinator.realize_gains()
-        self._accrue_returns(paid_as_you_go=paid_as_you_go)
+        self._accrue_returns(self.coordinator.settle(paid_as_you_go=paid_as_you_go), paid_as_you_go=paid_as_you_go)
 
-    def _settle_year_paid_as_you_go(self) -> None:
-        """December settlement of a unit that pays as it goes (:meth:`_accrue_returns`)."""
-        self._accrue_returns(paid_as_you_go=True)
-
-    def _accrue_returns(self, *, paid_as_you_go: bool) -> None:
-        """Accrue the year's returns: each system figures its return without a waterfall
-        draw (nothing is paid now) and hands back what is still owed on each of its lines, net of what was paid
+    def _accrue_returns(self, settlements: list, *, paid_as_you_go: bool) -> None:
+        """Accrue the year's returns (``settlements``): each system has figured its return without a waterfall
+        draw (nothing is paid now) and handed back what is still owed on each of its lines, net of what was paid
         during the year. Each system's balance due (or refund) is accrued to the head's balance on that system's
         return (:meth:`TaxSystem.balance_labels <life_model.tax_system.TaxSystem.balance_labels>`, in its
         currency) and paid (received) in its settlement month of the next year."""
         from ..countries import get_country
 
         head = self.members[0]
-        settlements = self.coordinator.settle(paid_as_you_go=paid_as_you_go)
         by_system: dict = {}
         for settlement in settlements:
             by_system.setdefault(settlement.system, []).extend(settlement.lines)

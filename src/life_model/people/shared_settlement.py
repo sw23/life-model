@@ -220,20 +220,30 @@ def _settle_month_together(units: "list[PaymentUnit]") -> None:
 def settle_year(units: "list[PaymentUnit]") -> None:
     """Settle the tax year of every one of ``units``, in December, after the month's bills."""
     for group in units_together(units, spouses=True):
-        if len(group) > 1:
-            in_order = _in_order(group)
-            for unit in in_order:
-                unit._prepare_year_end()
-            lump = [unit for unit in in_order if not unit.pays_during_year]
-            if len(lump) > 1:
-                _fund_together(lump)
-            # A unit that has paid during the year only figures its return, with every gain of the others' sales on it.
-            # The money is raised and divided by now: within each kind the returns go in the household's order.
-            group = sorted(group, key=lambda unit: unit not in lump)
-        for unit in group:
-            unit.settle_year()
-        for unit in group:
-            unit._shares.clear()
+        if len(group) == 1:
+            group[0].settle_year()
+        else:
+            _settle_year_together(group)
+
+
+def _settle_year_together(units: "list[PaymentUnit]") -> None:
+    in_order = _in_order(units)
+    for unit in in_order:
+        unit._prepare_year_end()
+    lump = [unit for unit in in_order if not unit.pays_during_year]
+    if len(lump) > 1:
+        _fund_together(lump)
+    # A unit that has paid during the year only figures its return, with every gain of the others' sales on it.
+    settling = {id(unit): unit.settling_year() for unit in in_order}
+    for unit in lump + [unit for unit in in_order if unit not in lump]:
+        next(settling[id(unit)])
+    # The money is raised and divided and the returns are figured by now, so the order they are paid in only orders the
+    # entries: the household's.
+    for unit in sorted(units, key=lambda unit: unit not in lump):
+        for _ in settling[id(unit)]:
+            pass
+    for unit in units:
+        unit._shares.clear()
 
 
 def _tax_needs(units: "list[PaymentUnit]") -> list[float]:
