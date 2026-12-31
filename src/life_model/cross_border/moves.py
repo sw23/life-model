@@ -268,6 +268,13 @@ class PoolBasis(_BasisRecord):
         total = self._value(account, account.balance)
         return cost if total <= 0 or total == account.balance else cost * account.balance / total
 
+    def prospective_gain(self, account: Any, amount: float) -> float:
+        """The gain a sale of ``amount`` from ``account`` would have now, in the system's currency (the answer to
+        :meth:`~life_model.tax_system.TaxSystem.prospective_gain`)."""
+        now = (account.model.year, account.model.month)
+        used = self.cost(account, now) * amount / account.balance
+        return _convert(account, amount, self.currency, now) - used
+
     def record(self, change: Any) -> float | None:
         """Keep the account's pool through a purchase, a step-up, a sale or a gift. Returns the gain on a sale (None for
         anything else), in the system's currency."""

@@ -357,6 +357,7 @@ fills every optional hook. Each hook is asked of a particular system, by the rul
 | `estate_tax` | The same, then each system with `taxes_nonresident_estates` whose country holds part of the estate. | None. |
 | `capital_gain` | A system's own deemed disposition. | Required. |
 | `record_basis` | Each involved system with `keeps_basis` (`basis_keepers`) connected that year to the account's owner or joint owner (`keepers_taxing`). | Nothing recorded. |
+| `prospective_gain` | Each system taxing the payment unit that has `keeps_basis`, while the waterfall sizes the December sale that pays the year's tax: for each brokerage account the sale would draw. `amount` is in the account's currency, the answer in the system's; the caller gives each of a joint account's owners half. | None: the engine's gain on its first lots. |
 | `on_payment_unit`, `pays_separately` | Every registered system: when a payment unit is built, and when a family decides whether a married member shares its waterfall (`Family.shares_waterfall`). Each answers only for people it taxes. | Nothing; False. |
 | `payroll_checks` | Each involved country's system (the `payroll_maximums` invariant). | None. |
 | `explain_section` | Each return's system, in `explain()`. | The neutral paragraph (`neutral_explain_section`). |
@@ -545,7 +546,7 @@ the optional methods.
 | `benefits(unit, year)` | Benefits paid through the return (a child benefit), as `ScheduledPayment`s asked for once the year is settled and paid in their months to their recipients, in the system's currency, as non-taxable benefits. |
 | `withholds_at_payment(payer, person, category)`, `payment_withholding(payer, person, amount, category)` | The tax a pension or public pension claim of the country withholds when it pays (a payer's income tax withholding, a benefit's recovery tax, a non-resident's source tax), in any model: the cheap `withholds_at_payment` gate (default False) says whether `payment_withholding` is asked. Each item is paid to its sink and recorded with `record_withholding`, the payer as `job`. |
 | `withdrawal_withholding(account, amount, *, required=)` | The tax withheld from a withdrawal from one of the country's account kinds (a lump-sum withholding, a non-resident's final tax), paid to the item's sink and recorded with `record_withholding`. |
-| `keeps_basis`, `record_basis(change)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told, by value, of every purchase, sale, gift and step-up of an account whose owner (or joint owner) the system is connected to that year, as a `BasisChange`, before the engine's lots change. The system books the year's gains from its record and sets the engine's sale gains (`source="brokerage_sale"`) aside. An account's `security` (on each of its lots) lets a record pool identical property across a person's accounts (`PoolBasis(by_security=True)`). |
+| `keeps_basis`, `record_basis(change)`, `prospective_gain(account, amount)` | A system's own basis record for taxable accounts (an average-cost pool, its own lot adjustments): told, by value, of every purchase, sale, gift and step-up of an account whose owner (or joint owner) the system is connected to that year, as a `BasisChange`, before the engine's lots change. The system books the year's gains from its record and sets the engine's sale gains (`source="brokerage_sale"`) aside, and answers `prospective_gain` with the gain a sale now would book, so the waterfall sells what the year's tax needs (`PoolBasis.prospective_gain` for a pool). An account's `security` (on each of its lots) lets a record pool identical property across a person's accounts (`PoolBasis(by_security=True)`). |
 | `capital_gain`, `on_emigrate`, `on_immigrate` | The gain on a disposition from the system's own basis record, which a deemed disposition asks (the engine does not ask it on a sale), and the departure and arrival rules of a move (a deemed disposition, a step-up). |
 
 `TaxInputs` is what the coordinator passes besides the recorded income: `hypothetical` additions (a
@@ -1272,7 +1273,8 @@ records hold (`SpecFragment.documents`; the household's default country when the
   Withdrawal withholding is figured on each account's draw; a waterfall step that pays as it goes (the monthly bills)
   is exact.
 - **Basis records of a system** (`keeps_basis`) see the engine's purchases, sales, gifts and step-ups of brokerage
-  accounts whose owner it is connected to that year; the waterfall's sizing of a sale still reads the engine's lots.
+  accounts whose owner it is connected to that year; the waterfall sizes a sale on the gain each of them would book
+  (`prospective_gain`), and on the engine's lots for a system that does not say.
   A joint account is reported once, to the systems of either owner. A rule that looks past the year's end (a loss
   denied by a repurchase in the next month, such as Canada's superficial-loss rule across December and January)
   cannot reach back into a year already settled.
@@ -1311,7 +1313,7 @@ account kinds, Social Security, health system, property rules, mortality table, 
 columns, invariants, tools, `check_region` (a state needs a state tax pack), reconciler, `retirement_event_age`
 (59.5), the two legacy output flags and its alias table. Its tax system (`USTaxSystem`) overrides every optional hook
 of `TaxSystemDefaults` except `covered_programs`, `on_emigrate`, `on_immigrate`, `benefits`, `household_benefits`,
-`benefit_recipient`, `household_pass`, `on_death`, `record_basis` and `withdrawal_withholding`, and sets
+`benefit_recipient`, `household_pass`, `on_death`, `record_basis`, `prospective_gain` and `withdrawal_withholding`, and sets
 `taxes_citizens_abroad`, `taxes_nonresident_estates` and `payroll_on_return`. Inside the pack, code reads the U.S. record (`us_profile(person)`), the U.S. filing
 unit (`coordinator.filing_unit("US").state`) and the pack's functions directly; the alias names are for code outside
 it.
