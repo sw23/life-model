@@ -7,11 +7,18 @@ import type { Account, Household, LifeEvent, Marriage, Person } from "./types";
 /** What an edit changed besides what the visitor asked for, a sentence each. */
 export type Notes = string[];
 
-const nameOf = ({ name }: Person) => name || "Unnamed";
-const labelOf = ({ company, kind }: Account) => (company ? `${accountName(kind)} at ${company}` : accountName(kind));
+export const nameOf = ({ name }: Person) => name || "Unnamed";
+export const labelOf = ({ company, kind }: Account) => (company ? `${accountName(kind)} at ${company}` : accountName(kind));
 
 export const listed = (names: string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** Names of which some can be the same, each once: "Bank account (2)". */
+export const counted = (names: string[]): string[] =>
+  [...new Set(names)].map((name) => {
+    const times = names.filter((other) => other === name).length;
+    return times > 1 ? `${name} (${times})` : name;
+  });
 
 /** Whether an account can take pay and pay bills. */
 export const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;
@@ -32,7 +39,7 @@ export function withoutUsesOf(household: Household, ids: Set<string>, notes: Not
   const next = withoutRecordsOf(withoutEventsNaming({ ...household, people }, gone), gone, notes);
   return {
     ...next,
-    people: next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, gone, notes), gone)),
+    people: next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, gone, notes), gone, notes)),
   };
 }
 
@@ -79,6 +86,7 @@ const RECORDS: Record<string, string> = {
   estimated_payments: "estimated tax payments",
   actuals: "tax documents",
 };
+const recordName = (field: string) => RECORDS[field] ?? "tax records";
 const NOT_RECORDS = new Set(["spec_version", "meta", "people", "events", "economy"]);
 
 function withoutRecordsOf(household: Household, gone: Set<string>, notes: Notes): Household {
@@ -89,11 +97,16 @@ function withoutRecordsOf(household: Household, gone: Set<string>, notes: Notes)
     const next = withoutRecords(value, gone);
     if (JSON.stringify(next) === JSON.stringify(value)) continue;
     change[field] = isEmpty(next) ? undefined : next;
-    if (field !== "relationships") lost.push(RECORDS[field] ?? "tax records");
+    if (field !== "relationships") lost.push(recordName(field));
   }
   if (lost.length > 0) notes.push(`The ${listed(lost)} that name what you removed are gone too.`);
   return Object.keys(change).length > 0 ? merge(household, change) : household;
 }
+
+/** The records that a household has and `next` does not: what to call them. */
+export const recordsLost = (household: Household, next: Household): string[] => [
+  ...new Set(Object.keys(household).filter((field) => !NOT_RECORDS.has(field) && next[field] === undefined).map(recordName)),
+];
 
 const isEmpty = (value: unknown) => typeof value === "object" && value !== null && Object.keys(value).length === 0;
 
@@ -169,11 +182,15 @@ function withoutLinksTo(person: Person, gone: Set<string>, notes: Notes): Person
 function onOneLife({ payout_type }: Account, what: string, notes: Notes): Partial<Account> {
   if (payout_type !== "joint_and_survivor") return { joint_annuitant: undefined };
   notes.push(`${what} pays for one life now.`);
-  return { joint_annuitant: undefined, payout_type: "life_only" };
+  return { joint_annuitant: undefined, survivor_pct: undefined, payout_type: "life_only" };
 }
 
+/** Whether an annuity pays for the lives of its owner and of whoever they are married to. */
+const isForSpouse = ({ payout_type, joint_annuitant }: Account) =>
+  payout_type === "joint_and_survivor" && joint_annuitant === undefined;
+
 /** Without the contributions that have lost their account, or the job or business that paid them. */
-export function withoutSavingsUsing(person: Person, ids: Set<string>): Person {
+export function withoutSavingsUsing(person: Person, ids: Set<string>, notes: Notes = []): Person {
   const { contribution_plans: plans, savings_policy: policy, jobs = [], accounts = [] } = person;
   const change: Partial<Person> = {};
   if (plans) {
@@ -187,8 +204,10 @@ export function withoutSavingsUsing(person: Person, ids: Set<string>): Person {
     });
     if (kept.length < plans.length) change.contribution_plans = kept.length > 0 ? kept : undefined;
   }
-  if (policy && ids.has(policy.sweep_to)) change.savings_policy = undefined;
-  else if (policy?.source_bank !== undefined && ids.has(policy.source_bank))
+  if (policy && ids.has(policy.sweep_to)) {
+    change.savings_policy = undefined;
+    notes.push(`${nameOf(person)}'s spare cash stays in the bank now, where it hardly grows, since the account it went to is gone.`);
+  } else if (policy?.source_bank !== undefined && ids.has(policy.source_bank))
     change.savings_policy = merge(policy, { source_bank: undefined });
   return Object.keys(change).length > 0 ? merge(person, change) : person;
 }
@@ -226,17 +245,19 @@ export function onTheirOwn(household: Household, id: string, notes: Notes): Hous
     const joint = (person.accounts ?? []).filter((account) => account.joint === true);
     const single = person.accounts?.map((account) => {
       const own = joint.includes(account) ? alone(account) : account;
-      const forSpouse = own.payout_type === "joint_and_survivor" && own.joint_annuitant === undefined;
-      return forSpouse ? merge(own, onOneLife(own, `${nameOf(person)}'s ${labelOf(own)}`, notes)) : own;
+      return isForSpouse(own) ? merge(own, onOneLife(own, `${nameOf(person)}'s ${labelOf(own)}`, notes)) : own;
     });
     if (joint.length > 0)
       notes.push(`The joint ${listed(joint.map(labelOf))} ${joint.length === 1 ? "is" : "are"} only ${nameOf(person)}'s now.`);
     return single ? { ...person, accounts: single } : person;
   });
+  const whose = household.people.find((person) => person.id === id);
   const events = next.events?.map((event) => {
-    const { account } = event;
-    const opensJoint = event.person === id && typeof account === "object" && (account as Account | null)?.joint === true;
-    return opensJoint ? { ...event, account: alone(account as Account) } : event;
+    if (event.person !== id || typeof event.account !== "object" || event.account === null) return event;
+    const opened = event.account as Account;
+    const own = opened.joint === true ? alone(opened) : opened;
+    const single = isForSpouse(own) ? merge(own, onOneLife(own, `${whose && nameOf(whose)}'s planned ${labelOf(own)}`, notes)) : own;
+    return single === opened ? event : { ...event, account: single };
   });
   return withBank(events ? { ...next, events } : next, id, notes);
 }

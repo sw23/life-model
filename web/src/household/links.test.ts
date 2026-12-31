@@ -38,15 +38,14 @@ describe("ending a marriage", () => {
   it("by removing the holder of the joint bank account leaves it to a spouse who has no other", () => {
     const { people, notes } = after((notes) => removePerson(shared, 0, notes));
     expect(people).toHaveLength(1);
-    expect(people[0].accounts).toEqual([BANK, { kind: "brokerage", balance: 7 }]);
-    expect(notes).toEqual(["The joint Bank account is only Dana's now."]);
-    const banked = updatePerson(shared, 1, { accounts: [{ kind: "bank", balance: 1 }] });
-    expect(after((notes) => removePerson(banked, 0, notes))).toMatchObject({ people: [{ accounts: [{ balance: 1 }] }], notes: [] });
+    const fund = { kind: "brokerage", id: "fund", company: "Example Brokerage" };
+    expect(people[0].accounts).toEqual([BANK, fund, { kind: "brokerage", balance: 7 }]);
+    expect(notes).toEqual(["The joint Bank account and Brokerage account at Example Brokerage are only Dana's now."]);
   });
 
   it("says nothing where nothing was shared", () => {
     expect(after((notes) => setMarried(couple(), ALEX, DANA, false, notes)).notes).toEqual([]);
-    expect(after((notes) => removePerson(couple(), 1, notes)).notes).toEqual([]);
+    expect(after((notes) => removePerson(couple({}, { accounts: [] }), 1, notes)).notes).toEqual([]);
   });
 
   it("makes an annuity on two lives pay for one", () => {
@@ -55,7 +54,7 @@ describe("ending a marriage", () => {
       const paid = couple({ accounts: [BANK, { ...annuity, ...(joint_annuitant && { joint_annuitant }) }] });
       const { people, notes } = after((notes) => removePerson(paid, 1, notes));
       expect(people[0].accounts?.[1]).toEqual({ ...annuity, payout_type: "life_only" });
-      expect(notes).toEqual(["Alex's Annuity pays for one life now."]);
+      expect(notes).toEqual(["Dana's Bank account and Brokerage account went too.", "Alex's Annuity pays for one life now."]);
     }
   });
 
@@ -105,6 +104,7 @@ describe("removing a person", () => {
     expect(household).not.toHaveProperty("estimated_payments");
     expect(household).not.toHaveProperty("relationships");
     expect(notes).toEqual([
+      "Dana's Bank account and Brokerage account went too.",
       "The tax elections and estimated tax payments that name what you removed are gone too.",
       "Alex's Trust has fewer beneficiaries now.",
       "Alex's life insurance names no beneficiary now.",

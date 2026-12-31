@@ -12,7 +12,11 @@ import {
   termsIn,
 } from "./countries/index.ts";
 import {
+  counted,
   holdsPay,
+  labelOf,
+  listed,
+  nameOf,
   NO_JOB,
   type Notes,
   onTheirOwn,
@@ -193,21 +197,44 @@ export function addPerson(household: Household): Household {
 }
 
 /**
- * Remove a person, and what depends on them. A joint bank account stays with a spouse who has no other. `notes` gets what
- * else changed.
+ * Remove a person, and what depends on them. What they shared with their spouse is the spouse's now. `notes` gets what else
+ * changed.
  */
 export function removePerson(household: Household, index: number, notes: Notes = []): Household {
   const person = household.people[index];
+  const { accounts = [], housing = [] } = person;
   const spouses = spousesOf(household, person.id);
-  const shared = (person.accounts ?? []).filter((account) => holdsPay(account) && account.joint === true);
-  const heir = household.people.find(({ id, accounts = [] }) => spouses.includes(id) && !accounts.some(holdsPay));
-  const kept = heir ? shared : [];
-  const people = removeAt(household.people, index).map((other) =>
-    other === heir ? { ...other, accounts: [...kept, ...(other.accounts ?? [])] } : other,
-  );
-  const lost = { ...person, accounts: person.accounts?.filter((account) => !kept.includes(account)) };
-  const next = withoutUsesOf({ ...household, people }, idsIn(lost), notes);
-  return spouses.reduce((left, id) => onTheirOwn(left, id, notes), next);
+  const heir = household.people.find(({ id }) => spouses.includes(id));
+  const shared = accounts.filter(({ joint }) => heir !== undefined && joint === true);
+  const own = accounts.filter((account) => !shared.includes(account));
+  const gone = counted([...own.map(labelOf), ...housing.map((item) => item.name || (item.kind === "home" ? "Home" : "Apartment"))]);
+  if (gone.length > 0) notes.push(`${nameOf(person)}'s ${listed(gone)} went too.`);
+  const people = removeAt(household.people, index).map((other) => (other === heir ? inherited(other, shared) : other));
+  const left = withoutUsesOf({ ...household, people }, idsIn({ ...person, accounts: own }), notes);
+
+  const others = (household.events ?? []).filter((event) => event.person !== person.id && !left.events?.includes(event));
+  if (others.length > 0) {
+    const whose = household.people.filter(({ id }) => others.some((event) => event.person === id)).map((one) => `${nameOf(one)}'s`);
+    const why = `since ${others.length === 1 ? "it" : "they"} depended on ${nameOf(person)}`;
+    notes.push(`${others.length} of ${listed(whose)} events went too, ${why}.`);
+  }
+  return spouses.reduce((next, id) => onTheirOwn(next, id, notes), left);
+}
+
+/** Someone with accounts that were a spouse's as well. Their own bank account goes on taking their pay. */
+function inherited(person: Person, shared: Account[]): Person {
+  const own = person.accounts ?? [];
+  const [bank, ...more] = own.filter(({ kind }) => kind === "bank");
+  if (bank === undefined || !shared.some(holdsPay)) return { ...person, accounts: [...shared, ...own] };
+  const isPaid = [bank, ...more].some(({ primary }) => primary);
+  const isSettled = isPaid || more.length > 0 || !holdsPay(bank) || shared.some(({ primary }) => primary);
+  return {
+    ...person,
+    accounts: [
+      ...shared.map((account) => (isPaid ? merge(account, { primary: undefined }) : account)),
+      ...own.map((account) => (account === bank && !isSettled ? { ...account, primary: true } : account)),
+    ],
+  };
 }
 
 /** Add a job, or the reason there cannot be one. */

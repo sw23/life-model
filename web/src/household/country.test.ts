@@ -15,7 +15,7 @@ describe("changing the country", () => {
       for (const to of COUNTRY_CODES) {
         const { household, lost } = setCountry(newHousehold(2026, from), to);
         expect(household, `${from} to ${to}`).toEqual(newHousehold(2026, to));
-        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false, lumpSums: false });
+        expect(lost).toEqual({ accounts: [], insurance: [], events: [], records: [], randomDeaths: false, lumpSums: false });
       }
   });
 

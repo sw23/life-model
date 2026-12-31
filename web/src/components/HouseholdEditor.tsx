@@ -220,6 +220,7 @@ function describeMove(from: Country | undefined, to: Country, moved: Household, 
     ...lost.accounts.map(({ kind }) => accountName(kind)),
     ...(lost.insurance.length > 0 ? ["insurance"] : []),
     ...(lost.events.length > 0 ? [count(lost.events.length, "event", "events")] : []),
+    ...lost.records,
     ...(lost.randomDeaths ? ["random ages at death"] : []),
     ...(lost.lumpSums ? ["what a pension works out from a life table, such as a lump sum"] : []),
   ]);

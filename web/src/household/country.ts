@@ -1,7 +1,7 @@
 import { idsIn, merge } from "./base.ts";
 import type { CountryForm } from "./countries/form";
 import { accountKind, COUNTRIES, COUNTRY_CODES, type Country, DEFAULT_COUNTRY, termsIn } from "./countries/index.ts";
-import { withoutUsesOf } from "./links.ts";
+import { recordsLost, withoutUsesOf } from "./links.ts";
 import type { Account, Household, InsurancePolicy, LifeEvent, Person } from "./types";
 
 /** What a household loses when it changes country. */
@@ -9,6 +9,8 @@ export interface Lost {
   accounts: Account[];
   insurance: InsurancePolicy[];
   events: LifeEvent[];
+  /** What to call the records, such as estimated tax payments, that were for the taxes of one country. */
+  records: string[];
   /** Whether someone who could die at a random age now lives through the whole simulation. */
   randomDeaths: boolean;
   /** Whether a pension that was to be paid at once, or reduced for a spouse by a life table, is now paid each month as it is. */
@@ -66,7 +68,7 @@ export function setCountry(household: Household, country: Country): { household:
   const events = (household.events ?? []).filter((event) => goes(event) || (event.id !== undefined && !kept.has(event.id)));
   const randomDeaths = !COUNTRIES[country].lifeTable && household.people.some(({ mortality }) => mortality === "stochastic");
   const lumpSums = !COUNTRIES[country].lifeTable && household.people.some(({ accounts = [] }) => accounts.some(needsLifeTable));
-  return { household: next, lost: { accounts, insurance, events, randomDeaths, lumpSums } };
+  return { household: next, lost: { accounts, insurance, events, records: recordsLost(household, next), randomDeaths, lumpSums } };
 }
 
 const without = <T extends object>(item: T, fields: string[]): T =>
