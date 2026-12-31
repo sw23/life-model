@@ -274,8 +274,9 @@ class Meta(SpecModel):
         description="Validator warning codes the household keeps on purpose (e.g. [default_child_costs, "
         "cash_not_invested]): the validator drops them, so they do not fail --checks strict. code@path accepts the "
         "warning of one place, by the path the validator shows, or with ids in it: "
-        "fraction_percent@people[alex].jobs[main].raise_pct. Record why with the assumptions you report. Errors cannot be "
-        "accepted, and a code that no warning has is an error.",
+        "fraction_percent@people[alex].jobs[main].raise_pct (what is in the brackets is an id before it is a number). "
+        "A saved household has the ids. Record why with the assumptions you report. Errors cannot be accepted, a code that no "
+        "warning has is an error, and a path that no warning can have is a warning.",
     )
 
     @field_validator("accepted_warnings")

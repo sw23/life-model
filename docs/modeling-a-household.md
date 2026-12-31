@@ -263,7 +263,8 @@ by listing its code in `meta.accepted_warnings` (it then stops failing `--checks
 error, and [docs/household-spec.md](household-spec.md) lists them all) and report it
 as an assumption. `code@path` accepts one place's warning and leaves the others: the path as `life-model validate` shows it
 (`fraction_percent@people[0].jobs[1].raise_pct`), or with ids, which stay right when a list changes
-(`fraction_percent@people[alex].jobs[main].raise_pct`). An error cannot be accepted.
+(`fraction_percent@people[alex].jobs[main].raise_pct`; an id counts before a number, and a saved household has the ids). A
+path that leads nowhere is itself a warning (`unmatched_accepted_warning`). An error cannot be accepted.
 
 ### Residence, citizenship and moves
 

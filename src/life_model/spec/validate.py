@@ -57,6 +57,7 @@ from ..currency import UnknownCurrencyError, format_amount, format_money, get_cu
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
+from .accepted import accepted_place
 from .firing import ADDED, FiringOrder, account_targets, anchors, event_items, event_targets
 from .residence import (
     SpecResidence,
@@ -141,6 +142,7 @@ WARNING_CODES = frozenset(
         "release_after_run",
         "spending_converted_on_move",
         "unmarried_adults",
+        "unmatched_accepted_warning",
         "unused_economy",
         "unused_field",
         "unused_withdrawal_floor",
@@ -438,33 +440,13 @@ def validate_spec(
     if refused is not None and not any(f.path == "meta.scenario" for f in findings):
         findings.append(Finding(ERROR, "meta.scenario", refused, "correct the scenario's file.", "invalid_scenario"))
     findings += _unknown_codes(spec, {f.code for f in findings if f.level == WARNING})
+    findings += _unmatched_places(spec, [f for f in findings if f.level == WARNING])
     if not include_assumptions:
         findings = [f for f in findings if f.code not in ASSUMPTION_CODES]
     if not include_accepted:
-        accepted = {_place(entry, spec) for entry in spec.meta.accepted_warnings or ()}
+        accepted = {accepted_place(entry, spec)[:2] for entry in spec.meta.accepted_warnings or ()}
         findings = [f for f in findings if f.level != WARNING or accepted.isdisjoint({(f.code, ""), (f.code, f.path)})]
     return findings
-
-
-def _place(entry: str, spec: s.HouseholdSpec) -> tuple[str, str]:
-    """The code of an entry of ``meta.accepted_warnings`` and the path after its ``@`` ("" without one), with the place in
-    its list for each id: ``people[alex]`` is ``people[0]``."""
-    code, _, path = entry.partition("@")
-    here: Any = spec
-
-    def indexed(part: re.Match) -> str:
-        nonlocal here
-        name, key = part.groups()
-        if key is None:
-            here = getattr(here, name, None)
-        elif isinstance(here, list):
-            ids = [getattr(item, "id", None) for item in here]
-            k = ids.index(key) if key in ids else int(key) if key.isdigit() else len(here)
-            here = here[k] if k < len(here) else None
-            return f"[{k if here is not None else key}]"
-        return part[0]
-
-    return code, re.sub(r"(\w+)|\[([^\]]*)\]", indexed, path)
 
 
 def _run_config(spec: s.HouseholdSpec, config: FinancialConfig) -> tuple[FinancialConfig, str | None]:
@@ -494,6 +476,30 @@ def _unknown_codes(spec: s.HouseholdSpec, found: set[str]) -> list[Finding]:
         message = f"no warning has the code {code!r} (an error cannot be accepted, only corrected)."
         unknown.append(Finding(ERROR, "meta.accepted_warnings", message, fix, "unknown_warning_code"))
     return unknown
+
+
+def _unmatched_places(spec: s.HouseholdSpec, warnings: list[Finding]) -> list[Finding]:
+    """A warning for each ``code@path`` of ``meta.accepted_warnings`` that accepts nothing: the household has no such place, or the
+    warning is of something further down the path. (One whose warning is gone is no mistake.)"""
+    unmatched = []
+    for entry in spec.meta.accepted_warnings or ():
+        place = accepted_place(entry, spec)
+        paths = [f.path for f in warnings if f.code == place.code]
+        within = [path for path in paths if path.startswith((f"{place.path}.", f"{place.path}["))]
+        if not place.path or place.path in paths or (place.exists and not within):
+            continue
+        why = (
+            "names only the start of a warning's path"
+            if place.exists
+            else "names a place that the household does not have"
+        )
+        near = within or paths
+        fix = (
+            f"give the whole path ({', '.join(near[:3])}), or remove it." if near else "correct the path, or remove it."
+        )
+        message = f"{entry!r} accepts no warning: it {why}."
+        unmatched.append(Finding(WARNING, "meta.accepted_warnings", message, fix, "unmatched_accepted_warning"))
+    return unmatched
 
 
 def _taxes_citizens_abroad(country: str) -> bool:

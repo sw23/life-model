@@ -70,6 +70,7 @@ from ..model import LifeModel, LifeModelAgent
 from ..people.family import Family
 from . import fragments
 from . import schema as s
+from .accepted import with_ids
 from .residence import default_region_country, residence_country, residences
 
 if TYPE_CHECKING:
@@ -286,6 +287,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
     beneficiaries, marriage spouses, a person's contribution plans, whose order is the owner's priority, and their homes:
     :func:`sorted_housing`), except brokerage lots, which are sold
     FIFO and so are put in the order they were acquired in (year and month; lots of one month keep their order).
+    An accepted warning of one place names it by ids (:func:`~life_model.spec.accepted.with_ids`).
     """
     from ..account.brokerage import acquisition_date
     from .residence import start_month
@@ -318,7 +320,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
                 }
             )
         )
-    return spec.model_copy(
+    ordered = spec.model_copy(
         update={
             "people": people,
             "tax_elections": sorted_elections(spec.tax_elections),
@@ -328,6 +330,7 @@ def canonical(spec: s.HouseholdSpec) -> s.HouseholdSpec:
             "events": _sorted(spec.events),
         }
     )
+    return with_ids(spec, ordered)
 
 
 # --- Model creation ------------------------------------------------------------------------------
