@@ -830,9 +830,9 @@ class StockPlan(SpecModel):
     refresher_value: NonNegativeMoney = spec_field(
         0.0, description="Each annual refresher grant.", unit="money", core="StockPlan.refresher_value"
     )
-    refresher_start_year: int = spec_field(
+    refresher_delay_years: int = spec_field(
         1,
-        description="Years after the plan starts before the first refresher.",
+        description="Years from the plan's first year to its first refresher (0: one in the first year too).",
         unit="years",
         core="StockPlan.refresher_start_year",
         ge=0,

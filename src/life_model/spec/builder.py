@@ -870,7 +870,7 @@ class _Builder:
             ],
             signon_value=plan.signon_value,
             refresher_value=plan.refresher_value,
-            refresher_start_year=plan.refresher_start_year,
+            refresher_start_year=plan.refresher_delay_years,
             refresher_growth_pct=plan.refresher_growth_pct,
             schedule=_fractions(plan.vesting_schedule_pct),
             signon_schedule=_fractions(plan.signon_vesting_schedule_pct),

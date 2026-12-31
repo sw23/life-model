@@ -28,6 +28,7 @@ Format 1 (``people[]``)                                   Format 2
 ``self_employment``, ``us.self_employment``               ``jobs[]``, ``kind: self_employed``
 ``us.healthcare``, ``us.roth_conversion``                 the same field of the person
 ``jobs[].stock_plan.espp_*``                              ``jobs[].espp``
+``jobs[].stock_plan.refresher_start_year``                ``refresher_delay_years``
 ``housing[].pmi``, ``housing[].pmi_monthly``              the same field of the home's ``mortgage``, or of the
                                                           event's ``cash_funding`` when that makes the loan
 ``housing[].mortgage.start_year``                         ``origination``, where it had an effect
@@ -64,8 +65,8 @@ one event for each (:func:`_plan_moves`), and the filed forms of ``actuals`` are
 **Earlier spellings of format 2.** A file with ``spec_version: 2`` can have fields under a name that format 2 no longer has:
 the two shares of cash and ``home.canada`` above, ``accounts[].canada.last_lived_in_own_home`` (now
 ``canada.last_lived_in_own_home[]``, by person) and ``canada.home_purchases[]`` (now the month in the home's
-``purchase_year``), and the limits of the insurance policies above. Households that
-the web app saved in a browser have them. They are moved like those of format 1.
+``purchase_year``), the ``refresher_start_year`` of a stock plan and the limits of the insurance policies above.
+Households that the web app saved in a browser have them. They are moved like those of format 1.
 
 The first pass (:func:`_migrate_person`, :class:`_TextMigration`) takes the country blocks apart. The second plans the
 other moves from the data, a stage at a time (:data:`_STAGES`), as steps that the data and the text each apply
@@ -985,6 +986,8 @@ def _plan_jobs(data: Mapping) -> "Iterator[_Move]":
         plan = job.get("stock_plan")
         if not isinstance(plan, Mapping):
             continue
+        if "refresher_start_year" in plan:
+            yield _rename((*path, "stock_plan"), "refresher_start_year", "refresher_delay_years")
         old = [key for key in plan if str(key).startswith("espp_")]
         if not old:
             continue

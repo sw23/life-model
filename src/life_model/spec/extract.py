@@ -835,7 +835,7 @@ class _Extractor:
         return s.StockPlan(
             signon_value=signon,
             refresher_value=plan.refresher_value * growth,
-            refresher_start_year=first - elapsed,
+            refresher_delay_years=first - elapsed,
             refresher_growth_pct=plan.refresher_growth_percent,
             vesting_schedule_pct=schedule,
             signon_vesting_schedule_pct=None if signon_schedule == _pcts(plan.schedule) else signon_schedule,

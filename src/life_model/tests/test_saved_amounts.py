@@ -179,7 +179,7 @@ CASES: dict[str, tuple[dict[str, Any], int]] = {
                     "bonus_fixed_annual": 5_000,
                     "stock_plan": {
                         "refresher_value": 4_000,
-                        "refresher_start_year": 2,
+                        "refresher_delay_years": 2,
                         "refresher_growth_pct": 5,
                         "growth_pct": 3,
                     },
@@ -195,7 +195,7 @@ CASES: dict[str, tuple[dict[str, Any], int]] = {
                     **JOB,
                     "stock_plan": {
                         "refresher_value": 4_000,
-                        "refresher_start_year": 7,
+                        "refresher_delay_years": 7,
                         "refresher_growth_pct": 5,
                         "growth_pct": 3,
                     },
@@ -509,7 +509,7 @@ class TestTheAmountsOfASavedHousehold(unittest.TestCase):
         # 4,000 from the second year on, 5% more each: June 2031 is after the fifth year's, so 2032's is next.
         data = HouseholdSpec.model_validate(CASES["pay and refreshers"][0])
         plan = _saved(_run(_build(data), 66)).people[0].jobs[0].stock_plan
-        self.assertEqual(plan.refresher_start_year, 1)
+        self.assertEqual(plan.refresher_delay_years, 1)
         self.assertAlmostEqual(plan.refresher_value, 4_000 * 1.05**4, places=2)
 
     def test_a_dependents_income_grows(self):

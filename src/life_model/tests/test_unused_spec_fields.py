@@ -145,7 +145,7 @@ UNUSED = {
     "a first year of no grant": (
         "job",
         {"stock_plan": {"signon_value": 20000}},
-        {"stock_plan": {"signon_value": 20000, "refresher_start_year": 3}},
+        {"stock_plan": {"signon_value": 20000, "refresher_delay_years": 3}},
     ),
     "a minimum that is not paid": (
         "debts",

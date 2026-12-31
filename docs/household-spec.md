@@ -402,7 +402,7 @@ Builds: `StockPlan`.
 |---|---|---|---|---|---|
 | `signon_value` | number | money | `0.0` | `StockPlan.signon_value` | Sign-on grant issued in the plan's first year. |
 | `refresher_value` | number | money | `0.0` | `StockPlan.refresher_value` | Each annual refresher grant. |
-| `refresher_start_year` | integer | years | `1` | `StockPlan.refresher_start_year` | Years after the plan starts before the first refresher. |
+| `refresher_delay_years` | integer | years | `1` | `StockPlan.refresher_start_year` | Years from the plan's first year to its first refresher (0: one in the first year too). |
 | `refresher_growth_pct` | number | percent (warns up to 0.25) | `0.0` | `StockPlan.refresher_growth_percent` | Yearly growth of the refresher value. |
 | `vesting_schedule_pct` | list[number] (optional) | percent | — | `StockPlan.schedule` | Percent of each refresher grant vesting 1, 2, ... years after grant (must sum to 100). Defaults to the configured preset. |
 | `signon_vesting_schedule_pct` | list[number] (optional) | percent | — | `StockPlan.signon_schedule` | Vesting schedule of the sign-on grant (defaults to vesting_schedule_pct). |

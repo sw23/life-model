@@ -53,7 +53,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | Person | `Person` | `id`, `name`, `age`, `retirement_age` | `gender='other'`, `mortality='immortal'` |
 | Spending | `Spending` | `amount_annual` | `growth_pct=0.0`, `survivor_pct=0.0` |
 | Job | `Job + Salary` | `company`, `salary_annual` | `role='Employee'`, `raise_pct=0.0`, `bonus_pct=0.0`, `signon_bonus=0.0` |
-| StockPlan | `StockPlan` | — | `signon_value=0.0`, `refresher_value=0.0`, `refresher_start_year=1`, `refresher_growth_pct=0.0`, `disposition='sell'`, `growth_pct='economy'` |
+| StockPlan | `StockPlan` | — | `signon_value=0.0`, `refresher_value=0.0`, `refresher_delay_years=1`, `refresher_growth_pct=0.0`, `disposition='sell'`, `growth_pct='economy'` |
 | StockGrant | `StockGrant` | `grant_year`, `value`, `vesting_schedule_pct` | — |
 | StockOption (`kind: iso`) | `StockOption` | `exercise_year`, `exercise_cost`, `value` | `sell_at_exercise=False` |
 | EmployeeStockPurchasePlan | `ESPP` | `contribution_pct` | `discount_pct=15.0`, `purchase_months=[6, 12]`, `lookback=False`, `disposition='sell'` |

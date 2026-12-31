@@ -89,6 +89,7 @@ list, `<<: [*a, *b]`.
 | `cash_fraction: 0.5` of a `prepay_mortgage` event | `cash_pct: 50` |
 | `down_payment`, `closing_cost_pct` and `purchase: false` of a home already owned | Gone: they set nothing |
 | `jobs[].stock_plan.espp_*` | `jobs[].espp`, without the prefix |
+| `jobs[].stock_plan.refresher_start_year` (a number of years, not a year) | `jobs[].stock_plan.refresher_delay_years` |
 | `accounts[].company_match_pct: 50` | `accounts[].match_tiers: [{match_pct: 50, up_to_pay_pct: 100}]` |
 | `accounts[].match_on_bonus` | `accounts[].bonus_is_plan_pay` |
 | `insurance[]` fields of another kind of policy | Gone: they set nothing |
@@ -530,6 +531,7 @@ household, from a file or as it was saved in the browser.
 | `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
 | `housing[].canada` | Gone: it set nothing |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
+| `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years` |
 | `insurance[].coverage_amount` of an `ltc` policy | `benefit_annual` |
 | `insurance[].coverage_amount` of any other policy, `deductible` but on `health` and `ltc`, `max_claims_per_year` but on `ltc` | Gone: they set nothing |
 
