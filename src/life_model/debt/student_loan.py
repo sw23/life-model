@@ -299,6 +299,15 @@ class StudentLoan(Loan):
         if self.deferred_interest:
             # Unsubsidized interest accrued during deferment capitalizes onto the principal.
             self.principal += self.deferred_interest
+            capitalized = f"interest capitalized: {self.school_name}"
+            self.model.ledger.post(
+                self.deferred_interest,
+                FlowKind.DEBT_SERVICE,
+                from_account=self,
+                sink=capitalized,
+                cause=capitalized,
+                agent=self.person,
+            )
             self.deferred_interest = 0.0
         if self.in_deferment and self.deferment_until is not None and self.model.year >= self.deferment_until:
             # Deferment ends: repayment starts in January, the payment re-amortizing the (capitalized)
