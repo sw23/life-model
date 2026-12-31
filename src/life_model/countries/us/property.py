@@ -279,6 +279,7 @@ def us_home_sale_shares(home: Any, gain: float) -> list[HomeSaleShare]:
         if excluded > 0:
             for seller in exclusion.sellers:
                 us_profile(seller).last_excluded_home_sale = (model.year, model.month)
+            us_profile(owner).main_homes_sold.append((home, model.year))
         shares.append(HomeSaleShare(owner, theirs, excluded))
     return shares
 

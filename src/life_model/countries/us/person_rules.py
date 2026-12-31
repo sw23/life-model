@@ -602,6 +602,16 @@ def inherited_taxable_capacity(person: "Person") -> float:
     return sum(balance * fraction for balance, fraction, _penalty in _inherited_draw_sources(person))
 
 
+def prospective_401k_draw(person: "Person", amount: float) -> float:
+    """The part of a settlement draw producing ``amount`` of taxable income that would come from the person's 401(k)s."""
+    if not person.all_retirement_accounts:
+        return 0.0
+    *inherited, pretax, after_tax, _iras = _draw_sources_before_hsas(person)
+    before = sum(balance * fraction for balance, fraction, _penalty in inherited)
+    held = sum(balance * fraction for balance, fraction, _penalty in (pretax, after_tax))
+    return min(held, max(0.0, amount - before))
+
+
 def prospective_hsa_draw(person: "Person", amount: float) -> float:
     """The part of a settlement draw producing ``amount`` of taxable income that would come from the person's HSAs."""
     held = sum(account.balance for account in person.hsas)

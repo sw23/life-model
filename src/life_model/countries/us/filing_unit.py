@@ -41,6 +41,7 @@ from .income_rules import (
     add_deduction,
     capital_gains_by_month,
     early_distributions,
+    employer_plan_income,
     federal_deductions_by_month,
     ledger_benefit_test_income,
     ledger_fica_wages,
@@ -50,7 +51,9 @@ from .income_rules import (
     ledger_retirement_income,
     ledger_social_security_benefits,
     ledger_taxable_social_security,
+    main_home_gains,
     net_investment_income,
+    old_age_benefits,
     set_net_operating_loss,
     set_taxable_social_security,
     special_distributions,
@@ -658,7 +661,9 @@ class USFilingUnit:
         HSA is never an early distribution."""
         income = member.income.totals_by_type()
         early, special = early_distributions(member), special_distributions(member.income)
+        from_employer = employer_plan_income(member.income)
         if draw > 0:
+            from_employer += person_rules.prospective_401k_draw(member, draw)
             hsa = person_rules.prospective_hsa_draw(member, draw)
             special["hsa"] = special.get("hsa", 0.0) + hsa
             special["inherited"] = special.get("inherited", 0.0) + inherited
@@ -671,6 +676,9 @@ class USFilingUnit:
                 deductions[kind] = deductions.get(kind, 0.0) + amount
         if spouse_loss:
             deductions["spouse_capital_loss"] = spouse_loss
+        home = main_home_gains(member)
+        if home:
+            deductions["main_home_gain"] = sum(home.values())
         wages = max(0.0, ledger_fica_wages(member.income))
         payroll_tax = social_security_tax(wages, self.config) + medicare_tax(wages, self.filing_status, self.config)
         if business > 0:
@@ -686,6 +694,8 @@ class USFilingUnit:
             payroll_tax=payroll_tax,
             attained_age=attained_age(member, year),
             born_january_1=member.birth_month == 1 and member.birth_day == 1,
+            social_security=old_age_benefits(member.income),
+            employer_plan_income=from_employer,
         )
 
     def _separate_state_spouse(self) -> "StateSpouse | None":

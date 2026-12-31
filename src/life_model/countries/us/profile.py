@@ -28,6 +28,7 @@ from ...people.country_profile import CountryProfile, ElectionTerm
 from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
+    from ...housing.home import Home
     from ...people.person import Person
     from ...tax_system import ReturnHousehold
     from .agents.hsa import HealthSavingsAccount
@@ -118,6 +119,8 @@ class USProfile(CountryProfile):
         self.hsas_opened: list[HealthSavingsAccount] = []
         #: The month of the last home sale whose gain, or part of it, was excluded (IRC §121(b)(3)).
         self.last_excluded_home_sale: tuple[int, int] | None = None
+        #: The main homes whose sale met the tests of IRC §121 on the person's return, each with the year of the sale.
+        self.main_homes_sold: list[tuple[Home, int]] = []
         #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
         #: is the person's.
         self.elective_deferrals_ytd: float = 0.0

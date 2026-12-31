@@ -303,8 +303,12 @@ tax:
       # for medical and health savings accounts, 529 and ABLE plans and, from 2025, student loan interest (2025 PA-40
       # instructions, line 10; Schedule O): not for an IRA, half of self-employment tax or a self-employed person's own
       # plan (PA Personal Income Tax Guide, Deductions and Credits).
+      # The gain on a principal residence owned and used for two of the last five years is exempt, whatever its size, once
+      # in two years; on a joint return it is enough that one spouse meets the tests (PA Personal Income Tax Guide, "Sale of
+      # Principal Residence").
       PA:
         flat_rate: 3.07
+        main_home_gain_taxable: false
         federal_deductions_disallowed: [401k_deferral, ira, self_employment_tax, sep_ira, solo_401k, capital_loss, capital_loss_carryforward, spouse_capital_loss]
         retirement_income_taxable: false
         early_distributions_taxed: [withdrawal, annuity]
@@ -653,8 +657,9 @@ tax:
             capital_gains_taxable: false
       MD:
         # State rates only (county and Baltimore City income taxes not modeled; nor the 2% capital-gain surtax over
-        # $350,000 of AGI). Exemptions phase down by federal AGI. The pension exclusion is
-        # for employer plans (not IRAs) and is reduced by Social Security received: modeled on all retirement income.
+        # $350,000 of AGI). Exemptions phase down by federal AGI. The pension exclusion is for an employer's plan (Md. Code,
+        # Tax-General §10-209(a): not an IRA or a SEP), and its maximum is less by all the Social Security received
+        # (§10-209(b)(2); Worksheet 13A, line 3).
         years:
           # vintage: 2025, source: Comptroller of Maryland 2025 Resident Tax Booklet (Tax Rate Schedules I and II, Instruction
           # 16, Exemption Chart 10A, Worksheet 13A)
@@ -669,17 +674,19 @@ tax:
               married_filing_jointly: [[150000, 3200], [175000, 1600], [200000, 800], [.inf, 0]]
               head_of_household: [[150000, 3200], [175000, 1600], [200000, 800], [.inf, 0]]
             additional_exemption_65: 1000
-            retirement_exclusion: {amount: 41200, min_age: 65}
+            retirement_exclusion: {amount: 41200, min_age: 65, less_social_security: true, employer_plans_only: true}
           # vintage: 2026, source: Comptroller of Maryland payroll memo "2026 Maryland State and Local Income Tax Withholding
           # Information" (2026-02-04; same brackets); Employer Withholding Guide (Dec 2025: $3,400 standard deduction).
-          # TODO(verify): the joint / head of household standard deduction ($6,850 by TG §10-217(c)'s rule) and the 2026
-          # pension exclusion (the 2025 $41,200 kept) are not published yet.
+          # The 2026 maximum pension exclusion: Comptroller's tax guidance of 2026-04-08, as reported by Bloomberg Tax
+          # on 2026-04-09.
+          # TODO(verify): the joint / head of household standard deduction ($6,850 by TG §10-217(c)'s rule) is not
+          # published yet.
           2026:
             brackets: *md_brackets
             standard_deduction: {single: 3400, married_filing_jointly: 6850, head_of_household: 6850, married_filing_separately: 3400}
             exemption_by_agi: *md_exemptions
             additional_exemption_65: 1000
-            retirement_exclusion: {amount: 41200, min_age: 65}
+            retirement_exclusion: {amount: 40600, min_age: 65, less_social_security: true, employer_plans_only: true}
   fica:
     # vintage: 2027, source: SSA contribution and benefit base, 91 FR 67380 (26 October 2026)
     social_security_rate: 6.2  # percentage

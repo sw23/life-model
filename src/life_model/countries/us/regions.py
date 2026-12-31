@@ -27,9 +27,16 @@ import warnings
 from typing import TYPE_CHECKING
 
 from ...tax.income import IncomeType
-from .income_rules import federal_deductions_by_month, totals_by_type_and_month
+from .income_rules import (
+    capital_gains_by_month,
+    entries_by_months_earned,
+    federal_deductions_by_month,
+    main_home_gains,
+)
 
 if TYPE_CHECKING:
+    from ...people.person import Person
+    from ...tax.income import IncomeEntry
     from ...tax_system import RegionPack
     from .config import StateTaxPack
     from .filing_unit import USFilingUnit
@@ -91,21 +98,32 @@ def region_packs(unit: "USFilingUnit", year: int) -> "list[RegionPack]":
     ]
 
 
+def _entries_by_months_earned(unit: "USFilingUnit") -> "list[tuple[Person, list[IncomeEntry]]]":
+    """Each member with their income entries by the months they belong to
+    (:func:`~life_model.countries.us.income_rules.entries_by_months_earned`)."""
+    net: dict[int | None, float] = {}
+    for member in unit.members:
+        for month, amount in capital_gains_by_month(member.income).items():
+            net[month] = net.get(month, 0.0) + amount
+    losses = {month: -amount for month, amount in net.items() if amount < 0}
+    return [(member, entries_by_months_earned(member, losses)) for member in unit.members]
+
+
 def state_allocations(
     unit: "USFilingUnit", year: int, states: "list[str | None]", additional_income: float
 ) -> "dict[str | None, dict[IncomeType, float]]":
-    """The members' income by the head's state of residence in the month it was booked (a part-year year)."""
+    """The members' income by the head's state of residence in the month it was booked, or for what the return figures at the
+    year end in the months of what it comes from (a part-year year)."""
     head = unit.members[0]
     allocations: dict[str | None, dict[IncomeType, float]] = {}
     for code in states:
         allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
     allocations.setdefault(unit.state, {income_type: 0.0 for income_type in IncomeType})
-    for member in unit.members:
-        for month, totals in totals_by_type_and_month(member.income).items():
-            code = head.region_at("US", year, month) if month is not None else unit.state
+    for _member, entries in _entries_by_months_earned(unit):
+        for entry in entries:
+            code = head.region_at("US", year, entry.month) if entry.month is not None else unit.state
             bucket = allocations.setdefault(code, {income_type: 0.0 for income_type in IncomeType})
-            for income_type, amount in totals.items():
-                bucket[income_type] += amount
+            bucket[entry.income_type] += entry.amount
     allocations[unit.state][IncomeType.PRETAX_DISTRIBUTION] += additional_income
     return allocations
 
@@ -114,11 +132,14 @@ def _disallowed_by_region(unit: "USFilingUnit", year: int, key) -> "dict[str | N
     """The members' federal deductions that a state may not allow, by kind, for each region: ``key(month)`` names the
     one of a month (as the income they were taken from is allocated)."""
     out: dict[str | None, dict[str, float]] = {}
-    for member in unit.members:
-        for month, kinds in federal_deductions_by_month(member.income).items():
+    for member, entries in _entries_by_months_earned(unit):
+        for month, kinds in federal_deductions_by_month(member.income, entries).items():
             bucket = out.setdefault(key(month), {})
             for kind, amount in kinds.items():
                 bucket[kind] = bucket.get(kind, 0.0) + amount
+        for month, amount in main_home_gains(member).items():
+            bucket = out.setdefault(key(month), {})
+            bucket["main_home_gain"] = bucket.get("main_home_gain", 0.0) + amount
     for months in unit.losses_against_the_other_spouse().values():
         for month, amount in months.items():
             bucket = out.setdefault(key(month), {})
@@ -212,8 +233,8 @@ def _abroad_state_tax_detail(unit, year, states, legacy_agi, household, prospect
         bucket = allocations.setdefault(_region_key(head, year, month), {t: 0.0 for t in IncomeType})
         bucket[income_type] += amount
 
-    for member in unit.members:
-        for entry in member.income.legacy_entries():
+    for _member, entries in _entries_by_months_earned(unit):
+        for entry in entries:
             if entry.source == EXCLUSION_SOURCE:
                 continue
             if entry.source in YEAR_END_SOURCES:
