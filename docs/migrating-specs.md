@@ -27,11 +27,14 @@ life-model validate my-models/household.yaml
 - Several files can be given at once. All of them are migrated and checked before any is written.
 - Comments and layout are kept: a comment moves with the field it is on, and one on a block that is gone stays where
   the block was. The script checks that the edited text reads
-  back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), it
-  writes the file out again without comments, and says so.
+  back as exactly the migrated data. When it cannot edit a layout (a person written on one line, YAML anchors), or cannot
+  tell whose a comment is (one above the dash of a home that becomes a `buy_home` event, beside other homes), it writes the
+  file out again without comments, and says so.
 - The migration does not change results, with two exceptions, both under "Buying a home" below: a home with
   `purchase: true`, and a purchase whose price was not all paid for. Every shipped example and golden household gives
   identical output in both formats.
+- The validator is stricter than that of 0.6.0, so it can refuse a file that ran there, such as one with two plans for one
+  account. [The codes and what to do](upgrading.md#the-validator-refuses-and-warns-of-more) are in Upgrading.
 - A file of actual records (`reconcile --actuals FILE`) is migrated by the same command.
 - A file that is already in format 2 is left as it is, so running the command twice is safe. One that the web app or a
   development version of 0.7.0 wrote before the release can have a few fields under earlier names, and the command moves those
@@ -276,6 +279,8 @@ people:
 writes January of that year as the `origination`, which is what it meant. Anywhere else it set nothing, and the script
 drops it and says so. If the statement has the origination month, add it.
 
+(buying-a-home)=
+
 ### Buying a home
 
 ```yaml
@@ -314,6 +319,9 @@ A home in `housing` is one the person already owns, so what it once cost to buy 
 `purchase_year` stay on the home: mortgage insurance and the tax on a sale depend on them. `purchase_year` can now have the
 month too, `2024-11`, and a year alone still counts from January. Give the month of a home bought in the last few years: with
 `2024` for one bought in November 2024 and sold in May 2026, the U.S. exclusion takes 18 months for more than two years.
+The home of a `buy_home` event is bought in the event's month: leave `purchase_year` out of it. One that says another date
+was ignored in 0.6.0 and is refused now (`event_home_purchase_year`), and so is a home in `housing` bought after the start of the
+run (`purchase_after_start`).
 
 **How much of the cash goes in** is a percent, like every rate of a spec. It is a percent of the cash that is left, not of the
 price:

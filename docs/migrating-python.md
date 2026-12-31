@@ -165,6 +165,15 @@ from life_model.policies import ContributionPlan
 
 `from life_model import FilingStatus` stays as it is: the names of `life_model` itself are permanent.
 
+Five names moved or went in 0.6.0 without a stand-in at the old place, so code written for 0.5.0 that uses one fails at once:
+
+| 0.5.0 | Now |
+|---|---|
+| `life_model.invariants.fica_wage_base` | `life_model.invariants.payroll_maximums`, for every country's payroll items. The violations of the U.S. Social Security maximum are still named `fica_wage_base` |
+| `life_model.spec.events.BUILD_TIME_ACTIONS` | `life_model.spec.events.is_build_time(event)` |
+| `life_model.spec.builder.FIRST_EARNINGS_YEAR` | The same name in `life_model.countries.us.spec_builders` |
+| `life_model.work.job.AFTER_TAX_401K_CAUSE`, `SELF_EMPLOYED_EMPLOYER_CAUSE` | The same names in `life_model.countries.us.employer_plans` |
+
 The names that moved from `life_model.config.models`:
 
 ```text
@@ -213,6 +222,9 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `GeneralInsurance(kind="health")` (spec), `"disability"` or `"ltc"` | `HealthInsurance`, `DisabilityInsurance`, `LongTermCareInsurance` |
 | `spec.people[0].housing[0].down_payment`, `.closing_cost_pct`, `.purchase` | `BuyHomeEvent(down_payment=, closing_cost_pct=)` |
 | `spec.people[0].unpaid_bills_debt` | The `UnpaidBills` item of `spec.people[0].debts` |
+| `schema.HomeCashFunding(down_payment_fraction=0.35)`, `schema.MortgagePrepaymentEvent(cash_fraction=0.5)` | `cash_pct=35`, `cash_pct=50`: percents. In the engine, `cash_funded_down_payment(down_payment_fraction=)` and `Mortgage.prepay_surplus(cash_fraction=)` are still shares from 0 to 1 |
+| `schema.Donation(tax_deductible=)` | `schema.Donation(qualified_charity=)` |
+| `EventTiming.resolve_month(at, person)` | `EventTiming.month_of(event)`. `year_of`, `month_of`, `resolve` and `depth` no longer take `stack=` |
 
 ### Actual records
 
@@ -220,7 +232,10 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 |---|---|
 | `ActualRecords(form_1040=, returns=, w2=, form_1099=)`, `records.all_returns()` | `ActualRecords(documents=[...])` |
 | `life_model.spec.actuals`: `W2`, `InformationReturn`, `ReturnActuals` | `life_model.countries.us.reconcile.actuals.models()`: `W2`, `InformationReturn`, `Form1040` |
-| `life_model.spec.actuals`: `FORM_1040_LINES`, `SCHEDULE_LINES`, `W2_BOXES`, `FORM_1099_BOXES`, `line_table_year` | `life_model.countries.us.reconcile.actuals` |
+| `life_model.spec.actuals`: `FORM_1040_LINES`, `SCHEDULE_LINES`, `W2_BOXES`, `FORM_1099_BOXES`, `LINE_TABLE_YEARS`, `line_table_year`, `unknown_lines` | `life_model.countries.us.reconcile.actuals` |
+| `life_model.spec.actuals.StateReturnActuals` | Gone as a name: give `state_return` of a `Form1040` as a dict |
+
+(homes-and-debt)=
 
 ### Homes and debt
 
@@ -234,6 +249,8 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `isinstance(bridge, HomeEquityLine)`, `bridge.make_payment()`, `bridge.charge()` | A `DatedBridgeLine` is a `Debt` (`life_model.debt.base`), not a home equity line: use `draw(amount, when=)` and `repay(when)` |
 | `line.sale_payoff_amount(when)`, `line.pay_off_from_sale(cause, when=)` | `line.payoff_amount(when)`, `line.lien.pay_off(cause, when=)` |
 | `line.secured_by` | `line.home` |
+| `line.grandfathered_cap` of a `HomeEquityLine` | Gone. It was always 0: a home equity line has no part under the older limit |
+| `life_model.debt.bridge.BRIDGE_INTEREST_MODES` | `ACTUAL_DAYS_MODES` in `life_model.debt.interest` |
 | `student_loan.repayment_plan = ...` | Read-only: give the plan when the loan is made |
 | `isinstance(x, (Loan, RevolvingDebt))` | `isinstance(x, Debt)`, any debt |
 
@@ -245,6 +262,7 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `Insurance(person, InsuranceType.HEALTH, ..., oop_max_annual=)` (engine) | `Insurance(person, HealthCoverage(oop_max_annual=), ...)`: the terms of a health, disability or long-term care policy are on its coverage (`life_model.insurance.coverage`) |
 | `Insurance(benefits_taxable=)` | `DisabilityCoverage(premiums_pretax=)` |
 | `policy.marketplace`, `policy.elimination_months` and the other terms | `policy.coverage.marketplace`, `policy.coverage.elimination_months` |
+| `policy.claim_limit`, `.out_of_pocket(gross)`, `.caps_medical_costs`, `.lifetime_benefit_remaining`, `.benefit_growth_factor`, `.ptc_months` | The same names on `policy.coverage` |
 | `policy.start_disability_claim()`, `.disability_claim`, `.stat_disability_benefits` | `policy.coverage.open_claim()`, `.claim`, `.benefits_paid` |
 | `MedicalCosts.health_policy()` | `MedicalCosts.health_coverage()` |
 
@@ -255,7 +273,11 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `Job(kind="self_employed", expenses_annual=, sep_account=, plan_contribution_percent=, sstb=)` | `Job(pay=BusinessProfit(expenses_annual=, sep_account=, plan_contribution_percent=, sstb=))` (`life_model.work.pay`) |
 | `job.kind == "self_employed"`, `job.kind == "w2"` | `job.self_employed`, `not job.self_employed` |
 | `job.sep_account`, `job.net_profit()` and a business's other terms | `job.pay.sep_account`, `job.pay.net_profit` |
+| `Job.KINDS` | Gone: how a job pays is its `pay` |
+| `job.withhold(regular, supplemental, payroll_wages, prior_payroll_wages)` | `job.withhold(regular, supplemental, payroll_wages)`: what the employer paid before is read from `job.employer_pay`. For a payment beside the month's paycheck, such as a stock vest, add `separate=True` |
+| `job.post_withholding(items, bank, cause, supplemental=, payroll_wages=)` | `job.post_withholding(items, bank, cause)` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
+| `plan.espp_discount_total` | `job.espp.discount_total` |
 
 ### Accounts
 
@@ -280,6 +302,7 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `qbi_deduction(sstb=, w2_wages=, ubia=)` | `qbi_deduction(sstb_qbi=)`: the part of the income from service businesses. No business in the model pays wages or holds property |
 | `life_model.registry.JobRegistry` and the other registry classes | `life_model.registry.PersonRegistry` |
 | `SocialSecurity.survivor_pia_floor` | `SocialSecurity.survivor_benefits`; `survivor_floor` can only be read |
+| `SocialSecurity.earnings_test_withholding()` | Nothing to call: the year-end test charges the excess to the year's checks (`SocialSecurity.months_charged`), and `SocialSecurity.withholding_due` is what is still to be withheld |
 | `Person(widowed_year=2025)` | `person.spouse_death_year = 2025` |
 | `Person(estimated_payments=EstimatedPayments(...))` | `person.estimated_payments = EstimatedPayments(...)` |
 | `child.aotc_years_claimed` | `life_model.countries.us.profile.student_record(child).aotc_years_claimed` |
@@ -292,6 +315,8 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `profile.elections["section_3121l_affiliates"] = ["DE"]` | `Job(..., covered_by_agreement=["US"])` |
 | `life_model.countries.us.cross_border.us_setting(person, name)` | `us_election(person, name, year)` |
 | `ForeignIncomeExclusion.elected(person, country)` | `ForeignIncomeExclusion.elected(person, country, year)` |
+
+(what-else-you-may-notice)=
 
 ### What else you may notice
 
@@ -326,6 +351,24 @@ Somebody who has died by then converts nothing. Do not go by the amount it retur
 converted, under the cause `"2026 Roth conversion"` (with the year). In another month, or between two months, it still
 converts at once and returns the amount, as `convert_to_roth(person, amount)` does in every month.
 
+These keep their names and give something else:
+
+- **Amounts in a model with more than one currency.** `stat_dependent_costs` of a `Child` or a `Dependent`, and
+  `stat_medical_costs` of the health agents, are in `model.reporting_currency`. `costs_by_currency` has the medical
+  costs as they were charged. The agent frame's `Currency` column is the currency of the row's amounts, not the person's
+  own.
+- **`plan.price_index`** of a `StockPlan` made after January is below 1.0 in the plan's first year: it is January's
+  price, and 1.0 is the month the plan is made in. It can be set as before.
+- **`hsa.eligible_months(year)`** goes by the person the account was opened for, so an HSA inherited from a spouse gives
+  the survivor no months.
+- **`SocialSecurity.months_withheld`** is read-only.
+- **`roth_ira.receive_conversion(amount, taxable)`** returns the conversion's lot, where it returned nothing.
+- **`api.load_spec`, `run` and the other one-call functions** raise `SpecValidationError` for text that is not valid
+  YAML or JSON, where a `yaml.YAMLError` or a `JSONDecodeError` came through, and `api.validate` returns it as a finding
+  (`unreadable`). `api.run_montecarlo(workers=0)` is refused.
+- **`MonteCarloResult.frames`** have the columns of a run's model frame, without those of countries that the household
+  does not involve.
+
 The engine's other names are unchanged: `person.social_security` on a built `Person` is still their Social Security agent,
 and `person.filing_status` can still be read and set.
 
@@ -334,12 +377,23 @@ and `person.filing_status` can still be read and set.
 | 0.6.0 | 0.7.0 |
 |---|---|
 | `SpecFragment(person_block=, block_aliases=)` | Gone. Put each field on what it describes: `public_pensions=`, `elections=`, `account_kinds=` or `item_blocks=` |
+| `SpecFragment(residence=)` | Gone: the region field comes from `Country.region_field`, and `region_help` adds to its description |
 | `profile.spec_block.<field>` | `profile.pension_inputs[program]` and `profile.election(name, year)` |
 | `SpecFragment(elections=)`, models that no spec field held | Items of `tax_elections`: subclass `schema.ElectionBase`, and set `VALUE_FIELD` when the election chooses a value |
 | `SpecFragment(legacy_fields=("actuals", ...))` | `SpecFragment(documents=)`: the country's tax document models, each with a `form` literal |
 | A `person_builders` function for `person` that returned arguments of `Person` | Called once the person exists: set what it owns on `context.person` |
 | `spec.residence.pair_country`, `residence_country(person.country, ...)` on a spec person | `spec.residence.residences(person, meta)`: each residence of the run, with its month, country and region |
 | `legacy_owner("people[].state")` | `region_owner("state")` |
+| `life_model.spec.fragments.holds_legacy_field`, `.block_description` | Gone, with the per-country blocks of a person |
+| `life_model.countries.us.spec_builders.person_arguments`, `.attach_sep_account`, `.marry` | Gone: the steps are in the builders of the U.S. spec fragment |
+| `life_model.countries.us.cross_border.USReturnAbroad.taxable_compensation`, `.compensation_limit` | Gone: `life_model.countries.us.tax.household.ira_compensation_limit(unit, member)` is the limit |
+| `USProfile.pfic_unrealized`, `.pfic_inclusions`, `USIncomeView.pfic_inclusion(account)` | `life_model.countries.us.foreign_funds`: `marks(account, lot, owner, share)`, which have each lot's `basis` and `inclusions`, and `inclusion(account, owner, share)` |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.
+
+`life_model.countries.us.cross_border.is_us_person` is also true for somebody who lives in the U.S., where it asked for a citizenship or
+a green card.
+
+A public pension program may define `survivor_claim(survivor, deceased)`. It is asked at a death when the survivor has no claim on the
+program. Without it the survivor gets nothing, as before.
