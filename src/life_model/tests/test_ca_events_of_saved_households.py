@@ -75,6 +75,12 @@ class TestASavedHouseholdLoads(unittest.TestCase):
         self.assertEqual(left[(2028, 11)], ["convert_rrsp_to_rrif"])
         self.assertEqual(left[(2030, 5)], [])
 
+    def test_a_conversion_of_every_rrsp_is_kept(self):
+        """It names no account, and neither has the TFSA beside the RRSP an id."""
+        unnamed = {**account("tfsa", balance=1000), "id": None}
+        spec = saver(account("rrsp", balance=1000), unnamed, end=2028, events=[event("convert_rrsp_to_rrif", 2028)])
+        self.assertEqual(self.saves(spec)[(2027, 1)], ["convert_rrsp_to_rrif"])
+
     def test_events_on_an_fhsa_that_has_closed(self):
         """Opened in 2023, it closes at the end of 2038, when it becomes an RRSP."""
         fhsa = account("fhsa", balance=20000, opening_room=0, canada={"opened": 2023, "contributed": 20000})

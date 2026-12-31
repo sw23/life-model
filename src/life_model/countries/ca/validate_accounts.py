@@ -198,7 +198,7 @@ def spent_events(extract: Any) -> list:
         return []
     checker = _SpecChecker(spec, extract.extractor.config)
     held = list(_registered(checker))
-    kinds = {(owner.id, account.id): account.kind for _, owner, account, _ in held}
+    kinds = {(owner.id, account.id): account.kind for _, owner, account, _ in held if account.id is not None}
 
     def changed(event: Any) -> bool:
         fields = EVENT_ACCOUNTS.get(event.action, {}).items()
