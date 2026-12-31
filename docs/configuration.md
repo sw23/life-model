@@ -393,7 +393,8 @@ Additional Medicare Tax starts to be withheld and the $1,000,000 go by employer:
 person's jobs with the same `company` in the same country are one employer.
 `tax.federal.estimated_tax` holds Form 2210's rules (90% / 100% / 110% over
 $150,000 of prior-year AGI, the $1,000 threshold) and the IRS underpayment rates
-by quarter (later quarters reuse the latest). `tax_years.<year>.premium_tax_credit`
+by quarter (later quarters reuse the latest). The return of someone who died, or of a couple who both died, is
+charged only for the installments due before the (later) death, with interest to it. `tax_years.<year>.premium_tax_credit`
 holds Form 8962's applicable percentage bands, the poverty guideline the year's
 return uses, the 400% cap (none 2021-2025) and the repayment limits (none from
 2026). Under 100% of the poverty line the credit is allowed only when some of it was paid in

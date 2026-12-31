@@ -18,6 +18,7 @@ and the payment unit's waterfall draws in the order :func:`~life_model.people.pa
 gives, which the prospective penalties here follow.
 """
 
+import datetime
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
@@ -1610,8 +1611,17 @@ class USFilingUnit:
             separate=self.filing_status.name == "MARRIED_FILING_SEPARATELY",
             config=self.config,
             first_installment=self._first_installment(),
+            died=self._date_of_death(),
         )
         return installments, estimated_q4, form2210
+
+    def _date_of_death(self) -> "datetime.date | None":
+        """The date of death on a return whose members have all died (the later death's: a joint return with a survivor
+        is not a decedent's), else None. A death comes before its month's bills, so it is the first of the month."""
+        deaths = [m.death_period for m in self.members]
+        if any(death is None for death in deaths):
+            return None
+        return datetime.date(*max(deaths), 1)
 
     def _net_payments(self, lines: "list[BillLine]", records, head) -> None:
         """Take the year's withholding and in-year estimated payments off the matching tax lines (federal
