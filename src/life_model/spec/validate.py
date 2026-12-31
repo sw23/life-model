@@ -15,7 +15,7 @@ Each problem is a :class:`Finding` ``(level, path, message, fix, code)``.
 Errors (the builder refuses to build): schema errors, unknown state pack, person without a bank
 account, negative balance, a home purchase whose price the mortgage and the down payment do not cover, event before the
 start year, ``retirement_age < age`` for a person who
-still has a job, Social Security claim age below 62, a ``not_yet_supported`` field set, duplicate
+still has a job, a key given twice in the text of a file, Social Security claim age below 62, a ``not_yet_supported`` field set, duplicate
 ids and dangling references.
 
 Warnings: fraction-looking percent, two unmarried adults in one family, every investment account
@@ -63,6 +63,7 @@ from .residence import (
     residence_country,
     residences,
 )
+from .text import DuplicateKeyError, read_text
 
 if TYPE_CHECKING:
     from ..debt.terms import LoanTerms
@@ -265,6 +266,11 @@ def _schema_findings(error: ValidationError) -> list[Finding]:
     return findings
 
 
+def duplicate_key(error: DuplicateKeyError) -> Finding:
+    """The finding for a key that the text of a spec gives twice."""
+    return Finding(ERROR, error.path, f"{error}.", "keep one, or join what they hold.", "duplicate_key")
+
+
 def validate_spec(
     spec: s.HouseholdSpec | dict | str,
     *,
@@ -280,6 +286,13 @@ def validate_spec(
     ``include_accepted``; the assumption warnings (:data:`ASSUMPTION_CODES`) are returned only with
     ``include_assumptions``.
     """
+    if isinstance(spec, str):
+        try:
+            read_text(spec, "json")
+        except DuplicateKeyError as error:
+            return [duplicate_key(error)]
+        except ValueError:
+            pass  # not JSON: a schema error below
     if not isinstance(spec, s.HouseholdSpec):
         try:
             spec = (

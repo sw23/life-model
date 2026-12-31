@@ -35,7 +35,11 @@ life-model validate my-models/household.yaml
 - A file that is already in format 2 is left as it is, so running the command twice is safe.
 
 A format 1 file is refused with the error `outdated_spec` until it is migrated. So is a spec with no `spec_version` that
-uses one of the moved fields.
+uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `newer_spec`:
+upgrade life-model.
+
+A file that gives one key twice in one place, such as two `accounts:` lists for a person, is refused too, by the migration
+and when it is loaded (`duplicate_key`). YAML keeps only the last of the two.
 
 ## What moves where
 
@@ -491,9 +495,10 @@ result = life_model.run(spec, seed=1)
 ```
 
 **Conflicts.** The script stops, and changes nothing, when a file gives one value in two places (`social_security` and
-`us.social_security`, `canada.tfsa_room` and the account's `opening_room`, or `company_match_pct` and `match_tiers`).
-Delete one and run it again. It also stops when a person files separately in one marriage and jointly in another: replace
-`filing_status` with an election that has `from` and `until` years.
+`us.social_security`, or either and an entry of `public_pensions` for the same program, `canada.tfsa_room` and the
+account's `opening_room`, or `company_match_pct` and `match_tiers`). Delete one and run it again. It also stops when a
+person files separately in one marriage and jointly in another: replace `filing_status` with an election that has `from`
+and `until` years.
 
 **Saved scripts and paths.** Paths into a format 1 file change with it: `events[<id>].sell_home` is now the `home` of the
 event `<id>_sell_home`, and `actuals.2025.w2[0]` one of `actuals.2025.documents`.

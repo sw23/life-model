@@ -4441,9 +4441,13 @@ class HouseholdSpec(SpecModel):
     @model_validator(mode="before")
     @classmethod
     def _current_format(cls, data: Any) -> Any:
-        """Refuse a spec of an earlier format, saying how to migrate it (:mod:`life_model.spec.migrate`)."""
-        from .migrate import outdated
+        """Refuse a spec of another format, saying to upgrade life-model for a later one, or how to migrate an earlier
+        one (:mod:`life_model.spec.migrate`)."""
+        from .migrate import newer, outdated
 
+        reason = newer(data)
+        if reason is not None:
+            raise PydanticCustomError("newer_spec", "{reason}", {"reason": reason})
         reason = outdated(data)
         if reason is not None:
             raise PydanticCustomError("outdated_spec", "{reason}", {"reason": reason})

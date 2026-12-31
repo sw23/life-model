@@ -68,7 +68,18 @@ from typing import Any
 
 import yaml
 
-__all__ = ["Change", "MigratedText", "MigrationError", "migrate_data", "migrate_text", "outdated", "outdated_records"]
+from .text import DuplicateKeyError, read_text
+
+__all__ = [
+    "Change",
+    "MigratedText",
+    "MigrationError",
+    "migrate_data",
+    "migrate_text",
+    "newer",
+    "outdated",
+    "outdated_records",
+]
 
 #: The format this module migrates to.
 CURRENT = 2
@@ -94,6 +105,7 @@ _MOVED = {
     "tax_elections and the rooms are the accounts' opening_room",
 }
 _GUIDE = "docs/migrating-specs.md"
+_RUN_IT = f"Run 'life-model migrate FILE' to update the file (see {_GUIDE})"
 
 
 def _country(program: str) -> str:
@@ -134,6 +146,17 @@ class MigratedText:
     comments_kept: bool = True
 
 
+def newer(data: Any) -> str | None:
+    """Why raw spec ``data`` is of a later format than this version reads and what to do, or None."""
+    version = data.get("spec_version") if isinstance(data, Mapping) else None
+    if not isinstance(version, int) or version <= CURRENT:
+        return None
+    return (
+        f"this spec is in format {version}, which a newer version of life-model wrote; this one reads format {CURRENT}. "
+        "Upgrade life-model to read it."
+    )
+
+
 def outdated(data: Any) -> str | None:
     """Why raw spec ``data`` is not of the current format and what to do, or None when nothing says it is not."""
     if not isinstance(data, Mapping):
@@ -148,11 +171,11 @@ def outdated(data: Any) -> str | None:
     for i, person in enumerate(people if isinstance(people, (list, tuple)) else ()):
         for name, moved in _MOVED.items():
             if isinstance(person, Mapping) and name in person:
-                return f"people[{i}].{name} {moved} (see {_GUIDE})"
+                return f"people[{i}].{name} {moved}. {_RUN_IT}"
     for stage in _STAGES:
         move = _first(lambda stage=stage: stage(data))
         if move is not None:
-            return f"{move.old} is not a field of format {CURRENT}: {move.new} (see {_GUIDE})"
+            return f"{move.old} is not a field of format {CURRENT}: {move.new}. {_RUN_IT}"
     return None
 
 
@@ -290,6 +313,11 @@ def migrate_data(data: Any) -> "tuple[dict, list[Change]]":
         _run_stages(spec, found)
         return spec, found
     version = spec.get("spec_version", 1)
+    if newer(spec) is not None:
+        raise MigrationError(
+            f"spec_version {version!r} is not a format this version of life-model knows: a newer version of life-model "
+            "wrote the file, so upgrade life-model"
+        )
     if version not in (1, CURRENT):
         raise MigrationError(f"spec_version {version!r} is not a format this version of life-model knows")
     if not isinstance(spec.get("people"), list):
@@ -1122,7 +1150,9 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
     if fmt is None:
         fmt = "json" if text.lstrip().startswith("{") else "yaml"
     try:
-        data = json.loads(text) if fmt == "json" else yaml.safe_load(text)
+        data = read_text(text, fmt)
+    except DuplicateKeyError as error:
+        raise MigrationError(f"{error.path}: {error}: keep one, or join what they hold") from None
     except (json.JSONDecodeError, yaml.YAMLError) as error:
         raise MigrationError(f"not readable as {fmt.upper()}: {error}") from None
     migrated, changes = migrate_data(data)
@@ -1136,9 +1166,9 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
             for move in list(stage(yaml.safe_load(edited))):
                 for step in move.steps:
                     edited = _apply_to_text(edited, step)
-        if yaml.safe_load(edited) == migrated:
+        if read_text(edited, "yaml") == migrated:
             return MigratedText(edited, changes)
-    except (_Unhandled, yaml.YAMLError):
+    except (_Unhandled, yaml.YAMLError, DuplicateKeyError):
         pass
     plain = yaml.safe_dump(migrated, sort_keys=False, allow_unicode=True, default_flow_style=False, width=100)
     return MigratedText(plain, changes, comments_kept="#" not in text)
