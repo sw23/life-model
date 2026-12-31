@@ -81,7 +81,7 @@ class TestAContributionFromTwoCurrencies(unittest.TestCase):
         """2,500 USD is 5,000 ZZD: all of the 1,000 at home and 2,000 USD."""
         fund = {"kind": "daf", "growth_pct": 0, "management_fee_pct": 0, "distribution_pct": 0}
         fund |= {"country": "US", "currency": "USD"}
-        self.assertEqual(self._run(fund, 2500)[:2], (0, 1000))
+        self.assertEqual(self._run(fund, 2500), (0, 1000, 2500))
 
     def test_another_account(self):
         taxable = {"kind": "brokerage", "balance": 0, "growth_pct": 0, "dividend_yield_pct": 0}
