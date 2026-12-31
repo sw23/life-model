@@ -465,10 +465,14 @@ def _compile_one(builder: "_Builder", timing: EventTiming, event, year: int) -> 
 
 
 def _marry(builder: "_Builder", head, spouse, marriage: Any) -> None:
-    """Marry two people, unless one has died before the date."""
+    """Marry two people, unless one has died before the date or still has a living spouse."""
     for person in (head, spouse):
-        if person.is_deceased:
-            builder.model.event_log.add(Event(f"marriage of {head.name} and {spouse.name} skipped: {person.name} died"))
+        married = person.spouse is not None and not person.spouse.is_deceased
+        if person.is_deceased or married:
+            why = "died" if person.is_deceased else f"is married to {person.spouse.name}"
+            builder.model.event_log.add(
+                Event(f"marriage of {head.name} and {spouse.name} skipped: {person.name} {why}")
+            )
             return
     builder.marry(head, spouse, marriage)
 

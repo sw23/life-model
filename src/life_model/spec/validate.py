@@ -2113,22 +2113,11 @@ class _SpecChecker:
         start, None without a marriage. The run skips a wedding with somebody who has died."""
         by_id = {e.id: e for e in self.spec.events if e.id is not None}
         found: list[tuple] = []
-
-        def weds(spouses: tuple[str, str], order: tuple) -> None:
-            other = spouses[1] if spouses[0] == p.id else spouses[0]
-            if not order or not self.dies_by(other, order[:2], by_id):
-                found.append(order)
-
-        for marriage in self.spec.relationships.marriages:
-            if p.id in marriage.spouses:
-                year = marriage.year
-                # (A later one is compiled as the first event of its year.)
-                weds(marriage.spouses, () if year is None or year <= self.start else (year, 1, 0))
-        for event in self.spec.events:
-            if isinstance(event, s.MarryEvent) and p.id in (event.person, event.spouse):
-                order = self.firing_order(event)
-                if order is not None:
-                    weds((event.person, event.spouse), order)
+        for order, _, spouses in self.weddings():
+            if p.id in spouses:
+                other = spouses[1] if spouses[0] == p.id else spouses[0]
+                if not order or not self.dies_by(other, order[:2], by_id):
+                    found.append(order)
         return min(found, default=None)
 
     def check_second_life(self, account: s.Annuity, p: s.Person, path: str, entered: tuple[int, int]) -> None:
@@ -2729,24 +2718,74 @@ class _SpecChecker:
         return out
 
     def check_marriages(self) -> None:
-        married: dict[str, str] = {}
+        """Each wedding, of ``relationships.marriages`` and of the ``marry`` events, is of two people of the household who
+        have no living spouse by then, and what ``relationships.widowed`` says."""
         for i, marriage in enumerate(self.spec.relationships.marriages):
             path = f"relationships.marriages[{i}]"
-            a, b = marriage.spouses
             for k, pid in enumerate(marriage.spouses):
                 self.check_person_ref(pid, f"{path}.spouses[{k}]")
-            if a == b:
-                self.error(path, "a person cannot marry themselves")
             self.check_marriage_month(marriage, f"{path}.month")
+        by_id = {e.id: e for e in self.spec.events if e.id is not None}
+        spouses: dict[str, tuple[str, str]] = {}  # each married person's spouse, and the path of the wedding
+        for order, path, (a, b) in self.weddings():
+            if a == b:
+                self.error(path, "a person cannot marry themselves", "name the two spouses.", "marriage_to_self")
+                continue
+            if a not in self.people or b not in self.people or (order and order[0] > self.end):
+                continue
+            month = order[:2]
+            if order and (dead := [pid for pid in (a, b) if self.dies_by(pid, month, by_id)]):
+                self.warn(
+                    path,
+                    f"{self.people[dead[0]].name} has died by the wedding: it does not take place.",
+                    "correct its date, or remove it.",
+                    "marriage_after_death",
+                )
+                continue
             for pid in (a, b):
-                if pid in married:
-                    self.error(path, f"{pid!r} is already married at {married[pid]}", code="married_twice")
-                married[pid] = path
+                spouse, since = spouses.get(pid, (None, None))
+                if spouse is None or (order and self.dies_by(spouse, month, by_id)):
+                    continue
+                message = f"{pid!r} is already married (to {spouse!r}, at {since})"
+                if order and self._may_die(spouse):
+                    self.warn(
+                        path,
+                        f"{message}: the wedding takes place only in a run in which {spouse!r} has died by then.",
+                        "remove it, or accept the warning to keep a second marriage that waits for the death.",
+                        "marriage_while_married",
+                    )
+                else:
+                    self.error(
+                        path,
+                        message,
+                        "remove one of the two, or date the second after the first spouse's death.",
+                        "married_twice",
+                    )
+            spouses[a], spouses[b] = (b, path), (a, path)
         for i, widowed in enumerate(self.spec.relationships.widowed or ()):
             path = f"relationships.widowed[{i}]"
             self.check_person_ref(widowed.person, f"{path}.person")
             if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
                 self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
+
+    def weddings(self) -> list[tuple[tuple, str, tuple[str, str]]]:
+        """Every wedding with a date that resolves, in the order they take place: when, as a :meth:`firing_order` (``()`` for
+        a marriage in effect at the start), its path and the two."""
+        found: list[tuple[tuple, str, tuple[str, str]]] = []
+        for i, marriage in enumerate(self.spec.relationships.marriages):
+            later = marriage.year is not None and marriage.year > self.start
+            # (A later one is compiled as the first event of its year.)
+            order = (cast(int, marriage.year), 1, 0) if later else ()
+            found.append((order, f"relationships.marriages[{i}]", marriage.spouses))
+        for i, event in enumerate(self.spec.events):
+            if isinstance(event, s.MarryEvent) and (order := self.firing_order(event)) is not None:
+                found.append((order, f"events[{i}]", (event.person, event.spouse)))
+        return sorted(found, key=lambda wedding: wedding[0])
+
+    def _may_die(self, person_id: str) -> bool:
+        """Whether the person can die in some runs and not in others (stochastic mortality, and no ``die`` event)."""
+        dies = any(isinstance(event, s.DieEvent) and event.person == person_id for event in self.spec.events)
+        return self.people[person_id].mortality == "stochastic" and not dies
 
     def check_marriage_month(self, marriage: Any, path: str) -> None:
         """Error on the ``month`` of a marriage without a year, or after the run's first month."""
