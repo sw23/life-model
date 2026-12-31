@@ -1422,6 +1422,14 @@ class _Builder:
             )
         self.build_stage("policies", p, person)
 
+    def arrange_accounts(self, p: s.Person) -> None:
+        """Put the person's like accounts in the order ``account_order`` gives them."""
+        wanted = [self.built.items[one] for one in p.account_order or ()]
+        for alike in self.model.registries.like_accounts(self.person(p.id)) if wanted else ():
+            named = [one for one in wanted if any(one is other for other in alike)]
+            if len(named) == len(alike):
+                self.model.registries.arrange(named)
+
     # --- a year under way ---
 
     def resume_year(self) -> None:
@@ -1724,6 +1732,7 @@ class _Builder:
             self._register(p, "giving", i, item, self.build_donation(self.person(p.id), item))
         for p in people:
             self.attach_policies(self.person(p.id), p)
+            self.arrange_accounts(p)
         if self.model.year_in_progress:
             self.resume_year()
 

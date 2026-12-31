@@ -42,6 +42,13 @@ class TestTheWarnings(unittest.TestCase):
         self.assertIn("John's estate goes to Jane", said[0])
         self.assertIn("beneficiary of John's TraditionalIRA", said[1])
 
+    def test_the_unvested_stock_of_a_job_that_ended(self):
+        stock = {"existing_grants": [{"grant_year": 2025, "value": 60_000, "vesting_schedule_pct": [25, 25, 25, 25]}]}
+        john = person("John", "1984-06", jobs=[job(90_000, stock_plan=stock, end_year="2026-05")])
+        self.assertEqual(self.said(self.after(household(john), 3)), [])
+        self.assertIn("Stock Unvested column has for 2026", self.said(self.after(household(john), 8))[0])
+        self.assertEqual(self.said(self.after(household(john), 12)), [])
+
     def test_a_foreign_tax_credit_carried_forward(self):
         model = self.after(household(person("John", "1960-06")))
         (john,) = model.household.people.values()

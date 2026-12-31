@@ -450,6 +450,12 @@ class _Extractor:
             for profile in person.profiles.values():
                 if any(profile.foreign_tax_carryovers.values()):
                     lost.append(f"{person.name}'s foreign tax credit carried to later years")
+            for job in person.jobs if self.year_under_way else ():
+                if job.retired and job.stock_plan is not None and job.stock_plan.stat_stock_unvested:
+                    lost.append(
+                        f"what the Stock Unvested column has for {self.start} of {person.name}'s job at {job.company}, which "
+                        "has ended (nothing else goes by it)"
+                    )
             for what in lost:
                 warnings.warn(f"The saved household does not say {what}.", SpecWarning, stacklevel=4)
 
@@ -614,6 +620,7 @@ class _Extractor:
         default_state = self.source_meta.default_state if self.source_meta is not None else None
         self.name_policy_accounts(person, pid)
         self.name_payers(person, pid)
+        self.name_like_accounts(person, pid)
         jobs, job_ids = self.jobs(person)
         referenced = {id(plan.beneficiary) for plan in person.plan_529s if plan.beneficiary is not None}
         children = [
@@ -659,6 +666,7 @@ class _Extractor:
                     for d in person.qualifying_relatives
                 ]
             ),
+            account_order=self.account_order(person, pid),
             main_home_sold_in=self.main_home_sold_in(person),
             tax_balances=self.tax_balances(person),
             **self.policies(person),
@@ -952,6 +960,23 @@ class _Extractor:
         contributed = plan.contributed_ytd(self.start) if self.year_under_way else 0.0
         yearly = self.year_under_way and plan.source == "bank" and plan.amount_annual not in (None, MAX)
         return {"year_to_date": {"contributed": contributed}} if contributed or yearly else {}
+
+    def name_like_accounts(self, person, pid: str) -> None:
+        """Give an id to each account that is drawn beside others of its kind, by which their order is told."""
+        for alike in self.model.registries.like_accounts(person) if self.stepped else ():
+            for n, account in enumerate(alike, start=1):
+                kind = type(account).__name__.lower() if getattr(account, "kind", None) is None else account.kind.code
+                self.item_id(account, f"{pid}_{kind}{n}")
+
+    def account_order(self, person, pid: str) -> list[str] | None:
+        """The ids of the person's like accounts whose order is not the builder's (by id, the primary bank account first)."""
+        found: list[str] = []
+        for alike in self.model.registries.like_accounts(person) if self.stepped else ():
+            ids = [cast(str, self.item_id(account)) for account in alike]
+            primary = [not getattr(account, "primary", False) for account in alike]
+            if ids != [one for _, one in sorted(zip(primary, ids, strict=True))]:
+                found += ids
+        return found or None
 
     def works_past_retirement(self, person) -> bool:
         """Whether the person has reached their retirement age and has a job they took since, or takes one by an event to

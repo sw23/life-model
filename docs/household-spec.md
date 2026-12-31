@@ -54,6 +54,8 @@ but for the following. A save warns of those marked with a star when the househo
 - random draws: a stochastic economy or exchange rate, deaths and long-term care draw anew after the save, also with the same seed;
 - the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\*. Those of
   life insurance, trusts and 529 plans are written;
+- the `Stock Unvested` column of the year a job with stock grants ended in, which has what was unvested before it ended\*. No money
+  goes by it;
 - the foreign tax credit carried to other years\*, and a second country's own record of what an investment cost;
 - after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor. A death between
   January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
@@ -258,6 +260,7 @@ Builds: `Person`.
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
+| `account_order` | list[string] (optional) |  | — | `ModelRegistries.arrange` | The ids of accounts, or debts, of one kind in the order they are drawn or paid, where it is not that of their ids: in a household saved during a run, one that was inherited or opened since comes after those there were. It names all of a kind. |
 | `main_home_sold_in` | string (optional) |  | — | `Person.main_home_sold_in` | The month (YYYY-MM) the person's main home was sold, in the year before the start: a home bought within a year of it takes its place as the main one. |
 | `tax_balances` | list[[TaxBalance](#taxbalance)] (optional) |  | — | `Person.tax_balances` | The balance due or the refund of the last return, by country, for a start before it is settled. |
 | `tax_history` | [TaxHistory](#taxhistory) (optional) |  | — | `USProfile` | What the person's earlier U.S. returns leave for later ones: income that later rules look back at, losses and credits carried forward. |

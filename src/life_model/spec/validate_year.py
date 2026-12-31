@@ -331,6 +331,7 @@ def check_before_the_start(checker: Any) -> None:
         path = f"people[{i}]"
         if person.main_home_sold_in is not None and _month(person.main_home_sold_in) > now:
             _after(checker, f"{path}.main_home_sold_in", person.main_home_sold_in, "a month by the start")
+        _check_order(checker, path, person)
         _check_tax_balances(checker, path, person)
         _check_policies(checker, path, person)
         _check_care(checker, path, person)
@@ -357,6 +358,24 @@ def _after(checker: Any, path: str, given: str, wanted: str) -> None:
         f"use {wanted}, or leave it out.",
         "after_the_start",
     )
+
+
+def _check_order(checker: Any, path: str, person: Any) -> None:
+    """``account_order`` names all of the person's accounts, or debts, of each kind it names one of."""
+    named = person.account_order or ()
+    kinds = {item.id: item.kind for item in (*person.accounts, *person.debts) if item.id is not None}
+    for one in named:
+        if one not in kinds:
+            checker.error(f"{path}.account_order", f"unknown account {one!r}", None, "unknown_reference")
+    for kind in dict.fromkeys(kinds[one] for one in named if one in kinds):
+        left = [item.id for item in (*person.accounts, *person.debts) if item.kind == kind and item.id not in named]
+        if left:
+            checker.error(
+                f"{path}.account_order",
+                f"it leaves out {len(left)} of {person.name}'s items of kind {kind}: {', '.join(str(one) for one in left)}.",
+                "name all of a kind, or none.",
+                "account_order_incomplete",
+            )
 
 
 def _check_tax_balances(checker: Any, path: str, person: Any) -> None:

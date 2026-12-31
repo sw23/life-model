@@ -4033,6 +4033,7 @@ class Person(SpecModel):
         "citizenship",
         "birth_day",
         "prior_residence",
+        "account_order",
         "main_home_sold_in",
         "tax_balances",
         "tax_history",
@@ -4131,6 +4132,13 @@ class Person(SpecModel):
     children: list[Child] = spec_field(default_factory=list, description="Child dependents.")
     dependents: list[Dependent] = spec_field(
         default_factory=list, description="Dependents other than children (e.g. a supported parent)."
+    )
+    account_order: list[Identifier] | None = spec_field(
+        None,
+        description="The ids of accounts, or debts, of one kind in the order they are drawn or paid, where it is not that of "
+        "their ids: in a household saved during a run, one that was inherited or opened since comes after those there were. "
+        "It names all of a kind.",
+        core="ModelRegistries.arrange",
     )
     main_home_sold_in: YearMonth | None = spec_field(
         None,

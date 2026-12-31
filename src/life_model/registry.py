@@ -238,6 +238,27 @@ class ModelRegistries:
                 places += getattr(self, f.name).put_in_order(draw_order_key)
         return {item: before for item, before in places if item is not before}
 
+    def like_accounts(self, owner: Person) -> list[list]:
+        """The accounts of ``owner`` that are drawn or paid into one after the other, a list for each kind they have several
+        of, in that order."""
+        found: list[list] = []
+        for registry in (self.bank_accounts, *(getattr(self, f.name) for f in fields(self) if f.metadata.get("drawn"))):
+            alike: dict[tuple, list] = {}
+            for item in registry.get_items(owner):
+                kind = getattr(item, "kind", None)
+                alike.setdefault((type(item), getattr(kind, "code", kind)), []).append(item)
+            found += [items for items in alike.values() if len(items) > 1]
+        return found
+
+    def arrange(self, items: list) -> None:
+        """Put ``items``, like accounts of one owner (:meth:`like_accounts`), in this order, in the places they have."""
+        lists = [held for registry in self._by_owner() for held in registry._items.values()]
+        for held in (*lists, *self.accounts_by_kind._items.values()):
+            places = [k for k, one in enumerate(held) if any(one is item for item in items)]
+            if len(places) == len(items):
+                for k, item in zip(places, items, strict=True):
+                    held[k] = item
+
     def _by_owner(self, *, estate_only: bool = False) -> list[PersonRegistry]:
         return [
             registry

@@ -78,6 +78,8 @@ but for the following. A save warns of those marked with a star when the househo
 - random draws: a stochastic economy or exchange rate, deaths and long-term care draw anew after the save, also with the same seed;
 - the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\\*. Those of
   life insurance, trusts and 529 plans are written;
+- the `Stock Unvested` column of the year a job with stock grants ended in, which has what was unvested before it ended\\*. No money
+  goes by it;
 - the foreign tax credit carried to other years\\*, and a second country's own record of what an investment cost;
 - after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor. A death between
   January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
