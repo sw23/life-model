@@ -116,7 +116,8 @@ Every `TaxReturn` field maps onto the year's lines, and each credit has its own 
 | State return | state AGI, taxable income, tax, withheld (a part-year return compares the share of the record's state) |
 
 Not modeled yet: the foreign tax credit, Form 1099 withholding (box 4). Form 8606 basis is recovered pro rata on distributions and
-Roth conversions (8606 lines 2 and 14, 1099-R box 2a); Treasury coupons are 1099-INT box 3.
+Roth conversions (8606 lines 2 and 14, 1099-R box 2a), and box 2a of a 401(k)'s form leaves out its after-tax contributions
+and qualified Roth money; Treasury coupons are 1099-INT box 3.
 
 ## Household goldens
 

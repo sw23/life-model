@@ -195,6 +195,9 @@ class Job401kAccount(RetirementAccount):
         #: The year's required minimum distribution (of the pre-tax money); the year's other pre-tax withdrawals count
         #: toward it.
         self.minimum = YearlyMinimum(self)
+        #: What the year's distributions of after-tax and Roth money had free of tax, by year (Form 1099-R, box 1 less
+        #: box 2a).
+        self.untaxed_distributions: dict[int, float] = {}
 
         if job is not None:
             job.retirement_account = self
@@ -473,13 +476,19 @@ class Job401kAccount(RetirementAccount):
         qualified = self.is_useable
         taken, earnings = self.roth.take(amount)
         taxable = 0.0 if qualified else earnings
-        self.person.income.add_memo(UNTAXED_PLAN_DISTRIBUTIONS, taken - taxable)
+        self._note_untaxed(taken - taxable)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="roth_401k_earnings", origin=self)
             self.person.income.add_penalty(
                 self.treatment().penalty(taxable, self.person, self.model.year), source="roth_401k_earnings"
             )
         return taken
+
+    def _note_untaxed(self, amount: float) -> None:
+        """Note ``amount`` of a distribution as free of tax: on the owner's income, and in :attr:`untaxed_distributions`."""
+        self.person.income.add_memo(UNTAXED_PLAN_DISTRIBUTIONS, amount)
+        year = self.model.year
+        self.untaxed_distributions[year] = self.untaxed_distributions.get(year, 0.0) + amount
 
     def receive_roth(self, amount: float, *, basis: bool = True) -> None:
         """Credit ``amount`` to the Roth bucket (a Roth deferral or conversion: basis when ``basis``)."""
@@ -490,7 +499,7 @@ class Job401kAccount(RetirementAccount):
         the earnings share (pro rata) is ordinary income, plus the 10% additional tax before 59.5. Returns
         the amount withdrawn (the caller moves and posts the cash)."""
         taken, taxable = self.after_tax.take(amount)
-        self.person.income.add_memo(UNTAXED_PLAN_DISTRIBUTIONS, taken - taxable)
+        self._note_untaxed(taken - taxable)
         if taxable > 0:
             self.person.income.add(IncomeType.PRETAX_DISTRIBUTION, taxable, source="401k", origin=self)
             self.person.income.add_penalty(self.treatment().penalty(taxable, self.person, self.model.year))

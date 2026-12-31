@@ -778,6 +778,12 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
             for a in sim.model.agents
             if isinstance(a, (TraditionalIRA, InheritedPretaxAccount)) and account_label(a) in label_set
         )
+        # So are the after-tax contributions and the qualified Roth money a 401(k) paid out.
+        recovered += sum(
+            a.untaxed_distributions.get(sim.year, 0.0)
+            for a in sim.model.agents
+            if isinstance(a, Job401kAccount) and account_label(a) in label_set
+        )
         if isinstance(agent, InheritedRothAccount):
             recovered = paid  # all of it is free of tax
         return {"1": (paid, ""), "2a": (paid - recovered, ""), "4": (None, "timing")}
@@ -789,7 +795,15 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
             and e.source == "Social Security"
             and (person is None or e.agent_id == person.unique_id or _owner_of(sim, e.to_account) == person)
         )
-        return {"3": (benefits, ""), "4": (0.0, ""), "5": (benefits, ""), "6": (None, "timing")}
+        # What the estate of somebody who died paid back.
+        repaid = sum(
+            e.amount
+            for e in sim.entries()
+            if e.kind == FlowKind.BENEFIT.value
+            and e.sink == "Social Security"
+            and (person is None or e.agent_id == person.unique_id)
+        )
+        return {"3": (benefits, ""), "4": (repaid, ""), "5": (benefits - repaid, ""), "6": (None, "timing")}
     if form == "1098":
         mortgage = getattr(agent, "mortgage", None) if agent is not None else None
         tax = getattr(agent, "property_tax_while_owned", None) if agent is not None else None
