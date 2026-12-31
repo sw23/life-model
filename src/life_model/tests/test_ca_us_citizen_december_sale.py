@@ -82,6 +82,11 @@ class TestTheDecemberSale(unittest.TestCase):
     def test_a_loss(self):
         self.assertAlmostEqual(self.left(citizen(fund(300000, 420000))), 0, delta=1.5)
 
+    def test_without_an_account_in_us_dollars(self):
+        spec = citizen(fund(300000, 100000))
+        del spec["people"][0]["accounts"][1]
+        self.assertAlmostEqual(self.left(spec), 0, delta=1.5)
+
     def test_two_accounts(self):
         spec = citizen(fund(30000, 10000), fund(200000, 40000, "USD", id="other"))
         self.assertAlmostEqual(self.left(spec), 0, delta=1.5)

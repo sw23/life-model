@@ -775,7 +775,7 @@ class LifeModel(mesa.Model):
         #: The currencies the model holds money in, in first-use order (the reporting currency first). Agents
         #: add theirs at construction (:func:`~life_model.situs.assign_situs`).
         self.currencies: dict[str, None] = {self.reporting_currency: None}
-        #: True once the model holds a currency besides the reporting one: the ledger then posts FX legs and
+        #: True once the model holds a currency besides the reporting one, an account's or a second country's taxes': the ledger then posts FX legs and
         #: revaluation, and outputs gain their ``currency`` fields (the output-shape rule).
         self.multi_currency = False
         #: The countries the model involves (residences, citizenships, agents' jurisdictions), in first-use order.
@@ -1166,11 +1166,15 @@ class LifeModel(mesa.Model):
 
     def register_country(self, code: str) -> None:
         """Record that the model involves country ``code`` (called when a person connects to a country and when an
-        agent gets its jurisdiction); a second country sets :attr:`multi_country`."""
+        agent gets its jurisdiction); a second country sets :attr:`multi_country`. The taxes of each are then in its own
+        currency, whatever the accounts are in, so the model holds money in them all (:attr:`multi_currency`)."""
         if code not in self.countries:
             self.countries[code] = None
             if len(self.countries) > 1:
                 self.multi_country = True
+                for country in map(get_country, self.countries):
+                    if country.tax_system is not None:
+                        self.register_currency(country.currency.code)
 
     def schedule_benefit(self, system: Any, payment: Any, recipient: Any) -> None:
         """Pay ``payment`` (a :class:`~life_model.tax_system.ScheduledPayment` of ``system``, in its currency) to

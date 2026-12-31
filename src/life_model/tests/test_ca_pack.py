@@ -722,10 +722,8 @@ class TestEngineGaps(unittest.TestCase):
         (written,) = [account for account in spec.people[0].accounts if account.kind == "rrsp"]
         self.assertEqual(written.canada.hbp_balance, 15000)
 
-    @unittest.expectedFailure
     def test_a_us_tax_bill_paid_in_canadian_dollars_is_posted_in_them(self):
-        """What the bank pays the IRS is what the ledger says left it. ``multi_currency`` is set by an account in a second
-        currency, not by a tax system's, so the entries have the U.S. dollar amounts, marked as CAD."""
+        """What the bank pays the IRS is what the ledger says left it, also when no account is in U.S. dollars."""
         fill(self, *MINIMAL_FEATURES)
         data = yaml.safe_load(_minimal(person={"citizenship": ["US", "CA"]}))
         data["economy"] = {"currencies": {"USD": {}}, "fx": {"pairs": {"USD/CAD": {"rate": 1.37}}}}
