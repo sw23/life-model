@@ -15,14 +15,16 @@
 ``life_model.policies`` answers these names too (their legacy import path).
 """
 
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import TYPE_CHECKING, Any
 
 from ...currency import format_money
 from ...ledger import FlowKind
 from ...model import Event
+from ...policies import PolicyRunner
 from ...tax.income import preserved_income
 from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
-from .ira_year import Form8606, IRADistribution, from_dollars, in_dollars
+from .ira_year import IRADistribution, from_dollars, in_dollars
 from .profile import us_profile
 
 if TYPE_CHECKING:
@@ -99,9 +101,9 @@ def conversion_room(person: "Person", rate_pct: float, *, refresh_ledger: bool =
     """Taxable conversion income that brings the return's ordinary taxable income to the top of the
     ``rate_pct`` bracket (0 when it is already there). Uses the year's income booked so far.
 
-    A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` (the conversion's
-    own path, :func:`convert_to_roth`) leaves them as its last computation, without the prospective amount,
-    recorded them."""
+    A pure read: the members' income ledgers are put back as they were. ``refresh_ledger=True`` leaves them as its last
+    computation, without the prospective amount, recorded them. A conversion by ``fill_bracket_pct``
+    (:func:`convert_to_roth`) counts what the year end still changes as well."""
     from ...people.payment_unit import PaymentUnit
 
     if not refresh_ledger:
@@ -143,45 +145,35 @@ def _conversion_room(person: "Person", rate_pct: float) -> float:
     return low
 
 
-def _has_ira_basis_or_limit(person: "Person") -> bool:
-    """Whether what the return taxes of a conversion depends on more than its amount: the person's IRAs hold basis, or the
-    year has contributions whose deduction the return can cut (:func:`~.tax.household.conversion_income`) or that December
-    returns with their net income."""
-    from .tax.household import ira_deduction_can_be_cut, will_return_contributions
-
-    unit = us_return_of(person)
-    if Form8606(person).basis > 0 or any(ira_deduction_can_be_cut(unit, member) for member in unit.members):
-        return True
-    return person.model.month == 12 and will_return_contributions(unit)
-
-
-def _gross_to_fill(person: "Person", rate_pct: float, available: float) -> float:
-    """The conversion, at most ``available`` dollars, that brings the return's ordinary taxable income at the year end to
-    the top of the ``rate_pct`` bracket. What of it is not taxed and what it takes off the IRA deduction are figured as the
-    return will."""
-    from .tax.household import conversion_income
+def _gross_to_fill(person: "Person", rate_pct: float, available: float, plan=None) -> float:
+    """The conversion from the person's traditional IRAs, or in a 401(k) ``plan``, at most ``available`` dollars, that brings
+    the return's ordinary taxable income at the year end to the top of the ``rate_pct`` bracket. What of it is not taxed, and
+    every deduction and other income that the year end figures, are as the return will have them
+    (:func:`~.tax.household.return_with_conversion`)."""
+    from .tax.household import return_with_conversion
 
     unit = us_return_of(person)
     top = bracket_top(person, rate_pct)
 
     def ordinary(gross: float) -> float:
-        return unit.get_income_taxes_due(conversion_income(unit, person, gross)).taxable_ordinary
+        return return_with_conversion(unit, person, gross, plan).taxable_ordinary
 
+    # Post the taxable Social Security share for the year's income without the prospective amount.
+    unit.get_income_taxes_due()
     without = ordinary(0.0)
     if ordinary(available) <= max(top, without) + 0.005:
-        low = available
-    elif without >= top:
-        low = 0.0
-    else:
-        low, high = 0.0, available
-        while high - low >= 0.5:
-            mid = (low + high) / 2
-            if ordinary(mid) > top:
-                high = mid
-            else:
-                low = mid
-    # Re-post the taxable Social Security share for the year's income without the prospective amount.
-    unit.get_income_taxes_due()
+        return available
+    if without >= top:
+        return 0.0
+    low, high = 0.0, max(top, 1.0) * 2 + unit.agi()
+    if high < available and ordinary(high) <= top:
+        high = available  # most of the conversion is not taxed
+    while high - low >= 0.5:
+        mid = (low + high) / 2
+        if ordinary(mid) > top:
+            high = mid
+        else:
+            low = mid
     return low
 
 
@@ -203,27 +195,33 @@ def convert_to_roth(
     :class:`~life_model.countries.us.agents.job401k.Job401kAccount` it is an in-plan Roth rollover of pre-tax money,
     after the plan's own remaining required distribution of the year (IRC §402(c)(4)(B)).
     Give ``amount`` (dollars) or ``fill_bracket_pct`` (convert enough to fill the return's ordinary income to
-    the top of that bracket, from the year's income so far: call it in December for the whole year).
+    the top of that bracket, from the year's income so far). Called with ``fill_bracket_pct`` during a December, by a
+    life event say, the conversion waits for the year end, when the whole year's income is known, and comes just before the
+    standing policy's: it returns 0, and somebody who has died by then converts nothing.
     """
     from .agents.job401k import Job401kAccount
     from .agents.traditional_ira import ira_basis_ratio
-    from .tax.household import settle_before_conversion
+    from .tax.household import post_year_end_adjustments
 
     if (amount is None) == (fill_bracket_pct is None):
         raise ValueError("give exactly one of amount or fill_bracket_pct")
     model = person.model
-    fills_with_basis = False
-    if isinstance(source, Job401kAccount):
+    if fill_bracket_pct is not None and model.month == 12 and model.current_stage not in (None, "on_year_end"):
+        # The bracket is filled with the income of the whole year, December's included.
+        fill = partial(_convert_at_year_end, person, fill_bracket_pct=fill_bracket_pct, source=source, target=target)
+        PolicyRunner.for_model(model).at_year_end(fill)
+        return 0.0
+    if fill_bracket_pct is not None and model.current_stage == "on_year_end":
+        post_year_end_adjustments(us_return_of(person))
+    plan = source if isinstance(source, Job401kAccount) else None
+    if plan is not None:
         # The plan's required distribution of the year is not an eligible rollover distribution either (IRC
         # §402(c)(4)(B)), and the year's first distributions are its required one (Treas. Reg. §1.402(c)-2 Q&A-7):
         # what it still lacks goes first.
-        source.minimum.pay_rest()
+        plan.minimum.pay_rest()
         taxable_fraction = 1.0
-        available = source.pretax_balance
+        available = plan.pretax_balance
     else:
-        fills_with_basis = fill_bracket_pct is not None and _has_ira_basis_or_limit(person)
-        if fills_with_basis:
-            settle_before_conversion(us_return_of(person))
         sources = [source] if source is not None else list(person.traditional_iras)
         for ira in person.traditional_iras:
             # The year's required distribution is not convertible, from any of the IRAs until their total is paid:
@@ -234,20 +232,17 @@ def convert_to_roth(
         taxable_fraction = 1.0 - ira_basis_ratio(person)
     if available <= 0:
         return 0.0
-    if fills_with_basis:
-        gross = _gross_to_fill(person, fill_bracket_pct, available)
-    elif fill_bracket_pct is not None:
-        room = conversion_room(person, fill_bracket_pct, refresh_ledger=True)
-        gross = room / taxable_fraction if taxable_fraction > 0 else available
+    if fill_bracket_pct is not None:
+        gross = _gross_to_fill(person, fill_bracket_pct, available, plan)
     else:
         gross = float(amount or 0.0)
     gross = min(gross, available)
     if gross < 0.005:
         return 0.0
     cause = f"{model.year} Roth conversion"
-    if isinstance(source, Job401kAccount):
+    if plan is not None:
         # Pre-tax to Roth inside the same account: no ledger entry (no money moves between accounts).
-        converted = source.convert_pretax_to_roth(gross)
+        converted = plan.convert_pretax_to_roth(gross)
     else:
         if target is None:
             target = person.roth_iras[0] if person.roth_iras else _open_roth_ira(person, sources[0])
@@ -256,6 +251,15 @@ def convert_to_roth(
     money = format_money(converted, US_TAX_CURRENCY) if model.multi_currency else model.format_money(converted)
     model.event_log.add(Event(f"{person.name} converted {money} to Roth"))
     return converted
+
+
+def _convert_at_year_end(person: "Person", **conversion: Any) -> None:
+    """Carry out a ``conversion`` (:func:`convert_to_roth`) that waited for the year end, or log that ``person`` has died."""
+    if person.is_deceased:
+        # An IRA it names may be the heir's by now: converting it is up to them.
+        person.model.event_log.add(Event(f"Roth conversion skipped: {person.name} has died"))
+        return
+    convert_to_roth(person, **conversion)
 
 
 def _open_roth_ira(person: "Person", source):

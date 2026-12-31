@@ -381,7 +381,8 @@ PERSON_BUILDERS = {
 
 def build_convert_to_roth(context: Any) -> list:
     """The ``convert_to_roth`` event: a conversion of ``amount``, or to the top of a bracket, in the event's year. One
-    that fills a bracket needs the year's income, so it fires in December, before the year's taxes."""
+    that fills a bracket needs the year's income, so it fires in December, and converts at the year end, before the year's
+    taxes (:func:`~life_model.countries.us.policies.convert_to_roth`)."""
     event, person = context.event, context.person
     if event.amount is not None:
         what = person.model.format_money(event.amount)

@@ -45,6 +45,7 @@ __all__ = [
     "conversions_after_contributions",
     "return_excess_roth",
     "return_excess_traditional",
+    "returned_roth_income",
     "take_back_traditional",
 ]
 
@@ -271,6 +272,19 @@ def return_excess_roth(member: "Person", excess: float, cause: str) -> bool:
             ira.basis.contribute(-amount)
         excess -= in_dollars(ira.model, amount, ira.currency)
     return taxed
+
+
+def returned_roth_income(member: "Person", excess: float) -> float:
+    """The net income, in dollars, that :func:`return_excess_roth` would bring out with ``excess``. Nothing moves."""
+    total = 0.0
+    for ira in contributed_iras(member, "roth"):
+        amount = min(from_dollars(ira.model, excess, ira.currency), ira.contributions_of(member))
+        if amount <= 0 or money_of(ira).balance <= 0:
+            continue
+        amount, income = _returnable(member, ira, amount)
+        total += in_dollars(ira.model, max(0.0, income), ira.currency)
+        excess -= in_dollars(ira.model, amount, ira.currency)
+    return total
 
 
 def _note_returned(member: "Person", ira: Any, amount: float, income: float) -> None:

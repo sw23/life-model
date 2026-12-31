@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from ...housing.home import Home
     from ...people.person import Person
+    from ...tax.income import IncomeEntry
     from ...tax_system import ReturnHousehold
     from .agents.hsa import HealthSavingsAccount
     from .tax.payments import EstimatedPayments, Form2210
@@ -136,6 +137,9 @@ class USProfile(CountryProfile):
         self.ira_year = IRAYear()
         #: The one of the last year that ended, ``(year, what was noted of it)``.
         self.last_ira_year: tuple[int, IRAYear] | None = None
+        #: What the year-end adjustments posted to the person's income ledger so far, but for those of the IRAs: a conversion
+        #: to the top of a bracket has them made before the settlement does (``tax.household.post_year_end_adjustments``).
+        self.year_end_adjustments: list[IncomeEntry] = []
         #: At the person's death: their jobs and pensions, which an heir has from then on, and whether one of them covered
         #: the person in the year (:func:`~life_model.countries.us.tax.household.active_participant`); None before it.
         self.work_at_death: list[Any] = []
@@ -168,6 +172,7 @@ class USProfile(CountryProfile):
         if self.person is not None:
             self.last_ira_year = self.person.model.year, self.ira_year
         self.ira_year = IRAYear()
+        self.year_end_adjustments = []
         self.hsa_medical_reimbursed = 0.0
         self.charitable_distributions_ytd = 0.0
 

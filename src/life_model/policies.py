@@ -22,7 +22,8 @@ changed or removed, so a running model can change it between months:
   moves to ``sweep_to`` (a brokerage account, a fixed-income holding, a savings account or a
   tax-advantaged account within its room).
 * A standing conversion policy (``person.roth_conversion_policy``): every December before the year's taxes the
-  runner calls its ``on_year_end(person)``. The U.S. pack's :class:`~life_model.countries.us.policies.RothConversionPolicy`
+  runner calls its ``on_year_end(person)``, after what somebody did during the month and that needs the whole year's income
+  (:meth:`PolicyRunner.at_year_end`). The U.S. pack's :class:`~life_model.countries.us.policies.RothConversionPolicy`
   converts traditional IRA money to a Roth IRA. This module answers ``RothConversionPolicy``, ``convert_to_roth``,
   ``bracket_top`` and ``conversion_room`` from the U.S. pack (their legacy import path).
 """
@@ -34,6 +35,8 @@ from .ledger import FlowKind
 from .model import Event, LifeModelAgent
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from .account.bank import BankAccount
     from .people.payment_unit import PaymentUnit
     from .people.person import Person
@@ -343,7 +346,8 @@ class PolicyRunner(LifeModelAgent):
     * ``on_year_start`` (5): re-derive 401(k) percents of dollar / ``"max"`` plans from the year's limits.
     * ``pre_step`` (-50): a windowed 401(k) plan's percent (0 outside its start/end months), before payroll.
     * ``post_step`` (5): bank-sourced contributions, after the month's bills.
-    * ``on_year_end`` (-5): Roth conversions, before the year's taxes (0).
+    * ``on_year_end`` (-5): Roth conversions, before the year's taxes (0): what waited for the year end
+      (:meth:`at_year_end`), then the standing policies'.
     * ``on_year_end`` (15, via :class:`SweepRunner`): the surplus sweep into a taxable account, after the
       taxes and escalators.
     * ``on_year_start`` (10, via :class:`SweepRunner`): the surplus sweep into a tax-advantaged account.
@@ -359,6 +363,8 @@ class PolicyRunner(LifeModelAgent):
     def __init__(self, model):
         super().__init__(model)
         self.people: list[Person] = []
+        #: What waits for the year end (:meth:`at_year_end`), in order.
+        self.waiting: list[Callable[[], object]] = []
         self.sweeper = SweepRunner(model, self)
 
     @classmethod
@@ -372,6 +378,11 @@ class PolicyRunner(LifeModelAgent):
     def watch(self, person: "Person") -> None:
         if person not in self.people:
             self.people.append(person)
+
+    def at_year_end(self, act: "Callable[[], object]") -> None:
+        """Have ``act``, something that somebody does this month and that needs the whole year's income, wait for the year
+        end: it runs before the standing policies and the year's taxes, also when they have died by then."""
+        self.waiting.append(act)
 
     def _living(self) -> "list[Person]":
         return [p for p in self.people if not p.is_deceased]
@@ -402,8 +413,11 @@ class PolicyRunner(LifeModelAgent):
                     _contribute_from_bank(person, plan)
 
     def on_year_end(self):
-        """Each living person's standing conversion policy, carried out by the policy itself
-        (``policy.on_year_end(person)``)."""
+        """What waited for the year end (:meth:`at_year_end`), then each living person's standing conversion policy, carried
+        out by the policy itself (``policy.on_year_end(person)``)."""
+        waiting, self.waiting = self.waiting, []
+        for act in waiting:
+            act()
         for person in self._living():
             policy = person.roth_conversion_policy
             if policy is not None:

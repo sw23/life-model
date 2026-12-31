@@ -68,9 +68,7 @@ class TestTheTop(unittest.TestCase):
 
     def test_a_contribution_without_compensation(self):
         # All of the 7,500 come out in December, with the net income of a year at 6%.
-        # An event of December comes before the month's growth, which the untaxed share of a conversion depends on, so that
-        # one is without basis.
-        for basis, event in ((0, False), (90_000, False), (0, True)):
+        for basis, event in ((0, False), (90_000, False), (0, True), (90_000, True)):
             with self.subTest(basis=basis, event=event):
                 self.setUp()
                 alex = self.person("Alex", 67, benefits=True)
