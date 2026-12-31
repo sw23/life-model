@@ -521,14 +521,25 @@ def withdraw_from_pretax_401ks(person: "Person", amount: float) -> float:
     Returns:
         float: Amount actually withdrawn (may be less than requested if funds are short).
     """
+    accounts = person.all_retirement_accounts
+    before = [account.pretax_balance if account.is_solo else 0.0 for account in accounts]
     withdrawn = person._draw_to_bank(
-        [(account, account.distribute_pretax) for account in person.all_retirement_accounts],
+        [(account, account.distribute_pretax) for account in accounts],
         amount,
         FlowKind.WITHDRAWAL,
         "pre-tax 401k withdrawal",
     )
-    # Pre-tax 401k distributions are ordinary income but are NOT FICA wages.
-    person.income.add(IncomeType.PRETAX_DISTRIBUTION, withdrawn, source="401k", currency=person.currency)
+    # Pre-tax 401k distributions are ordinary income but are NOT FICA wages. What a solo plan paid is an entry of its own: to
+    # a state it can be another kind of income (:func:`~.income_rules.employer_plan_income`).
+    rest = withdrawn
+    for account, held in zip(accounts, before, strict=True):
+        part = min(rest, person._in_bank_currency(held - account.pretax_balance, account)) if held > 0 else 0.0
+        if part > 0:
+            person.income.add(
+                IncomeType.PRETAX_DISTRIBUTION, part, source="401k", origin=account, currency=person.currency
+            )
+            rest -= part
+    person.income.add(IncomeType.PRETAX_DISTRIBUTION, rest, source="401k", currency=person.currency)
     _charge_early_withdrawal_penalty(person, withdrawn)
     return withdrawn
 
@@ -611,14 +622,27 @@ def inherited_taxable_capacity(person: "Person") -> float:
     return sum(balance * fraction for balance, fraction, _penalty in _inherited_draw_sources(person))
 
 
-def prospective_401k_draw(person: "Person", amount: float) -> float:
-    """The part of a settlement draw producing ``amount`` of taxable income that would come from the person's 401(k)s."""
-    if not person.all_retirement_accounts:
+def prospective_employer_plan_draw(person: "Person", amount: float) -> float:
+    """The part of a settlement draw producing ``amount`` of taxable income that would come from the 401(k)s of the person's
+    employers (:func:`~.income_rules.employer_plan_income`): all of theirs but a solo one."""
+    accounts = person.all_retirement_accounts
+    if not accounts:
         return 0.0
     *inherited, pretax, after_tax, _iras = _draw_sources_before_hsas(person)
     before = sum(balance * fraction for balance, fraction, _penalty in inherited)
     held = sum(balance * fraction for balance, fraction, _penalty in (pretax, after_tax))
-    return min(held, max(0.0, amount - before))
+    drawn = min(held, max(0.0, amount - before))
+    if not any(account.is_solo for account in accounts):
+        return drawn
+    # The pre-tax money of each plan in turn, then the after-tax money.
+    sources = [(account, account.pretax_balance) for account in accounts]
+    sources += [(account, account.after_tax_balance * account.after_tax_earnings_fraction) for account in accounts]
+    from_employers = 0.0
+    for account, taxable in sources:
+        part = min(drawn, taxable)
+        drawn -= part
+        from_employers += 0.0 if account.is_solo else part
+    return from_employers
 
 
 def prospective_hsa_draw(person: "Person", amount: float) -> float:

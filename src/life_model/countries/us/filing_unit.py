@@ -702,7 +702,7 @@ class USFilingUnit:
         early, special = early_distributions(member), special_distributions(member.income)
         from_employer = employer_plan_income(member.income)
         if draw > 0:
-            from_employer += person_rules.prospective_401k_draw(member, draw)
+            from_employer += person_rules.prospective_employer_plan_draw(member, draw)
             hsa = person_rules.prospective_hsa_draw(member, draw)
             special["hsa"] = special.get("hsa", 0.0) + hsa
             special["inherited"] = special.get("inherited", 0.0) + inherited
