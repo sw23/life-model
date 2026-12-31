@@ -261,7 +261,9 @@ retirement and Medicare (and no Medicare premiums), surplus cash left in a low-y
 `savings_policy`, and an SSA estimate without its earnings record. Fix each one, or keep it on purpose
 by listing its code in `meta.accepted_warnings` (it then stops failing `--checks strict`; a misspelled code is an
 error, and [docs/household-spec.md](household-spec.md) lists them all) and report it
-as an assumption.
+as an assumption. `code@path` accepts one place's warning and leaves the others: the path as `life-model validate` shows it
+(`fraction_percent@people[0].jobs[1].raise_pct`), or with ids, which stay right when a list changes
+(`fraction_percent@people[alex].jobs[main].raise_pct`). An error cannot be accepted.
 
 ### Residence, citizenship and moves
 

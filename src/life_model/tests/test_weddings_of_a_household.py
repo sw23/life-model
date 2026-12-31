@@ -72,7 +72,25 @@ class TestWeddings(unittest.TestCase):
 
     def test_the_two_do_not_marry_again(self):
         found = _findings(_household(_marry("alex", "sam"), marriages=[PAIR]))
-        self.assertEqual(set(found), {("error", "married_twice", "events[0]")})
+        self.assertEqual(found, [("error", "married_twice", "events[0]")])
+
+    def test_two_with_a_spouse_each_are_one_finding(self):
+        """Alex is married to Sam and Pat to Kim: the one wedding of Alex and Pat names both. When only one of the spouses
+        may have died by then it is an error all the same."""
+        for mortality, level, code in (
+            ({}, "error", "married_twice"),
+            ({"sam": {"mortality": "stochastic"}}, "error", "married_twice"),
+            ({who: {"mortality": "stochastic"} for who in ("sam", "kim")}, "warning", "marriage_while_married"),
+        ):
+            data = _household(_marry("alex", "pat"), marriages=[PAIR, {"spouses": ["pat", "kim"]}], people=mortality)
+            data["people"].append({**copy.deepcopy(data["people"][2]), "id": "kim", "name": "Kim"})
+            data["people"][3] |= mortality.get("kim", {})
+            data["people"][3]["accounts"][0]["id"] = "bank_kim"
+            with self.subTest(mortality):
+                self.assertEqual(_findings(data), [(level, code, "events[0]")])
+                (message,) = [f.message for f in validate_spec(data, config=fixture_config()) if f.code == code]
+                self.assertIn("'alex' is already married (to 'sam', at relationships.marriages[0])", message)
+                self.assertIn("'pat' is already married (to 'kim', at relationships.marriages[1])", message)
 
     def test_a_widowed_person_marries_again(self):
         fixed = {"sam": {"age": 40, "birth": "1985-02", "mortality": "fixed_age", "death_age": 42}}

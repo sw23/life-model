@@ -79,6 +79,18 @@ class TestAcceptedWarnings(unittest.TestCase):
         """Another scenario can have it, and so can the household of another day."""
         self.assertEqual(self._errors("zero_growth", "no_health_coverage", "opening_room_not_given"), [])
 
+    def test_the_code_of_an_error(self):
+        """No code accepts an error, whether the household has it or not."""
+        ((_, _, _),) = self._errors("missing_spending")
+        spec = minimal()
+        spec["meta"]["accepted_warnings"] = ["missing_spending"]
+        (finding,) = [f for f in validate_spec(spec, config=fixture_config()) if f.level == "error"]
+        self.assertEqual(finding.code, "unknown_warning_code")
+        self.assertIn("an error cannot be accepted", finding.message)
+        del spec["people"][0]["spending"]
+        found = [f.code for f in validate_spec(spec, config=fixture_config()) if f.level == "error"]
+        self.assertEqual(sorted(found), ["missing_spending", "unknown_warning_code"])
+
     def test_an_event_after_the_run_has_a_code(self):
         event = {"action": "one_time_expense", "person": "alex", "at": 2040, "amount": 5}
         spec = minimal()

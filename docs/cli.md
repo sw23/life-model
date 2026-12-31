@@ -81,7 +81,7 @@ runs.
 `life-model validate SPEC [--scenario NAME]`
 
 Prints every finding as `[level] path: message Fix: ...` (or `no findings`) and exits 2 when any
-finding is an error. Warnings the spec keeps on purpose (`meta.accepted_warnings: [code, ...]`) are
+finding is an error. Warnings the spec keeps on purpose (`meta.accepted_warnings: [code, ...]`, or `code@path` for one place) are
 left out and noted on a last line (`accepted` in the JSON payload); errors cannot be accepted. The
 assumption warnings (a costly default left in place: `default_child_costs`, `no_health_coverage`,
 `cash_not_invested`, `ss_estimate_assumes_work`, `child_birth_month_assumed`) come from these

@@ -437,13 +437,34 @@ def validate_spec(
     findings += _SpecChecker(spec, config, live_events).run()
     if refused is not None and not any(f.path == "meta.scenario" for f in findings):
         findings.append(Finding(ERROR, "meta.scenario", refused, "correct the scenario's file.", "invalid_scenario"))
-    findings += _unknown_codes(spec, {f.code for f in findings})
+    findings += _unknown_codes(spec, {f.code for f in findings if f.level == WARNING})
     if not include_assumptions:
         findings = [f for f in findings if f.code not in ASSUMPTION_CODES]
     if not include_accepted:
-        accepted = set(spec.meta.accepted_warnings or ())
-        findings = [f for f in findings if not (f.level == WARNING and f.code in accepted)]
+        accepted = {_place(entry, spec) for entry in spec.meta.accepted_warnings or ()}
+        findings = [f for f in findings if f.level != WARNING or accepted.isdisjoint({(f.code, ""), (f.code, f.path)})]
     return findings
+
+
+def _place(entry: str, spec: s.HouseholdSpec) -> tuple[str, str]:
+    """The code of an entry of ``meta.accepted_warnings`` and the path after its ``@`` ("" without one), with the place in
+    its list for each id: ``people[alex]`` is ``people[0]``."""
+    code, _, path = entry.partition("@")
+    here: Any = spec
+
+    def indexed(part: re.Match) -> str:
+        nonlocal here
+        name, key = part.groups()
+        if key is None:
+            here = getattr(here, name, None)
+        elif isinstance(here, list):
+            ids = [getattr(item, "id", None) for item in here]
+            k = ids.index(key) if key in ids else int(key) if key.isdigit() else len(here)
+            here = here[k] if k < len(here) else None
+            return f"[{k if here is not None else key}]"
+        return part[0]
+
+    return code, re.sub(r"(\w+)|\[([^\]]*)\]", indexed, path)
 
 
 def _run_config(spec: s.HouseholdSpec, config: FinancialConfig) -> tuple[FinancialConfig, str | None]:
@@ -461,18 +482,17 @@ def _run_config(spec: s.HouseholdSpec, config: FinancialConfig) -> tuple[Financi
 
 
 def _unknown_codes(spec: s.HouseholdSpec, found: set[str]) -> list[Finding]:
-    """An error for each of ``meta.accepted_warnings`` that is the code of no warning (``found``: those of this spec's
-    findings), which would accept nothing."""
+    """An error for each of ``meta.accepted_warnings`` whose code is that of no warning (``found``: those of this spec's
+    warnings), which would accept nothing."""
     known = warning_codes()
     unknown = []
-    for code in spec.meta.accepted_warnings or ():
+    for code in dict.fromkeys(entry.partition("@")[0] for entry in spec.meta.accepted_warnings or ()):
         if code in known or code in found:
             continue
         like = difflib.get_close_matches(code, sorted(known), n=1)
         fix = f"did you mean {like[0]}?" if like else "remove it, or use a code 'life-model validate --json' shows."
-        unknown.append(
-            Finding(ERROR, "meta.accepted_warnings", f"no warning has the code {code!r}.", fix, "unknown_warning_code")
-        )
+        message = f"no warning has the code {code!r} (an error cannot be accepted, only corrected)."
+        unknown.append(Finding(ERROR, "meta.accepted_warnings", message, fix, "unknown_warning_code"))
     return unknown
 
 
@@ -3025,25 +3045,28 @@ class _SpecChecker:
                     "marriage_after_death",
                 )
                 continue
+            taken: list[tuple[str, str]] = []  # each of the two who has a spouse by then, in words, and the spouse
             for pid in (a, b):
                 spouse, since = spouses.get(pid, (None, None))
-                if spouse is None or (order and self.dies_by(spouse, month, by_id)):
-                    continue
-                message = f"{pid!r} is already married (to {spouse!r}, at {since})"
-                if order and self._may_die(spouse):
-                    self.warn(
-                        path,
-                        f"{message}: the wedding takes place only in a run in which {spouse!r} has died by then.",
-                        "remove it, or accept the warning to keep a second marriage that waits for the death.",
-                        "marriage_while_married",
-                    )
-                else:
-                    self.error(
-                        path,
-                        message,
-                        "remove one of the two, or date the second after the first spouse's death.",
-                        "married_twice",
-                    )
+                if spouse is not None and not (order and self.dies_by(spouse, month, by_id)):
+                    taken.append((f"{pid!r} is already married (to {spouse!r}, at {since})", spouse))
+            waits = [spouse for _, spouse in taken if order and self._may_die(spouse)]
+            message = " and ".join(text for text, _ in taken)
+            if len(waits) < len(taken):
+                self.error(
+                    path,
+                    message,
+                    "remove one of the two, or date the second after the first spouse's death.",
+                    "married_twice",
+                )
+            elif taken:
+                self.warn(
+                    path,
+                    f"{message}: the wedding takes place only in a run in which {' and '.join(map(repr, waits))} "
+                    f"{'have' if len(waits) > 1 else 'has'} died by then.",
+                    "remove it, or accept the warning to keep a second marriage that waits for the death.",
+                    "marriage_while_married",
+                )
             spouses[a], spouses[b] = (b, path), (a, path)
         for i, widowed in enumerate(self.spec.relationships.widowed or ()):
             path = f"relationships.widowed[{i}]"

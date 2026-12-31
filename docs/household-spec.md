@@ -143,7 +143,7 @@ Builds: `LifeModel`.
 | `default_state` | string (optional) |  | — | `config.tax.state.default_state` | Two-letter state of residence for people without a residency. Must have a state tax pack (unknown codes are errors, never a silent flat 6%). |
 | `default_country` | string (optional) |  | — |  | ISO 3166-1 alpha-2 code of the country that supplies the household's defaults: the reporting currency and the country of a residence given without one. Defaults to US. An unknown code is an error. 'state' keeps meaning a U.S. state whatever the default. |
 | `reporting_currency` | string (optional) |  | — | `LifeModel.reporting_currency` | ISO 4217 code of the currency the results are reported in. Defaults to the default country's currency (USD). An unknown code is an error. |
-| `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with the assumptions you report. Errors cannot be accepted, and a code that no warning has is an error. |
+| `accepted_warnings` | list[string] (optional) |  | — |  | Validator warning codes the household keeps on purpose (e.g. [default_child_costs, cash_not_invested]): the validator drops them, so they do not fail --checks strict. code@path accepts the warning of one place, by the path the validator shows, or with ids in it: fraction_percent@people[alex].jobs[main].raise_pct. Record why with the assumptions you report. Errors cannot be accepted, and a code that no warning has is an error. |
 
 **Codes of the warnings** (`accepted_warnings`; any other is an error):
 
@@ -160,12 +160,12 @@ Builds: `config.economy`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `mode` | `"fixed"` \\| `"path"` \\| `"stochastic"` (optional) |  | — |  | 'fixed' constants every year, 'path' per-year overrides, 'stochastic' seeded random draws. |
-| `inflation_pct` | number (optional) | percent (typically > 1) | — |  | Annual inflation. |
-| `wage_growth_pct` | number (optional) | percent (typically > 1) | — |  | Annual wage growth. |
-| `equity_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual equity return. |
-| `bond_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual bond return. |
+| `inflation_pct` | number (optional) | percent (warns up to 0.25) | — |  | Annual inflation. |
+| `wage_growth_pct` | number (optional) | percent (warns up to 0.25) | — |  | Annual wage growth. |
+| `equity_return_pct` | number (optional) | percent (warns up to 0.5) | — |  | Annual equity return. |
+| `bond_return_pct` | number (optional) | percent (warns up to 0.25) | — |  | Annual bond return. |
 | `cash_yield_pct` | number (optional) | percent (warns up to 0.05) | — |  | Annual cash yield. |
-| `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
+| `home_appreciation_pct` | number (optional) | percent (warns up to 0.5) | — |  | Annual home appreciation. |
 | `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
 | `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
 | `currencies` | map[string → [CurrencyEconomy](#currencyeconomy)] (optional) |  | — |  | Another currency's series, by currency code (e.g. {CAD: {inflation_pct: 2}}): what a budget in that currency grows with and its home market returns. |
@@ -179,17 +179,17 @@ Builds: `config.economy.stochastic`.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `equity_mean_pct` | number (optional) | percent (typically > 1) | — |  | Mean equity return: the average of single years. When your figure is a long-run compound growth rate, enter more: 8.2 for 7% a year at the packaged 15% volatility. |
+| `equity_mean_pct` | number (optional) | percent (warns up to 0.25) | — |  | Mean equity return: the average of single years. When your figure is a long-run compound growth rate, enter more: 8.2 for 7% a year at the packaged 15% volatility. |
 | `equity_vol_pct` | number (optional) | percent (typically > 1) | — |  | Equity volatility. |
-| `bond_mean_pct` | number (optional) | percent (typically > 1) | — |  | Mean bond return. |
-| `bond_vol_pct` | number (optional) | percent (typically > 1) | — |  | Bond volatility. |
-| `inflation_mean_pct` | number (optional) | percent (typically > 1) | — |  | Mean inflation. |
+| `bond_mean_pct` | number (optional) | percent (warns up to 0.25) | — |  | Mean bond return. |
+| `bond_vol_pct` | number (optional) | percent (warns up to 0.25) | — |  | Bond volatility. |
+| `inflation_mean_pct` | number (optional) | percent (warns up to 0.25) | — |  | Mean inflation. |
 | `inflation_vol_pct` | number (optional) | percent (warns up to 0.05) | — |  | Inflation volatility. |
 | `cash_yield_mean_pct` | number (optional) | percent (warns up to 0.05) | — |  | Mean cash yield. |
 | `cash_yield_vol_pct` | number (optional) | percent (warns up to 0.05) | — |  | Cash yield volatility. |
-| `home_appreciation_mean_pct` | number (optional) | percent (typically > 1) | — |  | Mean home appreciation. |
+| `home_appreciation_mean_pct` | number (optional) | percent (warns up to 0.5) | — |  | Mean home appreciation. |
 | `home_appreciation_vol_pct` | number (optional) | percent (typically > 1) | — |  | Home appreciation volatility. |
-| `wage_growth_mean_pct` | number (optional) | percent (typically > 1) | — |  | Mean wage growth. |
+| `wage_growth_mean_pct` | number (optional) | percent (warns up to 0.25) | — |  | Mean wage growth. |
 | `wage_growth_vol_pct` | number (optional) | percent (warns up to 0.05) | — |  | Wage growth volatility. |
 | `equity_bond_correlation` | number (optional) |  | — |  | Equity/bond correlation of the monthly shocks (-1..1, unitless). The three correlations must fit together, the packaged ones left in place included (validator: impossible_correlations). |
 | `equity_inflation_correlation` | number (optional) |  | — |  | Equity/inflation correlation (-1..1, unitless). |
@@ -204,12 +204,12 @@ Builds: `config.economy.currencies`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `mode` | `"fixed"` \\| `"path"` \\| `"stochastic"` (optional) |  | — |  | 'fixed' constants every year, 'path' per-year overrides, 'stochastic' seeded random draws. |
-| `inflation_pct` | number (optional) | percent (typically > 1) | — |  | Annual inflation. |
-| `wage_growth_pct` | number (optional) | percent (typically > 1) | — |  | Annual wage growth. |
-| `equity_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual equity return. |
-| `bond_return_pct` | number (optional) | percent (typically > 1) | — |  | Annual bond return. |
+| `inflation_pct` | number (optional) | percent (warns up to 0.25) | — |  | Annual inflation. |
+| `wage_growth_pct` | number (optional) | percent (warns up to 0.25) | — |  | Annual wage growth. |
+| `equity_return_pct` | number (optional) | percent (warns up to 0.5) | — |  | Annual equity return. |
+| `bond_return_pct` | number (optional) | percent (warns up to 0.25) | — |  | Annual bond return. |
 | `cash_yield_pct` | number (optional) | percent (warns up to 0.05) | — |  | Annual cash yield. |
-| `home_appreciation_pct` | number (optional) | percent (typically > 1) | — |  | Annual home appreciation. |
+| `home_appreciation_pct` | number (optional) | percent (warns up to 0.5) | — |  | Annual home appreciation. |
 | `paths` | map[`"inflation_pct"` \\| `"wage_growth_pct"` \\| `"equity_return_pct"` \\| `"bond_return_pct"` \\| `"cash_yield_pct"` \\| `"home_appreciation_pct"` → map[integer → number]] (optional) |  | — |  | Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}. |
 | `stochastic` | [StochasticEconomy](#stochasticeconomy) (optional) |  | — |  | Stochastic-mode distribution overrides. |
 
@@ -312,7 +312,7 @@ Builds: `Spending`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `amount_annual` | number | money/year | **required** | `Spending.base` | Base living spending per year (this person's share of the household budget: the amounts of all people add up). Excludes modeled child costs (see Child). |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Spending.yearly_increase` | Yearly increase; 'economy' follows inflation. The core default 0 means spending never rises (the validator warns). |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `Spending.yearly_increase` | Yearly increase; 'economy' follows inflation. The core default 0 means spending never rises (the validator warns). |
 | `categories` | map[string → [SpendingCategory](#spendingcategory)] (optional) |  | — | `Spending.categories` | Categorized spending lines on top of amount_annual (then the uncategorized remainder), each paid with the month's bills under its name. |
 | `schedule` | list[list[number, number]] (optional) | percent (warns up to 2) | — | `Spending.schedule` | (age, percent of prior spending) steps: in the month the person reaches each age, the base and every category become that percent of what they were, e.g. a retirement spending smile [[75, 80], [85, 87.5]] (80% from 75, 70% of the original from 85). Ages already reached at the start count as applied. |
 | `survivor_pct` | number | percent (warns up to 1) | `0.0` | `Spending.survivor_pct` | Percent of this person's living budget that joins the surviving spouse's budget when this person dies (0 to 100; 0 passes nothing; nothing passes without a surviving spouse). What passes is the budget as it stands in the month of death (after growth, the schedule steps reached and change_spending events): that share of amount_annual joins the spouse's, and that share of each category not yet ended is copied to the spouse with its own period, growth, years and essential flag (added to a spouse's category of the same name and terms, else kept as '<name> (<deceased's name>)'). One-time expenses do not pass. The passed share then belongs to the spouse's budget: it grows at the spouse's growth_pct, and the spouse's schedule steps and change_spending events apply to it; the deceased's later schedule steps never apply and their later change_spending events are skipped. A budget in another currency than the spouse's is converted at the month's rate. Two spouses at 40 who spend the same: the survivor spends 70% of what the couple did. |
@@ -325,7 +325,7 @@ A categorized spending line: a yearly or monthly amount in the person's currency
 |---|---|---|---|---|---|
 | `amount_annual` | number (optional) | money/year | — | `SpendingLine.amount` | Amount per year (or amount_monthly). |
 | `amount_monthly` | number (optional) | money/month | — | `SpendingLine.amount` | Amount per month (or amount_annual). |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `SpendingLine.growth_pct` | Annual growth; 'economy' follows inflation. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `SpendingLine.growth_pct` | Annual growth; 'economy' follows inflation. |
 | `essential` | boolean |  | `True` | `SpendingLine.essential` | Essential (vs discretionary) spending. |
 | `start_year` | integer (optional) | year | — | `SpendingLine.start_year` | First year paid (the start when unset). |
 | `end_year` | integer (optional) | year | — | `SpendingLine.end_year` | Last year paid (inclusive; open when unset). |
@@ -342,7 +342,7 @@ Builds: `Job + Salary`.
 | `company` | string |  | **required** | `Job.company` | Employer name. A person's jobs with the same name in the same country are one employer: payroll maximums, such as the Social Security wage base, count their pay together. |
 | `role` | string |  | `"Employee"` | `Job.role` | Job title. |
 | `salary_annual` | number | money/year | **required** | `Salary.base` | Base salary. |
-| `raise_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `Salary.yearly_increase` | Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never rises (the validator warns). |
+| `raise_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `Salary.yearly_increase` | Yearly raise; 'economy' follows wage growth. The core default 0 means the salary never rises (the validator warns). |
 | `bonus_pct` | number | percent (typically > 1) | `0.0` | `Salary.yearly_bonus` | Yearly bonus as a percent of base salary. |
 | `stock_plan` | [StockPlan](#stockplan) (optional) |  | — |  | RSU plan attached to this job. |
 | `espp` | [EmployeeStockPurchasePlan](#employeestockpurchaseplan) (optional) |  | — | `StockPlan.espp` | Employee stock purchase plan of this job. |
@@ -351,7 +351,7 @@ Builds: `Job + Salary`.
 | `bonus_fixed_annual` | number (optional) | money/year | — | `Bonus.fixed_annual` | Fixed yearly bonus in the job's currency (added to any bonus_pct target). |
 | `bonus_range_pct` | list[number, number] (optional) | percent (warns up to 2) | — | `Bonus.range_pct` | Payout range of the bonus as percents of target, e.g. [50, 150]: each year's multiplier is drawn between them (seeded). |
 | `signon_bonus` | number | money | `0.0` | `Bonus.signon` | One-time sign-on bonus with the first paycheck. |
-| `raises` | list[list[integer, number]] (optional) | percent (warns up to 0.25) | — | `Salary.raises` | (year, raise percent) pairs: the raise taking effect in each listed year (raise_pct applies to the others). |
+| `raises` | list[list[integer, number]] (optional) | percent (warns up to 0.5) | — | `Salary.raises` | (year, raise percent) pairs: the raise taking effect in each listed year (raise_pct applies to the others). |
 | `payroll` | [Payroll](#payroll) (optional) |  | — | `Job.payroll` | Pre-tax payroll deductions. |
 | `remote_from` | list[string] (optional) |  | — | `Job.remote_from` | Countries (ISO 3166-1 alpha-2) the job can be worked from remotely: a move to one keeps the job, a move to any other country ends it. Its pay is converted into the bank's currency. The work is done where the person lives when that is one of them, else in the job's country. |
 | `detached` | boolean (optional) |  | — | `Job.detached` | The employer sent the person to work in another country for a while (a detached worker): a totalization agreement keeps the employer's country's social security for its period. |
@@ -371,11 +371,11 @@ Builds: `StockPlan`.
 | `signon_value` | number | money | `0.0` | `StockPlan.signon_value` | Sign-on grant issued in the plan's first year. |
 | `refresher_value` | number | money | `0.0` | `StockPlan.refresher_value` | Each annual refresher grant. |
 | `refresher_start_year` | integer | years | `1` | `StockPlan.refresher_start_year` | Years after the plan starts before the first refresher. |
-| `refresher_growth_pct` | number | percent (typically > 1) | `0.0` | `StockPlan.refresher_growth_percent` | Yearly growth of the refresher value. |
+| `refresher_growth_pct` | number | percent (warns up to 0.25) | `0.0` | `StockPlan.refresher_growth_percent` | Yearly growth of the refresher value. |
 | `vesting_schedule_pct` | list[number] (optional) | percent | — | `StockPlan.schedule` | Percent of each refresher grant vesting 1, 2, ... years after grant (must sum to 100). Defaults to the configured preset. |
 | `signon_vesting_schedule_pct` | list[number] (optional) | percent | — | `StockPlan.signon_schedule` | Vesting schedule of the sign-on grant (defaults to vesting_schedule_pct). |
 | `disposition` | `"sell"` \\| `"hold"` |  | `"sell"` | `StockPlan.disposition` | Sell vested shares, or hold them in the first brokerage account. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `StockPlan.growth_rate` | Company stock growth; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `StockPlan.growth_rate` | Company stock growth; 'economy' follows the equity return. |
 | `existing_grants` | list[[StockGrant](#stockgrant)] (optional) |  | — | `StockPlan.existing_grants` | Grants made before the start year with unvested shares (their real grant years). |
 | `options` | list[[StockOption](#stockoption)] |  | [] | `StockPlan.options` | Stock options (ISO / NSO) to exercise. |
 
@@ -486,7 +486,7 @@ Builds: `Job + Salary + BusinessProfit`.
 | `net_profit_annual` | number (optional) | money/year | — | `Salary.base` | Schedule C net profit (line 31). Give it, or gross_receipts_annual and expenses_annual. |
 | `gross_receipts_annual` | number (optional) | money/year | — | `Salary.base` | Gross receipts (Schedule C line 1). |
 | `expenses_annual` | number | money/year | `0.0` | `BusinessProfit.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
 | `sstb` | boolean |  | `False` | `BusinessProfit.sstb` | A specified service trade or business (§199A(d)(2)). |
 
 ## BankAccount
@@ -540,7 +540,7 @@ Builds: `FixedIncomeHolding`.
 | `instrument` | `"cd"` \\| `"treasury"` \\| `"i_bond"` \\| `"bond_fund"` |  | **required** | `FixedIncomeHolding.kind` | Instrument type. |
 | `name` | string (optional) |  | — | `FixedIncomeHolding.name` | Issuer or fund name. |
 | `face` | number | money | **required** | `FixedIncomeHolding.face` | Current value on the statement (a Treasury's face). An I bond's value with all its interest: TreasuryDirect shows a bond less than five years old without the last three months of interest, so add them. |
-| `rate_pct` | number | percent (warns up to 0.09) | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
+| `rate_pct` | number | percent (warns up to 0.099) | **required** | `FixedIncomeHolding.rate_pct` | A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield. |
 | `maturity` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.maturity` | Maturity month (unset: never; an I bond's is 30 years). |
 | `purchased` | string (optional) | YYYY-MM | — | `FixedIncomeHolding.purchased` | Purchase / issue month (an I bond's lock, penalty and rate resets; a fund's holding period). Defaults to the first simulated month. |
 | `state_tax_exempt` | boolean (optional) |  | — | `FixedIncomeHolding.state_tax_exempt` | Interest exempt from state tax (default: true for Treasuries and I bonds). |
@@ -566,7 +566,7 @@ Builds: `BrokerageAccount`.
 | `balance` | number (optional) | money | — | `BrokerageAccount.balance` | Balance, seeded as one lot with basis equal to the balance (no embedded gain). Mutually exclusive with lots. |
 | `lots` | list[[TaxLot](#taxlot)] (optional) |  | — | `BrokerageAccount.lots` | Opening tax lots (value, cost basis, acquired year and month), in any order: a sale takes the earliest acquired first (first in, first out), and lots of one month in the order listed. |
 | `security` | string (optional) |  | — | `BrokerageAccount.security` | The security the account holds (a fund's ticker), carried by its lots: a tax system that pools identical property (Canada's adjusted cost base) pools the person's accounts that name the same security. Unset: the account is its own fund. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `BrokerageAccount.growth_pct` | Total annual return; 'economy' follows the equity return (and varies under stochastic runs). |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `BrokerageAccount.growth_pct` | Total annual return; 'economy' follows the equity return (and varies under stochastic runs). |
 | `dividend_yield_pct` | number (optional) | percent (warns up to 0.05) | — | `BrokerageAccount.dividend_yield_pct` | Qualified-dividend yield carved out of the total return (the rest is untaxed price growth). Unset: the configured accounts.brokerage.dividend_yield, which is 0 in the packaged defaults (pure price appreciation, no dividends); enter the fund's yield from the statement. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. In a brokerage account the yearly rebalancing shows no taxable gain: the account is taxed as one balanced fund, whose capital gain distributions are left out. For separate funds, enter one account per fund, each at 100% of its asset class (e.g. {bond: 100}): each fund's gains are then taxed from its own lots when it is sold, and nothing rebalances between the accounts. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
@@ -611,7 +611,7 @@ Builds: `Job401kAccount`.
 | `roth_balance` | number | USD | `0.0` | `Job401kAccount.roth_balance` | Roth balance. |
 | `pretax_contrib_pct` | number | percent (typically > 1) | `0.0` | `Job401kAccount.pretax_contrib_pct` | Pre-tax deferral, percent of plan pay (base salary, plus the bonus with bonus_is_plan_pay). |
 | `roth_contrib_pct` | number | percent (typically > 1) | `0.0` | `Job401kAccount.roth_contrib_pct` | Roth deferral, percent of plan pay (base salary, plus the bonus with bonus_is_plan_pay). |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Job401kAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `Job401kAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `match_tiers` | list[[MatchTier](#matchtier)] (optional) |  | — | `Job401kAccount.match_tiers` | The employer match as the plan states it, tier by tier over the deferral rate: [{match_pct: 100, up_to_pay_pct: 3}, {match_pct: 50, up_to_pay_pct: 2}] is 100% of the first 3% of pay deferred plus 50% of the next 2%. |
 | `bonus_is_plan_pay` | boolean |  | `False` | `Job401kAccount.bonus_is_plan_pay` | The plan's compensation (plan pay) includes the bonus. A plan document defines compensation once, for both the deferral election and the match: true withholds the deferral percentages from the bonus too and applies the match tiers to salary + bonus; false (default) applies both to base salary only. Check the plan's definition of compensation (many include bonuses). |
 | `match_vesting_years` | integer | years | `0` | `Job401kAccount.match_vesting_years` | Cliff vesting of employer money (0 = immediately vested); unvested match is forfeited if the job ends first. |
@@ -632,7 +632,7 @@ One tier of an employer match: ``match_pct`` of deferrals on the next ``up_to_pa
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `match_pct` | number | percent (warns up to 2) | **required** |  | Employer dollars per 100 deferred. |
-| `up_to_pay_pct` | number | percent (typically > 1) | **required** |  | Width of the tier, percent of pay. |
+| `up_to_pay_pct` | number | percent (warns up to 0.25) | **required** |  | Width of the tier, percent of pay. |
 
 ## TraditionalIRA
 
@@ -645,7 +645,7 @@ Builds: `TraditionalIRA`.
 | `kind` | `"traditional_ira"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `balance` | number | USD | `0.0` | `TraditionalIRA.balance` | Balance. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `TraditionalIRA.growth_rate` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `TraditionalIRA.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `TraditionalIRA.contribution_limit` | Override of the annual contribution limit (shared across IRAs). |
 | `nondeductible_basis` | number (optional) | USD | — | `TraditionalIRA.nondeductible_basis` | Form 8606 basis (line 14 of the last filed 8606): distributions and conversions recover it pro rata across the person's traditional IRAs. After a loss it can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
@@ -664,7 +664,7 @@ Builds: `RothIRA`.
 | `kind` | `"roth_ira"` |  | **required** |  |  |
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `balance` | number | USD | `0.0` | `RothIRA.balance` | Balance. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RothIRA.growth_rate` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `RothIRA.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `RothIRA.contribution_limit` | Override of the annual contribution limit (shared across IRAs). |
 | `contribution_basis` | number (optional) | USD | — | `RothIRA.contribution_basis` | Regular contributions not yet withdrawn (withdrawable tax- and penalty-free any time). After a loss they can be more than the balance: enter them as they are. Unset: the whole balance less conversion_basis (no earnings). |
 | `conversion_basis` | number (optional) | USD | — | `RothIRA.conversion_basis` | Converted amounts not yet withdrawn (assumed more than five years old: tax- and penalty-free). After a loss they can be more than the balance. |
@@ -685,7 +685,7 @@ Builds: `HealthSavingsAccount`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `coverage` | `"individual"` \\| `"family"` |  | `"individual"` | `HealthSavingsAccount.hsa_type` | HDHP coverage tier (sets the limit). The limit is one for all of a person's HSAs, and spouses of whom either has family coverage share one family limit: half each, or what the other does not plan to use. |
 | `balance` | number | USD | `0.0` | `HealthSavingsAccount.balance` | Balance. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `HealthSavingsAccount.growth_rate` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HealthSavingsAccount.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `employer_contribution_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.employer_contribution` | Employer contribution per year, deposited at each year start while the person has an active job. Prefer the job's payroll.hsa_employer_annual (paid per paycheck, as on the pay stub) and leave this unset: unset adds only the configured accounts.hsa.default_employer_contribution, which is 0 in the packaged defaults, so nothing is counted twice. Giving both is a validation error (hsa_employer_twice). |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `HealthSavingsAccount.contribution_limit` | Override of this account's annual contribution limit, whatever the person's other HSAs and their spouse's take. |
 | `hdhp_start` | string (optional) | YYYY-MM | — | `HealthSavingsAccount.hdhp_start` | First month of HDHP coverage (YYYY-MM). The year's limit and catch-up are a twelfth for each month covered (the last-month rule is not modelled). Unset: covered from before the run. |
@@ -709,7 +709,7 @@ Builds: `Plan529`.
 | `beneficiary` | string (optional) |  | — | `Plan529.beneficiary` | Id of one of the owner's children. |
 | `balance` | number | USD | `0.0` | `Plan529.balance` | Balance. |
 | `plan_state` | string |  | `"NY"` | `Plan529.state` | Sponsoring state (informational in core). |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Plan529.growth_rate` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `Plan529.growth_rate` | Annual return; 'economy' follows the equity return. |
 | `contribution_limit_annual` | number (optional) | USD/year | — | `Plan529.annual_contribution_limit` | Annual limit override. |
 | `lifetime_contribution_limit` | number (optional) | USD | — | `Plan529.lifetime_contribution_limit` | Lifetime limit override. |
 | `basis` | number (optional) | USD | — | `Plan529.basis` | Contributions in the balance; the rest is earnings, taxed and penalized pro rata on a non-qualified withdrawal. After a loss it can be more than the balance. Unset: the whole balance. |
@@ -733,7 +733,7 @@ Builds: `InheritedPretaxAccount`.
 | `years` | integer | years | `10` | `InheritedPretaxAccount.years` | Years over which the balance is paid out. |
 | `first_year` | integer (optional) | year | — | `InheritedPretaxAccount.first_year` | First of the `years`: the year after the death. It may be before the run. Unset: the run's first year, so `years` are the years that are left. |
 | `basis` | number (optional) | USD | — | `InheritedPretaxAccount.basis` | After-tax money in the balance: the owner's nondeductible IRA contributions (Form 8606, line 14) and after-tax 401(k) contributions. Each payment returns a share of it untaxed. Unset: 0. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `InheritedPretaxAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `InheritedPretaxAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
@@ -753,7 +753,7 @@ Builds: `InheritedRothAccount`.
 | `decedent_name` | string |  | **required** | `InheritedRothAccount.decedent_name` | Name of the owner who died. |
 | `years` | integer | years | `10` | `InheritedRothAccount.years` | Years by whose end the account is empty. |
 | `first_year` | integer (optional) | year | — | `InheritedRothAccount.first_year` | First of the `years`: the year after the death. It may be before the run. Unset: the run's first year, so `years` are the years that are left. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `InheritedRothAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `InheritedRothAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
@@ -788,7 +788,7 @@ Builds: `Pension`.
 | `employee_basis` | number | money | `0.0` | `Pension.employee_basis` | After-tax employee contributions, recovered tax-free over the Simplified Method's payments. For a pension already paying: all of them with payout_start, else the part not recovered yet. Without payout_start the number of payments goes by the age at the start of the run, where the law keeps the monthly amount fixed when the payments began. |
 | `lump_sum_option` | boolean |  | `False` | `Pension.lump_sum` | Take the benefit as a lump sum at the start age. |
 | `lump_sum_amount` | number (optional) | money | — | `Pension.lump_sum_amount` | The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct, with cola_pct). A U.S. plan figures its minimum with the IRS's interest rates and mortality table (IRC 417(e)(3)), which the model does not have: enter the plan's figure when you have it. |
-| `lump_sum_rate_pct` | number (optional) | percent (typically > 1) | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
+| `lump_sum_rate_pct` | number (optional) | percent (warns up to 0.25) | — | `Pension.lump_sum_rate_pct` | Interest rate for the lump sum's present value (configured default when unset). |
 | `rollover_account` | string (optional) |  | — | `Pension.rollover_account` | Id of the owner's traditional_ira the lump sum rolls into (untaxed); else it is paid to the bank and taxed. |
 | `payout_start` | string (optional) | YYYY-MM | — | `Pension.payout_start` | Already paying: month of the first payment (the annuity starting date). The tax-free part of each payment goes by the whole after-tax contribution (employee_basis) and the owner's age then (with survivor_pct, also the spouse's), and what the payments before the run recovered is taken off. Without it, the tax-free part is figured as if payments began with the run. Not with lump_sum_option; for a pension continued to a survivor leave it out and give the employee_basis that is left. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this pension; default: the owner's country of residence when it is created. Fixed after. |
@@ -806,13 +806,13 @@ Builds: `Annuity`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `annuity_type` | `"fixed"` \\| `"variable"` \\| `"immediate"` \\| `"deferred"` |  | **required** | `Annuity.annuity_type` | Contract type. |
 | `balance` | number | money | `0.0` | `Annuity.initial_balance` | Contract value. |
-| `interest_pct` | number (optional) | percent (typically > 1) | — | `Annuity.interest_rate` | Crediting rate; defaults to the configured rate. |
+| `interest_pct` | number (optional) | percent (warns up to 0.25) | — | `Annuity.interest_rate` | Crediting rate; defaults to the configured rate. |
 | `payout_type` | `"life_only"` \\| `"life_with_period_certain"` \\| `"joint_and_survivor"` \\| `"lump_sum"` |  | `"life_only"` | `Annuity.payout_type` | Payout option. 'lump_sum' is not one payment: the contract's value is paid monthly over the owner's life expectancy, and after a death the heir gets the payments that are left. |
 | `payout_start_age` | integer (optional) | age | — | `Annuity.payout_start_age` | Age the contract annuitizes. Unset: an immediate annuity pays now, a deferred one at the configured age, and a fixed or variable one stays in accumulation. |
 | `payout_monthly` | number (optional) | money/month | — | `Annuity.monthly_payout` | Fixed monthly payout (computed when unset). |
 | `period_certain_years` | integer (optional) | years | — | `Annuity.period_certain_years` | Guaranteed years for period certain. |
 | `surrender_charge_years` | integer (optional) | years | — | `Annuity.surrender_charge_years` | Years surrender charges apply. |
-| `surrender_charge_pct` | number (optional) | percent (typically > 1) | — | `Annuity.surrender_charge_rate` | Surrender charge rate. |
+| `surrender_charge_pct` | number (optional) | percent (warns up to 0.25) | — | `Annuity.surrender_charge_rate` | Surrender charge rate. |
 | `joint_annuitant` | string (optional) |  | — | `Annuity.joint_annuitant` | Person id of the second life (joint_and_survivor). |
 | `survivor_pct` | number | percent (warns up to 1) | `100.0` | `Annuity.survivor_percent` | Share continued to the joint annuitant. |
 | `basis` | number (optional) | money | — | `Annuity.basis` | Cost basis of an existing contract (after-tax money paid in; defaults to balance). For a contract already paying: the whole cost with payout_start, else the part its payments have not returned untaxed yet. |
@@ -839,7 +839,7 @@ Builds: `DonorAdvisedFund`.
 | `id` | string (optional) |  | — |  | Optional identifier for this account, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"DAF"` | `DonorAdvisedFund.fund_name` | Fund name. |
 | `balance` | number | money | `0.0` | `DonorAdvisedFund.balance` | Balance. |
-| `growth_pct` | number | percent (typically > 1) | `7.0` | `DonorAdvisedFund.growth_rate` | Annual return. |
+| `growth_pct` | number | percent (warns up to 0.25) | `7.0` | `DonorAdvisedFund.growth_rate` | Annual return. |
 | `management_fee_pct` | number | percent | `0.6` | `DonorAdvisedFund.management_fee` | Annual fee. |
 | `distribution_pct` | number | percent (typically > 1) | `5.0` | `DonorAdvisedFund.distribution_rate` | Share granted to charity each year. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this fund; default: the owner's country of residence when it is created. Fixed after. |
@@ -859,7 +859,7 @@ Builds: `Trust`.
 | `beneficiaries` | list[string] |  | [] | `Trust.beneficiaries` | Person ids of the beneficiaries. |
 | `name` | string |  | `"Trust"` | `Trust.name` | Display name. |
 | `balance` | number | money | `0.0` | `Trust.balance` | Initial corpus (not a gift). |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Trust.growth_rate` | Annual return; 'economy' follows the asset class. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `Trust.growth_rate` | Annual return; 'economy' follows the asset class. |
 | `asset_class` | `"equity"` \\| `"bond"` \\| `"cash"` \\| string |  | `"equity"` | `Trust.asset_class` | Asset class. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this trust; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the trust's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
@@ -878,7 +878,7 @@ Builds: `RegisteredAccount`.
 | `balance` | number | money | `0.0` | `RegisteredAccount.balance` | Balance, in the account's currency. |
 | `basis` | number (optional) | money | — | `RegisteredAccount.contribution_basis` | Contributions in the balance (more than it after a loss). Unset: the whole balance. |
 | `opening_room` | number (optional) | money | — | `RegisteredAccount.opening_room` | The owner's contribution room under the kind in the first simulated year, as the country reports it (negative for an over-contribution). Unset: figured from the kind's rules. Shared by the owner's accounts of the kind; give it on one of them. |
-| `growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `RegisteredAccount.growth_rate` | Annual return; 'economy' follows the asset class's return in the account currency's market. |
+| `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `RegisteredAccount.growth_rate` | Annual return; 'economy' follows the asset class's return in the account currency's market. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts: one the kind may hold. Default: the country's currency. |
@@ -916,7 +916,7 @@ Builds: `CarLoan`.
 |---|---|---|---|---|---|
 | `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
-| `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
 | `term_months` | integer (optional) | months | — | `Loan.term_months` | Original term in months (66, 75, 360, ...). |
 | `payment_monthly` | number (optional) | money/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
@@ -941,7 +941,7 @@ Builds: `StudentLoan`.
 |---|---|---|---|---|---|
 | `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
-| `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
 | `term_months` | integer (optional) | months | — | `Loan.term_months` | Original term in months (66, 75, 360, ...). |
 | `payment_monthly` | number (optional) | money/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
@@ -974,8 +974,8 @@ Builds: `CreditCard`.
 | `name` | string |  | `"Card"` | `CreditCard.card_name` | Card issuer. |
 | `credit_limit` | number | money | **required** | `CreditCard.credit_limit` | Credit limit. |
 | `balance` | number | money | `0.0` | `CreditCard.current_balance` | Current balance owed. |
-| `rate_pct` | number (optional) | percent (typically > 1) | — | `CreditCard.yearly_interest_rate` | APR (configured default when unset). |
-| `minimum_payment_pct` | number (optional) | percent (typically > 1) | — | `CreditCard.minimum_payment_percent` | Minimum payment, percent of balance. |
+| `rate_pct` | number (optional) | percent (warns up to 0.5) | — | `CreditCard.yearly_interest_rate` | APR (configured default when unset). |
+| `minimum_payment_pct` | number (optional) | percent (warns up to 0.25) | — | `CreditCard.minimum_payment_percent` | Minimum payment, percent of balance. |
 | `card_type` | `"visa"` \\| `"mastercard"` \\| `"american_express"` \\| `"discover"` \\| `"store_card"` (optional) |  | — | `CreditCard.card_type` | Card network. |
 | `payment_strategy` | `"minimum"` \\| `"full_balance"` \\| `"fixed"` |  | `"minimum"` | `CreditCard.payment_strategy` | How the balance is paid down each month. |
 | `payment_monthly` | number | money/month | `0.0` | `CreditCard.fixed_payment` | Monthly payment for the 'fixed' strategy. |
@@ -997,7 +997,7 @@ Builds: `HomeEquityLine`.
 | `name` | string (optional) |  | — | `HomeEquityLine.name` | Display name. |
 | `credit_limit` | number | money | **required** | `HomeEquityLine.credit_limit` | Credit limit. |
 | `balance` | number | money | `0.0` | `HomeEquityLine.balance` | Current balance. |
-| `rate_pct` | number | percent (typically > 1) | **required** | `HomeEquityLine.yearly_interest_rate` | APR. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** | `HomeEquityLine.yearly_interest_rate` | APR. |
 | `improvement_balance` | number | money | `0.0` | `HomeEquityLine.improvement_balance` | Part of the balance that paid for improvements to the home. |
 | `payment_strategy` | `"interest_only"` \\| `"minimum"` \\| `"full_balance"` \\| `"fixed"` |  | `"interest_only"` | `HomeEquityLine.payment_strategy` | How the balance is paid down each month. |
 | `payment_monthly` | number | money/month | `0.0` | `HomeEquityLine.fixed_payment` | Monthly payment for the 'fixed' strategy. |
@@ -1015,7 +1015,7 @@ Builds: `DatedBridgeLine`.
 | `home` | string |  | **required** | `DatedBridgeLine.home` | Id of the home securing the line. |
 | `name` | string (optional) |  | — |  | Display name. |
 | `credit_limit` | number | money | **required** |  | Maximum drawn principal plus capitalized interest in whole cents. |
-| `rate_pct` | number | percent (typically > 1) | **required** |  | Annual interest rate. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** |  | Annual interest rate. |
 | `interest_mode` | `"simple"` \\| `"compound_monthly"` \\| `"monthly_interest"` |  | `"simple"` |  | How actual-days/365 interest is handled: 'simple' accrues on drawn principal only, 'compound_monthly' capitalizes unpaid interest at each calendar month end (counting capitalized interest toward credit_limit headroom), and 'monthly_interest' bills accrued interest monthly through the household waterfall. |
 | `drawn_principal` | number | money | `0.0` |  | Opening drawn principal in whole cents. |
 | `capitalized_interest` | number | money | `0.0` |  | Opening interest already capitalized into the interest-bearing balance in whole cents (only valid for 'compound_monthly' with drawn principal). |
@@ -1045,7 +1045,7 @@ Builds: `Home`.
 | `id` | string (optional) |  | — |  | Optional identifier for this home, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Home"` | `Home.name` | Name of the house. |
 | `purchase_price` | number | money | **required** | `Home.purchase_price` | Purchase price (the original value PMI is measured against, unless the mortgage has an appraised_value; the market value and cost basis unless current_value / cost_basis are given). |
-| `value_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `Home.value_yearly_increase` | Yearly appreciation; 'economy' follows home appreciation. |
+| `value_growth_pct` | number \\| `"economy"` | percent (warns up to 0.5) | `"economy"` | `Home.value_yearly_increase` | Yearly appreciation; 'economy' follows home appreciation. |
 | `mortgage` | [Mortgage](#mortgage) (optional) |  | — |  | The mortgage, if any. |
 | `expenses` | [HomeExpenses](#homeexpenses) |  | **required** |  | Recurring ownership costs. |
 | `current_value` | number (optional) | money | — | `Home.current_value` | Market value today (defaults to purchase_price). |
@@ -1067,7 +1067,7 @@ Builds: `Mortgage`.
 |---|---|---|---|---|---|
 | `original_amount` | number (optional) | money | — | `Loan.loan_amount` | Amount originally borrowed (may be omitted with balance and remaining_months, which set the payment unless the term, origination or payments_made is given too). |
 | `balance` | number (optional) | money | — | `Loan.principal` | Current principal (defaults to the original schedule's balance: original_amount for a new loan). |
-| `rate_pct` | number | percent (typically > 1) | **required** | `Loan.yearly_interest_rate` | APR. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** | `Loan.yearly_interest_rate` | APR. |
 | `term_years` | integer (optional) | years | — | `Loan.length_years` | Original term in whole years (or term_months). |
 | `term_months` | integer (optional) | months | — | `Loan.term_months` | Original term in months (66, 75, 360, ...). |
 | `payment_monthly` | number (optional) | money/month | — | `Loan.monthly_payment` | Principal and interest per month (computed when unset). |
@@ -1097,7 +1097,7 @@ Builds: `OriginalSchedule`.
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `original_amount` | number | money | **required** |  | Amount borrowed. |
-| `rate_pct` | number | percent (typically > 1) | **required** |  | Annual rate on a monthly compounding basis. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** |  | Annual rate on a monthly compounding basis. |
 | `payment_monthly` | number | money/month | **required** |  | Scheduled principal and interest. |
 | `term_months` | integer | month | **required** |  | Full term. |
 | `payments_made` | integer | month | **required** |  | Payments made across all renewal terms. |
@@ -1125,17 +1125,17 @@ Builds: `HomeExpenses`.
 | `property_tax_pct` | number | percent (warns up to 0.05) | `0.0` | `HomeExpenses.property_tax_percent` | Property tax per year, percent of the assessed value when given, else of the market value. |
 | `insurance_pct` | number | percent (warns up to 0.05) | `0.0` | `HomeExpenses.home_insurance_percent` | Homeowner's insurance per year, percent of market value. |
 | `property_tax_annual` | number (optional) | money/year | — | `HomeExpenses.property_tax_annual` | The property tax bill (replaces property_tax_pct). |
-| `property_tax_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `HomeExpenses.property_tax_growth_pct` | Yearly growth of property_tax_annual; 'economy' follows inflation. |
+| `property_tax_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HomeExpenses.property_tax_growth_pct` | Yearly growth of property_tax_annual; 'economy' follows inflation. |
 | `assessed_value` | number (optional) | money | — | `HomeExpenses.assessed_value` | Assessed value property_tax_pct applies to (grows with the home, up to the cap). |
-| `assessment_growth_cap_pct` | number (optional) | percent (typically > 1) | — | `HomeExpenses.assessment_growth_cap_pct` | Cap on the assessed value's yearly growth (e.g. 2 for California). |
+| `assessment_growth_cap_pct` | number (optional) | percent (warns up to 0.25) | — | `HomeExpenses.assessment_growth_cap_pct` | Cap on the assessed value's yearly growth (e.g. 2 for California). |
 | `insurance_annual` | number (optional) | money/year | — | `HomeExpenses.insurance_annual` | Homeowner's insurance premium (replaces insurance_pct). |
-| `insurance_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `"economy"` | `HomeExpenses.insurance_growth_pct` | Yearly growth of insurance_annual; 'economy' follows inflation. |
+| `insurance_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `HomeExpenses.insurance_growth_pct` | Yearly growth of insurance_annual; 'economy' follows inflation. |
 | `maintenance_annual` | number | money/year | `0.0` | `HomeExpenses.maintenance_amount` | Maintenance. |
-| `maintenance_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `HomeExpenses.maintenance_increase` | Yearly increase of maintenance; 'economy' follows inflation. |
+| `maintenance_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `HomeExpenses.maintenance_increase` | Yearly increase of maintenance; 'economy' follows inflation. |
 | `improvement_annual` | number | money/year | `0.0` | `HomeExpenses.improvement_amount` | Improvements (added to cost basis). |
-| `improvement_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
+| `improvement_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `HomeExpenses.improvement_increase` | Yearly increase of improvements; 'economy' follows inflation. |
 | `hoa_monthly` | number | money/month | `0.0` | `HomeExpenses.hoa_amount` | HOA dues per month (core stores the annual amount). |
-| `hoa_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `0.0` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
+| `hoa_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `0.0` | `HomeExpenses.hoa_increase` | Yearly increase of HOA dues; 'economy' follows inflation. |
 
 ## Rental
 
@@ -1149,7 +1149,7 @@ Builds: `Apartment`.
 | `id` | string (optional) |  | — |  | Optional identifier for this rental, unique across the spec. Required when another entry references it (a 401k's job, an event's target, a relative event's anchor). |
 | `name` | string |  | `"Apartment"` | `Apartment.name` | Name of the rental. |
 | `rent_monthly` | number | money/month | **required** | `Apartment.monthly_rent` | Monthly rent. |
-| `rent_growth_pct` | number \\| `"economy"` | percent (typically > 1) | `5.0` | `Apartment.yearly_increase` | Yearly rent increase; 'economy' follows inflation. The core default is 5 (the validator warns when it is left unset). |
+| `rent_growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `5.0` | `Apartment.yearly_increase` | Yearly rent increase; 'economy' follows inflation. The core default is 5 (the validator warns when it is left unset). |
 | `kept_by_heir` | boolean |  | `False` | `Apartment.kept_by_heir` | Whether an heir other than a surviving spouse goes on renting it after this person's death: set it when somebody who inherits lives there. False: the rent ends at the death. A surviving spouse always goes on with it. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this rental; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the rental's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
@@ -1169,9 +1169,9 @@ Builds: `LifeInsurance`.
 | `premium_monthly` | number | money/month | **required** | `LifeInsurance.monthly_premium` | Monthly premium. |
 | `term_years` | integer (optional) | years | — | `LifeInsurance.term_years` | Term length (term policies). |
 | `premium_schedule` | `"level"` \\| `"age_banded"` \\| `"yearly_increase"` |  | `"level"` | `LifeInsurance.premium_increase_rate` | 'level' fixed premium; 'age_banded' core's configured age multipliers; 'yearly_increase' grows by premium_increase_pct. |
-| `premium_increase_pct` | number (optional) | percent (typically > 1) | — | `LifeInsurance.premium_increase_rate` | Yearly premium increase for premium_schedule 'yearly_increase'. |
-| `cash_value_growth_pct` | number (optional) | percent (typically > 1) | — | `LifeInsurance.cash_value_growth_rate` | Whole-life cash value growth. |
-| `loan_interest_pct` | number (optional) | percent (typically > 1) | — | `LifeInsurance.loan_interest_rate` | Policy loan interest. |
+| `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `LifeInsurance.premium_increase_rate` | Yearly premium increase for premium_schedule 'yearly_increase'. |
+| `cash_value_growth_pct` | number (optional) | percent (warns up to 0.25) | — | `LifeInsurance.cash_value_growth_rate` | Whole-life cash value growth. |
+| `loan_interest_pct` | number (optional) | percent (warns up to 0.25) | — | `LifeInsurance.loan_interest_rate` | Policy loan interest. |
 | `max_missed_payments` | integer (optional) |  | — | `LifeInsurance.max_missed_payments` | Missed payments before lapse. |
 | `beneficiary` | string (optional) |  | — | `LifeInsurance.beneficiary` | Person id of the designated beneficiary. Unset, or if that person died first: the surviving spouse, then the first person of the household with a bank account, then the estate. |
 | `issue_year` | integer (optional) | year | — | `LifeInsurance.issue_year` | Year issued (a term policy expires term_years after it; defaults to the start year). |
@@ -1199,7 +1199,7 @@ Builds: `Insurance + HealthCoverage`.
 | `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
-| `premium_increase_pct` | number (optional) | percent (typically > 1) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
 | `oop_max_annual` | number (optional) | money/year | — | `HealthCoverage.oop_max_annual` | Out-of-pocket maximum. With it or coinsurance_pct the policy caps the person's medical costs (healthcare.medical_costs): the deductible, then coinsurance, at most this a year. |
 | `coinsurance_pct` | number (optional) | percent (warns up to 1) | — | `HealthCoverage.coinsurance_pct` | The person's share of costs above the deductible (100 when unset). |
@@ -1234,7 +1234,7 @@ Builds: `Insurance + DisabilityCoverage`.
 | `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
-| `premium_increase_pct` | number (optional) | percent (typically > 1) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
 | `benefit_pct` | number (optional) | percent (warns up to 1) | — | `DisabilityCoverage.benefit_pct` | Share of pre-disability pay replaced (paid after a 'disability' event). |
 | `benefit_max_monthly` | number (optional) | money/month | — | `DisabilityCoverage.benefit_max_monthly` | Monthly benefit cap. |
@@ -1260,10 +1260,10 @@ Builds: `Insurance + LongTermCareCoverage`.
 | `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
-| `premium_increase_pct` | number (optional) | percent (typically > 1) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
 | `elimination_months` | integer | months | `3` | `LongTermCareCoverage.elimination_months` | Care months before benefits start (met once). |
-| `benefit_growth_pct` | number | percent (typically > 1) | `0.0` | `LongTermCareCoverage.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
+| `benefit_growth_pct` | number | percent (warns up to 0.25) | `0.0` | `LongTermCareCoverage.benefit_growth_pct` | Inflation rider; the annual benefit (coverage_amount) and the lifetime maximum grow by this percent a year, compounded. |
 | `lifetime_benefit_max` | number (optional) | money | — | `LongTermCareCoverage.lifetime_benefit_max` | The policy's lifetime benefit pool (unlimited when unset). |
 | `waive_premium_in_claim` | boolean |  | `True` | `LongTermCareCoverage.waive_premium_in_claim` | No premium for a year that starts while benefits are being paid. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
@@ -1285,7 +1285,7 @@ Builds: `Insurance`.
 | `deductible` | number | money | `0.0` | `Insurance.deductible` | Deductible. |
 | `coverage_start_age` | integer (optional) | age | — | `Insurance.coverage_start_age` | Coverage start age (immediate when unset). |
 | `coverage_end_age` | integer (optional) | age | — | `Insurance.coverage_end_age` | Coverage end age (lifetime when unset). |
-| `premium_increase_pct` | number (optional) | percent (typically > 1) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
+| `premium_increase_pct` | number (optional) | percent (warns up to 0.25) | — | `Insurance.premium_increase_rate` | Yearly premium increase (configured default when unset). |
 | `max_claims_per_year` | integer (optional) |  | — | `Insurance.max_claims_per_year` | Claims allowed per year. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this policy; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the policy's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
@@ -1713,7 +1713,7 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `cash_floor` | number | money | **required** |  | Bank cash to retain at closing. |
 | `minimum_down_payment` | number | money | **required** |  | Minimum cash down payment. |
 | `mortgage_limit` | number | money | **required** |  | Maximum financing available at closing. |
-| `rate_pct` | number | percent (typically > 1) | **required** |  | Mortgage APR for the new loan. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** |  | Mortgage APR for the new loan. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent). |
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `cash_pct` | number | percent (warns up to 1) | `100.0` |  | Percent of the bank cash left after the closing costs, cash_floor and the year's unpaid tax to put down (not a percent of the price). minimum_down_payment is put down in any case. |
@@ -1742,7 +1742,7 @@ Sell a home: pay off the mortgage, realize the equity, tax the gain above the ex
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"sell_home"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the home. |
-| `selling_cost_pct` | number (optional) | percent (typically > 1) | — |  | Selling costs (configured default when unset). |
+| `selling_cost_pct` | number (optional) | percent (warns up to 0.25) | — |  | Selling costs (configured default when unset). |
 
 ## StartRentalEvent
 
@@ -1951,7 +1951,7 @@ Refinance a mortgage (``debt`` is the home's id) or a car or student loan: a new
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"refinance"` |  | **required** |  |  |
 | `debt` | string |  | **required** |  | Id of the home (its mortgage) or of the car / student loan. |
-| `rate_pct` | number (optional) | percent (typically > 1) | — |  | New APR. Unset for a mortgage: the economy's market mortgage rate in the event's month (rounded to a thousandth of a percent); a car or student loan needs one. |
+| `rate_pct` | number (optional) | percent (warns up to 0.25) | — |  | New APR. Unset for a mortgage: the economy's market mortgage rate in the event's month (rounded to a thousandth of a percent); a car or student loan needs one. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of a mortgage's new quoted rate. Semiannual quotes are converted to the monthly equivalent. Car and student loans use monthly. |
 | `term_years` | integer (optional) | years | — |  | New term in years. |
 | `term_months` | integer (optional) | months | — |  | New term in months. |
@@ -1975,7 +1975,7 @@ Renew a mortgage before the specified month's payment, with no new borrowing or 
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"renew_mortgage"` |  | **required** |  |  |
 | `home` | string |  | **required** |  | Id of the borrower's home with the mortgage. |
-| `rate_pct` | number | percent (typically > 1) | **required** |  | New quoted annual rate. |
+| `rate_pct` | number | percent (warns up to 0.25) | **required** |  | New quoted annual rate. |
 | `rate_compounding` | `"monthly"` \\| `"semiannual"` |  | `"monthly"` |  | Compounding of the quoted annual rate. |
 | `amortization_months` | integer (optional) | months | — |  | Number of new monthly payments. By default, keep the scheduled number of payments remaining. |
 | `prepayment_privilege` | [MortgagePrepaymentPrivilege](#mortgageprepaymentprivilege) \\| `"uncapped"` (optional) |  | — |  | New cap starting at zero usage. Omit to retain the existing cap, or use 'uncapped' to remove it. |

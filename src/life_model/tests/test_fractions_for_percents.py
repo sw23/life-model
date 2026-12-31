@@ -45,7 +45,8 @@ def _event(action: str, **fields) -> dict:
 #: By field: where it goes, what makes the item with a value, a fraction for it and the percent it stands for.
 CASES = {
     "schedule": ("spending", lambda v: {"schedule": [[50, v]]}, (0.8, 1, 1.2), (80, 100, 120, 5)),
-    "raises": ("jobs", lambda v: {"raises": [[2027, v]]}, (0.03, 0.2), (3, 0.5, 0, -10)),
+    "raises": ("jobs", lambda v: {"raises": [[2027, v]]}, (0.03, 0.2, 0.5, -0.1), (3, 0.6, 0, -10)),
+    "raise_pct": ("jobs", lambda v: {"raise_pct": v}, (0.02, 0.25), (2, 0.5, 0.3, 0)),
     "bonus_pct": ("jobs", lambda v: {"bonus_pct": v}, (0.15,), (15, 1)),
     "bonus_range_pct": ("jobs", lambda v: {"bonus_pct": 10, "bonus_range_pct": [0, v]}, (1, 1.5), (100, 150)),
     "match_pct": (
@@ -57,14 +58,14 @@ CASES = {
     "up_to_pay_pct": (
         "accounts",
         lambda v: {"kind": "401k", "job": "job", "match_tiers": [{"match_pct": 100, "up_to_pay_pct": v}]},
-        (0.06,),
-        (6, 1),
+        (0.06, 0.1),
+        (6, 1, 0.5),
     ),
     "fixed income": (
         "accounts",
         lambda v: {"kind": "fixed_income", "instrument": "cd", "face": 1000, "rate_pct": v},
-        (0.04,),
-        (4, 0.5, 0.1, 0),
+        (0.04, 0.095),
+        (4, 0.5, 0.125, 0.1, 0),
     ),
     "pay_pct": ("contribution_plans", lambda v: {"account": "ira", "pay_pct": v}, (0.1,), (10, 1)),
     "fill_bracket_pct": ("roth_conversion", lambda v: {"fill_bracket_pct": v}, (0.22,), (22,)),
@@ -86,8 +87,38 @@ CASES = {
         (0.012,),
         (1.2, 0.3, 0.1),
     ),
-    "change_pct": ("events", lambda v: _event("change_spending", change_pct=v), (-0.2, 0.1), (-20, 10)),
-    "selling_cost_pct": ("events", lambda v: _event("sell_home", home="home", selling_cost_pct=v), (0.06,), (6, 0)),
+    "the growth of a bill": (
+        "housing",
+        lambda v: {**HOME, "expenses": {"hoa_monthly": 100, "hoa_growth_pct": v}},
+        (0.03,),
+        (3, 0.5, 0),
+    ),
+    "a cap on an assessment": (
+        "housing",
+        lambda v: {**HOME, "expenses": {"property_tax_pct": 1, "assessment_growth_cap_pct": v}},
+        (0.02,),
+        (2, 0.5),
+    ),
+    "the rate of a loan": (
+        "debts",
+        lambda v: {"kind": "car", "original_amount": 9000, "rate_pct": v, "term_months": 60, "origination": "2025-12"},
+        (0.05, 0.2),
+        (5, 0.9, 0.5, 0),
+    ),
+    "the rate of a card": (
+        "debts",
+        lambda v: {"kind": "credit_card", "credit_limit": 9000, "rate_pct": v},
+        (0.18, 0.36),
+        (18, 0.99, 0),
+    ),
+    "growth_pct": ("accounts", lambda v: {**IRA, "id": "more", "growth_pct": v}, (0.07,), (7, 0.5, 0, -20)),
+    "a spending cut": ("events", lambda v: _event("change_spending", change_pct=v), (-0.2, 0.1, -0.5), (-20, 10)),
+    "selling_cost_pct": (
+        "events",
+        lambda v: _event("sell_home", home="home", selling_cost_pct=v),
+        (0.06,),
+        (6, 0.9, 0),
+    ),
     "equity_mean_pct": (
         "economy",
         lambda v: {"mode": "stochastic", "stochastic": {"equity_mean_pct": v}},
@@ -97,8 +128,14 @@ CASES = {
     "a path": (
         "economy",
         lambda v: {"mode": "path", "paths": {"equity_return_pct": {2026: 0, 2027: v}}},
-        (0.07, -0.3),
+        (0.07, -0.3, -0.5),
         (7, -30, 0),
+    ),
+    "low inflation": (
+        "economy",
+        lambda v: {"mode": "path", "paths": {"inflation_pct": {2026: v, 2027: 2 * v}}},
+        (0.02,),
+        (0.4, 2),
     ),
 }
 
@@ -145,9 +182,17 @@ class TestFractionsForPercents(unittest.TestCase):
         )
 
     def test_the_warning_can_be_accepted(self):
-        data = _with("jobs", {"raises": [[2027, 0.2]]})
-        data["meta"]["accepted_warnings"] = ["fraction_percent"]
-        self.assertEqual(_fractions(data), [])
+        """Everywhere, or where the small percent is meant: another one still warns."""
+        data = _with("jobs", {"raises": [[2027, 0.2], [2028, 3], [2029, 0.4]]})
+        first, second = "people[0].jobs[0].raises[0][1]", "people[0].jobs[0].raises[2][1]"
+        for accepted, left in (
+            ([], [first, second]),
+            (["fraction_percent"], []),
+            ([f"fraction_percent@{first}"], [second]),
+        ):
+            data["meta"]["accepted_warnings"] = accepted
+            with self.subTest(accepted=accepted):
+                self.assertEqual(_fractions(data), left)
 
 
 #: The percent fields without the warning: rates that are often this small, and the parts of a whole that must add up to 100.

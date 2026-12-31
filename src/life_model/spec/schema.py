@@ -89,8 +89,10 @@ def spec_field(
         typical_above_one: For percents whose real-world values are normally above 1 (growth, contribution, interest
             rates): a value between -1 and 1, other than 0, triggers a warning that it looks like a fraction.
         fraction_up_to: The same with another limit (inclusive), for a percent that is normally much more than 1 (a
-            share of something, 1: the value 1 can be meant as all of it; a multiple, 2) or can well be less (a
-            property tax, 0.05).
+            share of something, 1: the value 1 can be meant as all of it; a multiple, 2) or can well be less. A yearly
+            growth or a loan's rate is above 0.25 when it is a percent, small ones included (0.5% a year), and below when it
+            is a fraction (0.25 for 25%); a single year's raise and a home's appreciation, 0.5 (a fall of 0.3 for 30%); a
+            property tax, 0.05.
     """
     extra: dict[str, Any] = {}
     if unit is not None:
@@ -264,11 +266,13 @@ class Meta(SpecModel):
         "country's currency (USD). An unknown code is an error.",
         core="LifeModel.reporting_currency",
     )
-    accepted_warnings: list[Annotated[str, Field(pattern=r"^[a-z_.]+$")]] | None = spec_field(
+    accepted_warnings: list[Annotated[str, Field(pattern=r"^[a-z_.]+(@\S+)?$")]] | None = spec_field(
         None,
         description="Validator warning codes the household keeps on purpose (e.g. [default_child_costs, "
-        "cash_not_invested]): the validator drops them, so they do not fail --checks strict. Record why with "
-        "the assumptions you report. Errors cannot be accepted, and a code that no warning has is an error.",
+        "cash_not_invested]): the validator drops them, so they do not fail --checks strict. code@path accepts the "
+        "warning of one place, by the path the validator shows, or with ids in it: "
+        "fraction_percent@people[alex].jobs[main].raise_pct. Record why with the assumptions you report. Errors cannot be "
+        "accepted, and a code that no warning has is an error.",
     )
 
     @field_validator("accepted_warnings")
@@ -293,19 +297,19 @@ class StochasticEconomy(SpecModel):
         description="Mean equity return: the average of single years. When your figure is a long-run compound growth "
         "rate, enter more: 8.2 for 7% a year at the packaged 15% volatility.",
         unit="percent",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     equity_vol_pct: NonNegativePercent | None = spec_field(
         None, description="Equity volatility.", unit="percent", typical_above_one=True
     )
     bond_mean_pct: Percent | None = spec_field(
-        None, description="Mean bond return.", unit="percent", typical_above_one=True
+        None, description="Mean bond return.", unit="percent", fraction_up_to=0.25
     )
     bond_vol_pct: NonNegativePercent | None = spec_field(
-        None, description="Bond volatility.", unit="percent", typical_above_one=True
+        None, description="Bond volatility.", unit="percent", fraction_up_to=0.25
     )
     inflation_mean_pct: Percent | None = spec_field(
-        None, description="Mean inflation.", unit="percent", typical_above_one=True
+        None, description="Mean inflation.", unit="percent", fraction_up_to=0.25
     )
     inflation_vol_pct: NonNegativePercent | None = spec_field(
         None, description="Inflation volatility.", unit="percent", fraction_up_to=0.05
@@ -317,13 +321,13 @@ class StochasticEconomy(SpecModel):
         None, description="Cash yield volatility.", unit="percent", fraction_up_to=0.05
     )
     home_appreciation_mean_pct: Percent | None = spec_field(
-        None, description="Mean home appreciation.", unit="percent", typical_above_one=True
+        None, description="Mean home appreciation.", unit="percent", fraction_up_to=0.5
     )
     home_appreciation_vol_pct: NonNegativePercent | None = spec_field(
         None, description="Home appreciation volatility.", unit="percent", typical_above_one=True
     )
     wage_growth_mean_pct: Percent | None = spec_field(
-        None, description="Mean wage growth.", unit="percent", typical_above_one=True
+        None, description="Mean wage growth.", unit="percent", fraction_up_to=0.25
     )
     wage_growth_vol_pct: NonNegativePercent | None = spec_field(
         None, description="Wage growth volatility.", unit="percent", fraction_up_to=0.05
@@ -361,22 +365,22 @@ class _EconomySeries(SpecModel):
         description="'fixed' constants every year, 'path' per-year overrides, 'stochastic' seeded random draws.",
     )
     inflation_pct: Percent | None = spec_field(
-        None, description="Annual inflation.", unit="percent", typical_above_one=True
+        None, description="Annual inflation.", unit="percent", fraction_up_to=0.25
     )
     wage_growth_pct: Percent | None = spec_field(
-        None, description="Annual wage growth.", unit="percent", typical_above_one=True
+        None, description="Annual wage growth.", unit="percent", fraction_up_to=0.25
     )
     equity_return_pct: Percent | None = spec_field(
-        None, description="Annual equity return.", unit="percent", typical_above_one=True
+        None, description="Annual equity return.", unit="percent", fraction_up_to=0.5
     )
     bond_return_pct: Percent | None = spec_field(
-        None, description="Annual bond return.", unit="percent", typical_above_one=True
+        None, description="Annual bond return.", unit="percent", fraction_up_to=0.25
     )
     cash_yield_pct: Percent | None = spec_field(
         None, description="Annual cash yield.", unit="percent", fraction_up_to=0.05
     )
     home_appreciation_pct: Percent | None = spec_field(
-        None, description="Annual home appreciation.", unit="percent", typical_above_one=True
+        None, description="Annual home appreciation.", unit="percent", fraction_up_to=0.5
     )
     paths: dict[EconomyRate, dict[int, float]] | None = spec_field(
         None,
@@ -549,7 +553,7 @@ class SpendingCategory(SpecModel):
         description="Annual growth; 'economy' follows inflation.",
         unit="percent",
         core="SpendingLine.growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     essential: bool = spec_field(
         True, description="Essential (vs discretionary) spending.", core="SpendingLine.essential"
@@ -589,7 +593,7 @@ class Spending(SpecModel):
         "rises (the validator warns).",
         unit="percent",
         core="Spending.yearly_increase",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     categories: dict[str, SpendingCategory] | None = spec_field(
         None,
@@ -834,7 +838,7 @@ class StockPlan(SpecModel):
         description="Yearly growth of the refresher value.",
         unit="percent",
         core="StockPlan.refresher_growth_percent",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     vesting_schedule_pct: list[NonNegativePercent] | None = spec_field(
         None,
@@ -859,7 +863,7 @@ class StockPlan(SpecModel):
         description="Company stock growth; 'economy' follows the equity return.",
         unit="percent",
         core="StockPlan.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     existing_grants: list[StockGrant] | None = spec_field(
         None,
@@ -936,7 +940,7 @@ class Job(SpecModel):
         "rises (the validator warns).",
         unit="percent",
         core="Salary.yearly_increase",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     bonus_pct: NonNegativePercent = spec_field(
         0.0,
@@ -984,7 +988,7 @@ class Job(SpecModel):
         description="(year, raise percent) pairs: the raise taking effect in each listed year (raise_pct applies to "
         "the others).",
         core="Salary.raises",
-        fraction_up_to=0.25,
+        fraction_up_to=0.5,
     )
     payroll: Payroll | None = spec_field(None, description="Pre-tax payroll deductions.", core="Job.payroll")
     remote_from: list[str] | None = spec_field(
@@ -1042,7 +1046,7 @@ class MatchTier(SpecModel):
         description="Employer dollars per 100 deferred.", unit="percent", fraction_up_to=2
     )
     up_to_pay_pct: NonNegativePercent = spec_field(
-        description="Width of the tier, percent of pay.", unit="percent", typical_above_one=True
+        description="Width of the tier, percent of pay.", unit="percent", fraction_up_to=0.25
     )
 
 
@@ -1149,7 +1153,7 @@ class FixedIncomeAccount(SpecModel):
         description="A CD's APR, a Treasury's coupon, an I bond's fixed rate, or a fund's distribution yield.",
         unit="percent",
         core="FixedIncomeHolding.rate_pct",
-        fraction_up_to=0.09,
+        fraction_up_to=0.099,
     )
     maturity: YearMonth | None = spec_field(
         None,
@@ -1254,7 +1258,7 @@ class BrokerageAccount(SpecModel):
         description="Total annual return; 'economy' follows the equity return (and varies under stochastic runs).",
         unit="percent",
         core="BrokerageAccount.growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     dividend_yield_pct: NonNegativePercent | None = spec_field(
         None,
@@ -1342,7 +1346,7 @@ class Job401k(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="Job401kAccount.growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     match_tiers: list[MatchTier] | None = spec_field(
         None,
@@ -1421,7 +1425,7 @@ class TraditionalIRA(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="TraditionalIRA.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
@@ -1458,7 +1462,7 @@ class RothIRA(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="RothIRA.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
@@ -1512,7 +1516,7 @@ class HealthSavingsAccount(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="HealthSavingsAccount.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     employer_contribution_annual: NonNegativeMoney | None = spec_field(
         None,
@@ -1576,7 +1580,7 @@ class Plan529(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="Plan529.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None, description="Annual limit override.", unit="money/year", core="Plan529.annual_contribution_limit"
@@ -1646,7 +1650,7 @@ class InheritedPretaxAccount(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="InheritedPretaxAccount.growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
@@ -1685,7 +1689,7 @@ class InheritedRothAccount(SpecModel):
         description="Annual return; 'economy' follows the equity return.",
         unit="percent",
         core="InheritedRothAccount.growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
@@ -1825,7 +1829,7 @@ class Pension(SpecModel):
         description="Interest rate for the lump sum's present value (configured default when unset).",
         unit="percent",
         core="Pension.lump_sum_rate_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     rollover_account: Identifier | None = spec_field(
         None,
@@ -1876,7 +1880,7 @@ class Annuity(SpecModel):
         description="Crediting rate; defaults to the configured rate.",
         unit="percent",
         core="Annuity.interest_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     payout_type: Literal["life_only", "life_with_period_certain", "joint_and_survivor", "lump_sum"] = spec_field(
         "life_only",
@@ -1912,7 +1916,7 @@ class Annuity(SpecModel):
         description="Surrender charge rate.",
         unit="percent",
         core="Annuity.surrender_charge_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     joint_annuitant: Identifier | None = spec_field(
         None, description="Person id of the second life (joint_and_survivor).", core="Annuity.joint_annuitant"
@@ -2005,7 +2009,7 @@ class DonorAdvisedFund(SpecModel):
     name: str = spec_field("DAF", description="Fund name.", core="DonorAdvisedFund.fund_name")
     balance: NonNegativeMoney = spec_field(0.0, description="Balance.", unit="money", core="DonorAdvisedFund.balance")
     growth_pct: Percent = spec_field(
-        7.0, description="Annual return.", unit="percent", core="DonorAdvisedFund.growth_rate", typical_above_one=True
+        7.0, description="Annual return.", unit="percent", core="DonorAdvisedFund.growth_rate", fraction_up_to=0.25
     )
     management_fee_pct: NonNegativePercent = spec_field(
         0.6, description="Annual fee.", unit="percent", core="DonorAdvisedFund.management_fee"
@@ -2040,7 +2044,7 @@ class Trust(SpecModel):
         description="Annual return; 'economy' follows the asset class.",
         unit="percent",
         core="Trust.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     asset_class: AssetClass = spec_field("equity", description="Asset class. " + _MARKET_DESC, core="Trust.asset_class")
 
@@ -2084,7 +2088,7 @@ class RegisteredAccount(SpecModel):
         description="Annual return; 'economy' follows the asset class's return in the account currency's market.",
         unit="percent",
         core="RegisteredAccount.growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
@@ -2145,7 +2149,7 @@ class _LoanTerms(SpecModel):
         core="Loan.principal",
     )
     rate_pct: NonNegativePercent = spec_field(
-        description="APR.", unit="percent", core="Loan.yearly_interest_rate", typical_above_one=True
+        description="APR.", unit="percent", core="Loan.yearly_interest_rate", fraction_up_to=0.25
     )
     term_years: int | None = spec_field(
         None,
@@ -2278,14 +2282,14 @@ class CreditCard(SpecModel):
         description="APR (configured default when unset).",
         unit="percent",
         core="CreditCard.yearly_interest_rate",
-        typical_above_one=True,
+        fraction_up_to=0.5,
     )
     minimum_payment_pct: NonNegativePercent | None = spec_field(
         None,
         description="Minimum payment, percent of balance.",
         unit="percent",
         core="CreditCard.minimum_payment_percent",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     card_type: Literal["visa", "mastercard", "american_express", "discover", "store_card"] | None = spec_field(
         None, description="Card network.", core="CreditCard.card_type"
@@ -2327,7 +2331,7 @@ class HomeEquityLine(SpecModel):
         0.0, description="Current balance.", unit="money", core="HomeEquityLine.balance"
     )
     rate_pct: NonNegativePercent = spec_field(
-        description="APR.", unit="percent", core="HomeEquityLine.yearly_interest_rate", typical_above_one=True
+        description="APR.", unit="percent", core="HomeEquityLine.yearly_interest_rate", fraction_up_to=0.25
     )
     improvement_balance: NonNegativeMoney = spec_field(
         0.0,
@@ -2377,9 +2381,7 @@ class BridgeLine(SpecModel):
         multiple_of=0.01,
         allow_inf_nan=False,
     )
-    rate_pct: NonNegativePercent = spec_field(
-        description="Annual interest rate.", unit="percent", typical_above_one=True
-    )
+    rate_pct: NonNegativePercent = spec_field(description="Annual interest rate.", unit="percent", fraction_up_to=0.25)
     interest_mode: BridgeInterestMode = spec_field(
         "simple",
         description=(
@@ -2466,7 +2468,7 @@ class OriginalSchedule(SpecModel):
 
     original_amount: NonNegativeMoney = spec_field(description="Amount borrowed.", unit="money")
     rate_pct: NonNegativePercent = spec_field(
-        description="Annual rate on a monthly compounding basis.", unit="percent", typical_above_one=True
+        description="Annual rate on a monthly compounding basis.", unit="percent", fraction_up_to=0.25
     )
     payment_monthly: NonNegativeMoney = spec_field(description="Scheduled principal and interest.", unit="money/month")
     term_months: int = spec_field(description="Full term.", unit="month", ge=0)
@@ -2635,7 +2637,7 @@ class HomeExpenses(SpecModel):
         description="Yearly growth of property_tax_annual; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.property_tax_growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     assessed_value: NonNegativeMoney | None = spec_field(
         None,
@@ -2648,7 +2650,7 @@ class HomeExpenses(SpecModel):
         description="Cap on the assessed value's yearly growth (e.g. 2 for California).",
         unit="percent",
         core="HomeExpenses.assessment_growth_cap_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     insurance_annual: NonNegativeMoney | None = spec_field(
         None,
@@ -2661,7 +2663,7 @@ class HomeExpenses(SpecModel):
         description="Yearly growth of insurance_annual; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.insurance_growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     maintenance_annual: NonNegativeMoney = spec_field(
         0.0, description="Maintenance.", unit="money/year", core="HomeExpenses.maintenance_amount"
@@ -2671,7 +2673,7 @@ class HomeExpenses(SpecModel):
         description="Yearly increase of maintenance; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.maintenance_increase",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     improvement_annual: NonNegativeMoney = spec_field(
         0.0,
@@ -2684,7 +2686,7 @@ class HomeExpenses(SpecModel):
         description="Yearly increase of improvements; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.improvement_increase",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     hoa_monthly: NonNegativeMoney = spec_field(
         0.0,
@@ -2697,7 +2699,7 @@ class HomeExpenses(SpecModel):
         description="Yearly increase of HOA dues; 'economy' follows inflation.",
         unit="percent",
         core="HomeExpenses.hoa_increase",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
 
 
@@ -2723,7 +2725,7 @@ class Home(SpecModel):
         description="Yearly appreciation; 'economy' follows home appreciation.",
         unit="percent",
         core="Home.value_yearly_increase",
-        typical_above_one=True,
+        fraction_up_to=0.5,
     )
     mortgage: Mortgage | None = spec_field(None, description="The mortgage, if any.")
     expenses: HomeExpenses = spec_field(description="Recurring ownership costs.")
@@ -2802,7 +2804,7 @@ class Rental(SpecModel):
         "when it is left unset).",
         unit="percent",
         core="Apartment.yearly_increase",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     kept_by_heir: bool = spec_field(
         False,
@@ -2848,21 +2850,21 @@ class LifeInsurance(SpecModel):
         description="Yearly premium increase for premium_schedule 'yearly_increase'.",
         unit="percent",
         core="LifeInsurance.premium_increase_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     cash_value_growth_pct: Percent | None = spec_field(
         None,
         description="Whole-life cash value growth.",
         unit="percent",
         core="LifeInsurance.cash_value_growth_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     loan_interest_pct: NonNegativePercent | None = spec_field(
         None,
         description="Policy loan interest.",
         unit="percent",
         core="LifeInsurance.loan_interest_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     max_missed_payments: int | None = spec_field(
         None, description="Missed payments before lapse.", core="LifeInsurance.max_missed_payments", ge=0
@@ -2961,7 +2963,7 @@ class InsurancePolicy(SpecModel):
         description="Yearly premium increase (configured default when unset).",
         unit="percent",
         core="Insurance.premium_increase_rate",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     max_claims_per_year: int | None = spec_field(
         None, description="Claims allowed per year.", core="Insurance.max_claims_per_year", ge=0
@@ -3058,7 +3060,7 @@ class LongTermCareInsurance(InsurancePolicy):
         "percent a year, compounded.",
         unit="percent",
         core="LongTermCareCoverage.benefit_growth_pct",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     lifetime_benefit_max: NonNegativeMoney | None = spec_field(
         None,
@@ -3631,7 +3633,7 @@ class SelfEmployment(SpecModel):
         0.0,
         description="Yearly growth of the receipts; 'economy' follows wage growth.",
         unit="percent",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     sstb: bool = spec_field(
         False, description="A specified service trade or business (§199A(d)(2)).", core="BusinessProfit.sstb"
@@ -4051,7 +4053,7 @@ class HomeCashFunding(SpecModel):
     minimum_down_payment: ClosingMoney = spec_field(description="Minimum cash down payment.", unit="money")
     mortgage_limit: ClosingMoney = spec_field(description="Maximum financing available at closing.", unit="money")
     rate_pct: NonNegativePercent = spec_field(
-        description="Mortgage APR for the new loan.", unit="percent", typical_above_one=True
+        description="Mortgage APR for the new loan.", unit="percent", fraction_up_to=0.25
     )
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly", description="Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent)."
@@ -4133,7 +4135,7 @@ class SellHomeEvent(EventBase):
     action: Literal["sell_home"]
     home: Identifier = spec_field(description="Id of the home.")
     selling_cost_pct: NonNegativePercent | None = spec_field(
-        None, description="Selling costs (configured default when unset).", unit="percent", typical_above_one=True
+        None, description="Selling costs (configured default when unset).", unit="percent", fraction_up_to=0.25
     )
 
 
@@ -4341,7 +4343,7 @@ class RefinanceEvent(EventBase):
         description="New APR. Unset for a mortgage: the economy's market mortgage rate in the event's month "
         "(rounded to a thousandth of a percent); a car or student loan needs one.",
         unit="percent",
-        typical_above_one=True,
+        fraction_up_to=0.25,
     )
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly",
@@ -4390,7 +4392,7 @@ class MortgageRenewalEvent(EventBase):
     at: At = spec_field(description="Effective month as YYYY-MM or {year, month, day: 1}.")
     home: Identifier = spec_field(description="Id of the borrower's home with the mortgage.")
     rate_pct: NonNegativePercent = spec_field(
-        description="New quoted annual rate.", unit="percent", typical_above_one=True
+        description="New quoted annual rate.", unit="percent", fraction_up_to=0.25
     )
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly", description="Compounding of the quoted annual rate."
