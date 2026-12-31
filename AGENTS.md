@@ -200,7 +200,8 @@ match looks harmless, ask the owner.
   (`TaxResult.taxed_by_source`) and re-sourced income, each system's source tax by the months a system taxes the
   person's worldwide income. The U.S. side is `countries/us/cross_border.py`: the U.S. view of a person's income
   (`IncomeLedger.view`, installed only in a model with more than one country), `USReturnAbroad` on a return (Form
-  1116, Form 2555, FDAP tax), and the U.S. elections of the spec's `tax_elections`. See
+  1116, Form 2555, FDAP tax), a U.S. person's foreign funds marked to market lot by lot (`countries/us/foreign_funds.py`; the marks are in
+  `TaxLot.country_records`, the spec's in `accounts[].lots[].us`), and the U.S. elections of the spec's `tax_elections`. See
   [docs/moving-between-countries.md](docs/moving-between-countries.md).
 - **Country profiles.** Per-person state that belongs to one country lives in `person.profile(cc)`, a
   `CountryProfile` made by the pack's `Country.profile_factory` when the country first connects to the person

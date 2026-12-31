@@ -4,8 +4,9 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
 from bisect import insort
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 from ..base_classes import Investment
 from ..jurisdiction import Jurisdiction
@@ -34,6 +35,21 @@ class TaxLot:
     #: The security the lot is a holding of (its account's ``security``; None: the account's own fund). A tax system
     #: that pools identical property across a person's accounts keys its pools by it.
     security: str | None = None
+    #: The month ``cost_basis`` is a value of, for a lot whose basis moved to its value at a death: the exchange rate of its cost
+    #: is that month's (None: the month acquired).
+    valued: tuple[int, int] | None = field(default=None, repr=False, compare=False)
+    #: The part of what the lot was at first that is still in it: a sale or a gift of a part takes as much of it as of the value.
+    kept: float = field(default=1.0, repr=False, compare=False)
+    #: The country blocks of the spec's lot (``SpecFragment.item_blocks``), by country code.
+    country_blocks: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    #: What the tax systems keep with the lot, by country code. It is replaced, never changed in place, so a copy of the lot
+    #: keeps what there was at its time.
+    country_records: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+    def part(self, value: float) -> "TaxLot":
+        """The part of the lot worth ``value``, as a lot of its own. The lot itself is as before."""
+        share = value / self.value if self.value > 0 else 1.0
+        return replace(self, value=value, cost_basis=self.cost_basis * share, kept=self.kept * share)
 
     @property
     def gain(self) -> float:
@@ -46,6 +62,19 @@ class TaxLot:
 
 
 @dataclass(frozen=True)
+class LotSale:
+    """A sale out of a taxable account, on the income ledger of each owner with their ``share`` of it
+    (``IncomeLedger.lot_sales``): what a tax system needs to figure the gain lot by lot."""
+
+    account: Any
+    #: The year and month of the sale.
+    month: tuple[int, int]
+    share: float
+    #: What was sold of each lot, at the sale (:meth:`TaxLot.part`), and whether the gain on it is long-term.
+    lots: tuple[tuple[TaxLot, bool], ...]
+
+
+@dataclass(frozen=True)
 class Lot:
     """An opening tax lot from a brokerage statement: its market value, its cost basis and
     when it was acquired (``"YYYY-MM"``, a year meaning January of it, or None for the first simulated
@@ -54,6 +83,8 @@ class Lot:
     value: float
     cost_basis: float
     acquired: "int | str | None" = None
+    #: What each country's part of the spec says of the lot, by country code (:attr:`TaxLot.country_blocks`).
+    country_blocks: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self):
         if self.value < 0 or self.cost_basis < 0:
@@ -204,9 +235,11 @@ class BrokerageAccount(Investment):
         #: The tax lots, earliest acquired first: the order a sale takes them in.
         self.lots: list[TaxLot] = []
         if lots is not None:
-            for value, basis, year, month in opening:
+            for given, (value, basis, year, month) in zip(lots, opening, strict=True):
                 if value > 0:
-                    self._add_lot(self._lot(value, basis, year, month))
+                    lot = self._lot(value, basis, year, month)
+                    lot.country_blocks = getattr(given, "country_blocks", {})
+                    self._add_lot(lot)
         elif balance > 0:
             self._add_lot(self._lot(balance, balance))
         self.joint_owner = joint_owner
@@ -402,12 +435,24 @@ class BrokerageAccount(Investment):
         Returns:
             float: Amount actually withdrawn.
         """
+        if self.model.multi_country:
+            self.note_sale(amount)
         withdrawn, long_term_gain, short_term_gain = self.sell(amount)
         if long_term_gain != 0:
             self.add_income(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term_gain, source="brokerage_sale")
         if short_term_gain != 0:
             self.add_income(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term_gain, source="brokerage_sale")
         return withdrawn
+
+    def note_sale(self, amount: float) -> None:
+        """Keep the lots that a sale of ``amount`` now takes from on the owners' income ledgers (a :class:`LotSale` each), before
+        the sale is made."""
+        taken = tuple(
+            (lot.part(take), self._is_long_term(lot)) for lot, take, _, _ in self._lots_taken(amount, self.lots)
+        )
+        if taken:
+            for owner, share in self.income_owners():
+                owner.income.add_lot_sale(LotSale(self, (self.model.year, self.model.month), share, taken))
 
     def sell(self, amount: float) -> tuple[float, float, float]:
         """Consume lots FIFO for ``amount`` without posting anything to the income ledger.
@@ -439,6 +484,7 @@ class BrokerageAccount(Investment):
                 long_term_gain += gain
             else:
                 short_term_gain += gain
+            lot.kept *= 1 - take / lot.value if lot.value > 0 else 0.0
             lot.value -= take
             lot.cost_basis -= basis_used
             remaining -= take
@@ -470,6 +516,7 @@ class BrokerageAccount(Investment):
                 break
             take = min(remaining, lot.value)
             lot.cost_basis -= lot.cost_basis * (take / lot.value)
+            lot.kept *= 1 - take / lot.value
             lot.value -= take
             remaining -= take
         self.lots = [lot for lot in self.lots if lot.value > 1e-9]
@@ -515,7 +562,9 @@ class BrokerageAccount(Investment):
                 left.append(lot)
             elif take < lot.value:
                 kept = 1 - take / lot.value
-                left.append(replace(lot, value=lot.value - take, cost_basis=lot.cost_basis * kept))
+                left.append(
+                    replace(lot, value=lot.value - take, cost_basis=lot.cost_basis * kept, kept=lot.kept * kept)
+                )
         return left
 
     def step_up_basis_at_death(self, fraction: float = 1.0) -> None:
@@ -526,6 +575,9 @@ class BrokerageAccount(Investment):
         long-term regardless of how long anyone actually held it, which the sentinel acquisition
         date below (twelve months ago) guarantees.
 
+        With more than one country each lot stays, with its value for its cost and the same date: a tax system may have a basis of
+        its own for each (:attr:`TaxLot.country_records`), and the exchange rate of the cost is this month's (:attr:`TaxLot.valued`).
+
         ``fraction`` < 1 steps up only the decedent's share of a joint account (half for spouses, §2040(b), unless it
         is community property): each lot's basis moves that fraction of the way to its value and keeps its date.
         """
@@ -533,6 +585,12 @@ class BrokerageAccount(Investment):
         if fraction < 1.0:
             for lot in self.lots:
                 lot.cost_basis += (lot.value - lot.cost_basis) * fraction
+            return
+        if self.model.multi_country:
+            for lot in self.lots:
+                lot.cost_basis, lot.valued = lot.value, (self.model.year, self.model.month)
+                lot.acquired_year, lot.acquired_month = self.model.year - 1, self.model.month
+                lot.country_blocks = {}
             return
         self.lots = []
         if self.balance > 0:

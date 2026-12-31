@@ -11,7 +11,8 @@
   basis that would have been determined under section 1014)". What it had risen since the last inclusion is the taker's, if they are
   a U.S. person.
 * §1291(e)(2): the basis is the value at the death, by §1014, when the decedent "was a nonresident alien at all times during his
-  holding period in the stock".
+  holding period in the stock". Not that of the half of a joint account that passes to the survivor: 26 CFR §1.1014-2(b)(2) leaves out
+  "property not situated in the United States acquired from a nonresident who is not a citizen of the United States".
 
 Everybody lives in Ontario, and a U.S. dollar is 1.4 Canadian ones.
 """
@@ -31,12 +32,12 @@ def household(
     heir: str = "spouse",
     end: int = 2028,
 ) -> dict:
-    """Pat, of the countries of ``late``, sells enough of the fund for ``sold`` in March 2027 and dies. Robin is of ``other``.
-    Both have the money they need besides."""
+    """Pat, of the countries of ``late``, sells enough of the fund for ``sold`` in March 2027 and dies. Robin is of ``other``, and has
+    the money they need, but for a spouse when there is something to sell the fund for."""
     spec = couple(late, other, *accounts, spending=0, end=end)
     pat, robin = spec["people"]
     pat["accounts"][0]["balance"] = 0
-    robin["accounts"][0]["balance"] = 1000000
+    robin["accounts"][0]["balance"] = 1000 if sold and heir == "spouse" else 1000000
     robin["accounts"][0]["interest_pct"] = 0
     spec["events"] = [{"action": "die", "person": "pat", "at": {"year": died[0], "month": died[1]}}]
     if sold:
@@ -63,8 +64,11 @@ def rise(model) -> float:
     return (account.balance + sold(model) - 100000) / 1.4
 
 
-def incomes(spec: dict) -> dict:
+def incomes(spec: dict, *, sells: bool = False) -> dict:
+    """The AGI of each U.S. return by person and year. ``sells``: and some of the fund is sold in March 2027."""
     model, result = ran(spec)
+    if sells and sold(model, 2027, 3) < 100000:
+        raise AssertionError(f"only {sold(model, 2027, 3):,.2f} of the fund was sold")
     return {key: one.agi for key, one in us_returns(model, result).items()}
 
 
@@ -80,20 +84,30 @@ class TestASaleBeforeTheDeath(unittest.TestCase):
             ("nobody", BOTH),
         ):
             with self.subTest(heir=heir, other=other):
-                found = incomes(household(BOTH, other, fund(800000, 100000), sold=200000, heir=heir))
+                found = incomes(household(BOTH, other, fund(800000, 100000), sold=200000, heir=heir), sells=True)
                 self.assertAlmostEqual(found["pat", 2026], 500000, places=2)
                 self.assertEqual({key: agi for key, agi in found.items() if key[1] > 2026 and abs(agi) > 1}, {})
 
     def test_a_joint_fund(self):
-        """Titled to either of the two: each of them has half of all of it."""
+        """Titled to either of the two: each of them has half of all of it. When Robin is no U.S. person and dies, Pat has Robin's
+        half of what is left at its cost, and its rise in 2027."""
         for late in ("pat", "robin"):
             for other in (BOTH, CANADIAN):
                 with self.subTest(late=late, other=other):
                     spec = household(BOTH, other, fund(800000, 100000, joint=True), sold=200000)
                     spec["events"][-1]["person"] = late
-                    found = incomes(spec)
+                    model, result = ran(spec)
+                    self.assertGreater(sold(model, 2027, 3), 100000)
+                    found = {key: one.agi for key, one in us_returns(model, result).items()}
                     self.assertAlmostEqual(found["pat", 2026], 500000 if other == BOTH else 250000, places=2)
-                    self.assertEqual({key: agi for key, agi in found.items() if key[1] > 2026 and abs(agi) > 1}, {})
+                    later = {key: agi for key, agi in found.items() if key[1] > 2026 and abs(agi) > 1}
+                    if late == "robin" and other == CANADIAN:
+                        before = sum(sold(model, 2026, m) for m in range(1, 13)) + sum(
+                            sold(model, 2027, m) for m in range(1, 7)
+                        )
+                        # The fund is worth eight times its cost.
+                        self.assertAlmostEqual(later.pop(("pat", 2027)), (800000 - before) / 2 * 7 / 8 / 1.4, delta=1)
+                    self.assertEqual(later, {})
 
     def test_a_fund_that_grows(self):
         """All of the rise is on the returns of the two, once. The last return has what the part that was sold had risen in 2027:
@@ -126,8 +140,9 @@ class TestWhatTheTakerStartsFrom(unittest.TestCase):
         self.assertEqual({key: agi for key, agi in found.items() if key != ("pat", 2026) and abs(agi) > 1}, {})
 
     def test_what_a_nonresident_alien_leaves(self):
-        """Robin, the citizen, starts from the value at the death. Canada lets a spouse take over the cost."""
-        for accounts, share in (([fund(800000, 100000)], 0), ([fund(800000, 100000, joint=True)], 0.5)):
+        """Robin, the citizen, starts from the value at the death, but from the cost of Pat's half of a joint fund. Canada lets a
+        spouse take over the cost."""
+        for accounts, share in (([fund(800000, 100000)], 0), ([fund(800000, 100000, joint=True)], 1)):
             for died in ((2026, 6), (2027, 6)):
                 with self.subTest(joint=bool(share), died=died):
                     found = incomes(household(CANADIAN, BOTH, *accounts, died=died))

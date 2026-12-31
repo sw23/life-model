@@ -64,9 +64,15 @@ def _convert(account: Any, amount: float, currency: str, month: "YearMonth | Non
 
 
 def _acquired(account: Any, lot: Any) -> YearMonth:
-    """The month ``lot`` of ``account`` was acquired, or the run's first month for a lot acquired before it."""
+    """The month whose rate the cost of ``lot`` is read at: the one it was acquired in, or got its value for its cost in
+    (``TaxLot.valued``), or the run's first month for one from before it."""
     model = account.model
-    return max((lot.acquired_year, lot.acquired_month), (model.start_year, model.start_month))
+    return max(lot.valued or (lot.acquired_year, lot.acquired_month), (model.start_year, model.start_month))
+
+
+def lot_cost(account: Any, lot: Any, currency: str) -> float:
+    """The engine's basis of ``lot`` of ``account`` in ``currency``, at the rate of the month it is a value of."""
+    return _cost(account, lot, lot.cost_basis, currency)
 
 
 def _cost(account: Any, lot: Any, basis: float, currency: str) -> float:

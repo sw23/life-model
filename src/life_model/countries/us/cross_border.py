@@ -67,7 +67,8 @@ from ...cross_border import (
 )
 from ...tax.income import IncomeEntry, IncomeType
 from ...tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, TaxInputs
-from .income_rules import US_TAX_CURRENCY
+from . import foreign_funds
+from .income_rules import FUND_SALE_SOURCE, PFIC_SOURCE, US_TAX_CURRENCY
 from .profile import us_profile, us_record
 
 if TYPE_CHECKING:
@@ -168,7 +169,6 @@ US_FX_GAIN_RULE = FxGainRule(taxable=True, losses_deductible=False, per="transac
 #: (as ordinary income: the PFIC mark-to-market default), withdrawals free.
 US_FOREIGN_ACCOUNT_DEFAULT = ForeignAccountDefault()
 #: The income sources of the entries the U.S. adds for a U.S. person (all ordinary, in December).
-PFIC_SOURCE = "pfic_mark_to_market"
 GROWTH_SOURCE = "foreign_account_growth"
 FX_GAIN_SOURCE = "foreign_currency_loan_gain"
 #: The sources of the entries the U.S. adds at the year's end (booked in December).
@@ -178,7 +178,7 @@ _PASSIVE_ADDITIONS = YEAR_END_SOURCES
 _PFIC_TYPES = frozenset(
     {IncomeType.QUALIFIED_DIVIDEND, IncomeType.LONG_TERM_CAPITAL_GAIN, IncomeType.SHORT_TERM_CAPITAL_GAIN}
 )
-_PFIC_SOURCES = frozenset({"dividend", "brokerage_sale"})
+_PFIC_SOURCES = frozenset({"dividend", FUND_SALE_SOURCE})
 #: The election of the foreign earned income exclusion (Form 2555).
 FEIE_ELECTION = "foreign_earned_income_exclusion"
 #: The §6013(g)/(h) election to treat a non-resident alien spouse as a U.S. resident.
@@ -418,12 +418,19 @@ class USIncomeView:
         earned_abroad = 0.0
         us_person = self.us_person
         set_aside, rebooked = self.withdrawals() if us_person else (frozenset(), [])
+        sold_from: set[int] = set()
+        if us_person and person.income.lot_sales:
+            sold_from = {id(sale.account) for sale in person.income.lot_sales}
+            rebooked = [*rebooked, *foreign_funds.sold(person)]
         for entry in (*entries, *rebooked) if rebooked else entries:
             if not self.keeps(entry):
                 continue
             month = entry.month if entry.month is not None else person.model.month
             if us_person and entry.source_country not in (None, US):
-                if entry.source in set_aside and not any(entry is r for r in rebooked):
+                again = entry.source in set_aside or (
+                    entry.source == FUND_SALE_SOURCE and id(entry.origin) in sold_from
+                )
+                if again and not any(entry is r for r in rebooked):
                     continue  # booked again under the U.S. treatment
                 if entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
                     entry = replace(entry, income_type=IncomeType.ORDINARY)
@@ -552,7 +559,7 @@ class USIncomeView:
         U.S. person): their own, and half of one held jointly, whichever owner it is titled to."""
         person = self.person
         if person.is_deceased:
-            return []  # what the last return has of them is settled at the death (end_fund_at_death)
+            return []  # the last return has the sales alone (foreign_funds.leave)
         titled = person.brokerage_accounts
         accounts = person.model.registries.brokerage_accounts.get_all_items()
         joint = [a for a in accounts if a.joint_owner is person and not any(a is mine for mine in titled)]
@@ -561,30 +568,6 @@ class USIncomeView:
             for account in (*titled, *joint)
             if account.jurisdiction.country != US
         ]
-
-    @staticmethod
-    def unrealized(account: Any) -> float:
-        """The unrealized gain of a foreign fund ``account``, in dollars."""
-        from ...cross_border import LotBasis
-
-        if account.currency == US_TAX_CURRENCY:
-            return account.balance - account.cost_basis
-        value = account.model.fx.convert(account.balance, account.currency, US_TAX_CURRENCY)
-        return value - LotBasis(US_TAX_CURRENCY).cost(account)
-
-    def pfic_inclusion(self, account: Any, share: float = 1.0) -> float:
-        """The year's mark-to-market inclusion of the person's ``share`` of a foreign fund account (IRC §1296), in dollars:
-        the change in its unrealized gain since the last year's end (its value at this month's rate less its dollar
-        basis: each lot's cost at the rate of the month it was bought, the run's first month for a lot bought before the
-        run), a loss only up to the earlier inclusions not yet reversed. Its dividends and realized gains are ordinary
-        income too, so the year's total is the fund's return. The first one of somebody who took the fund over has what a U.S.
-        person left untaxed (:func:`end_fund_at_death`)."""
-        profile = us_profile(self.person)
-        change = self.unrealized(account) * share - profile.pfic_unrealized.get(account.unique_id, 0.0)
-        change += _left_untaxed(self.person.model).get(account.unique_id, 0.0)
-        if change < 0:
-            change = max(change, -profile.pfic_inclusions.get(account.unique_id, 0.0))
-        return change
 
     def fx_gains(self) -> "list[float]":
         """The year's exchange gains, in dollars, on repaying each of the person's loans in another currency
@@ -622,11 +605,9 @@ class USIncomeView:
         model = self.person.model
         added = []
         for account, share in self.foreign_brokerage():
-            inclusion = self.pfic_inclusion(account, share)
-            if inclusion:
-                added.append(_december(inclusion, PFIC_SOURCE, account.jurisdiction.country))
-        for country, amount in us_profile(self.person).pfic_sold_in_last_year:
-            added.append(_december(-amount, PFIC_SOURCE, country))
+            included = foreign_funds.inclusion(account, self.person, share)
+            if included:
+                added.append(_december(included, PFIC_SOURCE, account.jurisdiction.country))
         for account, source in self.foreign_accounts():
             if source != "default":
                 continue
@@ -641,17 +622,11 @@ class USIncomeView:
         return added
 
     def record(self) -> None:
-        """Write the settled year's foreign fund state: each fund's unrealized gain taxed so far and its net
-        inclusions."""
+        """Move the marks of the person's foreign funds by the settled year's inclusions."""
         if not self.us_person:
             return
-        profile = us_profile(self.person)
         for account, share in self.foreign_brokerage():
-            inclusion = self.pfic_inclusion(account, share)
-            key = account.unique_id
-            left = _left_untaxed(self.person.model).pop(key, 0.0)
-            profile.pfic_unrealized[key] = profile.pfic_unrealized.get(key, 0.0) + inclusion - left
-            profile.pfic_inclusions[key] = profile.pfic_inclusions.get(key, 0.0) + inclusion
+            foreign_funds.record(account, self.person, share)
         for account, source in self.foreign_accounts():
             if source == "treaty":
                 self.excluded_basis_share(account)
@@ -689,43 +664,6 @@ class USIncomeView:
         return US_NONRESIDENT.tax_on(self.fdap_entries(), self.person, self.person.model.year)
 
 
-def _left_untaxed(model: Any) -> dict[int, float]:
-    """What the foreign funds of U.S. persons who died had risen since the last inclusion, in dollars, by the account's
-    ``unique_id``, until the taker's first inclusion has it."""
-    return model.country_state(US).setdefault("pfic_left_untaxed", {})
-
-
-def end_fund_at_death(decedent: Any, account: Any, share: float) -> None:
-    """End the mark-to-market of the ``share`` of a foreign fund ``account`` that ``decedent``, a U.S. person, leaves, before its
-    basis moves to its value (once; nothing for any other account).
-
-    The last return has the gains of the year's sales less what was already included of what was sold: the part of the earlier
-    inclusions that the realized gain is of the realized and the unrealized gain (the engine's lots of an account rise alike). The
-    fund is not marked at the death. The rest of the adjusted basis is the taker's, unless the value is less (IRC §1296(i), 26 CFR
-    §1.1296-1(d)(4)): what the fund had risen since the last inclusion is in the first inclusion of a taker who is a U.S. person."""
-    model = decedent.model
-    profile, key = us_profile(decedent), account.unique_id
-    if key in profile.pfic_ended or account.jurisdiction.country == US or not hasattr(account, "lots"):
-        return
-    if not is_us_person(decedent, model.year, model.month):
-        return
-    profile.pfic_ended.add(key)
-    included = profile.pfic_unrealized.pop(key, 0.0)
-    realized = sum(
-        model.fx.convert(entry.amount, entry.currency, US_TAX_CURRENCY, when=(model.year, entry.month or model.month))
-        for entry in decedent.income.entries
-        if entry.origin is account and entry.income_type in _PFIC_TYPES and entry.source == "brokerage_sale"
-    )
-    unrealized = USIncomeView.unrealized(account) * share
-    whole = realized + unrealized
-    part = 0.0 if not realized else min(1.0, max(0.0, realized / whole)) if whole else 1.0
-    if included * part:
-        profile.pfic_sold_in_last_year.append((account.jurisdiction.country, included * part))
-    risen = unrealized - included * (1.0 - part)
-    if risen > 0:
-        _left_untaxed(model)[key] = risen
-
-
 def _december(amount: float, source: str, country: str) -> IncomeEntry:
     return IncomeEntry(
         IncomeType.ORDINARY, amount, source=source, month=12, currency=US_TAX_CURRENCY, source_country=country
@@ -738,7 +676,7 @@ def us_category(entry: IncomeEntry) -> str:
     loan's exchange gain) and a foreign fund's sale as capital gains."""
     if entry.source in _PASSIVE_ADDITIONS:
         return "dividends"
-    if entry.source == "brokerage_sale" and entry.income_type is IncomeType.ORDINARY:
+    if entry.source == FUND_SALE_SOURCE and entry.income_type is IncomeType.ORDINARY:
         return "capital_gains"
     return income_category(entry)
 
@@ -851,7 +789,8 @@ class USReturnAbroad:
                     if id(account) in funds:
                         for kind, gain in gains:
                             if gain:
-                                account.add_income(kind, gain, source="brokerage_sale")
+                                account.add_income(kind, gain, source=FUND_SALE_SOURCE)
+                        account.note_sale(amount)
                         held.append((account, account.lots, account.balance))
                         account.lots = account.lots_after(amount)
                         account.balance -= amount

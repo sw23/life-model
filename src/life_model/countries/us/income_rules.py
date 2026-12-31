@@ -41,9 +41,11 @@ __all__ = [
     "CAPITAL_LOSS_DEDUCTION_SOURCE",
     "CAPITAL_LOSS_NETTING_SOURCE",
     "EMPLOYER_HSA_MEMO",
+    "FUND_SALE_SOURCE",
     "NET_INVESTMENT_TYPES",
     "NON_TAXABLE_TYPES",
     "OTHER_UNTAXED_DISTRIBUTIONS",
+    "PFIC_SOURCE",
     "PREFERENTIAL_TYPES",
     "RETIREMENT_INCOME_TYPES",
     "RETURN_SOURCES",
@@ -128,6 +130,14 @@ NET_INVESTMENT_TYPES = frozenset(
     }
 )
 
+#: The income sources of a U.S. person's fund outside the U.S. (:mod:`~life_model.countries.us.foreign_funds`), all ordinary
+#: income: the year-end inclusion, its dividends and its sales. They are net investment income (26 CFR §1.1411-10(c)(2)(ii):
+#: "Amounts included in gross income under section 1296(a)(1) and amounts allowed as a deduction under section 1296(a)(2) are taken
+#: into account in determining net gain attributable to the disposition of property"; §1411(c)(1)(A)(i) and (iii) for the others).
+PFIC_SOURCE = "pfic_mark_to_market"
+FUND_SALE_SOURCE = "brokerage_sale"
+_FUND_SOURCES = frozenset({PFIC_SOURCE, FUND_SALE_SOURCE, "dividend"})
+
 #: Pre-tax retirement distributions and pensions: the base of a state's retirement-income exclusion.
 RETIREMENT_INCOME_TYPES = (IncomeType.PRETAX_DISTRIBUTION, IncomeType.PENSION)
 
@@ -151,10 +161,15 @@ def preferential_income(entries: "Iterable[IncomeEntry]") -> float:
 
 def net_investment_income(entries: "Iterable[IncomeEntry]", previewed_gains: float = 0.0) -> float:
     """Net investment income for the §1411 surtax base (never negative), less the net capital loss deducted against
-    other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1). ``previewed_gains`` are gains a sale
+    other income (Form 8960 line 5a; Treas. Reg. §1.1411-4(d)(3)(ii), Example 1), with the ordinary income and deductions of a U.S.
+    person's foreign funds (:data:`PFIC_SOURCE`). ``previewed_gains`` are gains a sale
     being sized would add: a loss already realized comes off them, as it will once the sale is made."""
     realized = sum(
-        e.amount for e in entries if e.income_type in NET_INVESTMENT_TYPES or e.source == CAPITAL_LOSS_DEDUCTION_SOURCE
+        e.amount
+        for e in entries
+        if e.income_type in NET_INVESTMENT_TYPES
+        or e.source == CAPITAL_LOSS_DEDUCTION_SOURCE
+        or (e.income_type is IncomeType.ORDINARY and e.source in _FUND_SOURCES)
     )
     return max(0.0, realized + previewed_gains)
 

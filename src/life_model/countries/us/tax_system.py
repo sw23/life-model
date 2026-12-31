@@ -599,16 +599,16 @@ class USTaxSystem(TaxSystemDefaults):
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """The last earnings test of the person's Social Security, and the repayment of what it finds overpaid
         (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`); the end of the interest
-        in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`); the end of
-        the mark-to-market of their foreign funds (:func:`~life_model.countries.us.cross_border.end_fund_at_death`; of joint
+        in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`); the U.S. basis
+        that the takers of their foreign funds go on from (:func:`~life_model.countries.us.foreign_funds.leave`; of joint
         ones, which have passed by now, in :meth:`basis_at_death`)."""
         from .tax.payments import end_penalty_at_death
 
         if person.model.multi_country:
-            from .cross_border import end_fund_at_death
+            from .foreign_funds import leave
 
             for account in person.brokerage_accounts:
-                end_fund_at_death(person, account, 1.0)
+                leave(person, account, 1.0)
         end_penalty_at_death(person, datetime.date(*month, 1))
         claim = person.public_pension("social_security")
         if claim is not None:
@@ -635,15 +635,16 @@ class USTaxSystem(TaxSystemDefaults):
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """IRC §1014: the basis of a taxable brokerage account, a bond fund and a home moves to its value at the death:
         half way for what spouses own jointly (§2040(b)), all the way for their community property (§1014(b)(6)). Other assets carry
-        nothing to step up."""
+        nothing to step up, and nor does a joint account abroad of a non-resident alien (§1014(b)(9), §2103;
+        :mod:`~life_model.countries.us.foreign_funds`, which has the U.S. basis of a U.S. person's foreign fund)."""
         from .estate import us_basis_at_death
 
-        if asset.model.multi_country and getattr(asset, "joint_owner", None) is not None:
-            from .cross_border import end_fund_at_death
+        if asset.model.multi_country and hasattr(asset, "lots"):
+            from .foreign_funds import leave
 
-            for owner in (asset.person, asset.joint_owner):
-                if owner.is_deceased:
-                    end_fund_at_death(owner, asset, share)
+            decedent = asset.person if asset.person.is_deceased else asset.joint_owner
+            if not leave(decedent, asset, share):
+                return None
         return us_basis_at_death(asset, share=share)
 
     def estate_tax(self, estate: Any) -> Any:
