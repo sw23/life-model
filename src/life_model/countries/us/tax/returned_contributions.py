@@ -219,17 +219,17 @@ def _returnable(member: "Person", ira: Any, excess: float) -> tuple[float, float
     return amount, rate * (before + amount) - income_before
 
 
-def conversions_after_contributions(entries: "list[Any]", labels: "set[str | None]") -> "set[str | None]":
-    """The labels of the accounts to which the IRAs with ``labels`` transferred money after a contribution to them, among a
-    year's ledger ``entries``."""
+def conversions_after_contributions(entries: "list[Any]", labels: "set[str]") -> "list[Any]":
+    """The transfers from the IRAs with ``labels`` that came after a contribution to them, among a year's ledger
+    ``entries``."""
     contributed: set[str | None] = set()
-    received: set[str | None] = set()
+    moved = []
     for entry in entries:
         if entry.kind == FlowKind.CONTRIBUTION.value and entry.to_account in labels:
             contributed.add(entry.to_account)
         elif entry.kind == FlowKind.TRANSFER.value and entry.from_account in contributed:
-            received.add(entry.to_account)
-    return received - {None}
+            moved.append(entry)
+    return moved
 
 
 def _pay_out(member: "Person", ira: Any, amount: float, income: float, cause: str) -> float:

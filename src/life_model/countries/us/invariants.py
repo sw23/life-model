@@ -67,8 +67,8 @@ def _over_compensation(
 
     * the year a run starts within, whose earlier pay the model does not know;
     * a return that excludes foreign earned income, which does not show the compensation left;
-    * those to traditional or to Roth IRAs of somebody who has nothing left in them, nor of the year's conversions from them
-      in a Roth IRA (there was nothing more to take out)."""
+    * those to traditional or to Roth IRAs of somebody who has nothing left in them, nor in a Roth IRA of what was converted
+      from them (there was nothing more to take out: :func:`_kept`)."""
     from .compensation import compensation_known
     from .cross_border import EXCLUSION_SOURCE
     from .tax.returned_contributions import EXCESS_TRADITIONAL_OVER_COMPENSATION, RETURNED_IRA_CONTRIBUTIONS
@@ -84,11 +84,10 @@ def _over_compensation(
     violations = []
     for r in ctx.returns:
         kept = sum(
-            sum(amount for _, amount in accounts) - returned.get((member, roth), 0.0)
+            _kept(ctx, accounts, returned.get((member, roth), 0.0))
             for member in r.member_ids
             if member in people
             for roth, accounts in paid_in.get(member, {}).items()
-            if _still_holds(ctx, [account for account, _ in accounts])
         )
         if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
             continue
@@ -108,26 +107,55 @@ def _over_compensation(
     return violations
 
 
-def _still_holds(ctx: YearContext, accounts: "list[Any]") -> bool:
-    """Whether the IRAs ``accounts`` that took the year's contributions have money left, an heir's inherited account
-    included, or a Roth IRA has some of what was converted from them after a contribution."""
+def _kept(ctx: YearContext, accounts: "list[tuple[Any, float]]", returned: float) -> float:
+    """What the IRAs ``accounts``, or whoever has their money, keep of the year's contributions to them, less those
+    ``returned``. While one of them has money at the year end, all of it; else at most what Roth IRAs still have of what was
+    converted from them after a contribution."""
     from ...ledger import account_label
     from .ira_year import money_of
-    from .tax.returned_contributions import conversions_after_contributions
-
-    if any(money_of(account).balance > MONEY_TOLERANCE for account in accounts):
-        return True
-    agents = ctx.agents_by_label()
-    converted_to = conversions_after_contributions(ctx.entries, {account_label(a) for a in accounts})
-    roths = [agents.get(label) for label in converted_to]
-    # After a loss the conversions can be more than what is left in the account.
-    return any(
-        roth is not None
-        and roth.balance > MONEY_TOLERANCE
-        and hasattr(roth, "conversions")
-        and roth.conversions.of_year(ctx.year) > MONEY_TOLERANCE
-        for roth in roths
+    from .tax.returned_contributions import (
+        EXCESS_TRADITIONAL_OVER_COMPENSATION,
+        conversions_after_contributions,
     )
+
+    kept = sum(amount for _, amount in accounts) - returned
+    lines = ctx.balances.closing.lines
+    if any(lines.get(account_label(money_of(account)), 0.0) > MONEY_TOLERANCE for account, _ in accounts):
+        return kept
+    moved = {entry.seq: entry.amount for entry in ctx.entries if entry.kind == FlowKind.TRANSFER.value}
+    noted = {seq: conversion for conversion in _conversions(ctx) for seq in conversion.transfers}
+    gave_back = {e.from_account for e in ctx.entries if e.cause == EXCESS_TRADITIONAL_OVER_COMPENSATION}
+    converted = 0.0
+    for entry in conversions_after_contributions(ctx.entries, {account_label(account) for account, _ in accounts}):
+        conversion = noted.get(entry.seq)
+        if conversion is None:
+            # A withdrawal, or a conversion of a year whose notes are gone: what a Roth IRA gave back is all that it could.
+            to_a_roth_ira = hasattr(ctx.agents_by_label().get(entry.to_account), "conversions")
+            converted += entry.amount if to_a_roth_ira and entry.to_account not in gave_back else 0.0
+            continue
+        left = conversion.lot.amount
+        if entry.to_account not in gave_back:
+            # The ledger does not show what the note counts as given back.
+            left += sum(moved.get(seq, 0.0) for seq in conversion.transfers) - conversion.amount
+        converted += min(entry.amount, left)
+    return min(kept, converted)
+
+
+def _conversions(ctx: YearContext) -> "list[Any]":
+    """The conversions to Roth IRAs that people's records note of the year: those of the last year that ended have it."""
+    from .profile import us_record
+
+    noted = []
+    for person in ctx.people().values():
+        record = us_record(person)
+        if record is None:
+            continue
+        year, of_year = record.last_ira_year or (None, None)
+        if person.is_deceased and person.death_period is not None:
+            year, of_year = person.death_period[0], record.ira_year
+        if of_year is not None and year == ctx.year:
+            noted += [d for d in of_year.distributions if d.transfers and d.lot is not None]
+    return noted
 
 
 def contribution_limits(ctx: YearContext) -> list[Violation]:
