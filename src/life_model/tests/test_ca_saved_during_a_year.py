@@ -209,6 +209,17 @@ class TestTheBenefits(SavedHouseholdCase):
 
 
 class TestThePensions(SavedHouseholdCase):
+    def test_work_while_the_pension_is_paid(self):
+        """The whole year's earnings give the post-retirement benefit of the next January (Canada Pension Plan s. 59.1), of an
+        employee's pay and of a business's profit."""
+        business = {"kind": "self_employed", "id": "shop", "business": "Bargain Ben", "net_profit_annual": 50_000}
+        for work in (job(60_000), business):
+            for entry in ({"statement_at_65_monthly": 900}, {"pension_paid_monthly": 700}):
+                pat = resident("Pat", "1962-06", jobs=[work], retire=68)
+                pat["public_pensions"] = [{"program": "ca_cpp", "claim_age": 60, **entry}]
+                with self.subTest(work=work.get("kind"), entry=list(entry)):
+                    self.assert_goes_on(in_canada(pat, end=2029), 1, 6, 11, 18)
+
     def test_the_years_lived_in_canada_count_once(self):
         """Old Age Security of somebody who has lived in Canada for 20.2 years by January 2026 is 20 fortieths when they
         claim in September, also when the household is saved in between: whole years only (Old Age Security Act s. 3(3))."""

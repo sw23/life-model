@@ -53,16 +53,16 @@ def _cpp(person: Any, given: Any) -> Any:
     from .spec_models import models
 
     standing, claim, year = CA_CPP.standing(person), person.public_pension(CA_CPP.program), person.model.year
-    survivor = round(CA_CPP.survivor_pension(person)[0], 2) or None
+    survivor = CA_CPP.survivor_pension(person)[0] or None
     if given is None and claim is None and survivor is None and not CA_CPP.record_for(person).entries:
         return None
     fields: dict[str, Any] = {"claim_age": None if claim is None else claim.claim_age}
     if CA_CPP._started(person) is not None:
-        fields["pension_paid_monthly"] = round(CA_CPP.benefit(claim), 2)
-        fields["post_retirement_paid_monthly"] = round(CA_CPP.post_retirement_benefits(claim), 2) or None
+        fields["pension_paid_monthly"] = CA_CPP.benefit(claim)
+        fields["post_retirement_paid_monthly"] = CA_CPP.post_retirement_benefits(claim) or None
     elif standing.statement_monthly is not None:
         grown = CA_CPP._average(person, year) / CA_CPP._average(person, person.model.start_year)
-        fields["statement_at_65_monthly"] = round(standing.statement_monthly * grown, 2)
+        fields["statement_at_65_monthly"] = standing.statement_monthly * grown
     elif (
         claim is not None or CA_CPP.record_for(person).entries
     ):  # (what somebody without an entry earned in the run too)

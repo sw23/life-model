@@ -22,12 +22,14 @@ from dataclasses import MISSING, dataclass, fields
 from typing import Any
 
 from ...account.rules import kind_for, room_state
+from ...tax.income import IncomeType
 from ...tax_system import ScheduledPayment, TaxResult
 from ...work.employer_pay import EmployerPay, EmployerPayment
 from .benefits import HousingPaid, housing_paid
-from .facts import Carryforwards
+from .facts import Carryforwards, year_law
 from .first_home import HALF_CENT
-from .payroll import CPP, CPP2, EI
+from .payroll import CPP, CPP2, EI, pensionable_months
+from .pensions import CA_CPP
 from .profile import CAPayments, CAProfile, Withheld, ca_profile
 from .returns import NO_PART, CAIncome, CAReturn, TaxPart
 from .spousal import contributed_by, unreported
@@ -72,7 +74,24 @@ def year_to_date(extract: Any) -> dict[str, Any]:
     found |= {"rent_paid": housing.rent, "property_tax_paid": housing.property_tax}
     found |= _plans(profile, year)
     said = {name: value for name, value in found.items() if value}
+    earned = CA_CPP.record_for(person).entry(year)
+    if abs((0.0 if earned is None else earned.amount) - _pensionable_so_far(person)) > HALF_CENT:
+        said["pensionable_earnings"] = 0.0 if earned is None else earned.amount
     return {"canada": said} if said else {}
+
+
+def _pensionable_so_far(person: Any) -> float:
+    """What the person's pay and profit of the year so far add to their CPP record: that of the months the plan applies to,
+    up to the year's highest maximum."""
+    model, record = person.model, CA_CPP.record_for(person)
+    law = year_law(person, model.year).payroll
+    months = pensionable_months(person.birth_year, person.birth_month, model.year, law)
+    earned = 0.0
+    for entry in person.income.entries:
+        amount = entry.fica_wages if entry.income_type is not IncomeType.SELF_EMPLOYMENT else entry.amount
+        if amount and entry.month in months and entry.source_country in (None, CA):
+            earned += amount * _rate(model, entry.currency or CAD, entry.month)
+    return max(0.0, earned if record.cap is None else min(earned, record.cap(model.year)))
 
 
 def _paid(extract: Any, payments: CAPayments) -> dict[str, Any]:
@@ -245,9 +264,15 @@ def resume(build: Any) -> None:
     if CA not in person.profiles:
         return
     _resume_accounts(person)
-    so_far = build.spec.year_to_date
-    so_far = None if so_far is None else getattr(so_far, "canada", None)
-    if so_far is not None and person.model.year_in_progress:
+    if not person.model.year_in_progress:
+        return
+    so_far = getattr(build.spec.year_to_date, "canada", None)
+    record, stated = CA_CPP.record_for(person), getattr(so_far, "pensionable_earnings", None)
+    if record.entry(person.model.year) is None and (
+        earned := _pensionable_so_far(person) if stated is None else stated
+    ):
+        record.add(earned, person.model.year)
+    if so_far is not None:
         _resume_year(build, so_far)
 
 

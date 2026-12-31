@@ -14,8 +14,8 @@ from ..spec.validate import validate_spec
 
 #: Columns of a balance at the year's end: the others are the year's flows, of which a loaded household has a part.
 BALANCES = ("Balance", "Value", "Equity", "Net Worth", "Debt", "Principal", "Unvested")
-#: What two runs of the same money may differ by: a saved amount is written to the cent.
-CLOSE = 0.05
+#: What two runs of the same money may differ by.
+CLOSE = 0.005
 
 
 def person(name: str, birth: str, accounts=(), *, spend: float = 30_000, retire: int = 65, **fields: Any) -> dict:

@@ -532,6 +532,7 @@ def models() -> CASpecModels:
             "income_tax_withheld",
             "instalments",
             "pay",
+            "pensionable_earnings",
             "lump_sums",
             "capital_gains",
             "rent_paid",
@@ -553,6 +554,13 @@ def models() -> CASpecModels:
             None, description="Tax paid in instalments for the year so far.", unit="money"
         )
         pay: list[CanadaPay] | None = s.spec_field(None, description="Pay and contributions, by employer.")
+        pensionable_earnings: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Earnings of the year so far for the Canada Pension Plan, where a year of earnings_history does not say "
+            "it: somebody who works while the pension is paid gets a post-retirement benefit for them next January. Unset: the "
+            "person's wages and business profit of the year so far.",
+            unit="money",
+        )
         lump_sums: dict[s.Identifier, s.NonNegativeMoney] | None = s.spec_field(
             None,
             description="Lump sums paid by a pension so far, by the id of its account: the rate withheld from the next one goes "

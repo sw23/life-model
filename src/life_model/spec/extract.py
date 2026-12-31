@@ -208,7 +208,7 @@ class _Extractor:
             factor = medical_inflation_factor(self.model, self.start)
         else:
             factor = self.model.economy.cumulative_inflation(self.start)
-        return amount if factor == 1.0 else round(amount * factor, 2)
+        return amount if factor == 1.0 else amount * factor
 
     def child(self, child, referenced_id: str | None) -> s.Child:
         """``child``, with the yearly costs that were entered in today's money."""
@@ -1104,10 +1104,7 @@ class _Extractor:
                     vesting_schedule_pct=cast(list[float], _pcts(grant.schedule)),
                     unvested_value=None
                     if abs(price - grant.price_index_at_grant) < 1e-12
-                    else round(
-                        grant.value_at_grant * grant.unvested_fraction * price / grant.price_index_at_grant,
-                        2,
-                    ),
+                    else grant.value_at_grant * grant.unvested_fraction * price / grant.price_index_at_grant,
                 )
             )
         # The refreshers still to come, counted from the start of the saved household.

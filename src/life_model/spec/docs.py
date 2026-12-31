@@ -73,7 +73,7 @@ Canada the household's `canada` block), and the claims and clocks under way. Amo
 in, with the growth since the start, and the model's own cost tables keep theirs (`economy.cost_tables_year`). A household saved
 part-way through a year goes on with the year: its `year_to_date` blocks say what the months before the save were, so the year's
 return, limits and yearly payments are the whole year's. The loaded household then has the future of the run it was saved from,
-to the cent of the amounts written, but for the following. A save warns of those marked with a star when the household has them:
+but for the following. A save warns of those marked with a star when the household has them:
 
 - random draws: a stochastic economy or exchange rate, deaths and long-term care draw anew after the save, also with the same seed;
 - the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\\*. Those of

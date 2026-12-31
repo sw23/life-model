@@ -49,7 +49,7 @@ Canada the household's `canada` block), and the claims and clocks under way. Amo
 in, with the growth since the start, and the model's own cost tables keep theirs (`economy.cost_tables_year`). A household saved
 part-way through a year goes on with the year: its `year_to_date` blocks say what the months before the save were, so the year's
 return, limits and yearly payments are the whole year's. The loaded household then has the future of the run it was saved from,
-to the cent of the amounts written, but for the following. A save warns of those marked with a star when the household has them:
+but for the following. A save warns of those marked with a star when the household has them:
 
 - random draws: a stochastic economy or exchange rate, deaths and long-term care draw anew after the save, also with the same seed;
 - the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\*. Those of
@@ -1960,6 +1960,7 @@ What the Canadian return and benefits of a year under way have of its months bef
 | `income_tax_withheld` | number (optional) | CAD | — |  | Income tax withheld from pay, pensions and withdrawals so far. |
 | `instalments` | number (optional) | CAD | — |  | Tax paid in instalments for the year so far. |
 | `pay` | list[[CanadaPay](#canadapay)] (optional) |  | — |  | Pay and contributions, by employer. |
+| `pensionable_earnings` | number (optional) | CAD | — |  | Earnings of the year so far for the Canada Pension Plan, where a year of earnings_history does not say it: somebody who works while the pension is paid gets a post-retirement benefit for them next January. Unset: the person's wages and business profit of the year so far. |
 | `lump_sums` | map[string → number] (optional) | CAD | — |  | Lump sums paid by a pension so far, by the id of its account: the rate withheld from the next one goes by them together. |
 | `capital_gains` | list[[CanadaGain](#canadagain)] (optional) |  | — |  | Capital gains and losses on holdings outside registered plans. |
 | `rent_paid` | number (optional) | CAD | — |  | Rent paid so far, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
