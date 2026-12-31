@@ -342,20 +342,53 @@ def _fraction_finding(path: str, value: float) -> Finding:
 # --- Spec validation -----------------------------------------------------------------------------
 
 
+#: How Pydantic names a type of a field that takes several (``constrained-float``, ``literal['economy']``).
+_TYPE_NAME = re.compile(
+    r"(constrained|function|lax|is|json)-|(literal|list|tuple|dict|union|nullable)\[|(int|float|str|bool|date|none)$"
+)
+
+
+def _of_kinds(name: Any) -> bool:
+    """Whether the items of the list ``name`` are of several models: Pydantic then puts the one it chose after the index."""
+    if name in ("debts", "giving", "housing", "insurance", "jobs"):
+        return True
+    unions = {
+        "accounts": s.Account,
+        "documents": s.Document,
+        "events": s.Event,
+        "public_pensions": s.PublicPension,
+        "tax_elections": s.Election,
+    }
+    return name in unions and not isinstance(unions[name], type)  # (the packs' models: one alone is no union)
+
+
+def _location(parts: tuple, in_file: bool) -> str:
+    """The path in the file of the schema error at Pydantic's ``parts``: without the model it chose for an item
+    (``accounts, 0, bank, balance``) or the type it tried for a field (``interest_pct, constrained-float``), which are not keys
+    of the file. ``in_file``: whether the last part is a key that the file has (an unknown one)."""
+    path = ""
+    for i, part in enumerate(parts):
+        if isinstance(part, int):
+            path += f"[{part}]"
+            continue
+        if not (in_file and i == len(parts) - 1):
+            if i > 1 and isinstance(parts[i - 1], int) and _of_kinds(parts[i - 2]):
+                continue
+            if parts[i - 1] == "account" and "add_account" in parts[:i] or (i == 0 and part in s.EVENT_ACTIONS):
+                continue
+            if _TYPE_NAME.match(part) or isinstance(getattr(s, part, None), type):
+                continue
+        path += f".{part}" if path else part
+    return path or "(root)"
+
+
 def _schema_findings(error: ValidationError) -> list[Finding]:
-    findings = []
-    for err in error.errors():
-        loc = ""
-        parts = err["loc"]
-        for i, part in enumerate(parts):
-            if part == "job" and i > 1 and parts[i - 2] == "jobs":
-                continue  # the tag of an item of jobs without a kind: not a field of the file
-            if isinstance(part, int):
-                loc += f"[{part}]"
-            else:
-                loc += f".{part}" if loc else str(part)
-        findings.append(Finding(ERROR, loc or "(root)", err["msg"], None, f"schema.{err['type']}"))
-    return findings
+    return [
+        Finding(
+            ERROR, _location(err["loc"], err["type"] == "extra_forbidden"), err["msg"], None, f"schema.{err['type']}"
+        )
+        for err in error.errors()
+    ]
 
 
 def duplicate_key(error: DuplicateKeyError) -> Finding:
@@ -1002,7 +1035,7 @@ class _SpecChecker:
 
         for i, p in enumerate(self.spec.people):
             claim(p.id, f"people[{i}].id")
-            for collection in ("jobs", "accounts", "debts", "housing", "insurance", "giving", "children"):
+            for collection in ("jobs", "accounts", "debts", "housing", "insurance", "giving", "children", "dependents"):
                 for j, item in enumerate(getattr(p, collection)):
                     claim(item.id, f"people[{i}].{collection}[{j}].id")
         for i, event in enumerate(self.spec.events):

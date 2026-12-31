@@ -116,7 +116,7 @@ class TestSpecErrors(unittest.TestCase):
         findings = validate_spec(data)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].level, ERROR)
-        self.assertEqual(findings[0].path, "people[0].accounts[0].bank.balance")
+        self.assertEqual(findings[0].path, "people[0].accounts[0].balance")
         self.assertTrue(findings[0].code.startswith("schema."))
         self.assertEqual(codes(validate_spec('{"meta": {}}'))[:1], ["schema.missing"])
 
@@ -124,7 +124,7 @@ class TestSpecErrors(unittest.TestCase):
         data = minimal()
         data["people"][0]["debts"] = [{"kind": "credit_card", "credit_limit": 1000, "balance": -1}]
         self.assertTrue(all(f.level == ERROR for f in validate_spec(data)))
-        self.assertIn("credit_card", validate_spec(data)[0].path)
+        self.assertEqual(validate_spec(data)[0].path, "people[0].debts[0].balance")
 
     def test_unknown_state(self):
         data = minimal(residency=[{"state": "ZZ"}])

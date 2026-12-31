@@ -139,7 +139,7 @@ class TestABusinessIsAJob(unittest.TestCase):
         data = minimal(jobs=[{"company": "Co", "salary_annual": 1, "salry": 2}, {**BUSINESS, "salary_annual": 2}])
         paths = [f.path for f in validate_spec(data)]
         self.assertIn("people[0].jobs[0].salry", paths)
-        self.assertIn("people[0].jobs[1].self_employed.salary_annual", paths)
+        self.assertIn("people[0].jobs[1].salary_annual", paths)
 
     def test_a_job_takes_a_country_and_a_currency(self):
         job = spec_of(minimal(jobs=[{"company": "Co", "salary_annual": 1, "country": "CA"}])).people[0].jobs[0]
