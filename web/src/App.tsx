@@ -437,7 +437,7 @@ export function App() {
 
       <Messages>
         {asking && (
-          <Message problem takesFocus={putOff === null} onClose={() => setPutOff(household)}>
+          <Message problem takesFocus={putOff === null} typing={draft} onClose={() => setPutOff(household)}>
             <p>
               Another tab has changed your household, so this page no longer saves it. Load the household from the other tab,
               or keep the one on this page in its place?
