@@ -94,6 +94,11 @@ class Debt(LifeModelAgent):
         self.stat_balance_history: list[float] = []
 
     @property
+    def stated_rate_pct(self) -> float:
+        """The yearly interest rate, percent."""
+        return self.yearly_interest_rate
+
+    @property
     def monthly_interest_rate(self) -> float:
         """Per-month interest rate as a fraction (6% a year is 0.005)."""
         return self.yearly_interest_rate / (100 * 12)

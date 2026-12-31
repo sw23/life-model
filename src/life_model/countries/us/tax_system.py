@@ -539,6 +539,13 @@ class USTaxSystem(TaxSystemDefaults):
         (:func:`~life_model.countries.us.regions.warn_if_mixed_states`)."""
         regions.warn_if_mixed_states(unit.members)
 
+    def part_of_joint_balance(self, person: Any, spouse: Any, result: TaxResult, balance: float) -> float | None:
+        """By the tax each spouse would owe on a separate return, less what each has paid (Treas. Reg. §20.2053-6(f);
+        :mod:`~life_model.countries.us.joint_return`)."""
+        from .joint_return import part_of_joint_balance
+
+        return part_of_joint_balance(person, spouse, result, balance)
+
     def pays_separately(self, person: Any, year: int) -> bool:
         """A married person whose U.S. filing election is not joint (married filing separately) keeps a separate
         waterfall from their spouse, when the U.S. taxes them as a resident or citizen this year (the election

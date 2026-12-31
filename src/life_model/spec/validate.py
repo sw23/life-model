@@ -3761,7 +3761,7 @@ def validate_model(model) -> list[Finding]:
     for person in people:
         path = ppath(person)
         at("model_person:start", person, path)
-        if not person.usable_bank_accounts:
+        if not person.bank_accounts and not person.joint_bank_accounts:
             add(
                 ERROR,
                 f"{path}.bank_accounts",

@@ -317,7 +317,7 @@ class TestAChargeAndARefundInOneCurrency(unittest.TestCase):
         Pension(ann, company="ZY Fund", vesting_years=0, benefit_annual=30_000, jurisdiction="ZY", currency="ZYD")
         rrsp = RegisteredAccount(bo, ZY_RRSP, balance=50_000, opening_room=0.0, growth_pct=0.0)
         model.step()
-        bo.receive_cash(rrsp.pay_out(12_000), kind=FlowKind.WITHDRAWAL, from_account=rrsp, cause="a draw")
+        ann.receive_cash(rrsp.pay_out(12_000), kind=FlowKind.WITHDRAWAL, from_account=rrsp, cause="a draw")
         _run(model)
         assert_conservation(model, monthly=True)
         self.assertEqual(model.invariant_violations, [])

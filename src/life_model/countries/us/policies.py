@@ -201,7 +201,7 @@ def convert_to_roth(
         converted = source.convert_pretax_to_roth(gross)
     else:
         if target is None:
-            target = person.roth_iras[0] if person.roth_iras else RothIRA(person)
+            target = model.registries.roth_iras.first(person) or RothIRA(person)
         converted = 0.0
         received = 0.0
         for ira in sources:

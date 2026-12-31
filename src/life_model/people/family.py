@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from ..model import LifeModel, LifeModelAgent
 from .country_profile import accepts_aliases
 from .payment_unit import DEFAULT_WITHDRAWAL_ORDER, PaymentUnit, validate_withdrawal_floors, validate_withdrawal_order
+from .shared_settlement import settle_month, settle_year
 
 
 class Family(LifeModelAgent):
@@ -129,16 +130,13 @@ class Family(LifeModelAgent):
         # payment unit pay the month's bills (spending, one-time expenses, carried debt).
         units = PaymentUnit.build(self)
         PaymentUnit.allocate_floor_budgets(units)
-        for unit in units:
-            unit.settle_month()
+        settle_month(units)
 
     def on_year_end(self):
-        # After December's bills: each payment unit settles the year's taxes, those that can still book a gain on another's
-        # return first.
+        # After December's bills: each payment unit settles the year's taxes.
         units = PaymentUnit.build(self)
         PaymentUnit.allocate_floor_budgets(units)
-        for unit in PaymentUnit.in_settlement_order(units):
-            unit.settle_year()
+        settle_year(units)
 
     def collect_stats(self):
         # Debt stat reflects the unpaid-bills carryover plus outstanding balances on registered

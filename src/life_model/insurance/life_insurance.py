@@ -8,6 +8,7 @@ from typing import ClassVar, cast
 from ..jurisdiction import Jurisdiction
 from ..ledger import FlowKind
 from ..model import Event, EventKind, LifeModel, LifeModelAgent, compound_interest
+from ..people.payment_unit import PaymentUnit
 from ..people.person import Person
 from ..situs import assign_situs
 from ..tax.income import IncomeType
@@ -258,8 +259,10 @@ class LifeInsurance(LifeModelAgent):
 
         An affordable premium goes through the tax unit's bill path (``spending.add_expense``), so it
         is paid with that month's bills like every other bill and can be funded by a retirement
-        withdrawal rather than lapsing a cash-poor retiree's policy. "Affordable" means
-        the household's settlement-drawable resources cover it. Otherwise a whole-life policy pays
+        withdrawal rather than lapsing a cash-poor retiree's policy. "Affordable" means that what the
+        waterfall can draw covers it (:meth:`PaymentUnit.drawable
+        <life_model.people.payment_unit.PaymentUnit.drawable>`: not what a withdrawal floor keeps, nor the money
+        of a spouse who pays separately). Otherwise a whole-life policy pays
         from cash value; failing that the premium is missed (nothing is partially paid) and the
         policy lapses after ``max_missed_payments`` misses.
         """
@@ -267,11 +270,8 @@ class LifeInsurance(LifeModelAgent):
             return False
 
         yearly_cost = self.yearly_premium
-        household = [self.person]
-        if self.person.spouse is not None and not self.person.spouse.is_deceased:
-            household.append(self.person.spouse)
         amount_paid = 0.0
-        if sum(member.spendable_resources for member in household) >= yearly_cost:
+        if PaymentUnit.drawable_by(self.person, self.currency) >= yearly_cost:
             self.person.spending.add_expense(yearly_cost, category="life_insurance_premium", currency=self.currency)
             amount_paid = yearly_cost
 
