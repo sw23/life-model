@@ -57,7 +57,7 @@ from ..currency import UnknownCurrencyError, format_amount, format_money, get_cu
 from ..health_system import coverage_gap_months
 from . import fragments
 from . import schema as s
-from .firing import ADDED, FiringOrder, account_targets, event_items, event_targets
+from .firing import ADDED, FiringOrder, account_targets, anchors, event_items, event_targets
 from .residence import (
     SpecResidence,
     ambiguous_region,
@@ -527,6 +527,8 @@ class _SpecChecker:
         self.person_index = {p.id: i for i, p in enumerate(spec.people)}
         #: The currency pairs already reported ``missing_fx_pair`` (each pair once).
         self.missing_pairs: set[frozenset[str]] = set()
+        #: The month of each event asked for (by its ``id()``), of :meth:`event_month`.
+        self._months: dict[int, int | None] = {}
 
     def error(self, path: str, message: str, fix: str | None = None, code: str = "invalid") -> None:
         self.findings.append(Finding(ERROR, path, message, fix, code))
@@ -3133,43 +3135,44 @@ class _SpecChecker:
             return int(person.birth.split("-")[0]) + age
         return self.start + (age - person.age)
 
-    def resolve(self, at: s.At, person_id: str, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
+    def resolve(self, at: s.At, person_id: str, by_id: Mapping[str, s.EventBase]) -> int | None:
+        """The year of ``at`` for an event or a date of ``person_id`` (None: it does not resolve)."""
+        years, seen = 0, set()
+        while at.relative is not None:
+            anchor = by_id.get(at.relative.after)
+            if anchor is None or id(anchor) in seen:
+                return None
+            seen.add(id(anchor))
+            years += at.relative.years
+            at, person_id = anchor.at, anchor.person
         if at.year is not None:
-            return at.year
-        if at.age is not None:
-            person = self.people.get(at.person or person_id)
-            return None if person is None else self.year_at_age(person, at.age)
-        relative = cast(s.Relative, at.relative)
-        anchor = by_id.get(relative.after)
-        if anchor is None or relative.after in stack:
-            return None
-        base = self.resolve(anchor.at, anchor.person, by_id, (*stack, relative.after))
-        return None if base is None else base + relative.years
+            return at.year + years
+        person = self.people.get(at.person or person_id)
+        return None if person is None else self.year_at_age(person, cast(int, at.age)) + years
 
-    def event_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
+    def event_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """The month the compiler dates ``event`` in (None: the first simulated month of its year)."""
         from .events import is_build_time
 
-        month = self._stated_month(event, by_id, stack)
-        if month is None and is_build_time(event) and (person := self.people.get(event.person)) is not None:
-            year, birth = self.resolve(event.at, event.person, by_id), self._birth(person)[1]
-            if year is not None and (year, birth) > (self.start, self.start_month):
-                return birth
-        return month
+        if id(event) not in self._months:
+            month = None
+            for each in reversed([event, *anchors(event, by_id)]):  # each has its anchor's, without one of its own
+                if each.at.relative is None or each.at.month is not None:
+                    month = self._stated_month(each)
+                if month is None and is_build_time(each) and (person := self.people.get(each.person)) is not None:
+                    year, birth = self.resolve(each.at, each.person, by_id), self._birth(person)[1]
+                    if year is not None and (year, birth) > (self.start, self.start_month):
+                        month = birth
+                self._months[id(each)] = month
+        return self._months[id(event)]
 
-    def _stated_month(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple) -> int | None:
-        """``at.month``, the birth month for an age, or the anchor's month."""
+    def _stated_month(self, event: s.EventBase) -> int | None:
+        """``at.month``, or the birth month for an age."""
         at = event.at
-        if at.month is not None:
+        if at.month is not None or at.age is None:
             return at.month
-        if at.age is not None:
-            person = self.people.get(at.person or event.person)
-            return None if person is None or person.birth is None else int(person.birth.split("-")[1])
-        if at.relative is not None and at.relative.after not in stack:
-            anchor = by_id.get(at.relative.after)
-            if anchor is not None:
-                return self.event_month(anchor, by_id, (*stack, at.relative.after))
-        return None
+        person = self.people.get(at.person or event.person)
+        return None if person is None or person.birth is None else int(person.birth.split("-")[1])
 
     def claim_age(self, event: s.EventBase, year: int | None) -> float | None:
         """The exact age of the person of a claim ``event`` that resolves to ``year`` (whole without a month)."""
@@ -3188,16 +3191,16 @@ class _SpecChecker:
         years, months = divmod(round(age * 12), 12)
         return f"{years}" if months == 0 else f"{years} and {months} month{'s' if months > 1 else ''}"
 
-    def event_day(self, event: s.EventBase, by_id: Mapping[str, s.EventBase], stack: tuple = ()) -> int | None:
+    def event_day(self, event: s.EventBase, by_id: Mapping[str, s.EventBase]) -> int | None:
         """An explicit day, or the day of a relative anchor in the same year and month."""
-        at = event.at
-        if at.day is not None:
-            return at.day
-        relative = at.relative
-        if relative is not None and relative.years == 0 and relative.after not in stack:
-            anchor = by_id.get(relative.after)
-            if anchor is not None and self.event_month(anchor, by_id) == self.event_month(event, by_id):
-                return self.event_day(anchor, by_id, (*stack, relative.after))
+        month = self.event_month(event, by_id)
+        for each in (event, *anchors(event, by_id)):
+            if self.event_month(each, by_id) != month:
+                break
+            if each.at.relative is None or each.at.day is not None:
+                return each.at.day
+            if each.at.relative.years != 0:
+                break
         return None
 
     @functools.cached_property
@@ -3231,10 +3234,7 @@ class _SpecChecker:
         if isinstance(event, s.ConvertToRothEvent) and event.fill_bracket_pct is not None and month != 12:
             month, day = 12, 1  # (it waits for the year's income)
         due = month if month is not None else (self.start_month if year == self.start else 1)
-        depth, at, seen = 0, event.at, set()
-        while at.relative is not None and at.relative.after in by_id and at.relative.after not in seen:
-            seen.add(at.relative.after)
-            depth, at = depth + 1, by_id[at.relative.after].at
+        depth = len(anchors(event, by_id))
         when = (year, due, LIFE_EVENT_STAGES.index(ACTION_STAGES.get(event.action, "events")), day)
         position = self.positions[id(event)]
         if id(event) in self.live:

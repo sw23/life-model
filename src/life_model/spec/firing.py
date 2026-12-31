@@ -7,7 +7,7 @@
 (:mod:`life_model.spec.events`) and the validator read the same order here."""
 
 import functools
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, cast
 
 from .fragments import event_account_fields
@@ -30,10 +30,24 @@ from .schema import (
     StopContributionEvent,
 )
 
-__all__ = ["ADDED", "FiringOrder", "account_targets", "event_items", "event_targets"]
+__all__ = ["ADDED", "FiringOrder", "account_targets", "anchors", "event_items", "event_targets"]
 
 #: What the collections an event can add to hold.
 ADDED = {"housing": "home", "accounts": "account", "jobs": "job"}
+
+
+def anchors(event: Any, by_id: Mapping[str, Any]) -> list[Any]:
+    """The event that ``event`` is timed relative to, the one that this is relative to, and so on (none for an event with a date
+    of its own). A chain that goes round a circle ends where it would come back to one of its events, and one whose anchor
+    does not exist ends before it."""
+    chain, seen = [event], {id(event)}
+    while (relative := chain[-1].at.relative) is not None:
+        anchor = by_id.get(relative.after)
+        if anchor is None or id(anchor) in seen:
+            break
+        chain.append(anchor)
+        seen.add(id(anchor))
+    return chain[1:]
 
 
 def event_items(event: Any) -> list[tuple[str, Any]]:
