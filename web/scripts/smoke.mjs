@@ -15,6 +15,7 @@ import {
   keepWithoutRoom,
   leaveInEveryWay,
   openAnotherInTwoTabs,
+  openWhileAnotherSaves,
 } from "./smoke_saving.mjs";
 
 const APP = "http://localhost:4319/life-model/";
@@ -300,6 +301,7 @@ try {
   await editInTwoTabs(browser, APP);
   await compareInTwoTabs(browser, APP);
   await openAnotherInTwoTabs(browser, APP);
+  await openWhileAnotherSaves(browser, APP);
   await keepWithoutRoom(browser, APP);
   await finishOnNextVisit(browser, APP);
   await answerByKeyboard(browser, APP);
