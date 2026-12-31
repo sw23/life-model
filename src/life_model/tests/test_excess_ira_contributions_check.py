@@ -59,6 +59,39 @@ class TestWithoutCompensation(unittest.TestCase):
             self.model.run()
         self.assertEqual(self.found(), [(2026, 1_750)])
 
+    def test_in_two_iras(self):
+        """What was withdrawn from one IRA is not kept, whatever another one holds; what the other could return is."""
+        for returns, found in ((True, []), (False, [(2026, 6_875)])):
+            for converted in (0, 6_875, 40_000, 60_000):
+                with self.subTest(returns=returns, converted=converted):
+                    self.start(checks="off")
+                    self.at(1, lambda: self.new.contribute(625))
+                    self.at(1, lambda: self.old.contribute(6_875))
+                    self.at(5, lambda: self.alex.receive_cash(self.new.distribute(625), from_account=self.new))
+                    if converted:
+                        amount = converted
+                        self.at(
+                            6, lambda some=amount: convert_to_roth(self.alex, some, source=self.old, target=self.roth)
+                        )
+                    take_out = household.return_excess_traditional if returns else lambda *_: None
+                    with mock.patch.object(household, "return_excess_traditional", take_out):
+                        self.model.run()
+                    self.assertEqual(self.found(), found)
+
+    def test_in_two_iras_after_a_death(self):
+        """The spouse who has the two IRAs now empties one of them for the bills."""
+        self.start()
+        sam = Person(self.alex.family, "Sam", 45, 95, Spending(self.model, 0), state="TX")
+        BankAccount(sam, company="Bank", balance=0, interest_pct=0)
+        self.alex.get_married(sam)
+        self.at(1, lambda: self.new.contribute(625))
+        self.at(1, lambda: self.old.contribute(6_875))
+        self.at(3, self.alex.die)
+        self.at(5, lambda: sam.receive_cash(self.new.distribute(625), from_account=self.new))
+        self.model.run()
+        self.assertEqual((self.new.balance, round(self.old.balance, 2)), (0, 50_000))
+        self.assertEqual(self.found(), [])
+
     def test_after_later_years(self):
         for returns, found in ((True, []), (False, [(2026, 1_750)])):
             with self.subTest(returns=returns):

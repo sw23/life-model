@@ -23,6 +23,7 @@
 The last four run in that order after ``rmd_minimum``.
 """
 
+import math
 from typing import TYPE_CHECKING, Any
 
 from ...invariants import MONEY_TOLERANCE, Violation, YearContext, snapshots_at_year_start
@@ -84,15 +85,16 @@ def _over_compensation(
     if not compensation_known(ctx.model, ctx.year):
         return []
     people = ctx.people()
-    returned: dict[tuple[int | None, bool], float] = {}
+    returned: dict[tuple[int | None, bool], dict[str, float]] = {}
     for entry in ctx.entries:
         if entry.cause in RETURNED_IRA_CONTRIBUTIONS and entry.from_account is not None:
             key = entry.agent_id, entry.cause != EXCESS_TRADITIONAL_OVER_COMPENSATION
-            returned[key] = returned.get(key, 0.0) + entry.amount
+            by_account = returned.setdefault(key, {})
+            by_account[entry.from_account] = by_account.get(entry.from_account, 0.0) + entry.amount
     violations = []
     for r in ctx.returns:
         kept = sum(
-            _kept(ctx, accounts, returned.get((member, roth), 0.0))
+            _kept(ctx, accounts, returned.get((member, roth), {}))
             for member in r.member_ids
             if member in people
             for roth, accounts in paid_in.get(member, {}).items()
@@ -113,10 +115,10 @@ def _over_compensation(
     return violations
 
 
-def _kept(ctx: YearContext, accounts: "list[tuple[Any, float]]", returned: float) -> float:
+def _kept(ctx: YearContext, accounts: "list[tuple[Any, float]]", returned: "dict[str, float]") -> float:
     """What the IRAs ``accounts``, or whoever has their money, keep of the year's contributions to them, less those
-    ``returned``. While one of them has money at the year end, all of it; else at most what Roth IRAs still have of what was
-    converted from them after a contribution."""
+    ``returned`` (by the account they came out of). Of those to an IRA that has money at the year end, all; of those to an empty
+    one at most what Roth IRAs still have of what was converted from it after a contribution."""
     from ...ledger import account_label
     from .ira_year import money_of
     from .tax.returned_contributions import (
@@ -124,32 +126,55 @@ def _kept(ctx: YearContext, accounts: "list[tuple[Any, float]]", returned: float
         conversions_after_contributions,
     )
 
-    kept = sum(amount for _, amount in accounts) - returned
+    kept = sum(amount for _, amount in accounts) - sum(returned.values())
     lines = ctx.balances.closing.lines
-    held = {account_label(money_of(account)) for account, _ in accounts}
-    if any(lines.get(label, 0.0) > MONEY_TOLERANCE for label in held):
+    holders = {account_label(account): account_label(money_of(account)) for account, _ in accounts}
+    held = set(holders.values())
+    if all(lines.get(holder, 0.0) > MONEY_TOLERANCE for holder in held):
         return kept
+    in_money = 0.0
+    empty: dict[str | None, float] = {}  # what was put in each IRA that is empty now, less what came back from it
+    for account, amount in accounts:
+        label = account_label(account)
+        amount -= returned.get(holders[label], 0.0)
+        if lines.get(holders[label], 0.0) > MONEY_TOLERANCE:
+            in_money += amount
+        else:
+            empty[label] = max(0.0, amount)
     # Whether Roth IRAs, or what an heir has of them, gave something back.
     gave_back = any(e.cause == EXCESS_TRADITIONAL_OVER_COMPENSATION and e.from_account not in held for e in ctx.entries)
-    moved = {entry.seq: entry.amount for entry in ctx.entries if entry.kind == FlowKind.TRANSFER.value}
-    after = conversions_after_contributions(ctx.entries, {account_label(account) for account, _ in accounts})
-    left = {entry.seq: entry for entry in after}
+    moved = {entry.seq: entry for entry in ctx.entries if entry.kind == FlowKind.TRANSFER.value}
+    after = {entry.seq: entry for entry in conversions_after_contributions(ctx.entries, set(holders))}
     converted = 0.0
+
+    def contributed(entries: "list[Any]", most: float) -> float:
+        """At most ``most`` of the contributions that ``entries`` moved out of the empty IRAs, which are counted once."""
+        found = 0.0
+        for entry in entries:
+            part = min(most - found, entry.amount, empty.get(entry.from_account, 0.0))
+            if part > 0:
+                empty[entry.from_account] -= part
+                found += part
+        return found
+
     for conversion in _conversions(ctx):
-        came = sum(left.pop(seq).amount for seq in conversion.transfers if seq in left)
+        transfers = [moved[seq] for seq in conversion.transfers if seq in moved]
+        came = [after.pop(entry.seq) for entry in transfers if entry.seq in after]
         if not came:
             continue
         # What the note counts as given back, if the ledger shows any of it, was of the contributions.
-        returned_from_it = sum(moved.get(seq, 0.0) for seq in conversion.transfers) - conversion.amount
+        returned_from_it = sum(entry.amount for entry in transfers) - conversion.amount
+        total = sum(entry.amount for entry in came)
         if gave_back:
-            converted += max(0.0, min(came - returned_from_it, conversion.lot.amount))
+            in_money -= returned_from_it - contributed(came, returned_from_it)
+            converted += contributed(came, max(0.0, min(total - returned_from_it, conversion.lot.amount)))
         else:
-            converted += min(came, conversion.lot.amount + returned_from_it)
+            converted += contributed(came, min(total, conversion.lot.amount + returned_from_it))
     if not gave_back:
         # Those of a year whose notes are gone, all of which could have been given back, and no withdrawals.
         roths = {label for label, agent in ctx.agents_by_label().items() if hasattr(agent, "conversions")}
-        converted += sum(entry.amount for entry in left.values() if entry.to_account in roths)
-    return min(kept, converted)
+        converted += contributed([entry for entry in after.values() if entry.to_account in roths], math.inf)
+    return min(kept, max(0.0, in_money) + converted)
 
 
 def _conversions(ctx: YearContext) -> "list[Any]":
