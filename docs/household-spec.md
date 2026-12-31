@@ -44,31 +44,27 @@ the event dated that month in the spec. `die` and `divorce` cannot be applied li
 refused once the claim has started or when it would start before that month.
 
 **Saving a household during a run.** `spec_from_model(model)` writes the household as it is then: its balances, loans,
-jobs, policies and the events still to come. Amounts are in the money of the year it is saved in, with the growth since the
-start: a child's costs, medical costs, insurance premiums, a statement's Social Security or CPP. The spec has no field for the
-following, so a household that is saved and loaded goes on without them, and nothing warns about it:
+jobs, policies and the events still to come, what earlier tax returns leave for later ones (`tax_history`, `tax_balances`, in
+Canada the household's `canada` block), and the claims and clocks under way. Amounts are in the money of the year it is saved
+in, with the growth since the start, and the model's own cost tables keep theirs (`economy.cost_tables_year`). A household saved
+part-way through a year goes on with the year: its `year_to_date` blocks say what the months before the save were, so the year's
+return, limits and yearly payments are the whole year's. The loaded household then has the future of the run it was saved from,
+to the cent of the amounts written, but for the following. A save warns of those marked with a star when the household has them:
 
-- what earlier returns carry forward: capital losses, net operating losses, the losses of a qualified business, charitable
-  gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
-  and minimum tax);
-- the balance due or the refund of last year's return, until it is settled in April;
-- what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
-  of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
-  credit and the estate tax exemption used by gifts;
-- for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
-  home of the loaded household counts as the main one since its purchase. That the main home was sold in the last year is
-  not kept either, so a home bought after the load does not take its place;
-- the growth of costs that go by the model's own tables, which start again at their start-year level: a child's costs before
-  the age of 6, medical costs by age (`medical_costs: true`), long-term care, funeral costs, and Medicare premiums and
-  Medicaid limits after the last published year. Amounts entered in their place keep their growth;
-- how long an insurance policy other than life insurance has run: its premium stays level for the first year after loading.
-  An age-banded life insurance premium is the one at issue for that year;
-- the wages and prices of a year between the last published one and the save: Social Security from an earnings record goes by the
-  published trend of wages for them, and a stochastic economy draws new rates for the years after the save;
-- beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
-  and 529 plans are written.
+- random draws: a stochastic economy or exchange rate, deaths and long-term care draw anew after the save, also with the same seed;
+- the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\*. Those of
+  life insurance, trusts and 529 plans are written;
+- the foreign tax credit carried to other years\*, and a second country's own record of what an investment cost;
+- a student loan somebody inherited counts as their own\*;
+- after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor; and in the year of
+  the death, what the person had paid on a home or a loan that passed to somebody other than their spouse is on the heir's
+  return\*;
+- in Canada: an RRSP contribution above the room of an earlier year that is still to be deducted; the parts of a CPP pension that
+  is paid with a survivor's pension, which are figured again from what is paid; that a marriage was made in the run (a couple's
+  homes then share the years before it too); the children and the child care of somebody who died earlier in the year without a
+  spouse; and the history of an FHSA or of the Home Buyers' Plan of somebody with no registered account left\*.
 
-In Python they can be set again on the people of the loaded model (`person.capital_loss_carryforward`, for example).
+In Python a beneficiary can be set again on the loaded model.
 
 ## Event actions
 
@@ -86,7 +82,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
-- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `people[].year_to_date.withheld`, `people[].year_to_date.additional_medicare_withheld`, `people[].year_to_date.estimated_payments`, `people[].year_to_date.estimated_agi`, `people[].year_to_date.elective_deferrals`, `people[].year_to_date.roth_conversions`, `people[].year_to_date.hsa_reimbursed`, `people[].year_to_date.qualified_charitable_distributions`, `estimated_payments`.
+- Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `people[].tax_history`, `people[].year_to_date.withheld`, `people[].year_to_date.additional_medicare_withheld`, `people[].year_to_date.estimated_payments`, `people[].year_to_date.estimated_agi`, `people[].year_to_date.elective_deferrals`, `people[].year_to_date.roth_conversions`, `people[].year_to_date.hsa_reimbursed`, `people[].year_to_date.education_kept_for_credit`, `people[].year_to_date.qualified_charitable_distributions`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
 - Tax elections (`tax_elections`): `foreign_earned_income_exclusion`, `nonresident_spouse_as_resident`, `married_filing_separately`.
@@ -265,6 +261,7 @@ Builds: `Person`.
 | `giving` | list[[Donation](#donation)] |  | [] |  | Charitable giving. |
 | `children` | list[[Child](#child)] |  | [] |  | Child dependents. |
 | `dependents` | list[[Dependent](#dependent)] |  | [] |  | Dependents other than children (e.g. a supported parent). |
+| `main_home_sold_in` | string (optional) |  | — | `Person.main_home_sold_in` | The month (YYYY-MM) the person's main home was sold, in the year before the start: a home bought within a year of it takes its place as the main one. |
 | `tax_balances` | list[[TaxBalance](#taxbalance)] (optional) |  | — | `Person.tax_balances` | The balance due or the refund of the last return, by country, for a start before it is settled. |
 | `tax_history` | [TaxHistory](#taxhistory) (optional) |  | — | `USProfile` | What the person's earlier U.S. returns leave for later ones: income that later rules look back at, losses and credits carried forward. |
 | `contribution_plans` | list[[ContributionPlan](#contributionplan)] (optional) |  | — | `ContributionPlan` | Recurring contributions (person.add_contribution_plan). |
@@ -712,6 +709,17 @@ The year of a traditional IRA before the start: its contributions, required mini
 | `contributed` | number (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
 | `basis_at_year_start` | number (optional) | USD | — | `Form8606Basis.at_year_start` | The nondeductible basis at the start of the year (Form 8606 line 2); default: today's. |
 | `basis_recovered` | number (optional) | USD | — | `Form8606Basis.recovered` | The part of the year's distributions and conversions that was basis (line 13). |
+| `by_month` | [IraByMonth](#irabymonth) (optional) |  | — | `TaxAdvantagedAccount.moved_before` | Its months, for a contribution that is returned. |
+
+## IraByMonth
+
+What an IRA took in and paid out in each month of the year before the start: a contribution over the year's limit is returned in December with what it earned since it went in.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `contributed` | map[integer → number] (optional) | USD | — |  | Contributions. |
+| `earned` | map[integer → number] (optional) | USD | — |  | Growth, interest and dividends. |
+| `withdrawn` | map[integer → number] (optional) | USD | — |  | Withdrawals and conversions. |
 
 ## RothIRA
 
@@ -733,7 +741,7 @@ Builds: `RothIRA`.
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
-| `year_to_date` | [ContributedYearToDate](#contributedyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has gone into an account this year before the start. |
+| `year_to_date` | [RothIraYearToDate](#rothirayeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has gone into a Roth IRA this year before the start. |
 
 ## RothConversionLot
 
@@ -747,13 +755,14 @@ Builds: `ConversionLot`.
 | `amount` | number | USD | **required** | `ConversionLot.amount` | What is left of it in the account. |
 | `taxable` | number (optional) | USD | — | `ConversionLot.taxable` | The part of amount that was taxed when it was converted (Form 8606 line 18). Unset: all of it. |
 
-## ContributedYearToDate
+## RothIraYearToDate
 
-What has gone into an account this year before the start.
+What has gone into a Roth IRA this year before the start.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `contributed` | number (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
+| `by_month` | [IraByMonth](#irabymonth) (optional) |  | — | `TaxAdvantagedAccount.moved_before` | Its months, for a contribution that is returned. |
 
 ## HealthSavingsAccount
 
@@ -810,6 +819,14 @@ Builds: `Plan529`.
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `year_to_date` | [ContributedYearToDate](#contributedyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has gone into an account this year before the start. |
+
+## ContributedYearToDate
+
+What has gone into an account this year before the start.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `contributed` | number (optional) | USD | — | `TaxAdvantagedAccount.contributions_ytd` | Contributed for this year so far, which its limit counts. |
 
 ## InheritedPretaxAccount
 
@@ -1207,6 +1224,7 @@ Builds: `Home`.
 | `joint` | boolean |  | `True` | `Home.joint` | While this person is married, the home belongs to both spouses, whichever of them lists it: half of its cost basis moves to its value when either dies. False: it is this person's alone; all of the basis moves at their death, none at the spouse's. An unmarried owner's home moves whole either way. On separate U.S. returns each spouse has half of the gain on a sale of a joint home; its costs are paid, and deducted, by the spouse who lists it. |
 | `community_property` | boolean (optional) |  | — | `Home.community_property` | Whether a joint home is community property: the whole basis moves at the first death, not half. Unset: true when the couple lived in one of the nine community property states (see a brokerage account's community_property) at the start, or when they bought it in the run. Set it for a home in another state than the one they lived in. |
 | `inherited_from` | `"late_spouse"` \\| `"other"` (optional) |  | — | `Home.inherited_from` | Who left this person the home at their death. In the U.S. a gain on it is then long-term, however soon it is sold. 'other': somebody other than a spouse; purchase_year is the month of that death, cost_basis the value then, and joint: false says that it is not a spouse's too. 'late_spouse': a spouse whose own it was, or with whom it was community property; purchase_year stays the month it was bought (a joint home that was not community property leaves this unset). A household saved during a run has it. Unset: this person bought the home. |
+| `main_since` | string (optional) |  | — | `Person.main_homes` | The month (YYYY-MM) since when this home is the owner's main one, for one that was a second home before. In the U.S. the exclusion of a gain needs two years of that, and leaves out the part of the time before. Unset: the main home (the first one) has been that since it was bought. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this home; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the home's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 | `year_to_date` | [HomeYearToDate](#homeyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid on a home this year before the start. |
@@ -1585,6 +1603,7 @@ What a person has paid for their health this year before the start.
 | `medical_costs` | map[string → number] (optional) | money | — | `MedicalCosts.costs_by_currency` | Out-of-pocket medical costs, by currency (ISO 4217). |
 | `gross_medical_costs` | number (optional) | money | — | `MedicalCosts.gross_costs_ytd` | Medical costs before a health policy's cost sharing, which its deductible and out-of-pocket maximum count. |
 | `costs_under_policy` | number (optional) | money | — | `MedicalCosts.oop_ytd` | The person's share of them under a policy with cost sharing. |
+| `final_medical_costs` | map[string → number] (optional) | money | — | `MedicalCosts.final_cost` | For somebody who died this year (relationships.final_returns): the medical costs of the end of life that their estate paid, by currency (ISO 4217). |
 | `care_months` | map[integer → number] (optional) | money | — | `LongTermCare.year_so_far` | What the person was charged for each long-term care month of the year, by its number over every episode (healthcare.care.months_so_far is the last one): claimed against an ltc policy in December. |
 | `care_costs` | map[string → number] (optional) | money | — | `LongTermCare.costs_by_currency` | Long-term care costs, by currency (ISO 4217). |
 | `care_paid_by_program` | number (optional) | money | — | `LongTermCare.program_paid_this_year` | What a means-tested program (Medicaid) paid for long-term care. |
@@ -1711,6 +1730,7 @@ What a person's earlier U.S. returns leave for later ones: amounts carried forwa
 | `estate_exemption_used` | number (optional) | USD | — | `USProfile.estate_exemption_used` | The part of the estate tax exemption that taxable gifts have used (Form 709). |
 | `last_excluded_home_sale` | string (optional) |  | — | `USProfile.last_excluded_home_sale` | The month (YYYY-MM) of the last sale of a home whose gain was excluded: another one's is not for two years. |
 | `january_estimate` | number (optional) | USD | — | `USProfile.estimated_q4` | For a start in January: last year's fourth estimated tax installment, paid that month. |
+| `american_opportunity_years` | map[string → integer] (optional) | years | — | `StudentRecord.aotc_years_claimed` | In how many years the American opportunity credit was claimed for each of the person's children, by the child's name: four at most. |
 
 ## PastReturn
 
@@ -1799,6 +1819,7 @@ The year so far of a person whose household starts part-way through it: their in
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `income` | list[[IncomeSoFar](#incomesofar)] (optional) |  | — | `Person.income` | The income of the months before the start. |
+| `homes_sold` | list[[HomeSoldSoFar](#homesoldsofar)] (optional) |  | — | `Person.paid_on_sold_homes` | Homes sold in the months before the start. |
 | `penalties` | map[string → number] (optional) | money | — | `IncomeLedger.penalties_by_source` | Additional taxes incurred, by what for (early_withdrawal, hsa_non_medical). |
 | `other_amounts` | map[string → number] (optional) | money | — | `IncomeLedger.memos` | Amounts that are not income but that the return reads, by name (dependent_care_benefits, iso_spread, untaxed_retirement_distributions, ...). |
 | `withheld` | list[[WithheldByEmployer](#withheldbyemployer)] (optional) |  | — | `TaxPayments` | U.S. taxes withheld from pay so far, by employer. |
@@ -1808,6 +1829,7 @@ The year so far of a person whose household starts part-way through it: their in
 | `elective_deferrals` | number (optional) | USD | — | `USProfile.elective_deferrals_ytd` | Pre-tax and Roth 401(k) deferrals so far, over all jobs of the year: the 402(g) limit is the person's. |
 | `roth_conversions` | number (optional) | USD | — | `USProfile.roth_conversions_ytd` | Converted to a Roth IRA so far. |
 | `hsa_reimbursed` | number (optional) | USD | — | `USProfile.hsa_medical_reimbursed` | Medical costs an HSA has reimbursed so far. |
+| `education_kept_for_credit` | map[string → number] (optional) | USD | — | `StudentRecord.aotc_reserve` | College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the child's name. |
 | `qualified_charitable_distributions` | number (optional) | USD | — | `USProfile.charitable_distributions_ytd` | Given straight from the person's IRAs so far. |
 | `canada` | [CanadaYearToDate](#canadayeartodate) (optional) |  | — |  | Canada (CA) fields of this personyeartodate. |
 
@@ -1827,6 +1849,16 @@ Income of one kind that one payer paid in a month of the year before the start.
 | `currency` | string (optional) |  | — | `IncomeEntry.currency` | Its currency (ISO 4217); default: the person's. |
 | `country` | string (optional) |  | — | `IncomeEntry.source_country` | The country it arises in (ISO 3166-1 alpha-2); default: that of item, else the person's. |
 | `details` | map[string → number \\| string \\| boolean \\| map[string → number]] (optional) |  | — | `IncomeEntry.attributes` | What a tax system reads of it besides: for wages the gross pay, the bonus in it and the pre-tax items. |
+
+## HomeSoldSoFar
+
+A home sold in a month of the year before the start: its mortgage interest and property tax are on the year's return.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `month` | integer | month | **required** | `Home.left_in` | The month of the sale. |
+| `home` | [Home](#home) |  | **required** |  | The home as it stood at the sale, its mortgage still owed, each with its year_to_date. |
+| `lines` | list[[HomeEquityLine](#homeequityline) \\| [BridgeLine](#bridgeline)] (optional) |  | — |  | The lines of credit on it that the sale repaid, as they stood. |
 
 ## WithheldByEmployer
 
@@ -1931,7 +1963,7 @@ Somebody who died in the first year before the start, for a household that start
 | `died` | string |  | **required** | `Person.death_period` | The month of the death (YYYY-MM). |
 | `settled_by` | string |  | **required** | `Person.final_returns` | Who settles the return: the surviving spouse, else the heir. |
 | `spouse` | string (optional) |  | — | `Person.deceased_spouse_this_year` | Their spouse at the death: one of the people, or somebody else in the list who died later in the year. In the U.S. the two file a joint return for the year. |
-| `person` | [Person](#person) |  | **required** |  | The person, with their year_to_date and tax_history. What they had is the heir's already, so they have no accounts, jobs or budget here; giving and healthcare hold what they gave and paid for care this year. |
+| `person` | [Person](#person) |  | **required** |  | The person, with their year_to_date and tax_history. What they had is the heir's already, so they have no accounts, jobs or budget here; giving, insurance and healthcare hold what they gave and paid this year. |
 
 ## ForeignEarnedIncomeExclusion
 

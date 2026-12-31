@@ -31,6 +31,7 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Statement | Spec |
 |---|---|
 | Statement date | `meta.as_of: 2026-01`; `meta.start_year` is the first simulated year |
+| Statements of a month in the middle of a year | `meta.start: 2026-07`, and what the year has had so far in `year_to_date` blocks: `people[].year_to_date` (`income` by month, `withheld` by employer, `estimated_payments`; `{}` for somebody with none), `jobs[].year_to_date` (the pay stub's year-to-date column), and those of accounts (`contributed`), loans (`interest_paid`), homes, policies and contribution plans. Without any, the first year's return is that of the months simulated |
 | Ages, state, retirement plans | `people[].age` (age during `start_year`), `residency: [{state: CA}]` (a packed state, or `DEFAULT` deliberately), with a planned move as another item (`{from: YYYY-MM, state: NY}`), `retirement_age`, `gender`, `mortality`; `relationships.widowed[]` (`person`, `year`, `month`) for a spouse who died recently; `prior_residence[]` (`country`, `years`) for earlier years in another country |
 | Pay stub / offer letter | `jobs[]`: `company`, `salary_annual`, `bonus_pct`, `raise_pct`; `payroll.withholding` (`w4_default`, or the W-4's entries) when taxes are withheld |
 | Estimated tax vouchers (1040-ES) | `estimated_payments[]`: `person`, then `quarterly` amounts, or `policy: safe_harbor` with last year's tax |
@@ -180,8 +181,8 @@ is the one of the rest with the most interest.
   Of several, the first one bought does, even if it was meant as a second home. In the months between a sale and a later
   purchase, the next home in the list is the main one. A home that is inherited takes no place.
 - A home that the second spouse buys takes the place only when the first spouse has no other home. So have the first spouse
-  buy it if they own a cabin, say. A household saved between the sale and the purchase does not know of the sale, so
-  there the cabin can stay the main one.
+  buy it if they own a cabin, say. A household that starts between the sale and the purchase gives the month of the sale
+  (`people[].main_home_sold_in`), as one saved then does.
 - The deduction is still wrong when the main home is not the first one, when you live in an apartment you rent (the first
   home you own then counts as the main one), and for a home that is let, which has rules of its own.
 

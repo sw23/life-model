@@ -27,12 +27,12 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; what tax
-returns carry forward, a tax balance not yet settled and the beneficiaries of accounts have no field either (the spec
-reference lists them, "Saving a household during a run").
+the state); retired jobs are omitted. What the spec has no field for is listed in the spec reference ("Saving a household during
+a run"); :meth:`_Extractor.warn_of_what_is_lost` warns of what a household has of it.
 """
 
 import re
+import warnings
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from typing import Any, Literal, cast
@@ -50,6 +50,7 @@ from .builder import (
     COVERAGE_TERMS,
     DEBT_KIND_ORDER,
     INSURANCE_KIND_ORDER,
+    SpecWarning,
     _sorted,
     sorted_elections,
     sorted_housing,
@@ -388,10 +389,33 @@ class _Extractor:
             events=self.events(),
         )
         household = self.without_gone_payers(household)
+        self.warn_of_what_is_lost(people)
         if not self.stepped or not household.events:
             return household
         spent = self.fragment_items("events", household=household)
         return household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
+
+    def warn_of_what_is_lost(self, people) -> None:
+        """Warn of what the household has that the spec has no field for (the list in docs/household-spec.md)."""
+        for person in people:
+            lost = []
+            if person.estate_beneficiary is not None:
+                lost.append(f"that {person.name}'s estate goes to {person.estate_beneficiary.name}")
+            for account, beneficiary in person._designated_accounts():
+                lost.append(f"that {beneficiary.name} is the beneficiary of {person.name}'s {type(account).__name__}")
+            for profile in person.profiles.values():
+                if any(profile.foreign_tax_carryovers.values()):
+                    lost.append(f"{person.name}'s foreign tax credit carried to later years")
+            if any(loan.borrower is not person for loan in person.student_loans):
+                lost.append(f"that {person.name} inherited a student loan, whose interest they do not deduct")
+            for late in person.final_returns if self.year_under_way else ():
+                kept = late.paid_in_last_year
+                if person.deceased_spouse_this_year is not late and (kept.homes or kept.student_loans):
+                    lost.append(
+                        f"what {late.name} had paid this year on the home and the loans that {person.name} inherited"
+                    )
+            for what in lost:
+                warnings.warn(f"The saved household does not say {what}.", SpecWarning, stacklevel=4)
 
     def withdrawal_order(self) -> list | None:
         from ..people.family import Family

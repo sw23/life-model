@@ -592,7 +592,8 @@ class Person(LifeModelAgent):
             _check_residence(self.model, place)
             self.connect_country(place.country)
             self.model.register_country(place.country)
-        self._residency = sorted({**places, **dict(self._residency)}.items())
+        timeline = sorted({**places, **dict(self._residency)}.items())
+        self._residency = [one for k, one in enumerate(timeline) if k == 0 or one[1] != timeline[k - 1][1]]
 
     def move_to(self, place: "Jurisdiction") -> None:
         """Live in ``place`` from the current month on (later entries of the timeline are kept).
