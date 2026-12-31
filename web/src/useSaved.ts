@@ -86,13 +86,16 @@ export function useSaved(household: Household, draft: RefObject<Draft | null>, u
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
-    const stop = watchSaved(() => {
+    const check = () => {
       const { household, saved, follow } = latest.current;
       if (!isChangedElsewhere(household)) {
         // The other tab has gone back to what this one knows. This one may be in the middle of a number.
         if (saved === "elsewhere") saveLater("pending");
       } else if (!follow()) setSaved("elsewhere");
-    });
+    };
+    const stop = watchSaved(check);
+    // Another tab may have saved one after this page read what was stored and before it listened.
+    queueMicrotask(check); // `follow` renders, which an effect cannot
     return () => {
       stop();
       document.removeEventListener("focusout", onFocusOut);

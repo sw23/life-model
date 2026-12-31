@@ -59,8 +59,9 @@ A household that another tab has saved since is never overwritten. Beside the ho
 of the page ignore, `src/household/storage.ts` stores its `origin`: each edit saved keeps it, and a household that takes the place of
 the last one gets a new one, as when an example or a file is opened, when "Keep this one" is chosen, and when Undo goes back over
 either. By that, a page whose own changes are all saved goes on silently from another tab's further edits, and shows another
-household with a message and a way back. A page with something that would be lost asks. The comparison is written only by the page on
-which it changed.
+household with a message and a way back. A page with something that would be lost asks. A page does not write what is stored
+already: it hears of another tab's edits a moment later, and writing one of them back would undo the next. The comparison is written
+only by the page on which it changed.
 
 `src/components/Message.tsx` is what the page says over the form: the question takes the focus, though not from a number that is being
 typed until that is finished, and anything else is a Tab away until the visitor goes elsewhere. `scripts/smoke_saving.mjs`, part of
