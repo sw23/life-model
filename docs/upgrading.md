@@ -285,7 +285,9 @@ later. With older ones a command, the import of pandas or the MCP server fails.
   of a year also loses what the year's return has seen so far: income, IRA contributions and withdrawals. With $800 a
   month of their own and $3,000 from the late spouse, a widow(er) has $39,948 of Social Security in 2028 when the run
   goes on, and $10,644 when it is saved and loaded. Save at a year end, and set what you need again on the loaded model.
-  A stock purchase plan starts a new offering, without the pay set aside since the last purchase. The [household spec
+  A stock purchase plan starts a new offering, without the pay set aside since the last purchase. A Canadian family saved
+  in the middle of a year also misses the benefits that the year's return sets: a parent of two who earns C$45,000 a year,
+  saved in June 2027, goes without C$18,828 from July 2028 to June 2029. The [household spec
   reference](household-spec.md) lists the rest, under "Saving a household during a run".
 - **A U.S. citizen or green-card holder in Canada** gets no U.S. credit for the Canadian tax, so both countries tax the
   same income. With a salary of C$300,000 in 2026 and 1.40 Canadian dollars to the U.S. dollar, the model charges
@@ -303,6 +305,10 @@ later. With older ones a command, the import of pandas or the MCP server fails.
 - **Somebody widowed before the run** (`relationships.widowed`) who marries in it waits a year for a spousal benefit
   from Social Security. The law waives the year for a person who could have had a widow(er)'s benefit in the month
   before the wedding, and the spec has no field for the late spouse's record.
+
+- **Medicare premiums in a run's first two years** go by the income of the run, since the spec has no field for the income of
+  two years before, which sets the surcharge. A couple who had $230,000 in 2024 and $128,114 in 2026 pays $5,805 in 2026
+  in the model, where Medicare charges $8,102.
 
 ### Corrected rules in 0.7.0
 

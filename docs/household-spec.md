@@ -54,10 +54,16 @@ following, so a household that is saved and loaded goes on without them, and not
   gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
   and minimum tax);
 - the balance due or the refund of last year's return, until it is settled in April;
+- in Canada, the returns that the year's tax instalments go by: none are paid in the first year after loading, and the tax is paid
+  with that year's return;
+- in Canada, a small benefit of the year that a death or a wedding left to be paid in a later month: it is taken as paid;
 - a widow(er)'s Social Security benefit on the late spouse's record, also once it is being paid: the loaded household has
   the survivor's own benefit alone;
 - when the save is in the middle of a year: the year's income, tax withheld and contributions so far. The return of that
-  year counts only what comes after the load, and yearly limits, such as a 401(k)'s, start over;
+  year counts only what comes after the load, and yearly limits, such as a 401(k)'s, start over. In Canada
+  that return is not known in full either, so the benefits that it sets, from July of the next year to the June after, are not paid
+  (the child benefit, the GST/HST credit and the Ontario benefits), which the validator warns about for a family with a child
+  (`earlier_returns_not_given`);
 - the offering under way of an employee stock purchase plan: a new one starts, without the pay set aside since the last
   purchase;
 - what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
