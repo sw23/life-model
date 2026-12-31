@@ -87,10 +87,12 @@ function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
   const here = <T extends object>(item: T) => without(item, [...foreign.fields, ...PLACE]);
   const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind)).map(here);
+  const { year_to_date: soFar } = person;
   return merge(without(person, foreign.fields), {
     residency: undefined,
     prior_residence: undefined,
     public_pensions: undefined,
+    ...(typeof soFar === "object" && soFar !== null && { year_to_date: without(soFar, foreign.fields) }),
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
     accounts: person.accounts?.filter((account) => !foreign.isAccount(account)).map(here),
     insurance: insurance?.length ? insurance : undefined,
