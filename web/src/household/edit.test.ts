@@ -34,7 +34,9 @@ import {
   contributionTo,
   EVENT_ACTIONS,
   eventChoices,
+  downPayment,
   eventYear,
+  financed,
   followPay,
   type EventAction,
   freeId,
@@ -71,7 +73,7 @@ import {
   updatePerson,
 } from "./edit";
 import { setCountry } from "./country";
-import type { Household, LifeEvent, Residence } from "./types";
+import type { Household, Housing, LifeEvent, Mortgage, Residence } from "./types";
 
 const REGIONS = { US: ["CA", "NY"], CA: ["ON"] };
 
@@ -424,6 +426,57 @@ describe("household edits", () => {
     expect(bought.events?.[0].down_payment).toBe(60000);
     const sold = addEvent(bought, "sell_home", REGIONS) as Household;
     expect(removeEvent(sold, 0)).toEqual(newHousehold(2026));
+  });
+
+  describe("the purchase of a home", () => {
+    const cash = { id: "e", person: "john", action: "buy_home", at: { year: 2031 }, home: { kind: "home", id: "h", purchase_price: 300000 } };
+    const loan = { original_amount: 240000, rate_pct: 5, term_years: 15 };
+    const buys = (more: Partial<LifeEvent>, mortgage?: Mortgage): LifeEvent => ({
+      ...cash,
+      ...more,
+      home: { ...cash.home, ...(mortgage && { mortgage }) },
+    });
+    const usual = { rate_pct: 6, term_years: 30 };
+
+    it("is paid with what the loan leaves when nobody says how much", () => {
+      expect(downPayment(buys({}))).toBe(300000);
+      expect(downPayment(buys({}, loan))).toBe(60000);
+      expect(downPayment(buys({}, { balance: 200000, rate_pct: 5, remaining_months: 120 }))).toBe(100000);
+      expect(downPayment(buys({ down_payment: 0 }, loan))).toBe(0);
+      expect(downPayment(buys({}, { ...loan, origination: "2025-01" }))).toBeUndefined(); // partly paid back
+      expect(downPayment(buys({ cash_funding: { rate_pct: 5 } }))).toBeUndefined(); // the bank balance decides
+    });
+
+    it("has a loan for what the down payment does not cover", () => {
+      const home = { ...cash.home, purchase_price: 400000, mortgage: { ...loan, original_amount: 340000 } };
+      expect(financed(buys({}, loan), { purchase_price: 400000 }, usual)).toEqual({ down_payment: 60000, home });
+      expect(financed(buys({ down_payment: 60000 }, loan), { purchase_price: 400000 }, usual)).toEqual({ down_payment: 60000, home });
+      expect(financed(buys({}, loan), { down_payment: 300000 }, usual)).toEqual({ down_payment: 300000, home: cash.home });
+      expect(financed(buys({}), { down_payment: 200000 }, usual)).toEqual({
+        down_payment: 200000,
+        home: { ...cash.home, mortgage: { ...usual, original_amount: 100000 } },
+      });
+    });
+
+    it("stays without a loan at another price when it has none and nobody says how much is paid", () => {
+      const home = { ...cash.home, purchase_price: 350000 };
+      expect(financed(buys({}), { purchase_price: 350000 }, usual)).toEqual({ down_payment: 350000, home });
+    });
+
+    it("drops the terms that another amount contradicts, and keeps how long the loan takes", () => {
+      const given = { balance: 200000, rate_pct: 5, remaining_months: 120, payment_monthly: 2121 };
+      expect(financed(buys({}, given), { purchase_price: 350000 }, usual).home).toMatchObject({
+        mortgage: { original_amount: 250000, rate_pct: 5, term_months: 120 },
+      });
+      const { home } = financed(buys({}, given), { purchase_price: 350000 }, usual);
+      expect(Object.keys((home as Housing).mortgage ?? {}).sort()).toEqual(["original_amount", "rate_pct", "term_months"]);
+    });
+
+    it("changes only the price when the form cannot tell what is paid", () => {
+      const begun = { ...loan, origination: "2025-01" };
+      const home = { ...cash.home, purchase_price: 350000, mortgage: begun };
+      expect(financed(buys({}, begun), { purchase_price: 350000 }, usual)).toEqual({ home });
+    });
   });
 
   it("does not change its argument", () => {

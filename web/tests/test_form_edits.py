@@ -97,6 +97,20 @@ class TestFormEdits(unittest.TestCase):
                 for year, (is_paid, would_be) in enumerate(zip(pay, usual, strict=True)):
                     self.assertAlmostEqual(is_paid, would_be, delta=5, msg=f"year {year}")  # it is a whole number
 
+    def test_a_home_bought_is_paid_for_in_full(self):
+        purchases = {
+            name: household for name, household in self.households.items() if "not saying what is paid, " in name
+        }
+        self.assertEqual(len(purchases) % 4, 0)
+        self.assertGreater(len(purchases), 0)
+        for name, household in purchases.items():
+            with self.subTest(name):
+                event = household["events"][-1]
+                home = event["home"]
+                owed = home.get("mortgage", {}).get("original_amount", 0)
+                self.assertEqual(event["down_payment"] + owed, home["purchase_price"])
+                self.assertEqual("mortgage" in home, "with a loan" in name or name.endswith("what is paid"))
+
     def test_a_household_that_changes_country_runs(self):
         for name, household in self.households.items():
             _, _, country = name.partition(": move to ")

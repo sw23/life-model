@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { merge, owedOn } from "../household/edit";
+import { downPayment, financed, merge, owedOn, paidFromBank } from "../household/edit";
 import type { HomeExpenses, Housing, LifeEvent, Mortgage } from "../household/types";
 import { NumberField, TextField } from "./fields";
 
@@ -117,27 +117,34 @@ interface PurchaseProps {
   onChange(change: Partial<LifeEvent>): void;
 }
 
-/** The purchase of a home. The loan is whatever the down payment does not cover. */
+/** The purchase of a home. */
 export function PurchaseFields({ event, home, fees, when, onChange: onChangeEvent }: PurchaseProps) {
   const { mortgage, purchase_price: price = 0 } = home;
-  const { down_payment: down = 0 } = event;
+  const down = downPayment(event);
   const onChange = (change: Partial<Housing>) => onChangeEvent({ home: merge(home, change) });
   /** The terms of the loan that a price and a down payment have left no need for, in case another price needs one. */
-  const [unused, setUnused] = useState<{ price: number; down: number; terms: Mortgage } | null>(null);
+  const [unused, setUnused] = useState<{ price: number; down: number | undefined; terms: Mortgage } | null>(null);
   const kept = unused?.price === price && unused.down === down ? unused.terms : { rate_pct: 6, term_years: 30 };
-  const finance = (purchase_price: number, down_payment: number) => {
-    const loan = Math.max(0, purchase_price - down_payment);
-    const terms = mortgage ?? kept;
-    if (loan === 0) setUnused({ price: purchase_price, down: down_payment, terms });
-    const financed = { purchase_price, mortgage: loan > 0 ? { ...terms, original_amount: loan } : undefined };
-    onChangeEvent({ down_payment, home: merge(home, financed) });
+  const finance = (change: { purchase_price?: number; down_payment?: number }) => {
+    const next = financed(event, change, kept);
+    const { purchase_price = 0, mortgage: loan } = next.home as Housing;
+    if (loan === undefined) setUnused({ price: purchase_price, down: next.down_payment, terms: mortgage ?? kept });
+    onChangeEvent(next);
   };
   return (
     <>
       <TextField label="Home" value={home.name ?? ""} onChange={(name) => onChange({ name })} />
       <div className="row">
-        <NumberField label={`Price ${when}`} money value={price} onChange={(value) => finance(value, down)} />
-        <NumberField label={`Down payment ${when}`} money value={down} onChange={(value) => finance(price, value)} />
+        <NumberField label={`Price ${when}`} money value={price} onChange={(purchase_price) => finance({ purchase_price })} />
+        {!paidFromBank(event) && (
+          <NumberField
+            label={`Down payment ${when}`}
+            money
+            value={down}
+            placeholder="The rest"
+            onChange={(down_payment) => finance({ down_payment })}
+          />
+        )}
       </div>
       {mortgage && (
         <div className="row">

@@ -152,7 +152,7 @@ function MoneyNote({ household, catalog, event }: Pick<FieldsProps, "household" 
   const money = useMoney();
   const year = eventYear(household, event);
   const growth = year === undefined ? undefined : priceGrowth(household, year, catalog.rates);
-  const hasAmount = [event.amount, event.amount_annual, event.salary_annual, event.down_payment, event.rental].some(
+  const hasAmount = [event.amount, event.amount_annual, event.salary_annual, event.home, event.rental].some(
     (value) => value !== undefined && typeof value !== "string",
   );
   if (!hasAmount || growth === undefined || growth === 1) return null;

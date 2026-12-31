@@ -312,6 +312,47 @@ export function owedOn({ balance, original_amount, origination, payments_made }:
   return balance ?? (begun ? undefined : original_amount);
 }
 
+const homeIn = ({ home }: LifeEvent): Partial<Housing> => (typeof home === "object" ? home : {});
+
+/** Whether a purchase takes its down payment and loan from what the bank holds by then, which only text can edit. */
+export const paidFromBank = ({ cash_funding }: LifeEvent) => cash_funding !== undefined;
+
+/** What is paid down on the home that an event buys: the price less the loan when the event does not say. Undefined when only
+ * the simulator can work it out. */
+export function downPayment(event: LifeEvent): number | undefined {
+  const { purchase_price = 0, mortgage } = homeIn(event);
+  if (event.down_payment !== undefined || paidFromBank(event)) return event.down_payment;
+  const owed = mortgage ? owedOn(mortgage) : 0;
+  return owed === undefined ? undefined : Math.max(0, purchase_price - owed);
+}
+
+/**
+ * The change to a purchase that a new price or down payment makes. The loan is whatever the down payment does not cover, on
+ * `terms` when there was none. A home bought without a loan, by an event that does not say what is paid, stays without.
+ */
+export function financed(
+  event: LifeEvent,
+  change: { purchase_price?: number; down_payment?: number },
+  terms: Mortgage,
+): Partial<LifeEvent> {
+  const home = homeIn(event) as Housing;
+  const { purchase_price: price = 0 } = { ...home, ...change };
+  const inFull = event.down_payment === undefined && !paidFromBank(event) && home.mortgage === undefined;
+  const down_payment = change.down_payment ?? (inFull ? price : downPayment(event));
+  if (down_payment === undefined) return { home: { ...home, purchase_price: price } };
+  const loan = Math.max(0, price - down_payment);
+  const mortgage = loan > 0 ? newLoan(home.mortgage ?? terms, loan) : undefined;
+  return { down_payment, home: merge(home, { purchase_price: price, mortgage }) };
+}
+
+/** A loan of `original_amount` on the terms of another, without those that another amount contradicts. */
+function newLoan(terms: Mortgage, original_amount: number): Mortgage {
+  const { balance: _b, origination: _o, payments_made: _m, payment_monthly, remaining_months, ...rest } = terms;
+  const hasTerm = rest.term_years !== undefined || rest.term_months !== undefined;
+  const term = remaining_months !== undefined ? { term_months: remaining_months } : { payment_monthly };
+  return merge(rest as Mortgage, { original_amount, ...(!hasTerm && term) });
+}
+
 /** What is owed on a loan and paid each month; undefined when only text can say how it is paid back. */
 export function loanTerms(debt: Debt): { balance: number; payment_monthly: number } | undefined {
   const { original_amount: borrowed, rate_pct = 0, term_years, remaining_months } = debt;

@@ -140,6 +140,21 @@ for (const [name, start] of Object.entries({
       });
   });
 
+  // A purchase from a file need not say what is paid down.
+  const buys = edit.addEvent(start, "buy_home", regions, rates);
+  const bought = buys.events.length - 1;
+  const { down_payment: _, home: planned, ...purchase } = buys.events[bought];
+  for (const [how, home] of [["with a loan", planned], ["without a loan", edit.merge(planned, { mortgage: undefined })]]) {
+    const event = { ...purchase, home };
+    const unsaid = { ...start, events: [...(start.events ?? []), event] };
+    const label = `buy_home ${how}, not saying what is paid`;
+    const change = (what, amounts) =>
+      add(`${label}, then ${what}`, edit.updateEvent(unsaid, bought, edit.financed(event, amounts, { rate_pct: 6, term_years: 30 })));
+    add(label, unsaid);
+    change("the price", { purchase_price: 320000 });
+    change("what is paid", { down_payment: 90000 });
+  }
+
   const raised = edit.addEvent(start, "change_job", regions, rates);
   if (typeof raised !== "string") {
     const last = raised.events.length - 1;
