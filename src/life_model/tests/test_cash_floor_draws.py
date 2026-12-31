@@ -81,6 +81,36 @@ def _violations_of(person: Person, patch) -> list:
         return _violations(person.model)
 
 
+class TestADrawForAnEstateTax(unittest.TestCase):
+    """In December Kid sells what Pat left to pay the estate tax, and then the year's return pays refundable credits."""
+
+    def _heir(self) -> Person:
+        model = LifeModel(start_year=2026, end_year=2026, seed=1)  # the live config: the fixture has no EITC
+        family = Family(model)
+        dies = {"mortality_mode": MortalityMode.FIXED_AGE, "death_age": 81, "birth": "1945-12"}
+        pat = Person(family, "Pat", None, 65, Spending(model, base_annual=0), **dies)
+        kid = Person(family, "Kid", 40, 65, Spending(model, base_annual=0))
+        BankAccount(kid, company="K", balance=0, interest_pct=0)
+        BrokerageAccount(pat, company="PB", balance=18_000_000, growth_pct=0)
+        Job(kid, company="Acme", salary=Salary(model, base_annual=20000))
+        Child(kid, "Junior", birth_year=2018, cost_annual=0)
+        return kid
+
+    def test_a_refund_after_the_tax_is_paid_is_no_violation(self):
+        kid = self._heir()
+        self.assertEqual(_violations(kid.model), [])
+        causes = [e.cause for e in kid.model.ledger.entries if e.month == 12]
+        self.assertIn("raise cash for estate tax on Pat's estate", causes)
+        self.assertGreater(kid.primary_bank_account.balance, 1)  # the credits, less the payroll tax
+
+    def test_a_sale_of_more_than_the_tax_is_reported(self):
+        raise_cash = PaymentUnit._raise_cash
+        too_much = lambda unit, source, amount: raise_cash(unit, source, amount + 500)
+        found = _violations_of(self._heir(), mock.patch.object(PaymentUnit, "_raise_cash", too_much))
+        self.assertEqual([(v.year, v.month) for v in found], [(2026, 12)])
+        self.assertAlmostEqual(found[0].amount, 500, places=2)
+
+
 class TestTheYearOfAWedding(unittest.TestCase):
     """Until the wedding each of the couple pays their own bills, whatever return they file for the year."""
 

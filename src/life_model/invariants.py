@@ -436,7 +436,8 @@ def _bank_labels(ctx: YearContext, member_ids: "set[int]", sheet: "BalanceSheet 
 
 #: Ledger causes of the payment waterfall's draws (``PaymentUnit``: monthly bills, December's taxes, a
 #: purchase raised in cash).
-_WATERFALL_CAUSES = ("pay ", "fund ", "raise cash for ")
+_RAISED_FOR = "raise cash for "  # and then the cause of the payment it was raised for (``PaymentUnit.pay_bills``)
+_WATERFALL_CAUSES = ("pay ", "fund ", _RAISED_FOR)
 #: Ledger kinds of a draw arriving in a bank: a draw on an emergency-reserve bank account is a transfer.
 _DRAW_FLOWS = frozenset({FlowKind.SALE.value, FlowKind.WITHDRAWAL.value, FlowKind.TRANSFER.value})
 
@@ -444,7 +445,8 @@ _DRAW_FLOWS = frozenset({FlowKind.SALE.value, FlowKind.WITHDRAWAL.value, FlowKin
 def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[str]") -> float:
     """Money that reached the unit's ``banks`` in ``month`` after the waterfall's last draw (a year-end
     insurance payout, a refund of refundable credits): the draw could not have spent it, so it does not
-    count against the floor. A refund counts net of the taxes paid after the draw: one settlement pays both."""
+    count against the floor. A refund counts net of the taxes paid after the draw, since one settlement pays both, but
+    not of the one the draw raised cash for (an estate tax): what was raised paid it."""
     balances = ctx.months.get(month) if month is not None else None
     entries = (
         ctx.model.ledger.between(balances.ledger_start, balances.ledger_end) if balances is not None else ctx.entries
@@ -462,6 +464,8 @@ def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[st
         return 0.0
     inflows = refunds = 0.0
     model = ctx.model
+    draw_cause = entries[last].cause or ""
+    raised_for = draw_cause.removeprefix(_RAISED_FOR) if draw_cause.startswith(_RAISED_FOR) else None
     for entry in entries[last + 1 :]:
         # In the reporting currency (a bank in another currency counts at the entry's month's rate).
         value = entry_value(model, entry) if model.multi_currency else entry.amount
@@ -470,7 +474,7 @@ def _inflows_after_last_draw(ctx: YearContext, month: int | None, banks: "set[st
         elif (
             entry.from_account in banks
             and entry.to_account not in banks
-            and (entry.amount < 0 or entry.kind == FlowKind.TAX.value)
+            and (entry.amount < 0 or (entry.kind == FlowKind.TAX.value and entry.cause != raised_for))
         ):
             refunds -= value  # a negative payment out of the bank is a tax refund
     return inflows + max(0.0, refunds)
