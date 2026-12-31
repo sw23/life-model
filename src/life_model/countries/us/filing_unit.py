@@ -400,12 +400,12 @@ class USFilingUnit:
     def _standard_deduction(self, spouse_itemizes: "bool | None" = None) -> float:
         """The return's standard deduction with the §63(f) amount for each member 65+. ``spouse_itemizes`` is for a
         separate return, whose standard deduction is then zero (§63(c)(6)(A)); None asks
-        ``person_rules.standard_deduction``, which compares the spouse's two deductions."""
+        ``person_rules._spouse_itemizes_separately``, which compares the spouse's two deductions."""
         standard_deduction = get_federal_standard_deduction(self.filing_status, self.config)
         if self.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
             if spouse_itemizes is None:
-                standard_deduction = person_rules.standard_deduction(self.members[0])
-            elif spouse_itemizes:
+                spouse_itemizes = person_rules._spouse_itemizes_separately(self.members[0])
+            if spouse_itemizes:
                 standard_deduction = 0.0
         if self.abroad is not None and self.abroad.dual_status:
             # A non-resident alien in any month of the year takes no standard deduction (Pub. 519).
@@ -948,7 +948,7 @@ class USFilingUnit:
         """The spouse of a separate return whose own return is separate too (one who died this year included): neither
         has a standard deduction when the other itemizes (§63(c)(6)(A)), so the two choose together. None for any
         other return, and in a model with more than one country, where a separate return's standard deduction follows
-        ``person_rules.standard_deduction``."""
+        ``person_rules._spouse_itemizes_separately``."""
         if self.filing_status != FilingStatus.MARRIED_FILING_SEPARATELY or len(self.members) != 1:
             return None
         member = self.members[0]
