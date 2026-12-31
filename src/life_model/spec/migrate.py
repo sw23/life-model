@@ -627,7 +627,8 @@ def _plan_homes_sold_before(data: Mapping) -> "Iterator[_Move]":
                     f"{old} and canada.{field_name} both say when {pid} last lived in a home of theirs: keep one"
                 )
             item = {"person": pid, "year": years[account]}
-            steps = (_Append(("canada",), field_name, item, (*path, field_name)), remove)
+            source = path if whole else (*path, field_name)  # (a block that goes takes all its comments along)
+            steps = (_Append(("canada",), field_name, item, source), remove)
             yield _Move(old, f"canada.{field_name}[{made}] (person: {pid})", steps)
             made += 1
 
@@ -646,12 +647,21 @@ def _plan_purchase_months(data: Mapping) -> "Iterator[_Move]":
     }
     remove = _Remove((), "canada", dropped=True) if whole else _Remove(("canada",), "home_purchases", dropped=True)
     moves: list[tuple[str, str, tuple]] = []
+    said: dict[Any, tuple[str, str]] = {}  # by home, where a month was given and the month
     for k, bought in _items(household, "home_purchases"):
         old, month = f"canada.home_purchases[{k}] (home: {bought.get('home')})", str(bought.get("month"))
         if bought.get("home") not in homes:
             moves.append((old, "dropped: the household has no such home at the start", ()))
             continue
         path, dated = homes[bought["home"]]
+        given = data["people"][path[1]]["housing"][path[3]].get("purchase_year")
+        for where, date in ((_text((*path, "purchase_year")), given), said.get(bought["home"], ("", None))):
+            if date is not None and str(date) not in (month, month[:4]):
+                raise MigrationError(f"{old} says {month} and {where} {date}: keep one")
+        if bought["home"] in said:
+            moves.append((old, "dropped: it is there twice", ()))
+            continue
+        said[bought["home"]] = (old, month)
         step = _Set(path, "purchase_year", month) if dated else _Add(path, "purchase_year", month)
         moves.append((old, f"{_text((*path, 'purchase_year'))} ({month})", (step,)))
     for k, (old, new, steps) in enumerate(moves or [("canada.home_purchases", "dropped: it is empty", ())], 1):
@@ -1073,10 +1083,13 @@ def _plan_purchase_block(data: Mapping, path: _Path, block: Any) -> "Iterator[_M
             moved[key] = value
             moves.append((old, new))
     steps: list[Any] = []
+    # The first step takes the comments of the whole block along.
     if moved and given is None:
-        steps = [_Add(event, "canada", moved, tuple((*where, key) for key in moved))]
+        steps = [_Add(event, "canada", moved, (where,))]
     elif moved:
-        steps = [_Add((*event, "canada"), key, value, ((*where, key),)) for key, value in moved.items()]
+        steps = [
+            _Add((*event, "canada"), key, value, () if k else (where,)) for k, (key, value) in enumerate(moved.items())
+        ]
     steps.append(_Remove(path, "canada", dropped=not moved))
     for k, (old, new) in enumerate(moves or [(_text(where), "dropped: it is empty")]):
         yield _Move(old, new, tuple(steps) if k == 0 else ())
@@ -1714,7 +1727,23 @@ class _StepText(_YamlText):
             if len(lines) > 1:
                 comments = [*above, *([after.strip()] if after else [])]
                 return self.spliced(last.last + 1, last.last, [*(" " * last.column + c for c in comments), *lines])
+        if node.flow_style:
+            text = self.add_field(node, step.key, _flow(step.value), [], "")
+            return self.commented(text, step.path, [*above, *([after.strip()] if after else [])])
         return self.add_field(node, step.key, _flow(step.value), above, after)
+
+    def commented(self, text: str, path: _Path, comments: list[str]) -> str:
+        """``text``, this file with the field at ``path`` edited, with ``comments`` above that field."""
+        if not comments:
+            return text
+        if not path or isinstance(path[-1], int) or self.in_flow(path):
+            raise _Unhandled
+        entry = self.entry(path)
+        if _column(self.lines[entry.first]) != entry.column:
+            raise _Unhandled
+        lines = text.split("\n")
+        above = [" " * entry.column + comment for comment in comments]
+        return "\n".join([*lines[: entry.first], *above, *lines[entry.first :]])
 
     def rename(self, step: _Rename) -> str:
         key = next(key for key, _ in self.node(step.path).value if key.value == step.key)
@@ -1822,21 +1851,13 @@ class _StepText(_YamlText):
             comments = above + ([after.strip()] if after else [])
             end = old.end_mark.index - 1
             text = f"{self.text[:end].rstrip()}, {_flow(step.item)}{self.text[end:]}"
-            if not comments:
-                return text
-            if holder.flow_style:
-                raise _Unhandled
-            entry = self.entry((*step.path, step.key))  # the comments go above the list
-            if _column(self.lines[entry.first]) != entry.column:
-                raise _Unhandled
-            lines = text.split("\n")
-            return "\n".join(
-                [*lines[: entry.first], *(" " * entry.column + c for c in comments), *lines[entry.first :]]
-            )
+            return self.commented(text, (*step.path, step.key), comments)
         if holder.flow_style:
             if old is not None:
                 raise _Unhandled
-            return self.add_field(holder, step.key, _flow([step.item]), *self.source_comments(sources))
+            above, after = self.source_comments(sources)
+            text = self.add_field(holder, step.key, _flow([step.item]), [], "")
+            return self.commented(text, step.path, [*above, *([after.strip()] if after else [])])
         entries = {entry.key: entry for entry in self.entries(holder)}
         if old is not None and not old.flow_style:
             column = old.value[0].start_mark.column - 2
@@ -1861,7 +1882,7 @@ class _StepText(_YamlText):
         entry = self.entry(step.source)
         if step.head is not None:
             return self.item_lines(entry, column, ": ".join(step.head))
-        above, after = self.comments(entry)
+        above, after = self.source_comments((step.source,))
         return [*(pad + comment for comment in above), f"{pad}- {_flow(step.item)}{after}"]
 
     def insert_top(self, lines: list[str]) -> str:
