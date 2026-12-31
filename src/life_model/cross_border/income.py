@@ -29,7 +29,15 @@ from typing import Any
 from ..tax.income import IncomeEntry, IncomeType
 from ..tax_system import CITIZEN_ABROAD, NONRESIDENT, RESIDENT, ConnectionKind, Segment
 
-__all__ = ["SeenEntry", "entries_seen", "income_category", "kind_by_month", "months_by_kind", "residence_inclusion"]
+__all__ = [
+    "SeenEntry",
+    "entries_for",
+    "entries_seen",
+    "income_category",
+    "kind_by_month",
+    "months_by_kind",
+    "residence_inclusion",
+]
 
 _WAGES = frozenset({IncomeType.WAGES, IncomeType.SELF_EMPLOYMENT})
 _PENSIONS = frozenset({IncomeType.PENSION, IncomeType.PRETAX_DISTRIBUTION})
@@ -92,6 +100,20 @@ class SeenEntry:
         return self.entry.source_country
 
 
+def entries_for(country: str, entries: Iterable[IncomeEntry]) -> list[IncomeEntry]:
+    """``entries`` without those that another country's return posted for itself (``TaxSystem.return_sources``): what of a
+    person's income ledger the system of ``country`` has to do with."""
+    from ..tax_coordinator import registered_tax_systems
+
+    others = {
+        source
+        for system in registered_tax_systems()
+        if system.country != country
+        for source in getattr(system, "return_sources", ())
+    }
+    return [entry for entry in entries if entry.source not in others]
+
+
 def entries_seen(
     country: str,
     segments: Iterable[Segment],
@@ -102,9 +124,10 @@ def entries_seen(
 ) -> Iterator[SeenEntry]:
     """The ``entries`` (then the ``hypothetical`` additions) that system ``country`` sees under its ``segments``, in
     order: every entry of a ``RESIDENT`` or ``CITIZEN_ABROAD`` month, and the entries of a ``NONRESIDENT`` month
-    sourced in ``country``. An entry without a month (a hypothetical addition) belongs to ``current_month``."""
+    sourced in ``country``, but none that another country's return posted for itself (:func:`entries_for`). An entry
+    without a month (a hypothetical addition) belongs to ``current_month``."""
     kinds = kind_by_month(segments)
-    for items, is_hypothetical in ((entries, False), (hypothetical, True)):
+    for items, is_hypothetical in ((entries_for(country, entries), False), (hypothetical, True)):
         for entry in items:
             month = entry.month if entry.month is not None else current_month
             kind = kinds.get(month)

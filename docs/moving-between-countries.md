@@ -80,7 +80,8 @@ Each tax system says how it is connected to a person in each month of the year (
 - **`CITIZEN_ABROAD`**: it sees every entry, and its relief for foreign tax applies.
 - **No connection**: it sees nothing.
 
-`life_model.cross_border.entries_seen` applies the rule; `months_by_kind` gives the month counts a system prorates
+No system sees what another one's return posted on the income ledger for itself (`TaxSystem.return_sources`: a loss it netted, a
+deduction it figured). `life_model.cross_border.entries_seen` applies the rule; `months_by_kind` gives the month counts a system prorates
 a part-year return by. How it prorates its credits and deductions is the system's own rule.
 
 ## The order the systems are computed in

@@ -1243,6 +1243,9 @@ class TaxSystemDefaults:
     #: Whether the system taxes its citizens while they live abroad (``CITIZEN_ABROAD`` connections); the validator
     #: then counts a citizenship of the country as involving its currency.
     taxes_citizens_abroad: bool = False
+    #: The ``source`` of each entry the system's return posts on the income ledger for itself (a loss it nets against gains, a
+    #: deduction it figures): no other system's return has them (:func:`~life_model.cross_border.entries_for`).
+    return_sources: frozenset[str] = frozenset()
 
     @property
     def last_return_at_death(self) -> bool:

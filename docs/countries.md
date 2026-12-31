@@ -370,6 +370,8 @@ Flags a system may set: `payroll_on_return` (False: the contributions withheld f
 `Payroll Contributions` column), `keeps_basis` (False), `home_costs_in_basis` (False: a home's cost is its price; True
 adds the closing costs and the transfer tax of a purchase, when the system is the first one taxing the buyer),
 `credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
+`return_sources` (none: the `source` of each entry the system's return posts on the income ledger for itself, such as a loss it nets
+against gains; no other system's return has them, `life_model.cross_border.entries_for`),
 `last_return_at_death` (True: it can figure a last return at the death; see [Death and estate](#health-mortality-death-and-property))
 and `taxes_nonresident_estates` (read with a False default). The other protocols have defaults too:
 `HealthSystemDefaults` (no coverage, premium, curve, care program or subsidy, `reimburse_medical` 0, no waiting

@@ -37,6 +37,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from typing import Any
 
+from ...cross_border import entries_for
 from ...ledger import FlowKind
 from ...property_rules import HomeSaleShare, HousingItems
 from ...tax.income import IncomeEntry, IncomeType
@@ -196,7 +197,8 @@ class CATaxSystem(TaxSystemDefaults):
         Canada's own part (``IncomeEntry.taxable_for``): the principal residence exemption and the gain on the other
         owner's return, and nothing of a pension.
 
-        A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains.
+        A brokerage sale's gains are the ACB pools' (``non_registered_acb``), in place of the engine's lot gains. What another
+        country's return posted for itself is left out (:func:`~life_model.cross_border.entries_for`).
 
         The CRA's own rule for foreign-currency income (the rate on the day, or the year's average) is the ``cross_border`` feature's to set."""
         model = member.model
@@ -219,7 +221,7 @@ class CATaxSystem(TaxSystemDefaults):
                 entry.amount_in(self.currency, fx, field="gross"),
             )
 
-        items = [item(entry) for entry in member.income.entries if not sale_gain(entry)]
+        items = [item(entry) for entry in entries_for(self.country, member.income.entries) if not sale_gain(entry)]
         items += [item(entry) for who, entry in inputs.hypothetical if who is member]
         pools = ca_profile(member).acb_pools
         for month, gain, source in pools.gains.get((member.unique_id, year), ()):

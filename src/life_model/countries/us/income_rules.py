@@ -46,6 +46,7 @@ __all__ = [
     "OTHER_UNTAXED_DISTRIBUTIONS",
     "PREFERENTIAL_TYPES",
     "RETIREMENT_INCOME_TYPES",
+    "RETURN_SOURCES",
     "STATE_EXEMPT_TYPES",
     "STUDENT_LOAN_INTEREST_SOURCE",
     "UNTAXED_DISTRIBUTIONS",
@@ -327,6 +328,20 @@ _DEDUCTION_KINDS = {
 }
 _PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
 
+
+#: The sources of the entries that the return posts on the ledgers for itself (``TaxSystem.return_sources``).
+RETURN_SOURCES = frozenset(
+    {
+        CAPITAL_LOSS_DEDUCTION_SOURCE,
+        CAPITAL_LOSS_CARRYFORWARD_SOURCE,
+        CAPITAL_LOSS_NETTING_SOURCE,
+        NET_OPERATING_LOSS_SOURCE,
+        STUDENT_LOAN_INTEREST_SOURCE,
+        "form_8814",
+        "se_tax_deduction",
+        "taxable_dependent_care_benefits",
+    }
+)
 
 #: The sources of the entries that take capital gains and losses off each other or out of the year's income.
 _NETTING_SOURCES = frozenset({CAPITAL_LOSS_NETTING_SOURCE, CAPITAL_LOSS_CARRYFORWARD_SOURCE})

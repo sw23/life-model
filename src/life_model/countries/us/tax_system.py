@@ -44,6 +44,7 @@ from ...tax_system import (
 )
 from . import payroll, regions
 from .calendar import US_TAX_CALENDAR
+from .income_rules import RETURN_SOURCES
 from .profile import us_profile, us_record
 from .tax.federal import FilingStatus
 from .tax.return_record import TaxReturn, build_tax_return
@@ -118,6 +119,8 @@ class USTaxSystem(TaxSystemDefaults):
     taxes_citizens_abroad = True
     #: The U.S. taxes a non-resident alien's estate situated in the U.S. (``estate_tax``).
     taxes_nonresident_estates = True
+    #: The netting and the deduction of capital losses, and the deductions and inclusions the return figures itself.
+    return_sources = RETURN_SOURCES
 
     # ----------------------------------------------------------------------------------------------
     # Who the U.S. taxes, and their returns
