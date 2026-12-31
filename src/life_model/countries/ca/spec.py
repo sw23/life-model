@@ -17,9 +17,10 @@ Canada contributes:
   (:func:`household_block`);
 * the blocks on a home (``housing[].canada``, ``CanadaHome``: the municipality), on a home purchase (a ``buy_home``
   event's ``canada``, ``CanadaHomePurchase``: the municipality and first-time buyer), on a job (``jobs[].canada``, ``CanadaJob``: the
-  pension adjustment) and on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
-  first-home plans before the run), delivered to the built home, its purchase, the job or the account. The account's is
-  written back as it is now (:func:`~life_model.countries.ca.spec_extract.first_home_block`), as are the CPP and OAS entries;
+  pension adjustment), on a registered account (``accounts[].canada``, ``CanadaAccount``: what the owner had under the
+  first-home plans before the run, and a RRIF taken over from a spouse) and on a brokerage account (``CanadaBrokerage``: the
+  adjusted cost base), delivered to the built home, its purchase, the job or the account. An account's is
+  written back as it is now (:func:`~life_model.countries.ca.spec_extract.account_fields`), as are the CPP and OAS entries;
 * the registered account kinds ``rrsp``, ``spousal_rrsp``, ``rrif``, ``tfsa``, ``fhsa``, ``lira`` and ``rpp_dc``,
   written ``{kind: <code>, country: CA}``;
 * the events ``convert_rrsp_to_rrif``, ``hbp_withdrawal``, ``fhsa_withdrawal`` and ``fhsa_transfer``, with their builders
@@ -72,7 +73,22 @@ def build_home_history(build: Any) -> None:
             build.builder.built.items[bought.home].purchase_period = (int(year), int(month))
 
 
+def build_funds_taken_over(build: Any) -> None:
+    """Give each RRIF the person took over from a spouse who died the age its minimum goes by, and make what it pays pension
+    income at any age (``accounts[].canada.taken_over_birth_year``)."""
+    from .. import item_block
+    from .accounts import on_birth_year
+    from .profile import ca_profile
+
+    for account in build.person.model.registries.registered_accounts.get_items(build.person):
+        block = item_block(account, "CA")
+        if block is not None and block.taken_over_birth_year is not None and account.kind.code == "rrif":
+            account.kind = on_birth_year(account.kind, block.taken_over_birth_year)
+            ca_profile(build.person).funds_taken_over.append(account)
+
+
 def _build_policies(build: Any) -> None:
+    build_funds_taken_over(build)
     build_earlier_returns(build)
     build_home_history(build)
 
@@ -141,7 +157,7 @@ def fragment() -> Any:
     from ...spec.fragments import SpecFragment
     from .events import EVENT_BUILDERS
     from .spec_builders import PERSON_BUILDERS
-    from .spec_extract import first_home_block, public_pensions
+    from .spec_extract import account_fields, public_pensions
     from .spec_models import models
     from .validate import check_spec
     from .validate_accounts import check_accounts
@@ -162,9 +178,10 @@ def fragment() -> Any:
             "BuyHomeEvent": m.CanadaHomePurchase,
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
+            "BrokerageAccount": m.CanadaBrokerage,
         },
         person_builders={**PERSON_BUILDERS, "policies": _build_policies},
-        extractors={"account": first_home_block, "public_pensions": public_pensions, "household": household_block},
+        extractors={"account": account_fields, "public_pensions": public_pensions, "household": household_block},
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
         event_builders=EVENT_BUILDERS,

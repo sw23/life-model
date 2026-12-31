@@ -4,7 +4,10 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
 """What a household saved during a run (:func:`life_model.spec.spec_from_model`) says of its CPP and OAS
-(:func:`public_pensions`, the CA fragment's ``public_pensions`` extractor) and of its first-home plans: each person's ``accounts[].canada`` block as it is now (the CA fragment's ``account`` extractor, :func:`first_home_block`).
+(:func:`public_pensions`, the CA fragment's ``public_pensions`` extractor) and of its accounts: each one's
+``accounts[].canada`` block as it is now (the CA fragment's ``account`` extractor, :func:`account_fields`). That is the first-home
+plans' history, the birth year that the minimum of a RRIF taken over from a spouse goes by, and a brokerage account's adjusted cost
+base.
 
 A person's FHSA fields are on their first FHSA, or, once the accounts had to close, on an RRSP or a RRIF; those of the Home
 Buyers' Plan are on an RRSP, or on a RRIF for somebody without one; and the last year they lived in a home they sold is on
@@ -18,14 +21,15 @@ taxable withdrawal of the year from an FHSA gives no room back the next January.
 import warnings
 from typing import Any
 
+from .accounts import taken_over_birth_year
 from .facts import year_law
 from .fhsa import FHSAState, fhsa_accounts, fhsa_state, last_year, opening_refusal
 from .first_home import HALF_CENT, owned_homes
 from .pensions import CA_CPP, CA_OAS
 
-__all__ = ["first_home_block", "public_pensions", "warn_of_what_is_lost"]
+__all__ = ["account_fields", "public_pensions", "warn_of_what_is_lost"]
 
-CA = "CA"
+CA, CAD = "CA", "CAD"
 _RRSPS = ("rrsp", "spousal_rrsp")
 
 
@@ -75,21 +79,38 @@ def _oas(person: Any, given: Any) -> Any:
     return models().CanadaOAS(program=CA_OAS.program, claim_age=claim.claim_age, residence_years_at_claim=years)
 
 
-def first_home_block(extract: Any) -> dict[str, Any]:
-    """The ``canada`` block of the registered account ``extract.item``, and an FHSA's ``opening_room``. Before the first
-    month the account keeps the block it was built with."""
+def account_fields(extract: Any) -> dict[str, Any]:
+    """The ``canada`` block of the registered or brokerage account ``extract.item``, and an FHSA's ``opening_room``. Before the
+    first month the account keeps the block it was built with."""
     from .spec_models import models
 
     account, person = extract.item, extract.person
-    if account.kind.country != CA or CA not in person.profiles or not extract.extractor.stepped:
+    if CA not in person.profiles or not extract.extractor.stepped:
+        return {}
+    if hasattr(account, "lots"):
+        cost = _cost_to_keep(account, person)
+        return {"canada": None if cost is None else models().CanadaBrokerage(adjusted_cost_base=cost)}
+    if account.kind.country != CA:
         return {}
     fields: dict[str, Any] = {}
+    since = taken_over_birth_year(account.kind)
+    if since is not None:
+        fields["taken_over_birth_year"] = since
     for holder, _, said in _parts(extract, person):
         if holder is account:
             fields |= said
     rooms = {"opening_room": fields.pop("opening_room", None)} if account.kind.code == "fhsa" else {}
     fields.pop("opening_room", None)
     return {"canada": models().CanadaAccount(**fields) if fields else None, **rooms}
+
+
+def _cost_to_keep(account: Any, person: Any) -> float | None:
+    """The adjusted cost base of the brokerage ``account``, in CAD; None when a run from now finds the same in its lots."""
+    if account.balance <= 0:
+        return None
+    cost = person.profile(CA).acb_pools.cost(account)
+    same = account.currency == CAD and abs(cost - account.cost_basis) < HALF_CENT
+    return None if same else max(0.0, cost)
 
 
 def warn_of_what_is_lost(extract: Any) -> None:

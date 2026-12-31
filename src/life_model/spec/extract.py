@@ -924,6 +924,10 @@ class _Extractor:
                     joint=getattr(account, "joint_owner", None) is not None,
                     security=account.security,
                     community_property=self.community_property(account, account.joint_owner is not None),
+                    **{
+                        **self.item_blocks(account, "BrokerageAccount"),
+                        **self.fragment_fields("account", person, item=account),
+                    },
                     **_invest(account),
                     **self.situs(account),
                 )

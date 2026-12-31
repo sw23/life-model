@@ -75,12 +75,14 @@ __all__ = [
     "convert",
     "excess_tax",
     "missing_rule",
+    "on_birth_year",
     "plan_income",
     "room_in",
     "rrsp_deduction",
     "rrsp_eligible",
     "stop_saving_into_rrifs",
     "taken_over",
+    "taken_over_birth_year",
     "taxable_withdrawal",
 ]
 
@@ -400,27 +402,38 @@ def _rrif_divisor(person: Any, year: int, age: int) -> float:
 
 @dataclass(frozen=True)
 class _FirstAnnuitantsDivisor:
-    """The divisor of a RRIF that a spouse took over: at the age the first annuitant would have reached, or, when they had
-    elected it, at the younger of that and the spouse's (``annuitants``)."""
+    """The divisor of a RRIF that a spouse took over: at the age somebody born in ``birth_year`` reaches."""
 
-    annuitants: tuple[Any, ...]
+    birth_year: int
 
     def __call__(self, person: Any, year: int, age: int) -> float:
-        return _rrif_divisor(person, year, min(one.age_in(year) for one in self.annuitants))
+        return _rrif_divisor(person, year, year - self.birth_year)
+
+
+def on_birth_year(kind: AccountKind, birth_year: int) -> AccountKind:
+    """``kind``, a RRIF's, with its minimum on the age of somebody born in ``birth_year``, whoever holds it."""
+    minimum = kind.rules.required_withdrawals
+    assert minimum is not None
+    minimum = RequiredWithdrawals(minimum.start_age, _FirstAnnuitantsDivisor(birth_year))
+    return replace(kind, rules=replace(kind.rules, required_withdrawals=minimum))
+
+
+def taken_over_birth_year(kind: AccountKind) -> int | None:
+    """The birth year the minimum of a RRIF of ``kind`` goes by when it was taken over from a spouse; None for any other
+    account."""
+    minimum = kind.rules.required_withdrawals
+    divisor = None if minimum is None else minimum.divisor
+    return divisor.birth_year if isinstance(divisor, _FirstAnnuitantsDivisor) else None
 
 
 def taken_over(kind: AccountKind, person: Any, spouse: Any) -> AccountKind:
     """``kind``, a RRIF's, for one that ``spouse`` takes over from ``person``, who died: the fund goes on, so its minimum stays
     on the first annuitant's age, or on that of the spouse they elected (Income Tax Act, s.146.3(1) "minimum amount", B;
     Income Tax Regulations, s.7308(4)). One that was taken over before keeps its first annuitant."""
-    minimum = kind.rules.required_withdrawals
-    assert minimum is not None
-    if isinstance(minimum.divisor, _FirstAnnuitantsDivisor):
+    if taken_over_birth_year(kind) is not None:
         return kind
     elected = person.profile("CA").election("rrif_spouse_age", person.model.year, False)
-    divisor = _FirstAnnuitantsDivisor((person, spouse) if elected else (person,))
-    minimum = RequiredWithdrawals(minimum.start_age, divisor)
-    return replace(kind, rules=replace(kind.rules, required_withdrawals=minimum))
+    return on_birth_year(kind, max(person.birth_year, spouse.birth_year) if elected else person.birth_year)
 
 
 def _rrif_spouse_divisor(person: Any, spouse: Any, year: int, age: int) -> float:

@@ -91,6 +91,15 @@ class ACBPools(PoolBasis):
         """The accounts sharing ``account``'s pool, without those that left it at the owner's death."""
         return [other for other in super()._members(account) if other is account or id(other) not in self._passed]
 
+    def _seed(self, account: Any, basis: float, month: "tuple[int, int] | None") -> float:
+        """The account's cost when it is first seen: the household's figure (``accounts[].canada.adjusted_cost_base``), else its
+        lots'."""
+        from .. import item_block
+
+        block = item_block(account, "CA")
+        given = None if block is None else block.adjusted_cost_base
+        return super()._seed(account, basis, month) if given is None else given
+
     def record(self, change: Any) -> float | None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss

@@ -1560,7 +1560,8 @@ of both spouses:
   `residence_years_at_claim: 40`) and a pension under a social security agreement for someone short of ten years. The months before the
   run and after the claim are taken to have been lived in Canada.
 - *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
-- *Investments.* A couple's joint account has its dividends, its gains and any denied loss half each on the two returns, whoever
+- *Investments.* Gains are on the average cost, which starts from the cost of the lots or from the account's
+  `canada.adjusted_cost_base`. A couple's joint account has its dividends, its gains and any denied loss half each on the two returns, whoever
   it is titled to and whoever paid into it. The superficial-loss rule counts months (the month before, of and after a sale), within one year.
   The part of a loss it denies is by value, what was bought over what was sold, where the CRA counts units. The two are
   the same at a steady price or within a month. After a fall in the price since the sale too little is denied, after a rise
@@ -1635,7 +1636,9 @@ both can pay for the same one.
   continue the repayments of the Home Buyers' Plan; with none, the balance is income on the final return. No share of what they
   take over is due in the year of the death.
 - *Saving.* A household saved during a run (`spec_from_model`) has each person's history in the `canada` block of an account:
-  the FHSA's on an FHSA (on the RRSP or RRIF once the FHSAs had to close), the Home Buyers' Plan's on an RRSP or a RRIF. Saved at a
+  the FHSA's on an FHSA (on the RRSP or RRIF once the FHSAs had to close), the Home Buyers' Plan's on an RRSP or a RRIF, and for a
+  RRIF taken over from a spouse who died the birth year its minimum goes by (`taken_over_birth_year`). A brokerage account has its
+  adjusted cost base in CAD (`adjusted_cost_base`) where that is not the cost of its lots. Saved at a
   year's end and run on, it has the returns of the uninterrupted run. Saved part-way through a year, it starts that
   year again, and a taxable FHSA withdrawal made in it gives no room back the next January. A marriage of the run is
   taken as one from before it. Somebody without a registered account has nowhere to keep the history, and the save warns.

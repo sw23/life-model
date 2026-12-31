@@ -44,6 +44,7 @@ class CASpecModels(NamedTuple):
     CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
+    CanadaBrokerage: Any
     ConvertRrspToRrifEvent: Any
     HbpWithdrawalEvent: Any
     FhsaWithdrawalEvent: Any
@@ -293,8 +294,8 @@ def models() -> CASpecModels:
     class CanadaAccount(s.SpecModel):
         """Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give
         each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the
-        FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and last_lived_in_own_home on any of
-        them. A household saved during a run has them."""
+        FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it
+        is about, and last_lived_in_own_home on any of them. A household saved during a run has them."""
 
         opened: s.Year | None = s.spec_field(
             None,
@@ -371,6 +372,27 @@ def models() -> CASpecModels:
             description="The last year the owner lived in a home they owned that is not in the spec (one sold before the "
             "run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none.",
         )
+        taken_over_birth_year: s.Year | None = s.spec_field(
+            None,
+            description="For a rrif that the owner took over from a spouse who died: the birth year its minimum goes on by, that "
+            "of the spouse who died, or the owner's when the spouse had chosen the owner's younger age. What the fund pays is "
+            "then pension income at any age (the pension income amount, and pension splitting). Unset: a RRIF of the owner's "
+            "own. Read by the rrif feature.",
+            unit="year",
+        )
+
+    class CanadaBrokerage(s.SpecModel):
+        """Canadian fields of a brokerage account (accounts[].canada). A household saved during a run has them."""
+
+        adjusted_cost_base: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The adjusted cost base of what the account holds, in CAD whatever the account's currency (the broker's "
+            "statement, or the owner's record; for a security held in several accounts, this account's part of the average cost "
+            "by value). Canada's gains are figured on it in place of the cost of the lots. Unset: the lots' cost, each at the "
+            "exchange rate of the month it was acquired, or of the run's first month for one from before it. Read by the "
+            "non_registered_acb feature.",
+            unit="money",
+        )
 
     class ConvertRrspToRrifEvent(s.EventBase):
         """Convert an RRSP to a RRIF in the event's month (feature rrif)."""
@@ -436,6 +458,7 @@ def models() -> CASpecModels:
         CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,
+        CanadaBrokerage,
         ConvertRrspToRrifEvent,
         HbpWithdrawalEvent,
         FhsaWithdrawalEvent,

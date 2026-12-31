@@ -97,7 +97,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount).
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Home](#home), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -567,6 +567,7 @@ Builds: `BrokerageAccount`.
 | `community_property` | boolean (optional) |  | — | `BrokerageAccount.community_property` | Whether a joint account is community property: the whole basis moves to its value at the first death, not half. Unset: true when the couple lived in Arizona, California, Idaho, Louisiana, Nevada, New Mexico, Texas, Washington or Wisconsin at the start (or when the account was opened); a later move does not change it. Set false for property owned before the marriage, inherited or brought from another state; true for a couple who chose it where the law lets them (Alaska, Florida, Kentucky, South Dakota, Tennessee), or whose state is DEFAULT. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It may be another currency than the country's (an account held abroad or in a foreign-currency deposit). |
+| `canada` | [CanadaBrokerage](#canadabrokerage) (optional) |  | — |  | Canada (CA) fields of this brokerageaccount. |
 
 ## TaxLot
 
@@ -578,6 +579,14 @@ One brokerage tax lot.
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
+
+## CanadaBrokerage
+
+Canadian fields of a brokerage account (accounts[].canada). A household saved during a run has them.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `adjusted_cost_base` | number (optional) | CAD | — |  | The adjusted cost base of what the account holds, in CAD whatever the account's currency (the broker's statement, or the owner's record; for a security held in several accounts, this account's part of the average cost by value). Canada's gains are figured on it in place of the cost of the lots. Unset: the lots' cost, each at the exchange rate of the month it was acquired, or of the run's first month for one from before it. Read by the non_registered_acb feature. |
 
 ## Job401k
 
@@ -869,7 +878,7 @@ Builds: `RegisteredAccount`.
 
 ## CanadaAccount
 
-Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and last_lived_in_own_home on any of them. A household saved during a run has them.
+Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it is about, and last_lived_in_own_home on any of them. A household saved during a run has them.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -888,6 +897,7 @@ Canadian fields of a registered account (accounts[].canada): what its owner had 
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
 | `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what one person can withdraw. |
 | `last_lived_in_own_home` | integer (optional) |  | — |  | The last year the owner lived in a home they owned that is not in the spec (one sold before the run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none. |
+| `taken_over_birth_year` | integer (optional) | year | — |  | For a rrif that the owner took over from a spouse who died: the birth year its minimum goes on by, that of the spouse who died, or the owner's when the spouse had chosen the owner's younger age. What the fund pays is then pension income at any age (the pension income amount, and pension splitting). Unset: a RRIF of the owner's own. Read by the rrif feature. |
 
 ## CarLoan
 

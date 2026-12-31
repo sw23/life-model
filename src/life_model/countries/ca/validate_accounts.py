@@ -11,6 +11,7 @@ RRSP (among the neutral checks: the CA fragment's ``SpecFragment.check_points``)
 * ``tfsa_before_eligibility_age``: money in a TFSA before the year its owner reaches the age for one (s.146.2(1),
   "qualifying arrangement");
 * ``rrif_takes_no_contributions``: a contribution plan into a RRIF (s.146.3(2)(f));
+* ``taken_over_birth_year_misplaced``: the field on an account that is not a RRIF of the start of the run;
 * ``event_after_rrsp_became_rrif``: a conversion of an RRSP, or a Home Buyers' Plan withdrawal or a transfer to an FHSA from it,
   once it is a RRIF: after the conversion age, or after an event that converted it.
 """
@@ -33,7 +34,9 @@ def check_accounts(checker: Any) -> None:
     """Record the findings on the Canadian registered accounts of the validator's ``checker``."""
     held = list(_registered(checker))
     if held:
-        checker.findings.extend((*_ages(checker, held), *_plans(checker, held), *_events(checker, held)))
+        checker.findings.extend(
+            (*_ages(checker, held), *_taken_over(held), *_plans(checker, held), *_events(checker, held))
+        )
 
 
 def _registered(checker: Any) -> Iterator[tuple[str, Any, Any, int | None]]:
@@ -95,6 +98,21 @@ def _ages(checker: Any, held: list) -> Iterator:
                 f"{owner.name} cannot have money in a TFSA in {year}: one can be opened at {law.eligibility_age}.",
                 "remove the account, or check the age or birth.",
                 "tfsa_before_eligibility_age",
+            )
+
+
+def _taken_over(held: list) -> Iterator:
+    from ...spec.validate import ERROR, Finding
+
+    for path, _, account, _ in held:
+        since = None if account.canada is None else account.canada.taken_over_birth_year
+        if since is not None and (account.kind != "rrif" or path.startswith("events[")):
+            yield Finding(
+                ERROR,
+                f"{path}.canada.taken_over_birth_year",
+                "only a RRIF held at the start of the run was taken over from a spouse who died.",
+                "give it on that rrif account; a RRIF taken over in the run keeps the age by itself.",
+                "taken_over_birth_year_misplaced",
             )
 
 

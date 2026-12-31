@@ -157,7 +157,7 @@ def _involves_canada(spec) -> bool:
         for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
             if any(getattr(item, "country", None) == CA for item in getattr(person, collection)):
                 return True
-        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing)):
+        if any(getattr(item, "canada", None) is not None for item in (*person.jobs, *person.housing, *person.accounts)):
             return True
     if any(made.election in _ELECTION_FEATURES for made in spec.tax_elections):
         return True
@@ -216,7 +216,7 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
                 if country == CA:
                     # Canada connects to its citizens wherever they live, so its non-resident rules are asked.
                     need("cross_border", f"{path}.citizenship[{k}]", "Canadian citizenship of a non-resident")
-            for collection in ("jobs", "housing"):
+            for collection in ("jobs", "accounts", "housing"):
                 for k, item in enumerate(getattr(person, collection)):
                     if getattr(item, "canada", None) is not None:
                         need("cross_border", f"{path}.{collection}[{k}].canada", "Canadian fields of a non-resident")
