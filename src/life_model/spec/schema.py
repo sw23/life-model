@@ -1832,7 +1832,8 @@ class Pension(SpecModel):
         None,
         description="The plan's stated lump sum (else the present value of the life annuity at lump_sum_rate_pct, with "
         "cola_pct). A U.S. plan figures its minimum with the IRS's interest rates and mortality table (IRC 417(e)(3)), "
-        "which the model does not have: enter the plan's figure when you have it.",
+        "which the model does not have: enter the plan's figure when you have it. "
+        "Of one still to be paid when the owner dies, a surviving spouse gets survivor_pct percent.",
         unit="money",
         core="Pension.lump_sum_amount",
     )
