@@ -46,6 +46,7 @@ function useEngine() {
 
 export function App() {
   const { engine, status, retry } = useEngine();
+  const ready = status.state === "ready";
   const [catalog, setCatalog] = useState<Catalog>({ examples: [], regions: {}, flatRates: {}, rates: {} });
   const history = useHistory<Household>(() => loadSaved() ?? newHousehold(new Date().getFullYear()));
   const household = history.value;
@@ -96,7 +97,8 @@ export function App() {
     };
   }, [engine, before]);
   useEffect(() => {
-    if (!engine || upgraded) return;
+    // A simulator that could not start says nothing about the household.
+    if (!engine || upgraded || !ready) return;
     let edited = false;
     const finish = (next: Household) => {
       if (edited) return; // this runs again with the edit
@@ -108,7 +110,7 @@ export function App() {
     return () => {
       edited = true;
     };
-  }, [engine, household, upgraded]);
+  }, [engine, household, upgraded, ready]);
 
   useAgentTools({
     engine,
@@ -128,7 +130,6 @@ export function App() {
     },
   });
 
-  const ready = status.state === "ready";
   const open = (next: Household) => {
     opened.current = next;
     history.set(next);
