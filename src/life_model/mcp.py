@@ -50,7 +50,7 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
-from . import __version__, api
+from . import __version__, api, interrupts
 
 SERVER_NAME = "life-model"
 INSTRUCTIONS = (
@@ -511,6 +511,7 @@ def main() -> None:
     # (Python's own handler would wait for the thread that reads stdin, which waits for the client.)
     handler = signal.signal(signal.SIGINT, signal.SIG_DFL)
     try:
+        interrupts.check()  # one that came while the server was being made
         if hasattr(server, "_mcp_server"):  # mcp 1.x
             import anyio
 

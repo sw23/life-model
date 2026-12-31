@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import __version__, api
+from . import __version__, api, interrupts
 from .currency import format_money, unit_name
 
 EXIT_OK = 0
@@ -286,6 +286,7 @@ def _run(args: argparse.Namespace) -> tuple[dict, str]:
     summary = api.summarize(result)
     files: list[str] = []
     if out is not None:
+        interrupts.check()
         out.mkdir(parents=True, exist_ok=True)
         if args.format == "json":
             files.append(str(result.to_json(out / "result.json")))
@@ -460,6 +461,7 @@ def _montecarlo(args: argparse.Namespace) -> tuple[dict, str]:
     kwargs = _run_kwargs(args)
     result = api.run_montecarlo(_spec_source(args), n=args.n, workers=args.workers, **kwargs)
     summary = api.montecarlo_summary(result)
+    interrupts.check()
     files = _write_montecarlo(result, out, args.format, summary) if out is not None else []
     payload = {"summary": summary, "files": files}
     money = _money(summary)
@@ -762,7 +764,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.print_help()
             return EXIT_OK
         handler = next(c.handler for c in COMMANDS if c.name == command)
-        with api.collected_warnings() as messages:
+        with interrupts.kept(), api.collected_warnings() as messages:
             payload, text = handler(args)
         payload = {**payload, "warnings": messages}
         _emit(as_json, command, payload, text, EXIT_OK)
