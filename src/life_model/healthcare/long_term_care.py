@@ -323,8 +323,8 @@ class LongTermCare(LifeModelAgent):
         if unpaid and self._months_this_year:
             _, charged, currency = self._months_this_year.pop()
             self._gross_charged_total -= charged
-            unpaid = self.person.in_reporting(charged, currency)
-            self.stat_medical_costs = max(0.0, self.stat_medical_costs - unpaid)
+            dropped = self.person.in_reporting(charged, currency)
+            self.stat_medical_costs = max(0.0, self.stat_medical_costs - dropped)
             self._book(-charged, currency)
         self._claim_care_year()
 

@@ -10,9 +10,9 @@ import unittest
 
 from ..account.bank import BankAccount
 from ..account.brokerage import BrokerageAccount, Lot
-from ..account.traditional_IRA import TraditionalIRA
 from ..charity.daf import DonorAdvisedFund
 from ..charity.donation import Donation, DonationType
+from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.tax.deductions import _gifts
 from ..model import LifeModel
 from ..people.family import Family

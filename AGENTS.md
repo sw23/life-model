@@ -261,7 +261,9 @@ match looks harmless, ask the owner.
   explain`), `life_model/cli.py` (the `life-model` console script and `python -m life_model`),
   `life_model/mcp.py` (optional stdio MCP server, extra `life-model[mcp]`). Keep these thin: no
   simulation logic outside the engine, spec and results modules. Bad input raises `SpecValidationError` or one of
-  `api.invalid_input()` (exit 2, `validation`). The MCP tools run one at a time, because `api.collected_warnings` swaps
+  `api.invalid_input()` (exit 2, `validation`). The spec's JSON Schema is also given in sections (`spec/sections.py`:
+  `life-model schema SECTION | --index`, MCP `get_schema(section)`). A failed MCP call is marked `isError` and keeps the
+  body `ok: false`; `validate_household` answers with its findings. The MCP tools run one at a time, because `api.collected_warnings` swaps
   the process's warning state: never call it from two threads at once. A summary's `Taxes`
   counts every country's (from the neutral columns); the model frame's `Taxes` is the U.S. part, and is missing from
   another country's frame.
