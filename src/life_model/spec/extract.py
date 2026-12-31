@@ -195,7 +195,14 @@ class _Extractor:
             dividends_annual=child.dividends_annual,
             cost_override_annual=self.in_todays_money(cost),
             college_cost_annual=self.in_todays_money(college),
+            other_parent=self.other_parent(child),
         )
+
+    def other_parent(self, child) -> str | None:
+        """The spec id of the parent of ``child`` whom the child is not with, None when nobody is named or they are not in the
+        household any more."""
+        other = next((parent for parent in child.parents if parent is not child.person), None)
+        return None if other is None else self.person_ids.get(other.unique_id)
 
     def moves_abroad(self, person) -> bool:
         """Whether ``person`` has a move to another country ahead."""
@@ -1635,10 +1642,12 @@ class _Extractor:
 
     def dated_death(self, person) -> "tuple[int, int] | None":
         """The year and month of a ``die`` event still to come in a model that has been stepped, None for a death in
-        the birth month of ``death_age``."""
-        if not self.stepped or person.death_month is None or person.mortality_mode.value != "fixed_age":
+        the birth month of ``death_age``, which needs none unless it is an accident."""
+        if not self.stepped or person.mortality_mode.value != "fixed_age":
             return None
-        return person.get_year_at_age(person.death_age), person.death_month
+        if person.death_month is None and not person.accidental_death:
+            return None
+        return person.get_year_at_age(person.death_age), person.death_month or person.birth_month
 
     def events(self) -> list:
         from ..debt.bridge import DatedBridgeLine
@@ -1670,7 +1679,9 @@ class _Extractor:
         events += [record["event"] for record in self.build_time if record["event"].person not in gone]
         for person in self.people():
             if (when := self.dated_death(person)) is not None:
-                events.append(s.DieEvent(action="die", person=self.pid(person), at=s.At(year=when[0], month=when[1])))
+                at = s.At(year=when[0], month=when[1])
+                accidental = True if person.accidental_death else None
+                events.append(s.DieEvent(action="die", person=self.pid(person), at=at, accidental=accidental))
         return _sorted(events)
 
 

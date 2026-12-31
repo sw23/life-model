@@ -14,7 +14,8 @@ return-level rules it applies live here so they stay with the rest of the tax co
   and every credit (``credits.apply_credits``), recorded on the ``TaxesDue``;
 * :func:`post_year_end_adjustments`: the adjustments settled once a year before the waterfall (half of
   self-employment tax, taxable dependent care benefits, the Form 8814 inclusion, the IRA deduction and
-  Roth contribution phase-outs, the student loan interest deduction and its phase-out);
+  Roth contribution phase-outs, the student loan interest deduction and its phase-out), and
+  :func:`return_with_conversion`, the return with them that a conversion to the top of a bracket is sized against;
 * :func:`record_year_end`: the carryforwards and counters a settled return leaves for later years
   (minimum tax credit, charitable property carryover, AOTC years, saver's-credit distributions).
 
@@ -29,7 +30,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from ....tax.income import IncomeType
+from ....tax.income import IncomeType, preserved_income
 from ..ages import age_at_year_end, attained_age
 from ..compensation import compensation_known
 from ..income_rules import (
@@ -45,6 +46,14 @@ from ..income_rules import (
     ledger_taxable_social_security,
     ledger_wages,
 )
+from ..ira_year import (
+    Form8606,
+    add_nondeductible,
+    attained_70_half,
+    contributed_iras,
+    from_dollars,
+    in_dollars,
+)
 from ..profile import student_record, us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
@@ -59,10 +68,13 @@ from .returned_contributions import (
     RETURNED_INCOME_SOURCE,
     return_excess_roth,
     return_excess_traditional,
+    returned_roth_income,
 )
 from .self_employment import self_employment_tax
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ....dependents.dependent import Dependent
     from ....people.person import Person
     from ..filing_unit import USFilingUnit
@@ -685,21 +697,43 @@ def active_participant(member: "Person") -> bool:
     590-A, "For Which Year(s) Are You Covered?").
 
     * Defined contribution plans: a job or business, also one that has ended in the year, that put money in its 401(k)
-      or self-employed plan. A plan that takes nothing in the year covers nobody.
+      or self-employed plan, or a business that will with December's payment. A plan that takes nothing in the year covers
+      nobody.
     * Defined benefit plans: a pension whose job paid them in the year, vested or not, since whoever is eligible to
-      participate is covered."""
-    if any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in member.jobs)):
+      participate is covered.
+
+    An heir has the jobs and pensions of somebody who died in the year: they cover the one who died only."""
+    from ..employer_plans import USSelfEmployedPlan
+
+    record = us_profile(member)
+    if record.covered_at_death is not None:
+        return record.covered_at_death
+    passed_on = _passed_on_to(member)
+    jobs = [job for job in member.jobs if not any(job is other for other in passed_on)]
+    if any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in jobs)):
+        return True
+    if any(
+        plan.contributes_in_december() for job in jobs for plan in job.plans if isinstance(plan, USSelfEmployedPlan)
+    ):
         return True
     year = member.model.year
     return any(
         pension.accrues_service and getattr(pension.sponsoring_job(), "_booked_year", None) == year
         for pension in member.pensions
+        if not any(pension is other for other in passed_on)
     )
 
 
+def _passed_on_to(member: "Person") -> "list[Any]":
+    """The jobs and pensions ``member`` has from people who died this year."""
+    late = [*member.final_returns, getattr(member, "deceased_spouse_this_year", None)]
+    return [item for person in late if person is not None for item in us_profile(person).work_at_death]
+
+
 def _ira_contributions(member: "Person", kind: str) -> float:
-    accounts = member.traditional_iras if kind == "traditional" else member.roth_iras
-    return sum(a.contributions_ytd for a in accounts)
+    """What ``member`` put in ``kind`` of IRA this year, whoever has the accounts now, in dollars."""
+    iras = contributed_iras(member, kind)
+    return sum(in_dollars(ira.model, ira.contributions_of(member), ira.currency) for ira in iras)
 
 
 def _ira_deducted(member: "Person") -> float:
@@ -765,21 +799,24 @@ def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
     if not _compensation_test(unit):
         return
     for member in unit.members:
-        traditional, roth = _ira_contributions(member, "traditional"), _ira_contributions(member, "roth")
-        if traditional + roth <= 0:
+        traditional = _ira_contributions(member, "traditional")
+        if traditional + _ira_contributions(member, "roth") <= 0:
             continue
         limit = ira_compensation_limit(unit, member)
-        roth_excess = roth - max(0.0, limit - traditional)
+        roth_excess = _roth_over_the_compensation(unit, member)
         if roth_excess > 0.005:
             return_excess_roth(member, roth_excess, EXCESS_ROTH_OVER_COMPENSATION)
         if traditional - limit > 0.005:
             return_excess_traditional(member, traditional - limit)
-    # The account of somebody who died may be an heir's by now, and keeps its money: only the deduction is cut.
-    died = next((m for m in unit.members if m.is_deceased), None)
-    if died is not None:
-        excess = sum(_ira_deducted(m) for m in unit.members) - sum(_compensation(m) for m in unit.members)
-        if excess > 0.005:
-            died.income.add(IncomeType.ORDINARY, excess, source="ira_deduction", currency=US_TAX_CURRENCY)
+
+
+def _roth_over_the_compensation(unit: "USFilingUnit", member: "Person") -> float:
+    """What ``member`` has in Roth IRAs this year over what the compensation test leaves after their traditional ones."""
+    roth = _ira_contributions(member, "roth")
+    if roth <= 0:
+        return 0.0
+    left = ira_compensation_limit(unit, member) - _ira_contributions(member, "traditional")
+    return max(0.0, roth - max(0.0, left))
 
 
 def _spouse_covered(unit: "USFilingUnit", member: "Person") -> bool:
@@ -792,33 +829,42 @@ def _spouse_covered(unit: "USFilingUnit", member: "Person") -> bool:
     return any(active_participant(m) for m in unit.members if m is not member)
 
 
+def _ira_deduction_range(unit: "USFilingUnit", member: "Person"):
+    """The income range that phases out ``member``'s traditional IRA deduction (§219(g)), None when nothing does: neither
+    they nor their spouse is covered by a workplace plan, or the year's parameters have no phase-outs."""
+    params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
+    if params is None:
+        return None
+    if active_participant(member):
+        if status == FilingStatus.MARRIED_FILING_SEPARATELY:
+            return params.separate
+        return params.traditional_joint if status.joint_rates else params.traditional_single
+    if status == FilingStatus.MARRIED_FILING_JOINTLY and _spouse_covered(unit, member):
+        return params.traditional_spouse_covered
+    if status == FilingStatus.MARRIED_FILING_SEPARATELY and _spouse_covered(unit, member):
+        return params.separate
+    return None
+
+
+def ira_deduction_can_be_cut(unit: "USFilingUnit", member: "Person") -> bool:
+    """Whether ``member`` has put money in a traditional IRA this year whose deduction the return's income limits."""
+    return _ira_contributions(member, "traditional") > 0 and _ira_deduction_range(unit, member) is not None
+
+
 def _ira_deduction_allowed(
     unit: "USFilingUnit", member: "Person", contributed: float, limit: float, magi: float
 ) -> float:
     """The part of ``member``'s traditional IRA contributions deductible at ``magi`` (§219(g)), ``limit`` being the most
     they may contribute."""
-    params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
-    spouse_covered = _spouse_covered(unit, member)
-    if active_participant(member):
-        range_ = (
-            params.separate
-            if status == FilingStatus.MARRIED_FILING_SEPARATELY
-            else params.traditional_joint
-            if status.joint_rates
-            else params.traditional_single
-        )
-    elif spouse_covered and status == FilingStatus.MARRIED_FILING_JOINTLY:
-        range_ = params.traditional_spouse_covered
-    elif spouse_covered and status == FilingStatus.MARRIED_FILING_SEPARATELY:
-        range_ = params.separate
-    else:
+    range_ = _ira_deduction_range(unit, member)
+    if range_ is None:
         return contributed
     fraction = range_.fraction_allowed(magi)
     return min(contributed, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
 
 
 def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
-    """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs.
+    """Traditional IRA deduction (§219(g)) and Roth contribution (§408A(c)(3)) phase-outs, and the year's Form 8606.
 
     The two MAGIs differ in the taxable Social Security they include (Pub. 590-A, Appendix B, which breaks the
     circularity between the deduction and the taxable benefits by its order): the traditional IRA deduction's MAGI
@@ -833,67 +879,286 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     parameters. A contribution is taken out with its net income (:mod:`.returned_contributions`), which the MAGIs include.
     The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth limit's the lesser
     of the dollar limit and the compensation (Worksheet 2-2, line 6).
+
+    The year's distributions and conversions from traditional IRAs are taxed by Form 8606 with the year's nondeductible
+    contributions in the basis (:class:`~life_model.countries.us.ira_year.Form8606`). Their taxable part is in the MAGI that
+    limits the deduction, so for somebody whose deduction it can limit it is figured for that with all the year's
+    contributions as basis (Pub. 590-B, Worksheet 1-1).
     """
     _return_contributions_over_compensation(unit)
-    params = unit.config.tax.federal.ira_phaseouts
-    if params is None:
-        return
+    for member in unit.members:
+        if member.is_deceased and _has_ira_year(member):
+            Form8606(member).make_way()
+        for inherited in us_profile(member).ira_year.inherited.values():
+            inherited.figure()
     # The net income of a Roth contribution returned here is in both MAGIs too, so the limits are read again after it.
-    nondeductible: dict[int, float] = {}
-    while _apply_ira_income_limits(unit, params, nondeductible):
+    while _apply_ira_income_limits(unit):
         pass
 
 
-def _apply_ira_income_limits(unit: "USFilingUnit", params, nondeductible: "dict[int, float]") -> bool:
+def _by_death(members: "list[Person]") -> "list[Person]":
+    """``members`` in the order of their Forms 8606: those who died first, since whoever has their IRAs now has the basis
+    their form leaves."""
+    dead = members[0].model.deceased_people
+    return sorted(members, key=lambda m: dead.index(m) if m in dead else len(dead))
+
+
+def _has_ira_year(member: "Person") -> bool:
+    """Whether the year end has something to figure for the IRAs that ``member``, who died this year, left or had inherited:
+    contributions of the year, or distributions with basis."""
+    record = us_profile(member).ira_year
+    if record.at_death is None:
+        return False
+    if _ira_contributions(member, "traditional") + _ira_contributions(member, "roth") > 0:
+        return True
+    if any(inherited.distributions and inherited.basis > 0 for inherited in record.inherited.values()):
+        return True
+    return bool(record.distributions or record.gifts) and record.at_death.basis + record.recovered > 0
+
+
+def _left_iras_to(members: "list[Person]") -> "list[Person]":
+    """The people who died this year, have a last return that is still to be settled, and left IRAs with something to figure
+    (:func:`_has_ira_year`) to one of ``members``: the return of those has to wait for theirs."""
+    late: dict[int, Person] = {}
+    for member in members:
+        registries = member.model.registries
+        accounts = [
+            *registries.inherited_pretax_accounts.get_items(member),
+            *registries.inherited_roth_accounts.get_items(member),
+        ]
+        accounts += [a for form in us_profile(member).ira_year.inherited.values() for a in form.accounts]
+        # Those who had it before the member, when the member died too.
+        left_by = [
+            person
+            for account in accounts
+            for person in account.left_by[: account.left_by.index(member) if member in account.left_by else None]
+        ]
+        for person in [*left_by, *member.final_returns, getattr(member, "deceased_spouse_this_year", None)]:
+            if person is not None and person not in members:
+                late[person.unique_id] = person
+    year = members[0].model.year
+    return [
+        person
+        for person in late.values()
+        if person.is_deceased
+        and person.death_period[0] == year
+        and year not in us_profile(person).tax_returns
+        and _has_ira_year(person)
+    ]
+
+
+def adjust_returns_of_ira_owners(unit: "USFilingUnit") -> None:
+    """Make the year-end adjustments (:func:`post_year_end_adjustments`) on the last returns of whoever left IRAs to the
+    ``unit``'s members this year, ahead of their turn."""
+    from ....people.payment_unit import PaymentUnit
+    from ..filing_unit import us_filing_units
+
+    for late in _left_iras_to(unit.members):
+        settled_by = getattr(late, "settled_by", None) or late
+        returns = PaymentUnit.for_member(settled_by).coordinator.filing_units("US")
+        if not any(late in filed.members for filed in returns):
+            # Whoever settles it died too, with nobody to inherit: their estate makes the returns, each by itself.
+            returns = us_filing_units([late], late.model.year, late.family)
+        own = next(filed.state for filed in returns if late in filed.members)
+        if _adjusted(own):
+            continue
+        post_year_end_adjustments(own)
+        for member in own.members:
+            death = us_profile(member).ira_year.at_death
+            if death is not None:
+                death.adjusted = True
+
+
+def _adjusted(unit: "USFilingUnit") -> bool:
+    """Whether the year-end adjustments were made on this return ahead of its turn (:func:`adjust_returns_of_ira_owners`)."""
+    deaths = [us_profile(member).ira_year.at_death for member in unit.members]
+    return any(death is not None and death.adjusted for death in deaths)
+
+
+def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     """:func:`_apply_ira_phaseouts` at the return's income as it stands: post what of the traditional contributions is not
-    deductible, beyond the ``nondeductible`` posted before (by member, kept up to date), and return the Roth contributions
-    over the limit. Returns whether that added income to the return."""
-    status = unit.filing_status
+    deductible, beyond what was posted before (``IRAYear.nondeductible``), tax the year's IRA distributions, and return the
+    Roth contributions over the limit. Returns whether that added income to the return."""
+    params = unit.config.tax.federal.ira_phaseouts
+    forms = {member.unique_id: Form8606(member) for member in _by_death(unit.members)}
+    contributions = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
+    limited = {member.unique_id: ira_deduction_can_be_cut(unit, member) for member in unit.members}
+    for key, form in forms.items():
+        # The income that limits the deduction leaves this year's out (§219(g)(3)(A)(ii)), so it is not offset either.
+        form.tax_gifts()
+        if limited[key]:
+            form.figure_before_the_deduction(contributions[key])
+        else:
+            form.figure()
+    if params is None:
+        for form in forms.values():
+            form.finish()
+            _offset_gifts(form)
+        return False
     with unit.capital_losses_netted():
         base, benefits_before = _agi_before_ira_deduction(unit)
     from ..agents.traditional_ira import ira_contribution_limit
 
-    abroad = getattr(unit, "abroad", None)
-    if abroad is not None and abroad.excluded <= 0:
-        abroad = None
-    if abroad is not None:
-        base += abroad.excluded  # §219(g)(3)(A)(ii), and §408A(c)(3)(B)(i) through it
+    base += _excluded_abroad(unit)
     magi = base + benefits_before
-    roth_contributions = []
     for member in unit.members:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
-        contributed = _ira_contributions(member, "traditional")
+        contributed = contributions[member.unique_id]
         if contributed > 0:
             eligible = min(contributed, ira_compensation_limit(unit, member))
             total = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
-            more = total - nondeductible.get(member.unique_id, 0.0)
+            more = total - forms[member.unique_id].record.nondeductible
             if more > 0:
                 member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
-                _add_nondeductible_basis(member, more)
-                nondeductible[member.unique_id] = total
-        roth = _ira_contributions(member, "roth")
-        if roth > 0:
-            roth_contributions.append((member, min(limit, ira_compensation_limit(unit, member)), roth))
-    if not roth_contributions:
+                add_nondeductible(member, more)
+    before = sum(_ira_distribution_income(member) + forms[member.unique_id].gifts_taxed for member in unit.members)
+    for key, form in forms.items():
+        form.figure(contributed=contributions[key] if limited[key] else None)
+        form.finish()
+        _offset_gifts(form)
+    if not any(_ira_contributions(member, "roth") > 0 for member in unit.members):
         return False
+    after = sum(_ira_distribution_income(member) + forms[member.unique_id].gifts_taxed for member in unit.members)
+    base += after - before
     with unit.capital_losses_netted():
         benefits_after = unit.taxable_social_security()  # Worksheet 3
     roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
     taxed = False
-    for member, limit, roth in roth_contributions:
-        range_ = (
-            params.separate
-            if status == FilingStatus.MARRIED_FILING_SEPARATELY
-            else params.roth_joint
-            if status.joint_rates
-            else params.roth_single
-        )
-        fraction = range_.fraction_allowed(roth_magi)
-        allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
-        if roth - allowed > 0.005:
-            taxed = return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI) or taxed
+    for member, excess in _roth_over_the_income_limit(unit, roth_magi):
+        taxed = return_excess_roth(member, excess, EXCESS_ROTH_OVER_MAGI) or taxed
     return taxed
+
+
+def _offset_gifts(form: Form8606) -> None:
+    """Tax what this year's IRA deduction, as the ledger has it, and those of earlier years offset of the year's qualified
+    charitable distributions, and note the deduction for later ones (§408(d)(8)(A))."""
+    deducted = form.record.deducted_after_70_half = ira_deducted_after_70_half(form.person)
+    form.tax_gifts(deducted)
+
+
+def ira_deducted_after_70_half(member: "Person") -> float:
+    """The IRA deduction on ``member``'s ledger, for a year in which they attain the age of 70½."""
+    return max(0.0, _ira_deducted(member)) if attained_70_half(member) else 0.0
+
+
+def _roth_over_the_income_limit(unit: "USFilingUnit", magi: float) -> "list[tuple[Person, float]]":
+    """The members with more in Roth IRAs this year than the return's ``magi`` allows (§408A(c)(3)), and how much more."""
+    from ..agents.traditional_ira import ira_contribution_limit
+
+    if unit.config.tax.federal.ira_phaseouts is None:
+        return []
+    over = []
+    for member in unit.members:
+        roth = _ira_contributions(member, "roth")
+        if roth <= 0:
+            continue
+        limit = min(ira_contribution_limit(member, member.model.year), ira_compensation_limit(unit, member))
+        excess = roth - _roth_limit_at(unit, limit, magi)
+        if excess > 0.005:
+            over.append((member, excess))
+    return over
+
+
+def _excluded_abroad(unit: "USFilingUnit") -> float:
+    """The foreign earned income the return excludes, which the MAGIs of the IRA limits have (§219(g)(3)(A)(ii), and
+    §408A(c)(3)(B)(i) through it)."""
+    abroad = getattr(unit, "abroad", None)
+    return 0.0 if abroad is None else max(0.0, abroad.excluded)
+
+
+def _roth_limit_at(unit: "USFilingUnit", limit: float, magi: float) -> float:
+    """What the income limit leaves at ``magi`` of the ``limit`` on somebody's Roth contributions (§408A(c)(3))."""
+    params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
+    range_ = (
+        params.separate
+        if status == FilingStatus.MARRIED_FILING_SEPARATELY
+        else params.roth_joint
+        if status.joint_rates
+        else params.roth_single
+    )
+    fraction = range_.fraction_allowed(magi)
+    return _round_ira_limit(limit * fraction) if fraction > 0 else 0.0
+
+
+def _post_ira_year(unit: "USFilingUnit", member: "Person", gross: float, target: Any = None) -> None:
+    """Post on the ledgers what :func:`_apply_ira_phaseouts` makes of the year with a conversion of ``gross`` more dollars
+    from ``member``'s traditional IRAs to the Roth IRA ``target``: its taxable part, what it takes off the members' IRA
+    deductions, what the year's Form 8606 makes of the earlier distributions, and the net income of the Roth contributions
+    that then come out. Only the ledgers change."""
+    income = {person.unique_id: _ira_distribution_income(person) for person in unit.members}
+    arriving: dict[int, float] = {}
+    returned = 0.0
+    while True:
+        _post_ira_income(unit, member, gross, income, arriving)
+        with unit.capital_losses_netted():
+            base, _ = _agi_before_ira_deduction(unit)
+            magi = base + _excluded_abroad(unit) + unit.taxable_social_security() - _roth_ira_conversion_income(unit)
+        over = {person: _roth_over_the_compensation(unit, person) for person in unit.members}
+        for person, excess in _roth_over_the_income_limit(unit, magi):
+            over[person] = max(over[person], excess)
+        more = sum(returned_roth_income(person, excess, gross, target) for person, excess in over.items()) - returned
+        if more <= 0.005:
+            return
+        # It is in the income that sets the limits.
+        returned += more
+        member.income.add(IncomeType.PRETAX_DISTRIBUTION, more, source=RETURNED_INCOME_SOURCE, currency=US_TAX_CURRENCY)
+
+
+def _post_ira_income(
+    unit: "USFilingUnit", member: "Person", gross: float, posted: "dict[int, float]", arriving: "dict[int, float]"
+) -> None:
+    """The part of :func:`_post_ira_year` about traditional IRAs. By ``unique_id``, and kept up to date: ``posted`` is the
+    income of the year's distributions as the ledgers have it, and ``arriving`` what the form of a late spouse adds to the
+    basis in the IRAs that the survivor has from them (:attr:`Form8606.arriving`)."""
+    from ..agents.traditional_ira import ira_contribution_limit
+
+    people = []
+    counted = -sum(posted.values())
+    for person in _by_death(unit.members):
+        form, more = Form8606(person), gross if person is member else 0.0
+        form.arriving = arriving.get(person.unique_id, 0.0)
+        form.tax_gifts()
+        contributed = _ira_contributions(person, "traditional")
+        range_ = _ira_deduction_range(unit, person) if contributed > 0 else None
+        out = form.distributed + more
+        if range_ is None:
+            counted += out - form.untaxed(more=more)
+        else:
+            counted += out - form.untaxed_before_the_deduction(contributed, more)
+        people.append((person, form, more, contributed if range_ is not None else None, out))
+    with unit.capital_losses_netted():
+        base, _ = _agi_before_ira_deduction(unit)
+        added = sum(_ira_deducted(m) for m in unit.members) + counted
+        magi = base + counted + _excluded_abroad(unit) + unit.taxable_social_security(additional_income=added)
+    for person, form, more, contributed, out in people:
+        form.arriving = arriving.get(person.unique_id, 0.0)
+        nondeductible = None
+        if contributed is not None:
+            limit = ira_contribution_limit(person, person.model.year)
+            eligible = min(contributed, ira_compensation_limit(unit, person))
+            allowed = _ira_deduction_allowed(unit, person, eligible, limit, magi)
+            nondeductible = contributed - allowed
+            change = _ira_deducted(person) - allowed
+            person.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
+        form.tax_gifts(ira_deducted_after_70_half(person), nondeductible=nondeductible)
+        untaxed = form.untaxed(contributed=contributed, nondeductible=nondeductible, more=more)
+        if person.is_deceased:
+            survivors = [ira for ira in form.iras if not ira.left_to_heir]
+            for ira_owner in {ira.person for ira in survivors}:
+                share = form.record.at_death.share_of(survivors)
+                arriving[ira_owner.unique_id] = form.leaves(untaxed, nondeductible) * share
+        income = out - untaxed
+        source = "roth_conversion" if more > 0 else "ira"
+        change = income - posted[person.unique_id]
+        person.income.add(IncomeType.PRETAX_DISTRIBUTION, change, source=source, currency=US_TAX_CURRENCY)
+        posted[person.unique_id] = income
+
+
+def _ira_distribution_income(member: "Person") -> float:
+    """The taxable part of the year's distributions and conversions from ``member``'s traditional IRAs, in dollars, without
+    the gifts to charities."""
+    return sum(d.income for d in us_profile(member).ira_year.distributions)
 
 
 def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
@@ -909,16 +1174,6 @@ def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
         and e.source == "roth_conversion"
         and not isinstance(e.origin, Job401kAccount)
     )
-
-
-def _add_nondeductible_basis(member: "Person", amount: float) -> None:
-    """Record nondeductible traditional IRA contributions as Form 8606 basis on the contributed IRAs."""
-    remaining = amount
-    for ira in member.traditional_iras:
-        take = min(remaining, ira.contributions_ytd)
-        if take > 0:
-            ira.form_8606.contribute(take)
-            remaining -= take
 
 
 def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False) -> None:
@@ -976,33 +1231,90 @@ def _post_self_employment_deductions(unit: "USFilingUnit") -> None:
                 )
 
 
-def post_year_end_adjustments(unit: "USFilingUnit") -> None:
-    """Post the year's settlement-time adjustments to the members' ledgers, once, before the waterfall.
-
-    Order follows the forms: half of SE tax (Schedule 1 line 15), taxable dependent care benefits
-    (line 1e), the Form 8814 inclusion, the net operating loss deduction (Schedule 1 line 8a, figured again with
-    every later tax computation), the IRA deduction and Roth phase-outs (MAGI before the student loan deduction), then
-    the student loan interest deduction (MAGI after the IRA deduction).
-    """
-    config = unit.config
-    _post_self_employment_deductions(unit)
+def _post_taxable_care_benefits(unit: "USFilingUnit") -> None:
+    """Dependent care benefits over the exclusion (Form 2441, Part III)."""
     benefits = sum(m.income.memos.get("dependent_care_benefits", 0.0) for m in unit.members)
-    if benefits > 0:
-        earned = [ledger_wages(m.income) + ledger_self_employment_income(m.income) for m in unit.members]
-        excluded = excluded_dependent_care_benefits(
-            benefits, care_expenses(unit), earned, unit.filing_status, config.tax.federal.dependent_care
+    if benefits <= 0:
+        return
+    earned = [ledger_wages(m.income) + ledger_self_employment_income(m.income) for m in unit.members]
+    excluded = excluded_dependent_care_benefits(
+        benefits, care_expenses(unit), earned, unit.filing_status, unit.config.tax.federal.dependent_care
+    )
+    taxable = benefits - excluded
+    if taxable > 0:
+        # Form 2441 line 26 -> Form 1040 line 1e: wages for income tax (FICA was already withheld
+        # only on the excluded part's complement, which the model does not track).
+        unit.members[0].income.add(
+            IncomeType.WAGES, taxable, 0.0, source=TAXABLE_CARE_BENEFITS_SOURCE, currency=US_TAX_CURRENCY
         )
-        taxable = benefits - excluded
-        if taxable > 0:
-            # Form 2441 line 26 -> Form 1040 line 1e: wages for income tax (FICA was already withheld
-            # only on the excluded part's complement, which the model does not track).
-            unit.members[0].income.add(
-                IncomeType.WAGES, taxable, 0.0, source=TAXABLE_CARE_BENEFITS_SOURCE, currency=US_TAX_CURRENCY
-            )
-    _post_form_8814(unit)
+
+
+def post_year_end_adjustments(unit: "USFilingUnit") -> None:
+    """Post the year's settlement-time adjustments to the members' ledgers before the waterfall
+    (:func:`_post_adjustments`). A conversion to the top of a bracket has them posted as they are without it
+    (:func:`return_with_conversion` figures them with it); the settlement then posts them again.
+
+    The last return of somebody who left IRAs to a member of this one is adjusted first: the basis in them, and what comes
+    out of them, depend on it.
+    """
+    if _adjusted(unit):
+        return
+    adjust_returns_of_ira_owners(unit)
+    _post_adjustments(unit, _apply_ira_phaseouts)
+
+
+def _post_adjustments(unit: "USFilingUnit", settle_iras: "Callable[[USFilingUnit], None]") -> None:
+    """Every adjustment of the year end, in the order of the forms: half of SE tax (Schedule 1 line 15), taxable
+    dependent care benefits (line 1e), the Form 8814 inclusion, the net operating loss deduction (Schedule 1 line 8a,
+    figured again with every later tax computation), the IRA deduction and Roth phase-outs (MAGI before the student loan
+    deduction), then the student loan interest deduction (MAGI after the IRA deduction).
+
+    ``settle_iras`` does what the year end does about the IRAs, :func:`_apply_ira_phaseouts`, or figures it for a conversion
+    that is being sized (:func:`return_with_conversion`). It sees to what it posted before; what the other steps posted
+    before is taken off first, so a step added here counts once, and counts in a conversion's size."""
+    for member in unit.members:
+        record = us_profile(member)
+        if record.year_end_adjustments:
+            posted = {id(entry) for entry in record.year_end_adjustments}
+            member.income.entries[:] = [entry for entry in member.income.entries if id(entry) not in posted]
+            member.income.touch()
+        record.year_end_adjustments = []
+
+    def post(step: "Callable[[USFilingUnit], None]") -> None:
+        before = [len(member.income.entries) for member in unit.members]
+        step(unit)
+        for member, count in zip(unit.members, before, strict=True):
+            us_profile(member).year_end_adjustments += member.income.entries[count:]
+
+    post(_post_self_employment_deductions)
+    post(_post_taxable_care_benefits)
+    post(_post_form_8814)
     unit.post_net_operating_loss()
-    _apply_ira_phaseouts(unit)
-    _student_loan_deduction(unit)
+    settle_iras(unit)
+    post(_student_loan_deduction)
+
+
+def return_with_conversion(
+    unit: "USFilingUnit", member: "Person", gross: float, plan: Any = None, target: Any = None
+) -> "TaxesDue":
+    """The return as the year end will figure it on the income so far when ``member`` converts ``gross`` more dollars from
+    their traditional IRAs to the Roth IRA ``target`` (None: a new one), or in a 401(k) ``plan``: with every
+    adjustment of the year end (:func:`_post_adjustments`) and the year's capital losses netted. Nothing changes."""
+    records = [us_profile(person) for person in unit.members]
+    posted = [record.year_end_adjustments for record in records]
+    try:
+        with preserved_income(unit.members):
+            from_iras = gross
+            if plan is not None:
+                from_iras = 0.0
+                amount = from_dollars(plan.model, gross, plan.currency)
+                member.income.add(IncomeType.PRETAX_DISTRIBUTION, amount, source="roth_conversion", origin=plan)
+            _post_adjustments(unit, lambda unit: _post_ira_year(unit, member, from_iras, target))
+            with unit.capital_losses_netted():
+                return unit.get_income_taxes_due()
+    finally:
+        for record, entries in zip(records, posted, strict=True):
+            record.year_end_adjustments = entries
 
 
 def post_projected_deductions(unit: "USFilingUnit") -> None:
@@ -1011,6 +1323,47 @@ def post_projected_deductions(unit: "USFilingUnit") -> None:
     the year end and that move no money: half the self-employment tax and student loan interest."""
     _post_self_employment_deductions(unit)
     _student_loan_deduction(unit)
+
+
+class _ProjectedIRAYear:
+    """The year's distributions and conversions from ``member``'s traditional IRAs on the ledgers of a projected year, where
+    their income stands for the whole year's (:attr:`USFilingUnit.year_over_months
+    <life_model.countries.us.filing_unit.USFilingUnit.year_over_months>`), taxed as the year end will
+    (:func:`_apply_ira_income_limits`). Only the ledger changes."""
+
+    def __init__(self, unit: "USFilingUnit", member: "Person", to_come: "dict[int, float]"):
+        self.member = member
+        self.form = Form8606(member)
+        self.to_come = to_come.get(member.unique_id, 0.0)
+        contributed = _ira_contributions(member, "traditional") + self.to_come
+        self.contributed = min(contributed, ira_compensation_limit(unit, member))
+        self.limited = self.contributed > 0 and _ira_deduction_range(unit, member) is not None
+        self.distributed = self.form.distributed * unit.year_over_months
+        self.more = self.distributed - self.form.distributed
+        #: Their income as the ledger has it.
+        self.income = _ira_distribution_income(member) * unit.year_over_months
+
+    def tax_before_the_deduction(self) -> None:
+        """With all the year's contributions as basis, for the income that limits their deduction."""
+        if self.limited:
+            self._post(self.form.untaxed_before_the_deduction(self.contributed, self.more, self.to_come))
+        else:
+            self._post(self.form.untaxed(more=self.more, to_come=self.to_come))
+
+    def tax(self, nondeductible: float) -> None:
+        """With the ``nondeductible`` part of the contributions as basis."""
+        if self.limited:
+            self._post(
+                self.form.untaxed(
+                    contributed=self.contributed, nondeductible=nondeductible, more=self.more, to_come=self.to_come
+                )
+            )
+
+    def _post(self, untaxed: float) -> None:
+        change = self.distributed - untaxed - self.income
+        if abs(change) >= 0.005 and not self.member.is_deceased:
+            self.member.income.add(IncomeType.PRETAX_DISTRIBUTION, change, source="ira", currency=US_TAX_CURRENCY)
+            self.income += change
 
 
 def refigure_income_limited_deductions(
@@ -1023,8 +1376,9 @@ def refigure_income_limited_deductions(
     For ledgers that stand for another income than the return's (a full year's, :meth:`USFilingUnit.annual_agi
     <life_model.countries.us.filing_unit.USFilingUnit.annual_agi>`) and are put back afterwards. Only the ledgers change:
     no contribution is returned and no basis recorded, as :func:`post_year_end_adjustments` did on the return.
-    ``ira_to_come`` is what the ledgers deduct for traditional IRA contributions that the rest of the year will bring, by
-    ``unique_id``: the limits apply to them with those made."""
+    ``ira_to_come``, for a projected year, is what the ledgers deduct for traditional IRA contributions that the rest of
+    the year will bring, by ``unique_id``: the limits apply to them with those made, and the year's Form 8606 has what they
+    leave in the basis of its distributions."""
     if settled:
         _post_self_employment_deductions(unit)
         for member in unit.members:
@@ -1037,19 +1391,34 @@ def refigure_income_limited_deductions(
     if unit.config.tax.federal.ira_phaseouts is not None:
         from ..agents.traditional_ira import ira_contribution_limit
 
+        projected = [_ProjectedIRAYear(unit, m, ira_to_come) for m in unit.members] if ira_to_come is not None else []
+        for member in unit.members:
+            Form8606(member).tax_gifts()
+        for year in projected:
+            year.tax_before_the_deduction()
         magi = sum(_agi_before_ira_deduction(unit))
         abroad = getattr(unit, "abroad", None)
         if abroad is not None:
             magi += abroad.excluded
+        nondeductible = {}
         for member in unit.members:
             contributed = _ira_contributions(member, "traditional") + (ira_to_come or {}).get(member.unique_id, 0.0)
             if contributed <= 0:
                 continue
             limit = ira_contribution_limit(member, member.model.year)
             contributed = min(contributed, ira_compensation_limit(unit, member))
-            change = _ira_deducted(member) - _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            allowed = _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            nondeductible[member.unique_id] = contributed - allowed
+            change = _ira_deducted(member) - allowed
             if change:
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
+        for year in projected:
+            year.tax(nondeductible.get(year.member.unique_id, 0.0))
+        for member in unit.members:
+            to_come = (ira_to_come or {}).get(member.unique_id, 0.0)
+            Form8606(member).tax_gifts(
+                ira_deducted_after_70_half(member), nondeductible=nondeductible.get(member.unique_id), to_come=to_come
+            )
     if settled:
         _student_loan_deduction(unit, losses_netted=True)
 

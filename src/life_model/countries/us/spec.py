@@ -42,6 +42,7 @@ LEGACY_FIELDS = (
     "people[].roth_conversion",
     "people[].jobs[].payroll",
     "people[].jobs[].sstb",
+    "people[].tax_history",
     "estimated_payments",
 )
 

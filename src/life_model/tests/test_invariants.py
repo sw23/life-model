@@ -307,6 +307,7 @@ class TestInvariantsFromPacks(unittest.TestCase):
         "no_income_after_job_end",
         "payroll_maximums",
         "rmd_minimum",
+        "ira_basis",
         "taxes_non_negative",
         "deduction_choice",
         "return_identities",
@@ -354,9 +355,10 @@ class TestInvariantsFromPacks(unittest.TestCase):
         order = list(invariants.invariants_for(both))
         self.assertEqual(order[3:8], ["no_negative_balances", "zz_a", "zz_c", "zz_b", "no_draw_above_cash_floor"])
         # The U.S. registers first, so its invariants hold their places and ZZ's goes after the ones placed below.
-        tail = ["payroll_maximums", "rmd_minimum", "taxes_non_negative", "deduction_choice", "return_identities"]
+        tail = ["payroll_maximums", "rmd_minimum", "ira_basis", "taxes_non_negative", "deduction_choice"]
         self.assertEqual(
-            order[order.index("payroll_maximums") :], [*tail, "zz_after_us", "currency_consistency", "zz_last"]
+            order[order.index("payroll_maximums") :],
+            [*tail, "return_identities", "zz_after_us", "currency_consistency", "zz_last"],
         )
         self.assertNotIn("zz_a", invariants.invariants_for(SimpleNamespace(countries={"US": None})))
 

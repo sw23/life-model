@@ -971,6 +971,12 @@ class _SpecChecker:
                 ]
             for c_index, child in enumerate(person.children):
                 path = f"people[{p_index}].children[{c_index}]"
+                if child.other_parent == person.id:
+                    self.error(
+                        f"{path}.other_parent", f"{person.name} is the child's parent already", code="same_person"
+                    )
+                elif child.other_parent is not None:
+                    self.check_person_ref(child.other_parent, f"{path}.other_parent")
                 parts = []
                 for band, low, high, amount, override in bands:
                     if getattr(child, override) is not None or amount <= 0:

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ....account.basis import ContributionsFirst, opening_basis
 from ....jurisdiction import Jurisdiction
@@ -28,6 +28,13 @@ class ConversionLot:
     amount: float
     year: int | None
     taxable: float
+    #: What was drawn from it within the five years.
+    drawn_early: float = 0.0
+    #: The share of the conversion that was included in income.
+    taxed_share: float = field(init=False)
+
+    def __post_init__(self):
+        self.taxed_share = self.taxable / self.amount if self.amount > 0 else 0.0
 
     def seasoned(self, year: int) -> bool:
         return self.year is None or year >= self.year + CONVERSION_SEASONING_YEARS
@@ -45,9 +52,10 @@ class Conversions:
         """Converted amounts still in the account."""
         return sum(lot.amount for lot in self.lots)
 
-    def add(self, amount: float, year: int, taxable: float) -> None:
-        """Record a conversion of ``amount`` in ``year``, ``taxable`` of it included in income."""
+    def add(self, amount: float, year: int, taxable: float) -> ConversionLot:
+        """Record a conversion of ``amount`` in ``year``, ``taxable`` of it included in income. Returns its lot."""
         self.lots.append(ConversionLot(amount, year, taxable))
+        return self.lots[-1]
 
     def withdraw(self, amount: float, year: int) -> tuple[float, float]:
         """Take a withdrawal of ``amount`` in ``year``. Returns what the conversions did not cover, and the taxable part
@@ -60,6 +68,7 @@ class Conversions:
             taxable = lot.taxable * (take / lot.amount) if lot.amount > 0 else 0.0
             if not lot.seasoned(year):
                 young += taxable
+                lot.drawn_early += take
             lot.amount -= take
             lot.taxable -= taxable
             remaining -= take
@@ -71,25 +80,9 @@ class Conversions:
         """What is still in the account of the conversions of ``year``."""
         return sum(lot.amount for lot in self.lots if lot.year == year)
 
-    def untaxed_share(self, year: int) -> float:
-        """The share of :meth:`of_year` that was not included in income."""
-        amount = self.of_year(year)
-        return 1 - sum(lot.taxable for lot in self.lots if lot.year == year) / amount if amount > 0 else 0.0
-
-    def undo(self, amount: float, taxable: float, year: int) -> None:
-        """Take ``amount`` off the conversions of ``year``, the last first, and ``taxable`` off what of them was included in
-        income: a contribution that is returned was never converted."""
-        for lot in [lot for lot in reversed(self.lots) if lot.year == year]:
-            take = min(amount, lot.amount)
-            taxed = min(taxable, lot.taxable) if take == amount else min(taxable, lot.taxable, take)
-            lot.amount -= take
-            lot.taxable -= taxed
-            amount -= take
-            taxable -= taxed
-            if lot.amount <= 1e-9:
-                self.lots.remove(lot)
-            if amount <= 0:
-                break
+    def drop_spent(self) -> None:
+        """Forget the lots with nothing left in them."""
+        self.lots = [lot for lot in self.lots if lot.amount > 1e-9]
 
     def seasoned_amount(self, year: int) -> float:
         """What can come out in ``year`` before a conversion less than five years old would (the oldest come first)."""
@@ -171,13 +164,13 @@ class RothIRA(TaxAdvantagedAccount):
         """Portion of the balance that is investment earnings (balance less both kinds of basis)."""
         return max(0.0, self.basis.earnings(self.balance) - self.conversions.amount)
 
-    def receive_conversion(self, amount: float, taxable: float) -> None:
+    def receive_conversion(self, amount: float, taxable: float) -> ConversionLot | None:
         """Credit a Roth conversion of ``amount`` (``taxable`` of it was included in income this year);
-        the caller posts the transfer."""
+        the caller posts the transfer. Returns its lot."""
         if amount <= 0:
-            return
+            return None
         self.balance += amount
-        self.conversions.add(amount, self.model.year, taxable)
+        return self.conversions.add(amount, self.model.year, taxable)
 
     def empty(self) -> float:
         """Take everything out for the owner's heir (no withdrawal: nothing is taxed). Returns the balance taken."""
