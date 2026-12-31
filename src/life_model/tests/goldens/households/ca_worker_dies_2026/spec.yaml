@@ -22,6 +22,6 @@ people:
     accounts:
       - {kind: bank, id: savings, company: Credit Union, balance: 50000, interest_pct: 0}
     jobs:
-      - {kind: self_employed, id: shop, business: Example Consulting, net_profit_annual: 45000}
+      - {kind: self_employed, id: shop, business: Example Consulting LLC, net_profit_annual: 45000}
 events:
   - {action: die, person: pat, at: {year: 2026, month: 6}}
