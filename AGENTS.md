@@ -110,7 +110,9 @@ match looks harmless, ask the owner.
   the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats; optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
-  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Settlement is order-independent:
+  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). In December, payment units whose sale can book a
+  gain on another unit's return (the title holders of a joint brokerage account) settle first
+  (`PaymentUnit.in_settlement_order`). Settlement is order-independent:
   `tests/test_construction_order.py` builds households in shuffled construction orders and requires
   identical frames.
 - **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
