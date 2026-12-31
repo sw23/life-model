@@ -305,7 +305,7 @@ class TestTheOrderDoesNotCount(unittest.TestCase):
         )
 
     def test_random_couples_with_separate_returns(self):
-        """Each has a return, and a share of the joint cash keeps back the tax of its own."""
+        """Each pays their own bills and tax and has a return, whose tax a share of the joint cash keeps back."""
         for seed in range(12):
             r = random.Random(seed)
             plans = {
@@ -329,6 +329,8 @@ class TestTheOrderDoesNotCount(unittest.TestCase):
                         accounts=accounts,
                         wages=wages,
                     )
+                    for person in data["people"]:  # (bills that each pays, from the joint account too)
+                        person["spending"]["amount_annual"] = {"alex": 20000, "sam": 50000}[person["id"]]
                     data["tax_elections"] = [{"election": "married_filing_separately", "person": "alex"}]
                     found.append(_balances(_built(data), months=14))
             with self.subTest(seed=seed):
