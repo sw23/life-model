@@ -829,7 +829,14 @@ def residence_interest(
 
 
 def mortgage_insurance_premiums(
-    members: "Sequence[Person]", status: FilingStatus, *, of: "Person | None" = None, home: "Home | None" = None
+    members: "Sequence[Person]",
+    status: FilingStatus,
+    *,
+    of: "Person | None" = None,
+    home: "Home | None" = None,
+    loans_year_over_months: float = 1.0,
+    year_over_months: float = 1.0,
+    looks_ahead: bool = False,
 ) -> float:
     """The mortgage insurance premiums a return can deduct like home mortgage interest, in dollars, before the phase-out by
     its AGI (:func:`~life_model.countries.us.tax.deductions.deductible_mortgage_insurance`; IRC §163(h)(3)(E), Schedule A
@@ -838,15 +845,22 @@ def mortgage_insurance_premiums(
     They are the premiums paid in the year on the homes whose interest counts, by the same people as the interest, for
     U.S. contracts issued since 2007 (§163(h)(3)(E)(iii), (4)(E)). A premium on a loan that only partly bought or improved
     the home counts for that part. The debt limit does not cut it: the worksheet for line 8d has no such step, and Pub. 936
-    applies the limit's fraction to interest and points only. Premiums are paid monthly, so none is prepaid (§163(h)(4)(F)).
+    applies the limit's fraction to interest and points only. A premium paid at once when the loan was made, in cash or by
+    the loan, counts by the months it is for (§163(h)(4)(F);
+    :func:`~life_model.countries.us.property.upfront_insurance_premium`).
 
-    ``of`` and ``home`` give the part of it on one member's mortgages and on one home's."""
+    ``of`` and ``home`` give the part of it on one member's mortgages and on one home's. ``loans_year_over_months`` scales
+    the monthly premiums to a year that is not over or that the run began within, and ``year_over_months`` and
+    ``looks_ahead`` the ones paid at once."""
+    from .property import upfront_insurance_premium
+
     rules = members[0].model.year_config.tax.federal.mortgage_insurance
     if members[0].model.year < rules.first_year:
         return 0.0
     total = 0.0
     for borrower, debt in _qualified_home_debts(members, status):
-        premium = debt.insurance_paid_this_year
+        premium = debt.insurance_paid_this_year * loans_year_over_months
+        premium += upfront_insurance_premium(debt, year_over_months=year_over_months, looks_ahead=looks_ahead)
         if not premium or (of is not None and borrower is not of) or (home is not None and _home_of(debt) is not home):
             continue
         issued = getattr(debt, "borrowed", None)
@@ -867,7 +881,13 @@ def _home_debts(person: "Person") -> "list[Debt]":
         lines += left.home_equity_lines
     debts += [line for line in lines if line.lien.tracks_use]
     debts = [debt.paid_since(_paid_by_others(person, debt)) for debt in debts]
-    return [debt for debt in debts if debt.interest_paid_this_year or debt.insurance_paid_this_year]
+    return [
+        debt
+        for debt in debts
+        if debt.interest_paid_this_year
+        or debt.insurance_paid_this_year
+        or getattr(debt, "upfront_insurance", None) is not None
+    ]
 
 
 def home_loans_year_over_paid(members: "Sequence[Person]") -> float:

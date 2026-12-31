@@ -10,7 +10,8 @@
 * **mortgage default insurance** is private mortgage insurance (PMI): a year's premium (a twelfth paid each month)
   while ``Home.pmi_active()`` (the Homeowners Protection Act cancellation and termination loan-to-value percents,
   ``mortgage_insurance_ltv``), the statement's ``pmi_monthly`` or the configured ``housing.pmi_rate`` of the balance;
-* a new mortgage can lend the upfront fee of its government program (:data:`FINANCED_FEE_PCT`);
+* a new mortgage can lend the upfront fee of its government program (:data:`FINANCED_FEE_PCT`), which is mortgage
+  insurance (:meth:`USPropertyRules.upfront_insurance_months`);
 * there is **no transfer tax** at closing (state and local transfer taxes are left in the closing costs) and **no
   probate fee** modeled;
 * what spouses acquire while living in one of the nine :data:`COMMUNITY_PROPERTY_STATES` is **community property**.
@@ -18,7 +19,8 @@
 The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
 (:func:`~life_model.housing.home.qualified_residence_interest`), the deduction of the PMI premiums from 2026
-(:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`) and the §121 exclusion on the main home
+(:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`, with :func:`upfront_insurance_premium` for
+what was paid at once) and the §121 exclusion on the main home
 (:func:`home_sale_exclusion`).
 """
 
@@ -42,6 +44,7 @@ __all__ = [
     "mortgage_grandfathered_cap",
     "section_121_exclusion",
     "set_mortgage_grandfathered_cap",
+    "upfront_insurance_premium",
     "us_home_sale_shares",
     "us_housing_items",
 ]
@@ -62,6 +65,15 @@ COMMUNITY_PROPERTY_STATES = frozenset({"AZ", "CA", "ID", "LA", "NV", "NM", "TX",
 # vintage: 2026, source: 38 U.S.C. 3729(b)(2) (April 7, 2023 to June 8, 2034); HUD Mortgagee Letter 2023-05 and Handbook
 # 4000.1, Appendix 1.0; 7 CFR 3555.107 and USDA HB-1-3555, chapter 16 (fiscal year 2026)
 FINANCED_FEE_PCT = 3.3
+
+#: The FHA's upfront premium, in percent of the loan before it, and the fees that are deducted in the year they are paid: the
+#: USDA's, and the VA's by down payment and by whether the veteran had a loan before.
+# vintage: 2026, source: HUD Handbook 4000.1, Appendix 1.0; 7 CFR 3555.107 (1% for fiscal year 2026); 38 U.S.C. 3729(b)(2)
+FHA_PREMIUM_PCT = 1.75
+FEES_DEDUCTED_AT_ONCE_PCT = (1.0, 1.25, 1.5, 2.15, 3.3)
+
+#: The most months a prepaid premium is deducted over (Treas. Reg. §1.163-11(a)(1)(ii)).
+PREPAID_INSURANCE_MONTHS = 84
 
 
 class USPropertyRules(PropertyRulesDefaults):
@@ -84,6 +96,15 @@ class USPropertyRules(PropertyRulesDefaults):
         loan-to-value percents: ``housing.pmi_ltv_threshold`` (80) and ``housing.pmi_termination_ltv`` (78)."""
         housing = home.model.config.housing
         return housing.pmi_ltv_threshold, housing.pmi_termination_ltv
+
+    def upfront_insurance_months(self, fee: float, loan: float) -> int | None:
+        """84 for the FHA's upfront premium, 1 for the fees of the VA and the USDA, which are deducted when paid (IRC
+        §163(h)(4)(F)), told apart by their rates. A fee at none of these rates is a charge of the lender and not insurance
+        (§163(h)(4)(E))."""
+        rate = fee / loan * 100 if loan > 0 else 0.0
+        if any(abs(rate - known) < 0.05 for known in FEES_DEDUCTED_AT_ONCE_PCT):
+            return 1
+        return PREPAID_INSURANCE_MONTHS if abs(rate - FHA_PREMIUM_PCT) < 0.05 else None
 
     def community_property(self, region: str | None) -> bool:
         """Whether ``region`` is one of the :data:`COMMUNITY_PROPERTY_STATES`."""
@@ -282,6 +303,33 @@ def us_home_sale_shares(home: Any, gain: float) -> list[HomeSaleShare]:
             us_profile(owner).main_homes_sold.append((home, model.year))
         shares.append(HomeSaleShare(owner, theirs, excluded))
     return shares
+
+
+def upfront_insurance_premium(debt: Any, *, year_over_months: float = 1.0, looks_ahead: bool = False) -> float:
+    """The part of ``debt``'s mortgage insurance paid at once (:class:`~life_model.housing.home.UpfrontInsurance`) that
+    counts as paid this year, in its currency: its share for each month from the one it was paid in, while the loan is
+    owed, over at most 84 months or the loan's term (IRC §163(h)(4)(F); Treas. Reg. §1.163-11). What is left when the loan
+    is repaid is never deducted. With ``looks_ahead``, the year's months to come count
+    too; ``year_over_months`` is that of a year the run began within (``USFilingUnit.year_over_months``)."""
+    premium = getattr(debt, "upfront_insurance", None)
+    paid = None if premium is None else premium.paid or debt.borrowed
+    if paid is None:
+        return 0.0
+    spread = min(premium.months or PREPAID_INSURANCE_MONTHS, debt.term_months or PREPAID_INSURANCE_MONTHS)
+    year = debt.model.year
+    owed = [start.month for start in debt.lien.month_starts]
+    if paid[0] == year and (not owed or min(owed) == paid[1] + 1):
+        owed.insert(0, paid[1])  # the first payment comes the month after the loan is made
+    if looks_ahead and owed and debt.principal > 0 and not debt.home.sold and not debt.person.is_deceased:
+        owed.extend(range(max(owed) + 1, 13))
+    first = _month(paid)
+    end = first + spread
+    if premium.ended is not None:
+        end = min(end, _month(premium.ended))
+    months = float(sum(first <= _month((year, month)) < end for month in owed))
+    if paid[0] < year and not looks_ahead:
+        months = min(12.0, end - _month((year, 1)), months * year_over_months)
+    return premium.amount / spread * max(0.0, months)
 
 
 def us_housing_items(home: Any, person: Any, year: int) -> HousingItems:

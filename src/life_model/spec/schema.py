@@ -2482,6 +2482,16 @@ class Mortgage(_LoanTerms):
         unit="money/month",
         core="Mortgage.pmi_monthly",
     )
+    upfront_insurance: NonNegativeMoney | None = spec_field(
+        None,
+        description="The premium paid at once for the loan's insurance when it was made, in cash or added to the loan, "
+        "that covers the months after it (in the U.S. the FHA's upfront premium, or private insurance paid at closing). "
+        "It moves no money: a U.S. return that itemizes deducts it over 84 months from origination, or the term when that "
+        "is shorter, from 2026. Leave out a VA funding fee or a USDA guarantee fee, deducted in the year it is paid. A "
+        "purchase whose loan pays its own fee needs no entry.",
+        unit="money",
+        core="Mortgage.upfront_insurance",
+    )
     appraised_value: NonNegativeMoney | None = spec_field(
         None,
         description="What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured "

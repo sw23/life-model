@@ -153,8 +153,11 @@ purchase.
 
 A U.S. loan that also pays its own fee (an FHA upfront premium, a VA funding fee, a USDA guarantee fee) is entered whole,
 with the `down_payment` the buyer makes. What the two are above the price is taken as the fee, up to 3.3% of the rest of the
-loan, with the warning `financed_fee`: accept it when the loan has the fee. The fee is a cost of the purchase and is not
-deducted. For a home in Canada, enter the mortgage without the insurance premium, which the run adds to it.
+loan, with the warning `financed_fee`: accept it when the loan has the fee. The fee is a cost of the purchase, and mortgage
+insurance on a U.S. return that itemizes: the FHA's (1.75% of the rest of the loan) is deducted over 84 months or the loan's
+term, while the loan is owed, and the VA's and the USDA's in the year of the purchase, under the income limit of the monthly
+premiums. A charge at another rate is not deducted. Give the upfront premium of a loan made before the run as the mortgage's
+`upfront_insurance`. For a home in Canada, enter the mortgage without the insurance premium, which the run adds to it.
 
 In the year of a purchase or a sale, the U.S. return deducts the mortgage interest and the property tax of the months the
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other

@@ -421,6 +421,11 @@ class Home(LifeModelAgent):
             ledger.post_transfer(
                 fee, self.mortgage, None, FlowKind.HOUSING, sink="loan fee", cause=cause, agent=self.person
             )
+            if fee and self.mortgage.upfront_insurance is None and self.property_rules is not None:
+                months = self.property_rules.upfront_insurance_months(fee, lent)
+                if months is not None:
+                    paid = (self.model.year, self.model.month)
+                    self.mortgage.upfront_insurance = UpfrontInsurance(fee, paid, months)
             self._finance_premium(self.mortgage, cause)
         # A price not covered by the down payment plus the mortgage is value from outside the model.
         gap = self.home_value - purchase.down_payment - lent
@@ -600,6 +605,8 @@ class Home(LifeModelAgent):
         self.community_property = None
         self.purchase_period = (self.model.year, self.model.month)
         self.inherited = True
+        if self.mortgage is not None:
+            self.mortgage.end_upfront_insurance()
 
     def pass_on(self) -> "Home":
         """The home is leaving its owner, at their death or a sale: return it as it stands, with the property tax and the
@@ -857,6 +864,21 @@ class HomeExpenses(LifeModelAgent):
 # https://www.nerdwallet.com/mortgages/mortgage-calculator/calculate-mortgage-payment
 # https://www.valuepenguin.com/mortgages/mortgage-payments-calculator
 # https://www.investopedia.com/calculate-principal-and-interest-5211981
+@dataclass(frozen=True)
+class UpfrontInsurance:
+    """Mortgage insurance paid for at once when a loan was made, in cash or by the loan itself. A tax system can deduct it
+    over the months it is for (the U.S.: :func:`~life_model.countries.us.property.upfront_insurance_premium`)."""
+
+    amount: float
+    #: ``(year, month)`` it was paid (None: when the debt was borrowed, :attr:`Mortgage.borrowed`).
+    paid: "tuple[int, int] | None" = None
+    #: The months it is for, from that one (:meth:`~life_model.property_rules.PropertyRules.upfront_insurance_months` for a
+    #: fee that the loan paid). None: as many as the law spreads a prepaid premium over.
+    months: int | None = None
+    #: The first month it is for nobody any more: the loan was refinanced, or passed to an heir who did not pay it.
+    ended: "tuple[int, int] | None" = None
+
+
 class Mortgage(Loan):
     """A home mortgage.
 
@@ -916,6 +938,7 @@ class Mortgage(Loan):
         pmi: bool = True,
         pmi_monthly: float | None = None,
         appraised_value: float | None = None,
+        upfront_insurance: float | None = None,
     ):
         """Mortgage
 
@@ -957,6 +980,8 @@ class Mortgage(Loan):
                 times the balance.
             appraised_value (float, optional): What the home was appraised at for this loan, when it refinanced an
                 earlier one: PMI is measured against it instead of the purchase price. :meth:`refinance` sets it.
+            upfront_insurance (float, optional): The premium paid at once for the loan's insurance when it was made
+                (:class:`UpfrontInsurance`), in cash or added to the loan. It changes only what a tax return deducts.
         """
         if prepayment_privilege is not None and extra_principal_monthly:
             raise ValueError("A lump-sum privilege cannot be combined with automatic extra principal")
@@ -969,6 +994,8 @@ class Mortgage(Loan):
         self.pmi = pmi
         self.pmi_monthly = pmi_monthly
         self.appraised_value = appraised_value
+        #: The mortgage insurance paid for at once (:meth:`Home.buy` records a fee that the loan paid).
+        self.upfront_insurance = None if not upfront_insurance else UpfrontInsurance(float(upfront_insurance))
         self.escrow_monthly = escrow_monthly
         if escrow_monthly is not None and payment_monthly is not None:
             if escrow_monthly > payment_monthly:
@@ -1286,9 +1313,15 @@ class Mortgage(Loan):
         if pmi is not None:
             self.pmi = pmi
         self.pmi_monthly = None  # The old loan's premium: the new one's is the configured rate of its balance.
+        self.end_upfront_insurance()
         if self.home is not None:
             self.appraised_value = self.home.home_value
         return new_principal
+
+    def end_upfront_insurance(self) -> None:
+        """From this month on, what is left of the insurance paid for at once (:attr:`upfront_insurance`) is nobody's."""
+        if self.upfront_insurance is not None and self.upfront_insurance.ended is None:
+            self.upfront_insurance = replace(self.upfront_insurance, ended=(self.model.year, self.model.month))
 
     def _pay_cash_out(self, amount: float, cause: str) -> None:
         home = self.home

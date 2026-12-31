@@ -506,8 +506,13 @@ class USFilingUnit:
 
     def mortgage_insurance_deduction(self, additional_income: float = 0.0) -> float:
         """The return's deduction for mortgage insurance premiums (from 2026), phased out by its AGI."""
-        premiums = person_rules.mortgage_insurance_premiums(self.members, self.filing_status)
-        premiums *= self._loans_year_over_months
+        premiums = person_rules.mortgage_insurance_premiums(
+            self.members,
+            self.filing_status,
+            loans_year_over_months=self._loans_year_over_months,
+            year_over_months=self.year_over_months,
+            looks_ahead=self.looks_ahead,
+        )
         if not premiums:
             return 0.0
         return deductible_mortgage_insurance(premiums, self.filing_status, self.agi(additional_income), self.config)
