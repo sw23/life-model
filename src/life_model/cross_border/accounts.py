@@ -150,20 +150,31 @@ class ProspectiveWithdrawal:
 
 @dataclass(frozen=True)
 class ProspectiveSale:
-    """A sale of ``amount`` from ``person``'s brokerage accounts the waterfall is sizing: the ``origin`` of the hypothetical
-    long-term gain entry that has the engine's gain on it (the short-term one follows it)."""
+    """A sale the waterfall is sizing from ``person``'s brokerage accounts, to bring ``amount`` into their bank (in the bank's
+    currency): the ``origin`` of the hypothetical long-term gain entry that has the engine's gain on it (the short-term one
+    follows it)."""
 
     person: Any
     amount: float
 
     def parts(self) -> "list[tuple[Any, float]]":
-        """``(account, amount)`` in the order the sale takes them (``Person.withdraw_from_brokerage_accounts``)."""
+        """``(account, amount)`` as the sale takes them (``Person.withdraw_from_brokerage_accounts``), each in the account's
+        currency: in a multi-currency model the accounts in the bank's currency come first, and any other gives what converts
+        into the money still wanted."""
+        person, model = self.person, self.person.model
+        accounts, ledger, bank = list(person.brokerage_accounts), model.ledger, person.cash_destination
+        converting = model.multi_currency
+        if converting:
+            home = ledger.currency_of(bank)
+            accounts.sort(key=lambda account: (ledger.currency_of(account) or home) != home)
         parts, remaining = [], self.amount
-        for account in self.person.brokerage_accounts:
-            take = min(remaining, account.balance)
+        for account in accounts:
+            if remaining <= 0:
+                break
+            take = min(ledger.source_amount_for(remaining, account, bank) if converting else remaining, account.balance)
             if take > 0:
                 parts.append((account, take))
-                remaining -= take
+                remaining -= ledger.received_for(take, account, bank) if converting else take
         return parts
 
 

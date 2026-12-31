@@ -413,6 +413,13 @@ class PaymentUnit:
             return amount
         return self.members[0].model.fx.convert(amount, currency, target)
 
+    def _in_bank_currency(self, amount: float, member: "Person") -> float:
+        """``amount`` of the payment currency in that of the bank ``member``'s draws land in, at this month's rate."""
+        if not member.model.multi_currency:
+            return amount
+        landing = _currency_of(member.cash_destination, self.currency)
+        return amount if landing == self.currency else member.model.fx.convert(amount, self.currency, landing)
+
     def _unit_bank_accounts(self) -> list:
         """Every member's bank accounts, with the joint accounts members hold with a spouse (on separate
         returns the spouse's unit can pay from a joint account too), each once."""
@@ -856,12 +863,24 @@ class PaymentUnit:
 
     def withdraw_from_brokerage_accounts(self, amount: float) -> float:
         """Sell ``amount`` from members' brokerage accounts (into the bank). Returns the unfilled
-        remainder. Members are drained in canonical order (:meth:`_members_for`)."""
+        remainder. Members are drained in canonical order (:meth:`_members_for`). ``amount`` is what should reach the
+        banks, in the payment currency."""
+        multi = self.members[0].model.multi_currency
         for member in self._members_for("taxable"):
             if amount <= 0:
                 break
-            amount -= member.withdraw_from_brokerage_accounts(amount)
+            sold = member.withdraw_from_brokerage_accounts(self._in_bank_currency(amount, member))
+            amount -= self._to_unit(sold, _currency_of(member.cash_destination, self.currency)) if multi else sold
         return amount
+
+    def _sale_value(self, member: "Person") -> float:
+        """What selling every brokerage account of ``member`` would bring into their bank, in the payment currency."""
+        model = member.model
+        if not model.multi_currency:
+            return member.brokerage_balance
+        bank = member.cash_destination
+        received = sum(model.ledger.received_for(a.balance, a, bank) for a in member.brokerage_accounts)
+        return self._to_unit(received, _currency_of(bank, self.currency))
 
     def _preview_brokerage_gain(self, amount: float) -> "tuple[float, float]":
         """Preview the ``(long_term, short_term)`` gains selling ``amount`` across the unit would
@@ -893,10 +912,10 @@ class PaymentUnit:
         entries = []
         remaining = gross
         for member in self._members_for("taxable"):
-            take = min(max(remaining, 0.0), member.brokerage_balance)
+            take = min(max(remaining, 0.0), self._sale_value(member))
             long_term, short_term = member.preview_brokerage_gain(take) if take > 0 else (0.0, 0.0)
             # A system with its own record of basis figures the gain on the accounts sold from it.
-            sale = ProspectiveSale(member, take)
+            sale = ProspectiveSale(member, self._in_bank_currency(take, member))
             entries.append((member, IncomeEntry(IncomeType.LONG_TERM_CAPITAL_GAIN, long_term, origin=sale)))
             entries.append((member, IncomeEntry(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term)))
             remaining -= take
@@ -926,7 +945,7 @@ class PaymentUnit:
 
         The gross to sell is fixed-point sized against a *preview* of the capital gains the sale
         would realize, so the account is sold exactly once: ``gross = bills +
-        taxes(gains(gross)) - bank``, capped at the available brokerage balance. Because the
+        taxes(gains(gross)) - bank``, capped at what the brokerage accounts would bring. Because the
         marginal rate is below 100% the map is a contraction and converges quickly. Where more income lowers the
         tax the iteration can cycle instead, and the sale is the smallest that covers its need. When the
         brokerage can't cover the whole shortfall it is fully drained and the residual is left for
@@ -937,7 +956,9 @@ class PaymentUnit:
         the real post-sale ledger.
         """
         spare = self._available_for("taxable")
-        available = self.brokerage_balance if spare is None else min(spare, self.brokerage_balance)
+        available = sum(self._sale_value(member) for member in self.members)
+        if spare is not None:
+            available = min(spare, available)
         if available <= 0:
             return 0.0
         bank = self.bank_account_balance
