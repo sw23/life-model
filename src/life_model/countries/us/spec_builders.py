@@ -84,6 +84,7 @@ def build_traditional_ira(context: Any) -> Any:
         growth_pct=context.growth(account.growth_pct),
         contribution_limit_annual=account.contribution_limit_annual,
         nondeductible_basis=account.nondeductible_basis or 0.0,
+        deducted_after_70_half=account.deducted_after_70_half or 0.0,
         **context.investment,
         **context.situs(account),
     )

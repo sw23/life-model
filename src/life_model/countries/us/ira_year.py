@@ -17,13 +17,18 @@
   the heir's IRAs and from what they inherited from others (Form 8606 instructions, "More than one Form 8606 required";
   Pub. 590-B, "IRA with basis").
 * The form of somebody who died comes before those of whoever has their IRAs now, who have only the basis it leaves.
+* A gift straight from an IRA to a charity is a qualified charitable distribution, which is not taxed, up to what a
+  distribution of all the IRAs would have taxed (IRC §408(d)(8)(B), (D)). The rest of it comes out of the basis, like any
+  other distribution. Of the qualified part, what the contributions deducted since the age of 70½ offset is taxed
+  (§408(d)(8)(A)). Neither the rest nor the taxed part is kept from the charitable deduction (§408(d)(8)(E)):
+  :meth:`Form8606.tax_gifts`, :func:`gifts_to_deduct`.
 """
 
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...tax.income import IncomeEntry, IncomeType
-from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
+from .income_rules import CHARITABLE_DISTRIBUTION_SOURCE, OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
 
 if TYPE_CHECKING:
     from ...people.person import Person
@@ -36,8 +41,10 @@ __all__ = [
     "InheritedIRAYear",
     "ReturnedContribution",
     "add_basis",
+    "attained_70_half",
     "contributed_iras",
     "from_dollars",
+    "gifts_to_deduct",
     "in_dollars",
     "money_of",
     "own_iras",
@@ -49,6 +56,32 @@ _NOTHING = 0.005
 
 #: The source of the 10% additional tax on a conversion drawn from a Roth IRA within five years.
 RECAPTURE_SOURCE = "roth_conversion_recapture"
+
+
+#: The age from which a gift from an IRA can be a qualified charitable distribution, and from which the contributions
+#: deducted offset its exclusion (IRC §408(d)(8)(A)(i), (B)(ii)).
+QCD_AGE = 70.5
+
+#: The ledger memo of what gifts straight from IRAs took out of the basis in them.
+GIFTS_FROM_BASIS = "charitable_distributions_from_basis"
+
+
+def attained_70_half(person: "Person") -> bool:
+    """Whether ``person`` attains the age of 70½ by the end of the year, or had when they died in it."""
+    if person.is_deceased:
+        return person.age_years_fractional >= QCD_AGE
+    return person.get_period_at_age(QCD_AGE) <= (person.model.year, 12)
+
+
+def gifts_to_deduct(person: "Person") -> float:
+    """What ``person`` gave to charities straight from their IRAs this year, in dollars, that is a gift for the charitable
+    deduction: what is no qualified charitable distribution, and what of those is taxed (IRC §408(d)(8)(E))."""
+    income = person.income
+    gifts = [e for e in income.entries if e.source == CHARITABLE_DISTRIBUTION_SOURCE]
+    if not gifts:
+        return 0.0
+    taxed = sum(e.amount_in(US_TAX_CURRENCY, person.model.fx) for e in gifts)
+    return income.memos.get(GIFTS_FROM_BASIS, 0.0) + taxed
 
 
 def in_dollars(model: Any, amount: float, currency: str) -> float:
@@ -349,6 +382,12 @@ class IRAYear:
     recovered: float = 0.0
     #: The year's nondeductible contributions added to the basis (Form 8606 line 1), in dollars.
     nondeductible: float = 0.0
+    #: The income entries of the year's gifts straight from the IRAs to charities: each has the gift as its gross, and what
+    #: is taxed of it as its amount.
+    gifts: list[IncomeEntry] = field(default_factory=list)
+    #: The year's contributions that the return deducts, when the person attains 70½ by its end, in dollars. None before
+    #: the year end.
+    deducted_after_70_half: float | None = None
     #: What of the year's contributions was returned, by IRA (``unique_id``).
     returned: "dict[int, list[ReturnedContribution]]" = field(default_factory=dict)
     #: The person's traditional IRAs at their death, None for the living.
@@ -389,6 +428,14 @@ class Form8606:
         return sum(in_dollars(model, d.amount, d.currency) for d in self.record.distributions)
 
     @property
+    def given(self) -> float:
+        """The year's gifts straight from the IRAs to charities, in dollars."""
+        return sum(self._gross(entry) for entry in self.record.gifts)
+
+    def _gross(self, gift: IncomeEntry) -> float:
+        return gift.amount_in(US_TAX_CURRENCY, self.person.model.fx, field="gross")
+
+    @property
     def iras(self) -> "list[Any]":
         """The person's traditional IRAs: at the death, for somebody who died."""
         return own_iras(self.person) if self.record.at_death is None else self.record.at_death.iras
@@ -412,20 +459,28 @@ class Form8606:
             left = self.record.at_death.basis + self.record.nondeductible
         return left + self.record.recovered
 
+    def _given_from_basis(self, basis: float, to_come: float = 0.0) -> float:
+        """The part of the gifts to charities (:attr:`given`) that is no qualified charitable distribution: what is over the
+        taxable amount had all the IRAs been distributed in the year (IRC §408(d)(8)(B), last sentence, and (D))."""
+        given = self.given
+        if given <= 0 or basis <= 0:
+            return 0.0
+        taxable = max(0.0, self.value + self.distributed + given + to_come - basis)
+        return max(0.0, given - taxable)
+
     def _untaxed(self, basis: float, more: float = 0.0, to_come: float = 0.0) -> float:
         """The part of :attr:`distributed`, with a conversion of ``more`` still to come, that a ``basis`` makes untaxed
-        (lines 10 to 13). ``to_come``: contributions that the IRAs do not have yet."""
+        (lines 10 to 13). ``to_come``: contributions that the IRAs do not have yet. A gift that is no qualified charitable
+        distribution is one of the distributions of line 7; there is one only when nothing else is taxed either."""
         out = self.distributed
-        whole = self.value + out + to_come
+        whole = self.value + out + to_come + self._given_from_basis(basis, to_come)
         return (out + more) * min(1.0, basis / whole) if whole > 0 else 0.0
 
     def _untaxed_by_the_worksheet(self, basis: float, more: float = 0.0, to_come: float = 0.0) -> float:
         """:meth:`_untaxed` by Pub. 590-B, Worksheet 1-1, whose distributions (line 5), unlike those of Form 8606 (line 7),
         include the qualified charitable ones. Those come out of what would be taxed (IRC §408(d)(8)(D)), so the untaxed
         part (line 8) is all in the others."""
-        from .profile import us_profile
-
-        given = us_profile(self.person).charitable_distributions_ytd
+        given = self.given
         out = self.distributed
         whole = self.value + out + to_come + given
         return min(out + more, (out + more + given) * min(1.0, basis / whole)) if whole > 0 else 0.0
@@ -473,11 +528,37 @@ class Form8606:
         for distribution in self.record.distributions:
             distribution.tax(distribution.amount * (untaxed / out) if out > 0 else 0.0)
 
+    def tax_gifts(self, deducted: float = 0.0, *, nondeductible: float | None = None, to_come: float = 0.0) -> None:
+        """Tax what the contributions deducted since the age of 70½ offset of the year's qualified charitable distributions
+        (IRC §408(d)(8)(A); Pub. 590-B, Appendix D): those of earlier years that have not offset any yet, and ``deducted``
+        this year. Only the income ledger changes. ``nondeductible`` and ``to_come``: see :meth:`untaxed`."""
+        from .profile import us_profile
+
+        if not self.record.gifts:
+            return
+        noted = self.record.nondeductible
+        basis = self.basis - noted + (noted if nondeductible is None else nondeductible)
+        from_basis = self._given_from_basis(basis, to_come)
+        left = min(self.given - from_basis, us_profile(self.person).deducted_after_70_half + deducted)
+        self.person.income.memos[GIFTS_FROM_BASIS] = from_basis
+        for entry in self.record.gifts:
+            gross = self._gross(entry)
+            taxed = min(left, gross)
+            entry.amount = taxed if gross == entry.gross else entry.gross * taxed / gross
+            left -= taxed
+        self.person.income.touch()
+
+    @property
+    def gifts_taxed(self) -> float:
+        """What the ledger has as taxed of the gifts to charities, in dollars."""
+        return sum(entry.amount_in(US_TAX_CURRENCY, self.person.model.fx) for entry in self.record.gifts)
+
     def finish(self) -> None:
-        """Take what the distributions, as they are taxed now, recover off the basis in the IRAs (line 14)."""
+        """Take what the distributions, as they are taxed now, and the gifts to charities recover off the basis in the IRAs
+        (line 14)."""
         model = self.person.model
         recovered = sum(in_dollars(model, d.untaxed, d.currency) for d in self.record.distributions)
-        self._recover(recovered)
+        self._recover(recovered + self._given_from_basis(self.basis))
 
     def give_back(self) -> None:
         """Put what the distributions have recovered back into the IRAs, until :meth:`finish`."""

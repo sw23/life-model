@@ -1372,6 +1372,7 @@ class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
     CORE_CLASS = "TraditionalIRA"
+    _OMIT_WHEN_NONE = ("deducted_after_70_half",)
 
     kind: Literal["traditional_ira"]
     id: Identifier | None = _id_field("account")
@@ -1395,6 +1396,14 @@ class TraditionalIRA(SpecModel):
         "rata across the person's traditional IRAs.",
         unit="money",
         core="TraditionalIRA.nondeductible_basis",
+    )
+    deducted_after_70_half: NonNegativeMoney | None = spec_field(
+        None,
+        description="The person's IRA contributions deducted for years in which they were 70½ or older that have not reduced "
+        "the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, IRS Pub. "
+        "590-B): as much of their next ones is taxed. Give it on one of their traditional IRAs.",
+        unit="money",
+        core="TraditionalIRA.deducted_after_70_half",
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
@@ -3181,8 +3190,9 @@ class Donation(SpecModel):
         description="What is given: 'cash'; 'stock' (appreciated long-term shares from the person's brokerage "
         "accounts, deducted at fair market value up to 30% of AGI with no capital gain; any shortfall in cash); "
         "'qcd' (a qualified charitable distribution from the person's traditional IRAs from age 70½, up to the "
-        "year's limit: not income, counts toward the RMD, not deductible; cash before then); 'property' and "
-        "'other' are deducted like cash.",
+        "year's limit: it counts toward the RMD and is neither income nor deductible, but for as much as the IRA "
+        "contributions deducted since that age offset; what the IRAs hold only basis for is a cash gift; cash before "
+        "that age); 'property' and 'other' are deducted like cash.",
         core="Donation.donation_type",
     )
     qualified_charity: bool = spec_field(

@@ -16,8 +16,8 @@ from ....people.person import Person
 from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
 from ..compensation import hopes_for_compensation
-from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
-from ..ira_year import IRADistribution, in_dollars, own_iras
+from ..income_rules import CHARITABLE_DISTRIBUTION_SOURCE, UNTAXED_DISTRIBUTIONS, add_deduction
+from ..ira_year import QCD_AGE, Form8606, IRADistribution, in_dollars, own_iras
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
 from .base import TaxAdvantagedAccount
@@ -79,6 +79,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         growth_pct: float | None = None,
         contribution_limit_annual: float | None = None,
         nondeductible_basis: float = 0.0,
+        deducted_after_70_half: float = 0.0,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
         jurisdiction: "Jurisdiction | str | None" = None,
@@ -103,6 +104,10 @@ class TraditionalIRA(TaxAdvantagedAccount):
             nondeductible_basis: Form 8606 basis (nondeductible contributions not yet recovered, line
                 14 of the last filed 8606). The year's nondeductible contributions (the deduction
                 phase-out) are added at settlement; distributions recover it pro rata.
+            deducted_after_70_half: The owner's IRA contributions deducted for years in which they were 70½ or older, less
+                what has offset qualified charitable distributions already (IRC §408(d)(8)(A); line 1 of the QCD Adjustment
+                Worksheet, Pub. 590-B): as much of their next such distributions is taxed. It is the owner's, whichever
+                of their IRAs says it.
             allocation: Target allocation in percent by asset class, rebalanced yearly.
             expense_ratio_pct: Fund expense ratio (percent a year).
         """
@@ -120,6 +125,10 @@ class TraditionalIRA(TaxAdvantagedAccount):
             currency=currency,
         )
         self._contribution_limit_override = contribution_limit
+        if deducted_after_70_half < 0:
+            raise ValueError("deducted_after_70_half must be non-negative")
+        if deducted_after_70_half:
+            us_profile(person).deducted_after_70_half += deducted_after_70_half
         #: The owner's nondeductible contributions to this IRA (Form 8606).
         self.form_8606 = Form8606Basis(nondeductible_basis)
         self.stat_required_min_distrib = 0
@@ -178,12 +187,13 @@ class TraditionalIRA(TaxAdvantagedAccount):
         self.minimum.close_year()
 
     #: Exact age from which a distribution may be a qualified charitable distribution (IRC §408(d)(8)(B)(ii)).
-    QCD_MIN_AGE = 70.5
+    QCD_MIN_AGE = QCD_AGE
 
     def _make_qualified_charitable_distributions(self) -> float:
         """Pay this year's QCD donations of the owner from this IRA (up to the year's per-person limit
         across their IRAs), in the year's first month. The owner must be 70½ at the distribution (exact
-        age that month); a donor not yet 70½ gives in cash. Returns the amount distributed to charity."""
+        age that month); a donor not yet 70½ gives in cash, and so does anybody to whom is no charity (§408(d)(8)(B)(i)).
+        Returns the amount distributed to charity."""
         if self.person.is_deceased or self.person.age_years_fractional < self.QCD_MIN_AGE or self.balance <= 0:
             return 0.0
         limit = self.model.year_config.tax.federal.qcd_limit
@@ -192,7 +202,7 @@ class TraditionalIRA(TaxAdvantagedAccount):
         record = us_profile(self.person)
         total = 0.0
         for donation in self.person.donations:
-            if donation.donation_type != DonationType.QCD:
+            if donation.donation_type != DonationType.QCD or not donation.qualified_charity:
                 continue
             taken = donation.give_from(
                 self, limit - record.charitable_distributions_ytd, cause="qualified charitable distribution"
@@ -200,20 +210,25 @@ class TraditionalIRA(TaxAdvantagedAccount):
             if taken <= 0:
                 continue
             record.charitable_distributions_ytd += taken
-            # On Form 1040 line 4a (gross) but not 4b (taxable): a zero-amount entry carrying the gross.
-            self.person.income.append(
-                IncomeEntry(
-                    IncomeType.PRETAX_DISTRIBUTION,
-                    0.0,
-                    gross=taken,
-                    source="qcd",
-                    month=self.model.month,
-                    currency=self.currency,
-                    source_country=self.jurisdiction.country,
-                    year=self.model.year,
-                )
+            # On Form 1040 line 4a (gross); what of it is on 4b (taxable), if anything, is the entry's amount.
+            entry = IncomeEntry(
+                IncomeType.PRETAX_DISTRIBUTION,
+                0.0,
+                gross=taken,
+                source=CHARITABLE_DISTRIBUTION_SOURCE,
+                month=self.model.month,
+                currency=self.currency,
+                source_country=self.jurisdiction.country,
+                year=self.model.year,
             )
+            self.person.income.append(entry)
+            record.ira_year.gifts.append(entry)
             total += taken
+        if total > 0:
+            # As things stand now, until the year end.
+            form = Form8606(self.person)
+            form.finish()
+            form.tax_gifts()
         return total
 
     def basis_ratio(self) -> float:

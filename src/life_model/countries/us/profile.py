@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ...people.country_profile import CountryProfile, ElectionTerm
+from .income_rules import US_TAX_CURRENCY
 from .ira_year import IRAYear
 from .tax.federal import FilingStatus
 
@@ -148,6 +149,9 @@ class USProfile(CountryProfile):
         self.hsa_medical_reimbursed: float = 0.0
         #: This year's qualified charitable distributions, over all of the person's IRAs.
         self.charitable_distributions_ytd: float = 0.0
+        #: The IRA contributions deducted for earlier years in which the person was 70½ or older, less what has offset
+        #: qualified charitable distributions (IRC §408(d)(8)(A)), in dollars.
+        self.deducted_after_70_half: float = 0.0
 
     def last_year_for_estimates(self, year: int) -> tuple[float, float] | None:
         """The tax and the AGI of the year before ``year`` that the estimated tax of the person's return of ``year`` goes by:
@@ -171,10 +175,25 @@ class USProfile(CountryProfile):
         self.roth_conversions_ytd = 0.0
         if self.person is not None:
             self.last_ira_year = self.person.model.year, self.ira_year
+        self.deducted_after_70_half = self.deducted_after_70_half_now()
         self.ira_year = IRAYear()
         self.year_end_adjustments = []
         self.hsa_medical_reimbursed = 0.0
         self.charitable_distributions_ytd = 0.0
+
+    def deducted_after_70_half_now(self) -> float:
+        """:attr:`deducted_after_70_half` with this year's deduction (the one so far, before the year end), less what this
+        year's qualified charitable distributions take of it."""
+        from .tax.household import ira_deducted_after_70_half
+
+        person = self.person
+        if person is None:
+            return self.deducted_after_70_half
+        deducted = self.ira_year.deducted_after_70_half
+        if deducted is None:
+            deducted = ira_deducted_after_70_half(person)
+        taxed = sum(entry.amount_in(US_TAX_CURRENCY, person.model.fx) for entry in self.ira_year.gifts)
+        return max(0.0, self.deducted_after_70_half + deducted - taxed)
 
     @property
     def filing_status(self) -> FilingStatus:

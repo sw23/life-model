@@ -73,8 +73,12 @@ def charitable_deductions(person: "Person") -> float:
     - Direct donations (deductible at time of donation)
     - DAF contributions (deductible at time of contribution, not distribution)
 
+    - What of the gifts straight from an IRA the return does not leave out of the income
+
     Each is converted from the currency it was given in at the year's average rate.
     """
+    from .ira_year import gifts_to_deduct
+
     model = person.model
     # Sum deductions from direct donations
     donation_deductions = sum(
@@ -88,7 +92,9 @@ def charitable_deductions(person: "Person") -> float:
         for daf in person.donor_advised_funds
     )
 
-    return donation_deductions + daf_contribution_deductions
+    total = donation_deductions + daf_contribution_deductions
+    from_iras = gifts_to_deduct(person)
+    return total + from_iras if from_iras else total
 
 
 def unreimbursed_medical_expenses(

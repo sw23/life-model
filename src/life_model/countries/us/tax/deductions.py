@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from ..ages import age_at_year_end, attained_age
 from ..income_rules import US_TAX_CURRENCY
+from ..ira_year import gifts_to_deduct
 from ..profile import us_profile
 from .federal import FilingStatus
 
@@ -214,6 +215,7 @@ def _gifts(members: "list[Person]") -> tuple[float, float, float]:
     prop = 0.0
     for member in members:
         model = member.model
+        public += gifts_to_deduct(member)
         for donation in member.donations:
             public += in_dollars(model, donation.get_tax_deduction_amount(), getattr(donation, "cash_currency", None))
             given = getattr(donation, "get_property_deduction_amount", lambda: 0.0)()

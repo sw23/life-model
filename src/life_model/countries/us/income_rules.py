@@ -102,6 +102,10 @@ CAPITAL_LOSS_NETTING_SOURCE = "capital_loss_netting"
 #: The source of the student loan interest deduction (Schedule 1 line 21), posted as negative ordinary income.
 STUDENT_LOAN_INTEREST_SOURCE = "student_loan_interest"
 
+#: The source of a gift straight from an IRA to a charity: its entry has the gift as the gross and the taxed part as the
+#: amount (:meth:`~life_model.countries.us.ira_year.Form8606.tax_gifts`).
+CHARITABLE_DISTRIBUTION_SOURCE = "qcd"
+
 #: The ledger memo (:meth:`~life_model.tax.income.IncomeLedger.add_memo`) of what IRAs paid out untaxed: Roth money
 #: and nondeductible basis (line 4a of Form 1040). The saver's credit counts it (Form 8880 line 4).
 UNTAXED_DISTRIBUTIONS = "untaxed_retirement_distributions"

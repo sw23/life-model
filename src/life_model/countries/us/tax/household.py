@@ -46,7 +46,14 @@ from ..income_rules import (
     ledger_taxable_social_security,
     ledger_wages,
 )
-from ..ira_year import Form8606, add_basis, contributed_iras, from_dollars, in_dollars
+from ..ira_year import (
+    Form8606,
+    add_basis,
+    attained_70_half,
+    contributed_iras,
+    from_dollars,
+    in_dollars,
+)
 from ..profile import student_record, us_profile
 from .amt import AMTInputs, alternative_minimum_tax, minimum_tax_credit_generated
 from .credits import ReturnFacts, Student, apply_credits, excluded_dependent_care_benefits
@@ -897,7 +904,7 @@ def _has_ira_year(member: "Person") -> bool:
         return True
     if any(inherited.distributions and inherited.basis > 0 for inherited in record.inherited.values()):
         return True
-    return bool(record.distributions) and record.at_death.basis + record.recovered > 0
+    return bool(record.distributions or record.gifts) and record.at_death.basis + record.recovered > 0
 
 
 def _left_iras_to(members: "list[Person]") -> "list[Person]":
@@ -964,11 +971,16 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     contributions = {member.unique_id: _ira_contributions(member, "traditional") for member in unit.members}
     limited = {member.unique_id: ira_deduction_can_be_cut(unit, member) for member in unit.members}
     for key, form in forms.items():
+        # The income that limits the deduction leaves this year's out (§219(g)(3)(A)(ii)), so it is not offset either.
+        form.tax_gifts()
         if limited[key]:
             form.figure_before_the_deduction(contributions[key])
         else:
             form.figure()
     if params is None:
+        for form in forms.values():
+            form.finish()
+            _offset_gifts(form)
         return False
     with unit.capital_losses_netted():
         base, benefits_before = _agi_before_ira_deduction(unit)
@@ -987,13 +999,15 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
             if more > 0:
                 member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
                 _add_nondeductible_basis(member, more)
-    before = sum(_ira_distribution_income(member) for member in unit.members)
+    before = sum(_ira_distribution_income(member) + forms[member.unique_id].gifts_taxed for member in unit.members)
     for key, form in forms.items():
         form.figure(contributed=contributions[key] if limited[key] else None)
         form.finish()
+        _offset_gifts(form)
     if not any(_ira_contributions(member, "roth") > 0 for member in unit.members):
         return False
-    base += sum(_ira_distribution_income(member) for member in unit.members) - before
+    after = sum(_ira_distribution_income(member) + forms[member.unique_id].gifts_taxed for member in unit.members)
+    base += after - before
     with unit.capital_losses_netted():
         benefits_after = unit.taxable_social_security()  # Worksheet 3
     roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
@@ -1001,6 +1015,18 @@ def _apply_ira_income_limits(unit: "USFilingUnit") -> bool:
     for member, excess in _roth_over_the_income_limit(unit, roth_magi):
         taxed = return_excess_roth(member, excess, EXCESS_ROTH_OVER_MAGI) or taxed
     return taxed
+
+
+def _offset_gifts(form: Form8606) -> None:
+    """Tax what this year's IRA deduction, as the ledger has it, and those of earlier years offset of the year's qualified
+    charitable distributions, and note the deduction for later ones (§408(d)(8)(A))."""
+    deducted = form.record.deducted_after_70_half = ira_deducted_after_70_half(form.person)
+    form.tax_gifts(deducted)
+
+
+def ira_deducted_after_70_half(member: "Person") -> float:
+    """The IRA deduction on ``member``'s ledger, for a year in which they attain the age of 70½."""
+    return max(0.0, _ira_deducted(member)) if attained_70_half(member) else 0.0
 
 
 def _roth_over_the_income_limit(unit: "USFilingUnit", magi: float) -> "list[tuple[Person, float]]":
@@ -1072,6 +1098,7 @@ def _post_ira_income(unit: "USFilingUnit", member: "Person", gross: float, poste
     counted = -sum(posted.values())
     for person in unit.members:
         form, more = Form8606(person), gross if person is member else 0.0
+        form.tax_gifts()
         contributed = _ira_contributions(person, "traditional")
         range_ = _ira_deduction_range(unit, person) if contributed > 0 else None
         out = form.distributed + more
@@ -1093,6 +1120,7 @@ def _post_ira_income(unit: "USFilingUnit", member: "Person", gross: float, poste
             nondeductible = contributed - allowed
             change = _ira_deducted(person) - allowed
             person.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
+        form.tax_gifts(ira_deducted_after_70_half(person), nondeductible=nondeductible)
         income = out - form.untaxed(contributed=contributed, nondeductible=nondeductible, more=more)
         source = "roth_conversion" if more > 0 else "ira"
         change = income - posted[person.unique_id]
@@ -1101,7 +1129,8 @@ def _post_ira_income(unit: "USFilingUnit", member: "Person", gross: float, poste
 
 
 def _ira_distribution_income(member: "Person") -> float:
-    """The taxable part of the year's distributions and conversions from ``member``'s traditional IRAs, in dollars."""
+    """The taxable part of the year's distributions and conversions from ``member``'s traditional IRAs, in dollars, without
+    the gifts to charities."""
     return sum(d.income for d in us_profile(member).ira_year.distributions)
 
 
@@ -1346,6 +1375,8 @@ def refigure_income_limited_deductions(
         from ..agents.traditional_ira import ira_contribution_limit
 
         projected = [_ProjectedIRAYear(unit, m, ira_to_come) for m in unit.members] if ira_to_come is not None else []
+        for member in unit.members:
+            Form8606(member).tax_gifts()
         for year in projected:
             year.tax_before_the_deduction()
         magi = sum(_agi_before_ira_deduction(unit))
@@ -1366,6 +1397,11 @@ def refigure_income_limited_deductions(
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
         for year in projected:
             year.tax(nondeductible.get(year.member.unique_id, 0.0))
+        for member in unit.members:
+            to_come = (ira_to_come or {}).get(member.unique_id, 0.0)
+            Form8606(member).tax_gifts(
+                ira_deducted_after_70_half(member), nondeductible=nondeductible.get(member.unique_id), to_come=to_come
+            )
     if settled:
         _student_loan_deduction(unit, losses_netted=True)
 

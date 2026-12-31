@@ -12,7 +12,8 @@ the U.S. config only when the spec gives it something to check:
   U.S.) needs a state tax pack (``unknown_state``);
 * ``person:retirement_age``: the Social Security claim age is not below the earliest (``ss_claim_too_early``);
 * ``person:policies``: the standing Roth conversion names a traditional IRA or 401(k) and a Roth IRA of the person; an
-  IRA's plan, sweep or dated contribution has a year with compensation;
+  IRA's plan, sweep or dated contribution has a year with compensation; contributions deducted since 70½ are of
+  somebody of that age;
   payroll HSA money needs an HSA, employer HSA money is given once, and a health FSA over the year's limit is cut
   to it;
 * ``person:pensions``: a pension's after-tax contributions with a start before December 1996; Social Security's earnings record (no year before 1978), birth-year full retirement age and
@@ -141,7 +142,25 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
     check_business_plan(checker, p, path)
     check_ira_compensation(checker, p, path)
+    check_deducted_after_70_half(checker, p, path)
     check_payroll(checker, p, path)
+
+
+def check_deducted_after_70_half(checker: Any, p: Any, path: str) -> None:
+    """IRA contributions deducted since the age of 70½ (``deducted_after_70_half``) need somebody of that age."""
+    from .ira_year import QCD_AGE
+
+    attained = checker._month(*checker._birth(p)) + round(QCD_AGE * 12)
+    if attained // 12 <= checker.start:
+        return
+    for i, account in enumerate(p.accounts):
+        if getattr(account, "deducted_after_70_half", None):
+            checker.error(
+                f"{path}.accounts[{i}].deducted_after_70_half",
+                f"{p.name} is not {QCD_AGE:g} by the end of {checker.start}, so no contribution was deducted at that age.",
+                "remove it: contributions deducted before that age do not count.",
+                "deducted_before_70_half",
+            )
 
 
 #: The kinds that take no more than the year's compensation (IRC §219(b)(1)(B), §408A(c)(2)).

@@ -198,6 +198,7 @@ def accounts(context: Any) -> list:
     """The person's U.S. accounts: 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529
     plans (an HSA's and a 529's limits and employer contribution omitted at the U.S. config's defaults)."""
     from ...spec import schema as s
+    from .profile import us_record
 
     extractor, person, job_ids = context.extractor, context.person, context.job_ids
     cfg = extractor.model.config
@@ -229,6 +230,9 @@ def accounts(context: Any) -> list:
                 **situs(account),
             )
         )
+    # The person's, on the first of their traditional IRAs.
+    record = us_record(person)
+    offset = 0.0 if record is None else record.deducted_after_70_half_now()
     for account in person.traditional_iras:
         out.append(
             s.TraditionalIRA(
@@ -238,10 +242,12 @@ def accounts(context: Any) -> list:
                 growth_pct=growth(account._growth_rate_override),
                 contribution_limit_annual=account._contribution_limit_override,
                 nondeductible_basis=account.nondeductible_basis or None,
+                deducted_after_70_half=offset if offset > 0.005 else None,
                 **invest(account),
                 **situs(account),
             )
         )
+        offset = 0.0
     for account in person.roth_iras:
         out.append(
             s.RothIRA(
