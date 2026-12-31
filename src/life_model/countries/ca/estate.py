@@ -37,8 +37,9 @@ Homes that are taxed together share the years of the principal residence exempti
 A **Home Buyers' Plan** balance goes on with a spouse resident in Canada, or is the decedent's income
 (:mod:`~life_model.countries.ca.hbp`).
 
-On the final return net capital losses reduce any income, gifts are limited to the whole net income, and there is no
-minimum tax (``T1Facts.final``). A loss is not carried back to an earlier year.
+On the final return net capital losses reduce any income, gifts are limited to the whole net income (the rest is
+claimed on the year before's: :func:`~life_model.countries.ca.gifts.saved_the_year_before`), and there is no minimum tax
+(``T1Facts.final``). A loss is not carried back to an earlier year.
 
 :func:`estate_administration_tax` is Ontario's tax on the value of the estate that passes by the will
 (:func:`probate_value`): not an account with a designated beneficiary, a joint account, or a home owned with the

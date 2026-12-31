@@ -1541,7 +1541,9 @@ of both spouses:
 
 - *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
   A net capital loss is carried forward, never back. Gifts are claimed on the giver's own return, as much as lowers the
-  year's tax, and the rest in the next five years. The Canada caregiver amount, the disability amounts and the Canada
+  year's tax, and the rest in the next five years. A last return claims them up to the whole net income, and what it leaves is
+  claimed on the return of the year before, up to that year's whole net income (Pamphlet P113, "Gifts in the year of death"): the
+  refund comes with the last return's balance. For a death in the first year of a run there is no such return, and the rest is lost. The Canada caregiver amount, the disability amounts and the Canada
   workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
   dependant, and can split the pension of the months they were married in. Somebody widowed who marries again in the same year
   files as a couple with the new spouse, and claims the late spouse's unused age and pension amounts where they are worth more than

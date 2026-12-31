@@ -91,7 +91,7 @@ from .estate import (
 from .facts import carry_forward, return_contributions, spousal_income, t1_facts, year_law
 from .features import missing
 from .first_home import keep_homes
-from .gifts import claimed_gifts
+from .gifts import claimed_gifts, saved_the_year_before
 from .on428 import ontario_return
 from .payroll import (
     CPP,
@@ -261,7 +261,8 @@ class CATaxSystem(TaxSystemDefaults):
         payments = ca_profile(member).payments.get(year)
         withheld = payments.withheld if payments is not None else 0.0
         instalments = payments.instalments if payments is not None else 0.0
-        parts = (federal, provincial, registered)
+        year_before = self.gifts_the_year_before(member, year, income, federal)
+        parts = (federal, provincial, registered, year_before)
         total = sum(part.total for part in parts) + payroll.total
         return TaxResult(
             self.country,
@@ -290,6 +291,7 @@ class CATaxSystem(TaxSystemDefaults):
                 withheld,
                 instalments,
                 registered,
+                year_before,
             ),
         )
 
@@ -378,6 +380,18 @@ class CATaxSystem(TaxSystemDefaults):
             taxes["T3"] = estate_income_tax(left, year_law(member, year))
         return TaxPart(other_taxes=sum(taxes.values()), lines=taxes) if taxes else NO_PART
 
+    def gifts_the_year_before(self, member: Any, year: int, income: CAIncome, federal: TaxPart) -> TaxPart:
+        """What the gifts that ``member``'s last return leaves give back of the tax of the year before, as a refundable credit
+        (:func:`~life_model.countries.ca.gifts.saved_the_year_before`): nothing when the run has no return for that year."""
+        settled = ca_profile(member).settled_on
+        if federal.detail is None or not member.is_deceased or settled is None or settled[0] != year - 1:
+            return NO_PART
+        given = t1_facts(member, year, income, year_law(member, year), ca_profile(member).carried_into(year)).gifts
+        left = given - federal.detail.gifts_first_tier - federal.detail.gifts_above
+        _, facts, terms = settled
+        saved = saved_the_year_before(facts, terms, year_law(member, year - 1), left)
+        return TaxPart(credits_refundable=saved, lines={"T1-ADJ:refund": saved}) if saved > 0 else NO_PART
+
     def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
         """Settle who reports the year's withdrawals from spousal plans, the member's and their spouse's
         (:func:`~life_model.countries.ca.spousal.settle_attribution`). At a death that was done then."""
@@ -402,6 +416,8 @@ class CATaxSystem(TaxSystemDefaults):
             law, carried = year_law(member, year), profile.carried_into(year)
             facts = t1_facts(member, year, result.detail.income, law, carried)
             profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
+            claimed = replace(facts, gifts=federal.gifts_first_tier + federal.gifts_above)
+            profile.settled_on = (year, claimed, inputs.household.get("terms", SINGLE))
             # The frame's gains are whole, as every country's are: line 12700 has the included part. Somebody who died is not
             # reported on their own: theirs are the heir's who settles the return.
             heir = member.settled_by if member.is_deceased else None

@@ -55,6 +55,7 @@ from .payroll import MONTHS
 
 if TYPE_CHECKING:
     from ...people.person import Person
+    from .t1 import CoupleTerms, T1Facts
 
 __all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "OASStanding", "Withheld", "ca_profile"]
 
@@ -335,6 +336,8 @@ class CAProfile(CountryProfile):
         self._hbp = HomeBuyersPlan(person)
         #: FHSA balances left to an estate that nobody inherits: the estate's income, in CAD.
         self.estate_income = 0.0
+        #: The facts and terms of the last settled return, ``(year, facts, terms)``: gifts left at a death are claimed on it.
+        self.settled_on: tuple[int, T1Facts, CoupleTerms] | None = None
         #: The value of the estate that passes by the will, set at the person's death.
         self.probate_value: float | None = None
         #: The children the person left to an heir, for their last return (``children.leave_children``).
