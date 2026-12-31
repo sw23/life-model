@@ -38,7 +38,7 @@ def _worker(salary: float, benefits: float, *, covered: bool = True):
     BankAccount(person, company="Bank", balance=1_000_000, interest_pct=0)
     job = Job(person, company="Example Analytics", role="Analyst", salary=Salary(model, base_annual=salary))
     if covered:
-        Job401kAccount(job, pretax_contrib_pct=0)
+        Job401kAccount(job, after_tax_contrib_pct=1)
     person.income.add_social_security(benefits, currency="USD", source_country="US")
     return model, person
 

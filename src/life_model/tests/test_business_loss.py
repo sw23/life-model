@@ -157,7 +157,8 @@ class TestLaterReturns(unittest.TestCase):
         person.income.add(IncomeType.LONG_TERM_CAPITAL_GAIN, -10_000)
         _after_a_loss(person, 50_000, years=1)
         self.assertAlmostEqual(us_profile(person).net_operating_loss_carryforward, 50_000, places=2)
-        self.assertAlmostEqual(us_profile(person).capital_loss_carryforward, 7_000, places=2)
+        # The return deducts 3,000 of it, which uses none up: the taxable income is negative without it (IRC §1212(b)(2)).
+        self.assertAlmostEqual(us_profile(person).capital_loss_carryforward, 10_000, places=2)
 
     def test_schedule_1_shows_it_on_its_own_line(self):
         second = _after_a_loss(_person(_model()), 50_000, years=2)[1]

@@ -1938,8 +1938,9 @@ def credit_and_deduction_households(year: int) -> dict[str, dict]:
         "returns": [Return(year, "single", pension=17000.0, ages_65_plus=1, filer_ages=(70,))],
     }
     out["ira_deduction_phaseout"] = {
-        "description": "single filer with $82,000 of wages, covered by a workplace 401(k), contributing the IRA limit "
-        "to a traditional IRA: the deduction phases out by MAGI and the rest is nondeductible basis",
+        "description": "single filer with $82,000 of wages, covered by a workplace 401(k) that takes 1% of the pay "
+        "after tax, contributing the IRA limit to a traditional IRA: the deduction phases out by MAGI and the rest is "
+        "nondeductible basis",
         "returns": [
             Return(
                 year,

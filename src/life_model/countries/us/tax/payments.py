@@ -453,6 +453,7 @@ def underpayment_penalty(
     separate: bool,
     config: "FinancialConfig",
     first_installment: int = 0,
+    died: datetime.date | None = None,
 ) -> Form2210:
     """The underpayment of estimated tax penalty (IRC §6654; Form 2210, regular method).
 
@@ -465,6 +466,10 @@ def underpayment_penalty(
     interest at the quarter's underpayment rate from its due date until a later installment's excess pays it
     (oldest first) or April 15 of the next year. A year simulated from part way through has no installments before
     ``first_installment``: the required payment and the withholding are spread over the rest.
+
+    ``died``: the date of death of a decedent's return (the later one, when both spouses of a joint return have died). Only
+    the installments due before it are charged, each still a quarter of the required payment, and their interest ends
+    with it (IRM 20.1.3.3.1.1.5).
     """
     rules = config.tax.federal.estimated_tax
     if current_year_tax < rules.minimum_balance_due or current_year_tax - withholding < rules.minimum_balance_due:
@@ -480,6 +485,8 @@ def underpayment_penalty(
         return Form2210(current_year_tax, withholding, required)
     dates = US_TAX_CALENDAR.instalment_due_dates(year)
     end = US_TAX_CALENDAR.settlement_date(year)
+    if died is not None:
+        end = min(end, died)
     due_count = 4 - first_installment
     paid_by_date = [withholding / due_count if i >= first_installment else 0.0 for i in range(4)]
     for index, amount in estimated:
@@ -489,6 +496,9 @@ def underpayment_penalty(
     carry = 0.0
     underpayments = []
     for i, due in enumerate(dates):
+        if died is not None and due >= died:
+            underpayments.append(0.0)
+            continue
         available = paid_by_date[i] + carry
         carry = 0.0
         # Payments first cover earlier underpayments, oldest first (Form 2210 lines 14-16).
