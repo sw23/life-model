@@ -171,11 +171,11 @@ def late_events(checker: Any, held: "list | None" = None) -> Iterator[tuple[int,
                 dated.append((order, i, event))
     #: The year each RRSP was converted in by an event.
     converted: dict[str, int] = {}
-    for order, i, event in sorted(dated, key=lambda one: one[0]):
+    for _, i, event in sorted(dated, key=lambda one: one[0]):
         if isinstance(event, s.AddAccountEvent):
             there.add(event.account.id)
             continue
-        year, key = order[0], event.account
+        year, key = _year(checker, event, by_id), event.account
         if key is not None and rrsps.get(key) != event.person:
             continue  # an fhsa, or an account that is not the person's (``unknown_reference``)
         by_age = _birth_year(checker, checker.people[event.person]) + conversion_age()
