@@ -531,8 +531,11 @@ class _Extractor:
     def last_rate(self, pair: str) -> float:
         """Where the random walk of the exchange rate ``pair`` (``USD/CAD``) had come in the last month simulated."""
         base, quote = pair.split("/")
-        year, month = (self.start, self.model.month - 1) if self.model.month > 1 else (self.start - 1, 12)
-        return self.model.fx.rate(base, quote, year, month)
+        return self.model.fx.rate(base, quote, *self._last_month())
+
+    def _last_month(self) -> tuple[int, int]:
+        """The last month simulated: the one before the saved household starts."""
+        return (self.start, self.model.month - 1) if self.model.month > 1 else (self.start - 1, 12)
 
     def earlier_years(self, block, currency: str | None) -> dict[str, dict[int, float]]:
         """What prices and wages did in ``currency`` in the years before the save: those given with the run, and the run's
@@ -1837,10 +1840,11 @@ class _Extractor:
 
     def prior_residence(self, person) -> "list[s.PriorResidence] | None":
         """Years lived in each country before the spec's start: the ones given, plus the years of the run so far."""
+        through = self._last_month()
         return [
             s.PriorResidence(
                 country=country,
-                years=years + (person.residence_years(country, from_age=18) if self.stepped else 0.0),
+                years=years + (person.residence_years(country, from_age=18, through=through) if self.stepped else 0.0),
             )
             for country, years in person.prior_residence.items()
         ] or None

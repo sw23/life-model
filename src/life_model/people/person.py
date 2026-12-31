@@ -925,11 +925,12 @@ class Person(LifeModelAgent):
         person reaches ``from_age`` when later, through the current month (or the ``(year, month)``
         ``through``).
 
-        The timeline starts at the model's first month: residence before the run is not recorded.
+        It counts from the model's first month: residence before the run is in :attr:`prior_residence`, also that of the
+        earlier months of a year under way (:meth:`lived_before`).
         """
         from ..model import month_index
 
-        first = self._residency[0][0]
+        first = max(self._residency[0][0], month_index(self.model.start_year, self.model.start_month))
         if from_age is not None:
             birth = month_index(self.birth_year, self.birth_month)
             first = max(first, birth + math.ceil(from_age * 12))

@@ -208,6 +208,19 @@ class TestTheBenefits(SavedHouseholdCase):
         return found
 
 
+class TestThePensions(SavedHouseholdCase):
+    def test_the_years_lived_in_canada_count_once(self):
+        """Old Age Security of somebody who has lived in Canada for 20.2 years by January 2026 is 20 fortieths when they
+        claim in September, also when the household is saved in between: whole years only (Old Age Security Act s. 3(3))."""
+        pat = resident("Pat", "1961-09", prior_residence=[{"country": "CA", "years": 20.2}])
+        pat["public_pensions"] = [{"program": "ca_oas", "claim_age": 65}]
+        saved = self.assert_goes_on(in_canada(pat, end=2028), 5, 7, 18)
+        ((lived,), (later,)) = saved[5].people[0].prior_residence, saved[18].people[0].prior_residence
+        self.assertAlmostEqual(lived.years, 20.2 + 5 / 12)
+        self.assertAlmostEqual(later.years, 20.2 + 18 / 12)
+        self.assert_goes_on(saved[5].model_dump(mode="json", by_alias=True, exclude_none=True), 1, 6)
+
+
 class TestAHouseholdDescribedInJuly(unittest.TestCase):
     def test_a_return_for_instalments_alone_is_allowed(self):
         filed = returned("pat", 2025, 80_000) | {"net_tax_owing": 12_000}

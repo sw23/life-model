@@ -502,7 +502,15 @@ Builds: `Job + Salary + BusinessProfit`.
 | `expenses_annual` | number | money/year | `0.0` | `BusinessProfit.expenses_annual` | Business expenses (Schedule C line 28); they grow with the receipts. |
 | `growth_pct` | number \\| `"economy"` | percent | `0.0` |  | Yearly growth of the receipts; 'economy' follows wage growth. |
 | `sstb` | boolean |  | `False` | `BusinessProfit.sstb` | A specified service trade or business (§199A(d)(2)). |
-| `year_to_date` | [JobYearToDate](#jobyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what a job has paid this year before the start: the year-to-date column of its last pay stub. The taxes withheld are in the person's block, with those of jobs that have ended. |
+| `year_to_date` | [BusinessYearToDate](#businessyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what a business has made this year before the start. |
+
+## BusinessYearToDate
+
+What a business has made this year before the start.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `net_profit` | number (optional) | money | — | `Payroll.gross` | Net profit: the receipts less the expenses, negative for a loss (Schedule C line 31, so far). |
 
 ## BankAccount
 
