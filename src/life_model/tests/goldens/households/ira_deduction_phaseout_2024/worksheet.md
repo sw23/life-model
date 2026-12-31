@@ -1,6 +1,6 @@
 # ira deduction phaseout 2024: worked return
 
-Single filer with $82,000 of wages, covered by a workplace 401(k), contributing the IRA limit to a traditional IRA: the deduction phases out by MAGI and the rest is nondeductible basis. Synthetic household (`spec.yaml`); computed by `scripts/household_goldens.py` from the forms, independent of the library.
+Single filer with $82,000 of wages, covered by a workplace 401(k) that takes 1% of the pay after tax, contributing the IRA limit to a traditional IRA: the deduction phases out by MAGI and the rest is nondeductible basis. Synthetic household (`spec.yaml`); computed by `scripts/household_goldens.py` from the forms, independent of the library.
 
 W-2 Example Analytics (sam): box 1 = $82,000.00 - 401(k) $0.00 = $82,000.00; box 3 = min(wages, $168,600.00) = $82,000.00; box 4 = 6.2% = $5,084.00; box 5 = $82,000.00; box 6 = 1.45% (+0.9% over $200,000) = $1,189.00.
 

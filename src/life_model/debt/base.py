@@ -103,6 +103,11 @@ class Debt(LifeModelAgent):
         """The part of the balance that is charged interest this month."""
         return self.principal
 
+    @property
+    def owed(self) -> float:
+        """The balance, with any interest accrued on it so far that joins it later."""
+        return self.principal
+
     def get_interest_amount(self, period: str = "month") -> float:
         """Interest on the balance for one period: ``"month"`` (what a payment covers first) or ``"year"`` (a year's
         simple interest)."""

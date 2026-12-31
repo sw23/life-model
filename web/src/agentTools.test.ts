@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type AgentHost, agentTools } from "./agentTools";
 import type { Engine, Finding, RunOutcome, Summary } from "./engine/types";
-import { newHousehold, updatePerson } from "./household/edit";
+import { addEvent, newHousehold, updateItem, updatePerson } from "./household/edit";
 import type { Household } from "./household/types";
 
 const summary = (household: Household): Summary => ({
@@ -29,6 +29,7 @@ const error = (message: string): Finding => ({ level: "error", path: "people[0]"
 function page() {
   let household = newHousehold(2026);
   const shown: Household[] = [];
+  const others: Household[] = [];
   const outcome = (): RunOutcome => ({ findings: [], nominal: summary(household), real: summary(household), deaths: [] });
   const engine = {
     catalog: async () => ({ examples: [{ name: "couple", title: "", description: "" }], regions: {}, flatRates: { US: 5 }, rates: {} }),
@@ -37,19 +38,23 @@ function page() {
     parse: async () => ({ household: null, findings: [error("no")] }),
     validate: async ({ people }) => (people[0].retirement_age > 100 ? [error("too late")] : []),
   } as Partial<Engine> as Engine;
+  let typing = false;
   const host: AgentHost = {
     engine: () => engine,
+    rates: () => ({ wage_growth: 3 }),
+    isTyping: () => typing,
     household: () => household,
-    replace: (next) => {
+    replace: (next, isAnother) => {
       household = next;
       shown.push(next);
+      if (isAnother) others.push(next);
     },
     outcome: async () => outcome(),
   };
   const tools = agentTools(host);
   const call = (name: string, input: Record<string, unknown> = {}, options?: { signal: AbortSignal }) =>
     tools.find((tool) => tool.name === name)?.execute(input, options);
-  return { call, tools, shown, edit: (next: Household) => (household = next), engine };
+  return { call, tools, shown, others, edit: (next: Household) => (household = next), type: (now: boolean) => (typing = now), engine };
 }
 
 describe("the tools for AI agents", () => {
@@ -81,6 +86,19 @@ describe("the tools for AI agents", () => {
     expect(shown.map(({ people }) => people[0].retirement_age)).toEqual([60]);
   });
 
+  it("tell the page when the household is another one, not this one changed", async () => {
+    const { call, others } = page();
+    await call("change_household", { patch: { retirement_age: 60 } });
+    expect(others).toEqual([]);
+    await call("replace_household", { start_from: "new" });
+    expect(others).toHaveLength(1);
+  });
+
+  it("say how long a change can be undone", () => {
+    for (const { name, description } of page().tools.filter(({ annotations }) => !annotations.readOnlyHint))
+      expect(description, name).toContain("The user can undo it until the page is closed or reloaded.");
+  });
+
   it("keep both of two changes made at once", async () => {
     const { call, shown } = page();
     await Promise.all([
@@ -106,6 +124,30 @@ describe("the tools for AI agents", () => {
     };
     expect(await call("change_household", { patch: { retirement_age: 60 } })).toMatchObject({ changed: false });
     expect(shown).toEqual([]);
+  });
+
+  it("change nothing while the user is typing a number, and can be tried again", async () => {
+    const { call, shown, type } = page();
+    type(true);
+    const refused = { changed: false, errors: [expect.stringContaining("The user is typing a number")] };
+    expect(await call("change_household", { patch: { retirement_age: 60 } })).toEqual(refused);
+    expect(await call("replace_household", { start_from: "new" })).toEqual(refused);
+    expect(shown).toEqual([]);
+    type(false);
+    expect(await call("change_household", { patch: { retirement_age: 60 } })).toMatchObject({ changed: true });
+  });
+
+  it("keep a new salary that nobody entered at what the job would pay", async () => {
+    const { call, shown, edit, engine } = page();
+    const added = addEvent(newHousehold(2026), "change_job", {}, { wage_growth: 3 }) as Household;
+    engine.change = async (before) => ({ household: updateItem(before, 0, "jobs", 0, { salary_annual: 120000 }), findings: [] });
+    const salaryAfter = async (events: object) => {
+      edit(added);
+      await call("change_household", { patch: { people: {}, events } });
+      return shown.at(-1)?.events?.[0].salary_annual;
+    };
+    expect(await salaryAfter({})).toBe(139113);
+    expect(await salaryAfter({ event_1: { salary_annual: 81149 } })).toBe(81149); // what the agent says it is
   });
 
   it("change nothing once they are called off", async () => {

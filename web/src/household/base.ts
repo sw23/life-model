@@ -7,6 +7,10 @@ export function merge<T extends object>(item: T, change: Partial<T>): T {
   return Object.fromEntries(Object.entries({ ...item, ...change }).filter(([, value]) => value !== undefined)) as T;
 }
 
+/** What `table` has for a name from a household, which can be any text; every object also has names such as `toString`. */
+export const own = <T>(table: Record<string, T>, name: string): T | undefined =>
+  Object.hasOwn(table, name) ? table[name] : undefined;
+
 export const replaceAt = <T>(items: T[], index: number, item: T): T[] => items.map((old, i) => (i === index ? item : old));
 export const removeAt = <T>(items: T[], index: number): T[] => items.filter((_, i) => i !== index);
 

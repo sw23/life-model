@@ -4,7 +4,7 @@ This document describes the steps to create a new release and publish the `life-
 
 ## Overview
 
-The release process uses GitHub Actions workflows that are triggered by Git tags. The workflows automatically build distribution files and publish them, so you don't need to build packages locally.
+The release process uses GitHub Actions workflows that you run by hand from a Git tag. Pushing the tag starts nothing. The workflows build the distribution files and publish them, so you don't need to build packages locally.
 
 ## Prerequisites
 
@@ -17,7 +17,7 @@ The release process uses GitHub Actions workflows that are triggered by Git tags
 
 ### 1. Create and Push a Git Tag
 
-Create a Git tag with the version number. This tag triggers the workflows and determines the package version:
+Create a Git tag with the version number. The tag determines the package version, and is what you run the publishing workflows from (steps 2 and 4):
 
 ```bash
 # Ensure you're on the main branch and up to date
@@ -72,6 +72,16 @@ The workflow will:
 - Create a GitHub Release with auto-generated release notes
 - Sign the distribution files with Sigstore
 - Upload the distribution files and signatures to the GitHub Release
+- Build, test and publish the web app to GitHub Pages
 
 The package will be available on PyPI at `https://pypi.org/project/life-model/`
 The GitHub Release will be available at `https://github.com/sw23/life-model/releases/`
+
+### If a Job Fails
+
+A version can be uploaded to PyPI (and to TestPyPI) only once: a file there cannot be replaced, even after it is deleted. Open the failed run and use **"Re-run failed jobs"**, which also runs the jobs that were waiting on the failed one. Don't use **"Re-run all jobs"** once anything has been uploaded: it builds new files and tries to upload them again. A re-run uses the tagged code, so a fix to the code or a workflow needs a new tag.
+
+- **Build Distribution:** nothing has been published. Re-run it if the failure was temporary. Otherwise fix it on `main` and tag again (a new version number if this one is already on TestPyPI).
+- **Publish to PyPI:** check [PyPI](https://pypi.org/p/life-model) for the version. If it is not there, re-run the failed jobs. If only some of its files are there and the re-run is refused, release a new patch version.
+- **Make Signed GitHub Release:** the version is already on PyPI. If the run got as far as creating the GitHub Release, delete the release but keep the tag (`gh release delete v1.2.3`), because the job cannot create it twice. Then re-run the failed jobs.
+- **Publish the web app:** the package and the GitHub Release are done. Re-run the failed jobs, or run the **"Web app"** workflow by hand from the tag (or from `main`, which publishes what is on `main`).

@@ -95,6 +95,13 @@ class _Checks:
         self.people = {person.id: person for person in spec.people}
         #: Each person's spouse and the month they married (None: before the run).
         self.spouses: dict[str, tuple[str, int | None]] = {}
+        #: The same for each marriage a person has, in order, and the month each death event is in.
+        self.marriages: dict[str, list[tuple[str, int | None]]] = {}
+        self.died = {
+            event.person: month
+            for event, month in zip(spec.events, self.months, strict=True)
+            if event.action == "die" and month is not None
+        }
         for marriage in spec.relationships.marriages:
             since = None if marriage.year is None or marriage.year <= self.checker.start else marriage.year
             self._marry(*marriage.spouses, None if since is None else month_number(since, 1))
@@ -126,6 +133,8 @@ class _Checks:
 
     def _marry(self, one: str, other: str, since: int | None) -> None:
         self.spouses[one], self.spouses[other] = (other, since), (one, since)
+        for who in (one, other):
+            self.marriages.setdefault(who, []).append(self.spouses[who])
 
     def findings(self) -> Iterator:
         yield from self._accounts()
@@ -171,13 +180,20 @@ class _Checks:
             if last is not None:
                 yield Owned(None, month_number(last, 12), own)
 
-    def homes(self, who: str) -> list[Owned]:
+    def homes(self, who: str, now: int | None = None) -> list[Owned]:
         """The homes ``who`` and their spouse have in the spec, as :func:`~life_model.countries.ca.first_home.owned_homes`
-        has them in a run."""
+        has them in a run in the month ``now``: of a spouse who died before it, the joint ones and those that passed on, and
+        of somebody they marry after it, none. Without ``now``, all those of the last spouse."""
         found = list(self._homes_of(who, True))
-        spouse, married = self.spouses.get(who, (None, None))
-        if spouse is not None:
-            found.extend(from_the_marriage(self._homes_of(spouse, False), married))
+        marriages = self.marriages.get(who, [])
+        for spouse, married in marriages if now is not None else marriages[-1:]:
+            if now is not None and married is not None and married > now:
+                continue
+            died = self.died.get(spouse)
+            late = now is not None and died is not None and died < now
+            for home in from_the_marriage(self._homes_of(spouse, False), married):
+                if not late or home.own or home.until is None or home.until > died:
+                    found.append(home)
         return found
 
     # --- the checks -------------------------------------------------------------------------------
@@ -237,7 +253,9 @@ class _Checks:
         year, of_year = divmod(month, 12)
         born = person.birth
         birth = tuple(int(part) for part in born.split("-")[:2]) if born else (self.checker.start - person.age, 1)
-        owned = owned_recently(self.homes(person.id), year, of_year + 1, self.law.fhsa, own_only=False, grace=False)
+        owned = owned_recently(
+            self.homes(person.id, month), year, of_year + 1, self.law.fhsa, own_only=False, grace=False
+        )
         # Living elsewhere is the cross_border feature's to refuse.
         return cannot_open((month - month_number(*birth)) // 12, year - birth[0], True, owned, self.law.fhsa)
 
@@ -316,7 +334,7 @@ class _Checks:
         now = (year, of_year + 1)
         name = self.people[event.person].name
         reason = None
-        if owned_recently(self.homes(event.person), *now, law, own_only=not hbp, grace=True):
+        if owned_recently(self.homes(event.person, month), *now, law, own_only=not hbp, grace=True):
             reason = f"{name} lived in an owned home this year or in the {law.first_home_years} years before"
         purchase = self.bought.get(event.home)
         if purchase is None or purchase[2] not in (event.person, self.spouses.get(event.person, (None, None))[0]):
