@@ -40,8 +40,8 @@ life-model validate my-models/household.yaml
   development version of 0.7.0 wrote before the release can have a few fields under earlier names, and the command moves those
   too: see [Files from before the release](#files-from-before-the-release).
 
-A format 1 file is refused with the error `outdated_spec` until it is migrated. So is a spec with no `spec_version` that
-uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `newer_spec`:
+A format 1 file is refused with the error `schema.outdated_spec` until it is migrated. So is a spec with no `spec_version` that
+uses one of the moved fields. A file of a later format than the installed life-model reads is refused with `schema.newer_spec`:
 upgrade life-model.
 
 A file that gives one key twice in one place, such as two `accounts:` lists for a person, is refused too, by the migration
