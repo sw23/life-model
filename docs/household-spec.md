@@ -1705,6 +1705,8 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
 | `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the new loan carries no private mortgage insurance (lender-paid). |
+| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The new loan's PMI premium, in the home's currency (instead of the configured rate times the balance). It ends as a mortgage's pmi_monthly does. |
 
 ## CanadaHomePurchase
 

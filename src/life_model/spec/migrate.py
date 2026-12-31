@@ -28,7 +28,8 @@ Format 1 (``people[]``)                                   Format 2
 ``self_employment``, ``us.self_employment``               ``jobs[]``, ``kind: self_employed``
 ``us.healthcare``, ``us.roth_conversion``                 the same field of the person
 ``jobs[].stock_plan.espp_*``                              ``jobs[].espp``
-``housing[].pmi``, ``housing[].pmi_monthly``              the same field of the home's ``mortgage``
+``housing[].pmi``, ``housing[].pmi_monthly``              the same field of the home's ``mortgage``, or of the
+                                                          event's ``cash_funding`` when that makes the loan
 ``housing[].mortgage.start_year``                         ``origination``, where it had an effect
 ``housing[]`` with ``purchase: true``                     a ``buy_home`` event in the first month
 ``home.down_payment``, ``home.closing_cost_pct``          the same field of the ``buy_home`` event
@@ -858,16 +859,20 @@ def _plan_homes(data: Mapping) -> "Iterator[_Move]":
     for path, home in _placed(data, "housing", {"buy_home": ("home",), "move": ("buy_home",)}):
         mortgage = home.get("mortgage")
         loan = (*path, "mortgage")
+        funding = data["events"][path[1]].get("cash_funding") if path[0] == "events" else None
+        # The loan the insurance is on: the home's mortgage, or the one its purchase makes.
+        insured, terms = (loan, mortgage) if mortgage is not None else ((*path[:-1], "cash_funding"), funding)
         for key in ("pmi", "pmi_monthly"):
             if key not in home:
                 continue
-            if not isinstance(mortgage, Mapping):
+            if not isinstance(terms, Mapping):
                 yield _drop(path, key, "the home has no mortgage")
-            elif key in mortgage:
-                raise MigrationError(f"{_text(path)} gives {key} on the home and on its mortgage: keep one")
+            elif key in terms:
+                other = "its mortgage" if insured is loan else "the event's cash_funding"
+                raise MigrationError(f"{_text(path)} gives {key} on the home and on {other}: keep one")
             else:
-                steps = (_Add(loan, key, home[key], ((*path, key),)), _Remove(path, key))
-                yield _Move(_text((*path, key)), _text((*loan, key)), steps)
+                steps = (_Add(insured, key, home[key], ((*path, key),)), _Remove(path, key))
+                yield _Move(_text((*path, key)), _text((*insured, key)), steps)
         if not isinstance(mortgage, Mapping):
             continue
         if "renewal_state" in mortgage:

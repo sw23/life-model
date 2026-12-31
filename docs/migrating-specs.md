@@ -67,6 +67,7 @@ uses one of the moved fields.
 | `relationships.marriages[].filing_status: separate`, and the same on a `marry` event | `tax_elections[]` with `election: married_filing_separately` |
 | `filing_status: joint` | Nothing: a married couple files jointly without an election |
 | `housing[].pmi`, `housing[].pmi_monthly` | The same field on `housing[].mortgage` |
+| `home.pmi`, `home.pmi_monthly` of a `buy_home` event with `cash_funding` | The same field of `cash_funding`, which makes the mortgage |
 | `housing[].mortgage.start_year` | `housing[].mortgage.origination` (`YYYY-MM`), where it had an effect |
 | `housing[]` with `purchase: true` | A `buy_home` event in the first month |
 | `home.down_payment`, `home.closing_cost_pct` of a `buy_home` event | The same field of the event |

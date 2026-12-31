@@ -3887,6 +3887,18 @@ class HomeCashFunding(SpecModel):
     extra_down_payment: ClosingMoney = spec_field(
         0.0, description="Cash to add to the chosen share, subject to available funds.", unit="money"
     )
+    pmi: bool = spec_field(
+        True,
+        description="False: the new loan carries no private mortgage insurance (lender-paid).",
+        core="Mortgage.pmi",
+    )
+    pmi_monthly: NonNegativeMoney | None = spec_field(
+        None,
+        description="The new loan's PMI premium, in the home's currency (instead of the configured rate times the "
+        "balance). It ends as a mortgage's pmi_monthly does.",
+        unit="money/month",
+        core="Mortgage.pmi_monthly",
+    )
 
 
 class BuyHomeEvent(EventBase):

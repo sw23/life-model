@@ -606,6 +606,8 @@ def _buy_home(builder: "_Builder", person, event: s.BuyHomeEvent) -> None:
                 rate_pct=cash_funding.rate_pct,
                 rate_compounding=cash_funding.rate_compounding,
                 term_years=cash_funding.term_years,
+                pmi=cash_funding.pmi,
+                pmi_monthly=cash_funding.pmi_monthly,
             )
             if principal
             else None
