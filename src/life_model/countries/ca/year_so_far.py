@@ -279,6 +279,8 @@ def resume(build: Any) -> None:
 def _resume_household(build: Any, block: Any) -> None:
     pid, person, year = build.spec.id, build.person, build.builder.model.start_year
     for one in block.earlier_returns:
+        if one.person == pid and one.housing_with is not None:
+            ca_profile(person).share_earlier_housing(one.year, build.builder.person(one.housing_with))
         given = (one.net_tax_owing, one.cpp_payable, one.net_income_before_repayment)
         if one.person == pid and any(amount is not None for amount in given):
             ca_profile(person).returns[one.year] = _return_before(person, one)

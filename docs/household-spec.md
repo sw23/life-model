@@ -2806,6 +2806,7 @@ What the benefits of the run's first months are figured on, of a person's return
 | `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
 | `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
 | `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
+| `housing_with` | string (optional) |  | — |  | The spouse whose entry of the year has the rent and property tax, when they were the couple's: they then also count for this person if they are the one who survives. |
 | `net_income_before_repayment` | number (optional) | CAD | — |  | Net income before adjustments, line 23400, for somebody paid Old Age Security: the recovery tax withheld from its payments goes by it. Unset: nothing is withheld for it. |
 | `net_tax_owing` | number (optional) | CAD | — |  | Net tax owing: the federal and Ontario tax less the tax withheld (the CRA's instalment calculation). Instalments are due when it is above the threshold in either of the last two years. Unset: none are. |
 | `cpp_payable` | number (optional) | CAD | — |  | CPP contributions payable on business income, line 42100, which the instalments have besides. |

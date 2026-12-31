@@ -143,7 +143,7 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
     m = models()
     model = extract.extractor.model
     found = []
-    written: set[int] = set()
+    written: dict[int, Any] = {}
     for person in extract.people:
         profile = person.profiles.get("CA")
         of_benefits = earlier_years(model.year, model.month) if profile is not None else []
@@ -151,11 +151,13 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
             income, taxes = profile.net_income(year), owed(profile, year)
             if income is None or (year not in of_benefits and "net_tax_owing" not in taxes):
                 continue
-            # A couple's record of its homes is one that both hold: it is written once.
+            # A couple's record of its homes is one that both hold: it is written once, and the other's names it.
             paid = profile.housing_paid(year)
             housing = {}
-            if paid is not None and id(paid) not in written:
-                written.add(id(paid))
+            if paid is not None and id(paid) in written:
+                housing = {"housing_with": extract.extractor.pid(written[id(paid)])}
+            elif paid is not None:
+                written[id(paid)] = person
                 housing = {"rent_annual": paid.rent, "property_tax_annual": paid.property_tax}
             whose = extract.extractor.pid(person)
             found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing, **taxes))

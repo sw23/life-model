@@ -205,7 +205,7 @@ def models() -> CASpecModels:
         """What the benefits of the run's first months are figured on, of a person's return from before it (features ccb,
         gst_credit and trillium), in CAD. The last three fields are for the taxes paid during a year."""
 
-        _OMIT_WHEN_NONE = ("net_income_before_repayment", "net_tax_owing", "cpp_payable")
+        _OMIT_WHEN_NONE = ("housing_with", "net_income_before_repayment", "net_tax_owing", "cpp_payable")
 
         person: s.Identifier = s.spec_field(description="Whose return it is.")
         year: int = s.spec_field(
@@ -223,6 +223,11 @@ def models() -> CASpecModels:
         )
         property_tax_annual: s.NonNegativeMoney = s.spec_field(
             0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
+        )
+        housing_with: s.Identifier | None = s.spec_field(
+            None,
+            description="The spouse whose entry of the year has the rent and property tax, when they were the couple's: they then "
+            "also count for this person if they are the one who survives.",
         )
         net_income_before_repayment: s.NonNegativeMoney | None = s.spec_field(
             None,

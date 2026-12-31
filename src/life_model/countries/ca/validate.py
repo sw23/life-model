@@ -592,6 +592,17 @@ def _earlier_return_findings(spec) -> Iterator:
                 "name a person by their id.",
                 "unknown_reference",
             )
+        others = {(other.person, other.year) for other in spec.canada.earlier_returns if other.housing_with is None}
+        if one.housing_with is not None and (
+            one.housing_with == one.person or (one.housing_with, one.year) not in others
+        ):
+            yield Finding(
+                ERROR,
+                f"{path}.housing_with",
+                f"{one.housing_with!r} has no return of {one.year} here with the rent and property tax of the two.",
+                "name the spouse whose entry of the year has them.",
+                "unknown_reference",
+            )
         seen = given.setdefault(one.person, set())
         for_instalments = one.net_tax_owing is not None and start[0] - 2 <= one.year < start[0]
         if (one.year not in years and not for_instalments) or one.year in seen:

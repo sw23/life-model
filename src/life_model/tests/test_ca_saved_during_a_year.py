@@ -197,6 +197,32 @@ class TestTheBenefits(SavedHouseholdCase):
                     self.credits(loaded), {when: v for when, v in self.credits(run).items() if when > month}
                 )
 
+    def test_the_rent_of_a_couple_after_a_death(self):
+        """The rent of the year before was the couple's, so the survivor's Ontario Trillium Benefit still goes by it, whichever
+        of the two dies."""
+        for who in ("pat", "robin"):
+            pat = resident("Pat", "1960-06", [bank(200_000)], spend=20_000)
+            pat["housing"] = [{"kind": "rental", "id": "flat", "rent_monthly": 1_800, "rent_growth_pct": 2}]
+            robin = resident("Robin", "1961-03", [bank(20_000)], spend=10_000)
+            before = [returned(one, year, 12_000) for one in ("pat", "robin") for year in (2024, 2025)]
+            dies = event("die", who, 2027, 2)
+            spec = in_canada(pat, robin, married=True, end=2029, events=[dies], canada={"earlier_returns": before})
+            with self.subTest(dies=who):
+                saved = self.assert_goes_on(spec, 11, 12, 13, 14, 15)
+                self.assertEqual(
+                    [one.housing_with for one in saved[12].canada.earlier_returns if one.year == 2026], [None, "pat"]
+                )
+
+    def test_a_couples_rent_is_with_a_return_there_is(self):
+        pat, robin = resident("Pat", "1960-06"), resident("Robin", "1961-03")
+        rent = returned("pat", 2025, 12_000) | {"rent_annual": 9_000}
+        for named, refused in (("pat", False), ("robin", True)):
+            before = [rent, returned("robin", 2025, 12_000) | {"housing_with": named}]
+            spec = in_canada(pat, robin, married=True, canada={"earlier_returns": before})
+            paths = {one.path for one in validate_spec(HouseholdSpec.model_validate(spec)) if one.level == "error"}
+            with self.subTest(named=named):
+                self.assertEqual("canada.earlier_returns[1].housing_with" in paths, refused)
+
     @staticmethod
     def credits(model: Any) -> dict[int, float]:
         """The benefits paid from the start of 2026 to June 2027, by month counted from there."""
