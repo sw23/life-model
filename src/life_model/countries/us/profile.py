@@ -30,6 +30,7 @@ from .tax.federal import FilingStatus
 if TYPE_CHECKING:
     from ...people.person import Person
     from ...tax_system import ReturnHousehold
+    from .agents.hsa import HealthSavingsAccount
     from .tax.payments import EstimatedPayments
     from .tax.return_record import TaxReturn
 
@@ -107,8 +108,11 @@ class USProfile(CountryProfile):
         self.estate_exemption_used: float = 0.0
         #: Whether the person's estate owed federal estate tax (set at the death).
         self.estate_tax_due: bool = False
-        #: The month of a wedding in the run, ``(year, month)``; None for a marriage from the start.
-        self.married_in: tuple[int, int] | None = None
+        #: The person's marriages in the run, in order: each spouse, and the ``(year, month)`` of the wedding, None for a
+        #: marriage from the start.
+        self.marriages: list[tuple[Person, tuple[int, int] | None]] = []
+        #: The HSAs opened for the person, whoever has them now: they state the person's HDHP coverage.
+        self.hsas_opened: list[HealthSavingsAccount] = []
         #: The month of the last home sale whose gain, or part of it, was excluded (IRC §121(b)(3)).
         self.last_excluded_home_sale: tuple[int, int] | None = None
         #: This year's elective 401(k) deferrals (pre-tax and Roth), over all of the person's jobs: the §402(g) limit
@@ -176,10 +180,11 @@ class USProfile(CountryProfile):
             return
         model = self.person.model
         under_way = model.period > 0 or model.current_stage is not None
-        self.married_in = (model.year, model.month) if under_way else None
+        month = (model.year, model.month) if under_way else None
+        self.marriages.append((spouse, month))
         claim = self.person.public_pension_claims.get("social_security")
         if claim is not None:
-            claim.note_marriage(self.married_in)
+            claim.note_marriage(month)
 
     def on_widowhood_over(self) -> None:
         """A surviving spouse files jointly for the year of the death, then single (or, through the unit's grouping,

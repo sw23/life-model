@@ -5,53 +5,64 @@
 
 """The year's HSA contribution limit of a person (IRC §223(b)): one limit for all of their HSAs, employer money included.
 
-Each month of HDHP coverage gives a twelfth of the self-only or of the family limit (§223(b)(1)-(2)), by the coverage of
-the person's HSAs (``HealthSavingsAccount.hsa_type``). In a month in which both spouses are eligible individuals and
+Each month of HDHP coverage gives a twelfth of the self-only or of the family limit (§223(b)(1)-(2)), by the coverage
+that the HSAs opened for the person state (``HealthSavingsAccount.hsa_type``). An HSA inherited from a spouse is the
+survivor's own (§223(f)(8)(A)) and can take their contributions, but the coverage it was opened with was the late spouse's.
+In a month in which both spouses are eligible individuals and
 either has family coverage, both count as having it and the family limit is one for the two (§223(b)(5); IRS Pub. 969,
 "Rules for married people"). The age-55 catch-up is each person's own and goes to their own HSA (§223(b)(3)).
 
 The law divides a couple's family limit equally unless the spouses agree on another division. Here each spouse's half is
-kept for them as far as they plan to use it (:func:`planned_contributions`), and the other spouse may put in the rest: a
-couple who both contribute the most they can have half each, and one spouse alone has it all.
+kept for them as far as their employers, paychecks and standing policies can use it (:func:`planned_contributions`), and
+the other spouse may put in the rest: a couple who both contribute the most they can have half each, and one spouse alone
+has it all. A spouse whose plan has put in less than planned so far, for want of cash, is taken to go on at that pace, and
+what that leaves is the other's if their own plan is up to date. The division of a month goes by the contributions before
+it, so it does not depend on which spouse's come first.
 """
 
-import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .agents.hsa import HealthSavingsAccount
 
-__all__ = ["HSAMonths", "contributed", "hsa_limit", "hsa_months", "planned_contributions"]
+__all__ = ["HSAMonths", "catch_up_twelfths", "contributed", "hsa_limit", "hsa_months", "planned_contributions"]
+
+#: ``(year, month)``.
+Period = tuple[int, int]
 
 
-def _covers_family(accounts: "list[HealthSavingsAccount]", person: Any, year: int, month: int) -> bool | None:
+def _died(person: Any, known: Period | None) -> Period | None:
+    """The month of the person's death, if they have died (by ``known``, when given)."""
+    died = person.death_period if person.is_deceased else None
+    return None if died is not None and known is not None and died > known else died
+
+
+def _spouse_in(person: Any, month: Period, known: Period | None) -> Any:
+    """Whom the person was married to as ``month`` began (coverage goes by a month's first day): a marriage counts from the
+    month after the wedding through that of a death. See :func:`hsa_months` for ``known``."""
+    from .profile import us_record
+
+    record = us_record(person)
+    marriages = [] if record is None else record.marriages
+    if person.spouse is not None and all(spouse is not person.spouse for spouse, _ in marriages):
+        marriages = [*marriages, (person.spouse, None)]  # before the person had a U.S. record
+    for spouse, wedding in marriages:
+        if wedding is not None and (month <= wedding or (known is not None and wedding > known)):
+            continue
+        if all(died is None or month <= died for died in (_died(person, known), _died(spouse, known))):
+            return spouse
+    return None
+
+
+def _covers_family(person: Any, year: int, month: int) -> bool | None:
     """Whether ``person``'s coverage in the month is a family's; None when they are not an eligible individual."""
-    covering = [account for account in accounts if account.is_eligible_month(year, month, person)]
+    from .profile import us_record
+
+    record = us_record(person)
+    opened = [] if record is None else record.hsas_opened
+    covering = [account for account in opened if account.is_eligible_month(year, month)]
     return any(account.is_family for account in covering) if covering else None
-
-
-def _partner(person: Any) -> Any:
-    """The person's spouse, or the one who died this year."""
-    return person.spouse or person.deceased_spouse_this_year
-
-
-def _accounts(person: Any, partner: Any) -> "list[HealthSavingsAccount]":
-    """The person's HSAs: for somebody who died, those they had paid into this year, which their spouse (``partner``)
-    holds."""
-    if not person.is_deceased:
-        return list(person.hsas)
-    return [] if partner is None else [a for a in partner.hsas if person.unique_id in a.contributed_by]
-
-
-def _married_months(person: Any, partner: Any, year: int) -> range:
-    """The months of ``year`` that began with ``person`` and ``partner`` married (coverage goes by a month's first day)."""
-    from .profile import us_profile
-
-    wedding = us_profile(person).married_in
-    first = 1 if wedding is None or wedding[0] < year else wedding[1] + 1
-    died = [p.death_period for p in (person, partner) if p.is_deceased and p.death_period[0] == year]
-    return range(first, min([12, *(month for _, month in died)]) + 1)
 
 
 @dataclass(frozen=True)
@@ -62,41 +73,44 @@ class HSAMonths:
     self_only: int = 0
     #: Months with a family limit of the person's own.
     family: int = 0
-    #: Months whose family limit is shared with the spouse.
-    shared: int = 0
+    #: Months whose family limit is shared with a spouse, by spouse.
+    shared: dict[Any, int] = field(default_factory=dict)
 
     @property
     def total(self) -> int:
-        return self.self_only + self.family + self.shared
+        return self.self_only + self.family + sum(self.shared.values())
 
     def own_twelfths(self, law: Any) -> float:
         """Twelve times what the months that are not shared give, without the catch-up."""
         return self.self_only * law.contribution_limit + self.family * law.contribution_limit_family
 
+    def shared_with(self, spouse: Any, law: Any) -> float:
+        """The family limit shared with ``spouse``."""
+        return law.contribution_limit_family * self.shared.get(spouse, 0) / 12
 
-def hsa_months(
-    person: Any, partner: Any, year: int, accounts: Any = _accounts, *, whole_year: bool = False
-) -> HSAMonths:
-    """The person's eligible months of ``year``, by the coverage of their HSAs and those of ``partner``, their spouse or
-    the one a death this year parted them from (``accounts(person, partner)`` gives a person's). Those of somebody who
-    died end with the month of the death, unless ``whole_year``."""
-    mine = accounts(person, partner)
-    theirs = [] if partner is None else accounts(partner, person)
-    married = _married_months(person, partner, year) if mine and theirs else ()
-    counts = {"self_only": 0, "family": 0, "shared": 0}
-    last = 12
-    if person.is_deceased and person.death_period[0] == year and not whole_year:
-        last = person.death_period[1]
-    for month in range(1, last + 1):
-        family = _covers_family(mine, person, year, month)
-        if family is None:
+
+def hsa_months(person: Any, year: int, known: Period | None = None) -> HSAMonths:
+    """The person's eligible months of ``year``, by the coverage of their HSAs and of their spouse's in the month. Those of
+    somebody who died end with the month of the death. With ``known``, as it was to be expected in that month: without the
+    weddings and deaths after it."""
+    self_only = family = 0
+    shared: dict[Any, int] = {}
+    died = _died(person, known)
+    for month in range(1, 13):
+        if died is not None and (year, month) > died:
+            break
+        covers_family = _covers_family(person, year, month)
+        if covers_family is None:
             continue
-        spouses = _covers_family(theirs, partner, year, month) if month in married else None
-        if spouses is not None and (family or spouses):
-            counts["shared"] += 1
+        spouse = _spouse_in(person, (year, month), known)
+        spouses = None if spouse is None else _covers_family(spouse, year, month)
+        if spouses is not None and (covers_family or spouses):
+            shared[spouse] = shared.get(spouse, 0) + 1
+        elif covers_family:
+            family += 1
         else:
-            counts["family" if family else "self_only"] += 1
-    return HSAMonths(**counts)
+            self_only += 1
+    return HSAMonths(self_only, family, shared)
 
 
 def catch_up_twelfths(person: Any, year: int, months: HSAMonths, law: Any) -> float:
@@ -104,42 +118,150 @@ def catch_up_twelfths(person: Any, year: int, months: HSAMonths, law: Any) -> fl
     return law.catch_up_amount * months.total if person.age_in(year) >= law.catch_up_age else 0.0
 
 
-def contributed(person: Any, partner: Any = None) -> float:
-    """What went into the person's HSAs this year, the employers' money included (those of somebody who died are their
-    ``partner``'s now)."""
-    accounts = _accounts(person, partner)
-    return sum(account.contributed_by.get(person.unique_id, 0.0) for account in accounts)
+def _contributions(person: Any) -> "list[tuple[int, float]]":
+    """What went into HSAs for the person this year, whoever holds them now: ``(when, amount)`` with ``when`` 0 for the
+    start of the year, else the month."""
+    from .profile import us_record
+
+    record = us_record(person)
+    held = person.model.registries.hsa_accounts.get_all_items()
+    accounts = {id(a): a for a in [*held, *(() if record is None else record.hsas_opened)]}.values()
+    return [paid for account in accounts for paid in account.contributed_by.get(person.unique_id, {}).items()]
 
 
-def planned_contributions(person: Any, year: int) -> float:
-    """What the person's paychecks, employers and standing policies are to put into their HSAs in ``year``: infinite for a
-    plan of the maximum, or a savings sweep into an HSA."""
+def contributed(person: Any) -> float:
+    """What went into the person's HSAs this year, the employers' money included."""
+    return sum(amount for _, amount in _contributions(person))
+
+
+def _payers(person: Any, month: Period) -> list:
+    """The person's W-2 jobs that pay in ``month``."""
+    return [
+        job
+        for job in person.jobs
+        if not (job.self_employed or job.retired)
+        and (job.start is None or job.start <= month)
+        and (job.end is None or month <= job.end)
+    ]
+
+
+def planned_contributions(person: Any, year: int, most: float) -> list[float]:
+    """What the person's employers, paychecks and standing policies are to put into their HSAs in ``year``: at its start
+    (index 0), then in each month. A plan of the maximum, and a savings sweep into an HSA, fill up to ``most``; a payroll
+    plan pays only in the months of a paycheck, into the person's first HSA; and an account takes no more than its
+    override. Whether the bank has the cash is not looked at."""
     from ...policies import MAX
-    from .agents.hsa import HealthSavingsAccount
     from .payroll_deductions import PayrollDeductions
 
-    if person.is_deceased:
-        return 0.0
-    jobs = [job for job in person.jobs if not job.self_employed and job.is_active_in(year)]
-    planned = sum(account.employer_contribution_in(year) for account in person.hsas)
-    planned += sum(
-        job.payroll.hsa_employee_annual + job.payroll.hsa_employer_annual
-        for job in jobs
-        if isinstance(job.payroll, PayrollDeductions)
-    )
+    planned = [0.0] * 13
+    hsas = [] if person.is_deceased else person.hsas
+    if not hsas:
+        return planned
+    model = person.model
+    simulated = range(model.start_month if year == model.start_year else 1, 13)
+    by_account = {id(account): [0.0] * 13 for account in hsas}
+    #: Plans up to a limit: the account, the months they spread it over, and those in which they pay.
+    fills: list[tuple[HealthSavingsAccount, list[int], list[int]]] = []
+
+    for account in hsas:
+        by_account[id(account)][0] += account.employer_contribution_in(year)
+    payers = {month: _payers(person, (year, month)) for month in simulated}
+    for month, jobs in payers.items():
+        for job in jobs:
+            if isinstance(job.payroll, PayrollDeductions):
+                a_year = job.payroll.hsa_employee_annual + job.payroll.hsa_employer_annual
+                by_account[id(hsas[0])][month] += a_year / 12
     for plan in person.contribution_plans:
-        if not isinstance(plan.account, HealthSavingsAccount) or not any(plan.active(year, m) for m in plan.months):
+        payroll = plan.source == "payroll"
+        if id(plan.account) not in by_account or (payroll and plan.account is not hsas[0]):
             continue
+        active = [month for month in plan.months if month in simulated and plan.active(year, month)]
+        paying = [month for month in active if payers[month]] if payroll else active
         if plan.amount_annual == MAX:
-            return math.inf
-        if plan.pct_of_pay is not None:
-            planned += plan.pct_of_pay / 100 * sum(job.salary.base + job.salary.bonus for job in jobs)
-        else:
-            planned += plan.annual_target(year)
+            fills.append((plan.account, active, paying))
+            continue
+        for month in paying:
+            if plan.pct_of_pay is not None:
+                jobs = payers[month][:1] if payroll else payers[month]
+                pay = sum(j.salary.base / 12 + (j.salary.bonus if month == j.salary.bonus_month else 0) for j in jobs)
+                amount = plan.pct_of_pay / 100 * pay
+            elif payroll:
+                amount = float(plan.amount_annual or 0.0) / len(plan.months)
+            else:
+                amount = plan.annual_target(year) / len(active)
+            by_account[id(plan.account)][month] += amount
     policy = person.savings_policy
-    if policy is not None and isinstance(policy.sweep_to, HealthSavingsAccount):
-        return math.inf
+    if policy is not None and id(policy.sweep_to) in by_account and not fills:
+        first, last = policy.start_year or year, policy.end_year or year
+        fills += [(policy.sweep_to, [0], [0])] if first <= year <= last else []
+
+    for account, spread, paying in fills:
+        limit = account.own_override
+        left = most - sum(map(sum, by_account.values())) if limit is None else limit - sum(by_account[id(account)])
+        for position, when in enumerate(spread):
+            if when in paying and left > 0:
+                part = left / (len(spread) - position)
+                by_account[id(account)][when] += part
+                left -= part
+    for account in hsas:
+        amounts, limit = by_account[id(account)], account.own_override
+        total = sum(amounts)
+        share = 1.0 if limit is None or total <= limit else limit / total
+        planned = [before + amount * share for before, amount in zip(planned, amounts, strict=True)]
     return planned
+
+
+def _apart_from(person: Any, spouse: Any, year: int, law: Any) -> float:
+    """The person's limit without the family limit shared with ``spouse``: their own months, their catch-up, and what is
+    left of a limit shared with another spouse they had this year."""
+    months = hsa_months(person, year)
+    limit = (months.own_twelfths(law) + catch_up_twelfths(person, year, months, law)) / 12
+    for other in months.shared:
+        if other is not spouse:
+            shared = months.shared_with(other, law)
+            limit += shared - min(shared, max(0.0, contributed(other) - _apart_from(other, person, year, law)))
+    return limit
+
+
+@dataclass(frozen=True)
+class _Claim:
+    """A spouse's claim on the family limit shared with the other."""
+
+    #: What their plans can use of it this year, at most half.
+    share: float
+    #: The part of :attr:`share` that they are not going to use, at the pace so far.
+    unused: float
+    #: What their plans would use if it were all theirs.
+    wants: float
+    #: What they have used.
+    used: float
+
+
+def _claim(person: Any, spouse: Any, year: int, shared: float, law: Any) -> _Claim:
+    """The person's :class:`_Claim` on the limit ``shared`` with ``spouse``."""
+    model = person.model
+    apart = _apart_from(person, spouse, year, law)
+    now = 0 if model.current_stage == "on_year_start" else model.month
+    paid = _contributions(person)
+    before = sum(amount for when, amount in paid if when < now)
+    planned = planned_contributions(person, year, apart + shared / 2)
+    due, to_come = sum(planned[:now]), sum(planned[now:])
+    pace = min(1.0, max(0.0, before / due)) if due > 0 else 1.0
+    share = min(shared / 2, max(0.0, due + to_come - apart))
+    unused = share - min(share, max(0.0, before + pace * to_come - apart))
+    return _Claim(
+        share,
+        unused if unused >= 0.005 else 0.0,
+        max(0.0, sum(planned_contributions(person, year, apart + shared)) - apart),
+        max(0.0, sum(amount for _, amount in paid) - apart),
+    )
+
+
+def _passed_on(giver: _Claim, taker: _Claim, shared: float) -> float:
+    """What ``taker`` gets of what ``giver`` is not going to use: as far as their own plans want more than the limit
+    leaves them, and are up to date."""
+    wants_more = max(0.0, taker.wants - (shared - giver.share))
+    return 0.0 if taker.unused else min(giver.unused, wants_more)
 
 
 def hsa_limit(person: Any) -> float:
@@ -147,15 +269,11 @@ def hsa_limit(person: Any) -> float:
     the family limit shared with a spouse what the spouse has not used or keeps (see the module docstring)."""
     model, year = person.model, person.model.year
     law = model.year_config.accounts.hsa
-    partner = _partner(person)
-    months = hsa_months(person, partner, year)
-    twelfths = months.own_twelfths(law) + catch_up_twelfths(person, year, months, law)
-    if not months.shared:
-        return twelfths / 12
-    theirs = hsa_months(partner, person, year)
-    shared = law.contribution_limit_family * months.shared / 12
-    own = theirs.own_twelfths(law) / 12
-    catch_up = catch_up_twelfths(partner, year, theirs, law) / 12
-    used = contributed(partner, person) - catch_up - own
-    kept = min(planned_contributions(partner, year) - catch_up - own, shared / 2)
-    return twelfths / 12 + shared - min(shared, max(0.0, used, kept))
+    spouse = person.spouse
+    limit = _apart_from(person, spouse, year, law)
+    shared = 0.0 if spouse is None else hsa_months(person, year).shared_with(spouse, law)
+    if not shared:
+        return limit
+    mine, theirs = _claim(person, spouse, year, shared, law), _claim(spouse, person, year, shared, law)
+    divided = shared - theirs.share + _passed_on(theirs, mine, shared) - _passed_on(mine, theirs, shared)
+    return limit + max(0.0, min(divided, shared - theirs.used))

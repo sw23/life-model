@@ -259,19 +259,22 @@ def accounts(context: Any) -> list:
             )
         )
     for account in person.hsas:
+        # What an inherited HSA says of coverage was the late spouse's: for the survivor it ended before the spec starts.
+        own = account.opened_for is person
         out.append(
             s.HealthSavingsAccount(
                 kind="hsa",
                 id=item_id(account),
-                coverage="family" if account.hsa_type.name == "FAMILY" else "individual",
+                coverage="family" if own and account.hsa_type.name == "FAMILY" else "individual",
                 balance=account.balance,
                 growth_pct=growth(account._growth_rate_override),
                 employer_contribution_annual=_none_if(
-                    account.employer_contribution, cfg.accounts.hsa.default_employer_contribution
+                    account.employer_contribution if own else 0.0,
+                    cfg.accounts.hsa.default_employer_contribution,
                 ),
-                contribution_limit_annual=account._contribution_limit_override,
-                hdhp_start=_coverage_month(account.hdhp_start),
-                hdhp_end=_coverage_month(account.hdhp_end),
+                contribution_limit_annual=account.own_override,
+                hdhp_start=_coverage_month(account.hdhp_start) if own else None,
+                hdhp_end=_coverage_month(account.hdhp_end if own else (extractor.start - 1, 12)),
                 basis=None if abs(account.contribution_basis - account.balance) < 0.005 else account.contribution_basis,
                 **invest(account),
                 **situs(account),
