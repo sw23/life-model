@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from .montecarlo import MonteCarloResult
+    from .montecarlo import MonteCarloResult, StopSignal
     from .results import RunResult
     from .spec import Finding, HouseholdSpec
 
@@ -778,26 +778,26 @@ def run_montecarlo(
     checks: Checks = "warn",
     real_terms: bool = False,
     real_dollars: bool = False,
+    stop: "StopSignal | None" = None,
 ) -> "MonteCarloResult":
     """Run ``n`` trials of ``spec`` (validated once) that differ only in their seeds; events are
     kept so :func:`montecarlo_summary` can report the success rate. Trials only differ when the spec
     has random draws: ``economy.mode: stochastic`` (or ``scenario="stochastic"``), stochastic
     mortality, or long-term-care need. ``real_terms`` (alias ``real_dollars``) deflates every trial by its own
     realized inflation (``MonteCarloResult.real_terms()``). ``checks="strict"`` also runs the invariant
-    checker in every trial (``InvariantError`` at the first violation)."""
+    checker in every trial (``InvariantError`` at the first violation). Setting ``stop`` (a ``threading.Event``) from
+    another thread ends the study early with :class:`~life_model.montecarlo.StudyStopped`."""
     from .montecarlo import MonteCarlo
+    from .spec.builder import reporting_currency_of
 
     spec = prepare_spec(spec, years=years, end_year=end_year, scenario=scenario)
     build(spec, checks=checks, collect_data=False)  # validate once, up front
     spec = _with_default_country(spec)
-    result = MonteCarlo(_SpecModelFactory(spec, checks), n=n, seed=seed, workers=workers, keep_events=True).run()
-    if real_terms or real_dollars:
-        result = result.real_terms()
-    from .spec.builder import reporting_currency_of
-
+    factory = _SpecModelFactory(spec, checks)
+    result = MonteCarlo(factory, n=n, seed=seed, workers=workers, keep_events=True, stop=stop).run()
     #: The currency the trials report in (``montecarlo_summary`` names it when it is not the default).
     result.reporting_currency = reporting_currency_of(spec.meta)
-    return result
+    return result.real_terms() if real_terms or real_dollars else result
 
 
 def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[float] = (10, 50, 90)) -> dict:
@@ -821,7 +821,7 @@ def montecarlo_summary(result: "MonteCarloResult", *, percentiles: Sequence[floa
         "final_net_worth": {percentile_label(p): float(np.percentile(final, p)) for p in percentiles},
         "trials_differ": bool(final.size > 1 and np.ptp(final) > 0),
     }
-    _name_currency(summary, getattr(result, "reporting_currency", None))
+    _name_currency(summary, result.reporting_currency)
     return summary
 
 
@@ -903,6 +903,7 @@ def compare(
     montecarlo: int = 0,
     workers: int | None = None,
     real_dollars: bool = False,
+    stop: "StopSignal | None" = None,
 ) -> Comparison:
     """Run ``spec`` and ``spec`` with a change, and report the differences.
 
@@ -913,6 +914,7 @@ def compare(
         sets: ``"path=value"`` assignments applied after the patch (:func:`set_path`).
         montecarlo: With ``N > 0``, also run ``N`` paired trials of each (same master seed) and
             report both success rates and their difference.
+        stop: Ends the Monte Carlo trials early (as for :func:`run_montecarlo`).
         Other arguments: as for :func:`run`, applied to both runs.
 
     Returns:
@@ -949,6 +951,7 @@ def compare(
             "workers": workers,
             "checks": checks,
             "real_terms": real_terms,
+            "stop": stop,
         }
         mc_base = montecarlo_summary(run_montecarlo(base_spec, **mc_kwargs))
         mc_changed = montecarlo_summary(run_montecarlo(changed_spec, **mc_kwargs))
