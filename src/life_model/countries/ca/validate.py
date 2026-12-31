@@ -165,7 +165,9 @@ def _involves_canada(spec) -> bool:
     for event in spec.events:
         if any(getattr(item, "country", None) == CA for item in (event, *(item for _, item in _event_items(event)))):
             return True
-        if any(getattr(item, "canada", None) is not None for item in (event, getattr(event, "home", None))):
+        if any(
+            getattr(item, "canada", None) is not None for item in (event, *(item for _, item in _event_items(event)))
+        ):
             return True
         if _claimed_program(event) in _PENSION_FEATURES:
             return True
@@ -296,7 +298,10 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
         if event.person not in residents:
             if isinstance(event, s.MoveEvent) and event.country == CA:
                 need("cross_border", path, "a move to Canada")
-            for item, where in ((event, path), (getattr(event, "home", None), f"{path}.home")):
+            for item, where in (
+                (event, path),
+                *((item, f"{path}.{name}") for name, item in _items_by_field(event, _event_items(event))),
+            ):
                 if getattr(item, "canada", None) is not None:
                     need("cross_border", f"{where}.canada", "Canadian fields of a non-resident")
             if program in _PENSION_FEATURES:

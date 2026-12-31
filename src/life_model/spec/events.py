@@ -496,6 +496,7 @@ def _change_job(builder: "_Builder", person, event: s.ChangeJobEvent) -> None:
                 person.receive_cash(event.severance, source="severance")
     if event.new_job is not None:
         agent = builder.build_job(person, event.new_job)
+        builder.deliver_item_blocks(event.new_job, agent)
         if event.new_job.id is not None:
             builder.built.items[event.new_job.id] = agent
             agent.spec_id = event.new_job.id
