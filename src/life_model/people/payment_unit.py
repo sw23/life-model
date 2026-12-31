@@ -1318,12 +1318,15 @@ class PaymentUnit:
         """Add ``system``'s instalments due this month to ``lines``; their total in the payment currency.
 
         An instalment for a tax year that has ended was accrued with that year's return: it pays the head's
-        balance due on the return first and adds the rest to the refund. Any other is paid to the system."""
+        balance due on the return first and adds the rest to the refund; several such instalments, from any member,
+        share the one balance. Any other is paid to the system."""
         model = self.members[0].model
         year, month = model.year, model.month
         head = self.members[0]
         due_label, refund_label = system.balance_labels(head)
         currency = self._tax_line_currency(system)
+        # What is left of the balance due after the lines added so far (they clear it only when they are posted).
+        balance_left = max(0.0, tax_balance(head, due_label))
 
         def line_amount(amount: float) -> float:
             return amount if currency is not None else self._in_payment_currency(amount, system.currency)
@@ -1335,7 +1338,8 @@ class PaymentUnit:
                 amount = instalment.amount
                 cause = instalment.description or f"{instalment.tax_year} {system.country} instalment"
                 if instalment.tax_year < year:
-                    owed_part = min(amount, max(0.0, tax_balance(head, due_label)))
+                    owed_part = min(amount, balance_left)
+                    balance_left = snap_money(balance_left - owed_part)
                     if owed_part > 0:
                         lines.append(
                             BillLine(
