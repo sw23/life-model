@@ -13,7 +13,6 @@ what the profile carries (:class:`Carryforwards`: gifts, net capital losses and 
 from dataclasses import dataclass, replace
 from typing import Any
 
-from ...ledger import FlowKind
 from ...tax.income import IncomeType
 from .children import child_care_expenses, child_care_limit, dependants, eligible_dependant_income
 from .config import CATaxYear
@@ -85,31 +84,17 @@ def year_law(member: Any, year: int) -> CATaxYear:
 
 
 def _given(member: Any, year: int) -> float:
-    """The gifts to charities ``member`` made this year, in CAD at the rate of their month (a gift of shares at its value)."""
+    """The gifts to charities ``member`` made this year, in CAD (a gift of shares at its value at the rate of its month, in
+    which the donation records it in the donor's currency)."""
     model = member.model
     if year != model.year:
         return 0.0
     total = 0.0
     for donation in member.donations:
-        cash = donation.get_tax_deduction_amount()
-        shares = donation.property_by_currency if donation.get_property_deduction_amount() else {}
-        if not cash and not shares:
-            continue
-        when = (year, _month_given(member, donation, year))
-        if cash:
-            total += model.fx.convert(cash, donation.cash_currency or member.currency, "CAD", when=when)
-        total += sum(model.fx.convert(value, code, "CAD", when=when) for code, value in shares.items())
+        given = donation.get_tax_deduction_amount() + donation.get_property_deduction_amount()
+        if given:
+            total += model.fx.convert(given, donation.cash_currency or member.currency, "CAD")
     return total
-
-
-def _month_given(member: Any, donation: Any, year: int) -> int:
-    """The month of ``year`` in which ``member`` made ``donation``'s gift, by the ledger."""
-    gifts = (
-        entry.month
-        for entry in member.model.ledger.for_year(year)
-        if entry.kind == FlowKind.GIFT and entry.agent_id == member.unique_id and entry.sink == donation.charity_name
-    )
-    return next(gifts, member.model.month)
 
 
 def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carryforwards) -> T1Facts:

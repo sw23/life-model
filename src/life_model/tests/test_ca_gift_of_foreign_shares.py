@@ -53,7 +53,7 @@ class TestTheValueOfAGift(unittest.TestCase):
             with self.subTest(rates=len(rates)):
                 claimed, given = self.claimed(rates)
                 self.assertAlmostEqual(claimed, given, places=2)
-                self.assertGreater(given, 9999)
+                self.assertAlmostEqual(given, 10000, places=2)
 
     def test_cash(self):
         claimed, given = self.claimed({"2026-12": 1.6}, kind="cash")
