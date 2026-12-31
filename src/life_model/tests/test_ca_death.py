@@ -566,7 +566,7 @@ class TestASpouse(unittest.TestCase):
         spec = household(married=True)
         spec["people"][1] |= {"birth": "1960-03", "age": 65}
         spec["people"][1]["accounts"].append(rrif)
-        spec["tax_elections"] = [{"election": "pension_split", "person": "robin", "share": 50}]
+        spec["tax_elections"] = [{"election": "pension_split", "person": "robin", "share_pct": 50}]
         _, pat, robin = ran(spec)
         self.assertAlmostEqual(final_return(pat).detail.lines["T1:11600"], 1200, places=6)
         self.assertAlmostEqual(final_return(robin).detail.lines["T1:21000"], 1200, places=6)

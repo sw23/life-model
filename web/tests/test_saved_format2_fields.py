@@ -26,7 +26,7 @@ def household(residence: dict, person: dict, **rest) -> dict:
         "accounts": [{"kind": "bank", "balance": 300000}],
         **person,
     }
-    meta = {"name": "Test", "start_year": 2026, "end_year": 2028}
+    meta = {"name": "Test", "start_year": 2026, "end_year": 2028, "default_country": residence.get("country", "US")}
     return {"spec_version": 2, "meta": meta, "people": [alex], **rest}
 
 
@@ -46,6 +46,18 @@ SAVED = {
     "a long-term care policy": (
         household({"state": "NY"}, {"insurance": [{"kind": "ltc", "premium_annual": 3000, "coverage_amount": 60000}]}),
         household({"state": "NY"}, {"insurance": [{"kind": "ltc", "premium_annual": 3000, "benefit_annual": 60000}]}),
+    ),
+    "a pension split in Canada": (
+        household(
+            {"country": "CA", "province": "ON"},
+            {},
+            tax_elections=[{"election": "pension_split", "person": "alex", "share": 40}],
+        ),
+        household(
+            {"country": "CA", "province": "ON"},
+            {},
+            tax_elections=[{"election": "pension_split", "person": "alex", "share_pct": 40}],
+        ),
     ),
 }
 

@@ -22,7 +22,7 @@ from .test_ca_widowed_and_remarried import family, job, lines, pensioner, person
 
 def unsplit(*people: str) -> dict:
     """Nobody splits a pension."""
-    return {"tax_elections": [{"election": "pension_split", "person": who, "share": "none"} for who in people]}
+    return {"tax_elections": [{"election": "pension_split", "person": who, "share_pct": "none"} for who in people]}
 
 
 class TestTheSurvivorsReturn(unittest.TestCase):

@@ -179,7 +179,7 @@ class TestTheSpecFragment(unittest.TestCase):
                         ],
                         prior_residence=[{"country": "CA", "years": 20}],
                     ),
-                    "tax_elections": [{"election": "pension_split", "person": "rae", "share": 30, "from": 2028}],
+                    "tax_elections": [{"election": "pension_split", "person": "rae", "share_pct": 30, "from": 2028}],
                     "events": [
                         {"action": "convert_rrsp_to_rrif", "person": "rae", "at": {"year": 2027}},
                         {
@@ -680,7 +680,7 @@ class TestEngineGaps(unittest.TestCase):
     def test_a_pension_split_election_reaches_the_pack(self):
         """The builder records a person's pension_split election on their Canadian profile, for its years."""
         fill(self, *MINIMAL_FEATURES)
-        election = {"election": "pension_split", "person": "rae", "share": "none", "from": 2027, "until": 2027}
+        election = {"election": "pension_split", "person": "rae", "share_pct": "none", "from": 2027, "until": 2027}
         model = build(_minimal(tax_elections=[election]), seed=1, checks="strict")
         person = next(a for a in model.agents if isinstance(a, Person) and a.name == "Rae")
         self.assertIsInstance(person.profile("CA"), CAProfile)

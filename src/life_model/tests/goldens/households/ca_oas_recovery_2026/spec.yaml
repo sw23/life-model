@@ -30,4 +30,4 @@ people:
       - {kind: bank, id: robin_bank, company: Credit Union, balance: 10000, interest_pct: 0}
 relationships: {marriages: [{spouses: [pat, robin]}]}
 tax_elections:
-  - {election: pension_split, person: pat, share: none}
+  - {election: pension_split, person: pat, share_pct: none}

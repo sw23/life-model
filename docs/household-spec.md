@@ -1595,7 +1595,7 @@ Split eligible pension income with a spouse (Form T1032). Made by the spouse who
 | `from` | integer (optional) |  | — |  | First tax year it is in effect (default: from the start of the run). |
 | `until` | integer (optional) |  | — |  | Last tax year it is in effect (default: to the end of the run). |
 | `election` | `"pension_split"` |  | **required** |  |  |
-| `share` | `"auto"` \\| `"none"` \\| number | percent (warns up to 1) | **required** |  | auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). |
+| `share_pct` | `"auto"` \\| `"none"` \\| number | percent (warns up to 1) | **required** |  | auto (the split, in whole percent, that gives the couple the lowest tax), none, or the percent of eligible pension income to split (0 to 50). |
 
 ## RrifSpouseAgeElection
 

@@ -59,7 +59,7 @@ list, `<<: [*a, *b]`.
 | `canada.oas` | `people[].prior_residence[]`: `country: CA` and the `years` |
 | `us.feie: true` | `tax_elections[]` with `election: foreign_earned_income_exclusion` |
 | `us.us_joint_election: true` | `tax_elections[]` with `election: nonresident_spouse_as_resident` |
-| `canada.pension_split` | `tax_elections[]` with `election: pension_split` and `share` |
+| `canada.pension_split` | `tax_elections[]` with `election: pension_split` and `share_pct` |
 | `canada.tfsa_room`, `canada.rrsp_room` | `opening_room` of the person's `tfsa` or `rrsp` account |
 | `us.section_3121l_affiliates` | `covered_by_agreement: [US]` on the jobs in those countries |
 | `us.healthcare`, `us.roth_conversion` | The same field, directly on the person |
@@ -149,7 +149,7 @@ people:
 # Format 2
 tax_elections:
   - {election: foreign_earned_income_exclusion, person: alex}
-  - {election: pension_split, person: alex, share: 40}
+  - {election: pension_split, person: alex, share_pct: 40}
 ```
 
 Format 1 made an election for the whole run, and the migrated entry does the same. Format 2 also takes the first and last
@@ -531,6 +531,7 @@ household, from a file or as it was saved in the browser.
 | `home.canada.municipality` of a `buy_home` event | `canada.municipality` of the event |
 | `housing[].canada` | Gone: it set nothing |
 | `cash_funding.down_payment_fraction`, `cash_fraction` (0 to 1) | `cash_pct` (0 to 100) |
+| `share` of a `pension_split` election | `share_pct` |
 | `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years` |
 | `insurance[].coverage_amount` of an `ltc` policy | `benefit_annual` |
 | `insurance[].coverage_amount` of any other policy, `deductible` but on `health` and `ltc`, `max_claims_per_year` but on `ltc` | Gone: they set nothing |

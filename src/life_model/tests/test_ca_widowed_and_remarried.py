@@ -68,7 +68,7 @@ class TestTheNewCouple(unittest.TestCase):
     def test_the_pension_of_the_months_married(self):
         # Three of twelve months: half of 15,000. Sam's net income is then 7,500, and the spouse amount 16,452 - 7,500 =
         # 8,952 (Ontario's 12,132 - 7,500 = 4,632).
-        split = {"tax_elections": [{"election": "pension_split", "person": "pat", "share": 50}]}
+        split = {"tax_elections": [{"election": "pension_split", "person": "pat", "share_pct": 50}]}
         found = lines(family(pensioner("pat", 60000), person("robin"), person("sam"), **split))
         self.assertAlmostEqual(found["pat"]["T1:21000"], 7500, places=6)
         self.assertAlmostEqual(found["sam"]["T1:11600"], 7500, places=6)

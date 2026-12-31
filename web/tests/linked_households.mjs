@@ -161,7 +161,7 @@ const canadian = {
     last_lived_in_own_home: [{ person: "alex", year: 2011 }],
   },
   tax_elections: [
-    { election: "pension_split", person: "alex", share: 40 },
+    { election: "pension_split", person: "alex", share_pct: 40 },
     { election: "rrif_spouse_age", person: "dana" },
     { election: "fhsa_deduction", person: "dana", amount: 1000 },
   ],

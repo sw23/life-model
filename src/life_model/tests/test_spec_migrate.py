@@ -123,7 +123,7 @@ people:
 tax_elections:
   # Worth it above the credit.
   - {election: foreign_earned_income_exclusion, person: alex}  # Form 2555
-  - {election: pension_split, person: alex, share: auto}
+  - {election: pension_split, person: alex, share_pct: auto}
 # What happens.
 events:
   - {action: retire, person: bo, at: {year: 2027}}

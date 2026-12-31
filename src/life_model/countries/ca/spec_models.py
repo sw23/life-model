@@ -160,12 +160,13 @@ def models() -> CASpecModels:
         """Split eligible pension income with a spouse (Form T1032). Made by the spouse who received the pension.
         Without it the split is auto. Read by the federal_tax feature."""
 
-        VALUE_FIELD = "share"
+        VALUE_FIELD = "share_pct"
 
         election: Literal["pension_split"]
-        share: PensionSplit = s.spec_field(
+        share_pct: PensionSplit = s.spec_field(
             description="auto (the split, in whole percent, that gives the couple the lowest tax), none, or the "
             "percent of eligible pension income to split (0 to 50).",
+            unit="percent",
             fraction_up_to=1,
         )
 

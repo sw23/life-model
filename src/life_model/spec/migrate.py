@@ -21,7 +21,7 @@ Format 1 (``people[]``)                                   Format 2
 ``canada.rrsp_room``, ``canada.tfsa_room``                ``accounts[].opening_room`` of the rrsp or tfsa account
 ``us.feie``                                               ``tax_elections[]``, ``foreign_earned_income_exclusion``
 ``us.us_joint_election``                                  ``tax_elections[]``, ``nonresident_spouse_as_resident``
-``canada.pension_split``                                  ``tax_elections[]``, ``pension_split`` with its ``share``
+``canada.pension_split``                                  ``tax_elections[]``, ``pension_split``: ``share_pct``
 ``us.section_3121l_affiliates``                           ``jobs[].covered_by_agreement: [US]`` of the jobs there
 ``widowed_year``, ``us.widowed_year``                     ``relationships.widowed[]``
 ``estimated_payments``, ``us.estimated_payments``         the household's ``estimated_payments[]``
@@ -63,10 +63,11 @@ one event for each (:func:`_plan_moves`), and the filed forms of ``actuals`` are
 (:func:`_plan_actuals`); a file of actual records alone is migrated too.
 
 **Earlier spellings of format 2.** A file with ``spec_version: 2`` can have fields under a name that format 2 no longer has:
-the two shares of cash and ``home.canada`` above, ``accounts[].canada.last_lived_in_own_home`` (now
-``canada.last_lived_in_own_home[]``, by person) and ``canada.home_purchases[]`` (now the month in the home's
-``purchase_year``), the ``refresher_start_year`` of a stock plan and the limits of the insurance policies above.
-Households that the web app saved in a browser have them. They are moved like those of format 1.
+the two shares of cash, ``home.canada``, the ``refresher_start_year`` of a stock plan and the limits of the insurance
+policies above, the ``share`` of a ``pension_split`` election (now ``share_pct``),
+``accounts[].canada.last_lived_in_own_home`` (now ``canada.last_lived_in_own_home[]``, by person) and
+``canada.home_purchases[]`` (now the month in the home's ``purchase_year``). Households that the web app saved in a browser
+have them. They are moved like those of format 1.
 
 The first pass (:func:`_migrate_person`, :class:`_TextMigration`) takes the country blocks apart. The second plans the
 other moves from the data, a stage at a time (:data:`_STAGES`), as steps that the data and the text each apply
@@ -274,7 +275,7 @@ def _moves(person: Mapping, where: str) -> _PersonMoves:
             elif name == "canada" and key in _CA_ROOMS:
                 moves.rooms.append((path, _CA_ROOMS[key], inner))
             elif name == "canada" and key == "pension_split":
-                moves.elections.append((path, {"election": "pension_split", "person": pid, "share": inner}))
+                moves.elections.append((path, {"election": "pension_split", "person": pid, "share_pct": inner}))
             else:
                 raise MigrationError(f"{where}.{name}.{key} is not a field of format 1")
     given = {entry.get("program"): f"public_pensions[{k}]" for k, entry in _items(person, "public_pensions")}
@@ -626,6 +627,13 @@ def _plan_cash_percents(data: Mapping) -> "Iterator[_Move]":
             percent = _percent(holder[key])
             steps = (_Replace(path, key, "cash_pct", percent),)
             yield _Move(_text((*path, key)), f"{_text((*path, 'cash_pct'))} ({percent})", steps)
+
+
+def _plan_pension_split(data: Mapping) -> "Iterator[_Move]":
+    """The percent of a pension that an election splits."""
+    for i, election in _items(data, "tax_elections"):
+        if election.get("election") == "pension_split" and "share" in election:
+            yield _rename(("tax_elections", i), "share", "share_pct")
 
 
 def _plan_homes_sold_before(data: Mapping) -> "Iterator[_Move]":
@@ -1254,6 +1262,7 @@ def _plan_filing_status(data: Mapping) -> "Iterator[_Move]":
 _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
     _plan_warning_codes,
     _plan_cash_percents,
+    _plan_pension_split,
     _plan_homes_sold_before,
     _plan_purchase_months,
     _plan_moves,
@@ -1634,7 +1643,7 @@ class _TextMigration(_YamlText):
             if value is False:
                 return
             name = _US_ELECTIONS.get(key, key)
-            share = f", share: {value}" if key == "pension_split" else ""
+            share = f", share_pct: {value}" if key == "pension_split" else ""
             self.elections += [f"  {line}" for line in above]
             self.elections.append(f"  - {{election: {name}, person: {migrated['id']}{share}}}{after}")
         elif key in _CA_ROOMS:
