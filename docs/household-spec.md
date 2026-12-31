@@ -27,9 +27,20 @@ person's homes, whose first is the main one, and their `contribution_plans`, whi
 order listed while its cash and a yearly limit they share last. It sorts every other list (kind, `primary` bank
 first, then id and content) and builds model, family, people, bank
 accounts, jobs, 401ks, stock plans, other accounts, debts, housing, insurance, children, 529s,
-healthcare, Social Security, giving, marriages, then events. The head of a married tax unit is the
-first spouse listed in `relationships.marriages`; that is a modeling choice, since the household
-payment waterfall draws the members' bank accounts in member order.
+healthcare, Social Security, giving, marriages, then events.
+
+**The head.** The head of a married tax unit is the first spouse listed in `relationships.marriages`, or the `person` of a
+`marry` event. That is a modeling choice. The head decides:
+
+- whose state the couple files in, if the two live in different ones;
+- who inherits from another adult of the household who leaves no spouse: the head, as the first of the family;
+- which home is the couple's main one: the head's first home comes before the other spouse's;
+- who pays the balance due on a joint return in April, or gets its refund, when the couple files separately from that year
+  on. The law lets the IRS ask either spouse for all of it (IRC §6013(d)(3)). Unpaid bills that the two borrowed together are
+  the head's in the same way.
+
+What a couple pays from does not depend on it: their bank accounts are drawn from the lowest yield up, then by the owner's
+name.
 
 **Event timing.** `at: {age: A}` resolves through the engine's own `Person.get_year_at_age`
 (`start_year + (A - age)`: a person's `age` is their age during the first simulated year). Events
@@ -73,8 +84,9 @@ following, so a household that is saved and loaded goes on without them, and not
   not kept either, so a home bought after the load does not take its place;
 - a long-term care stay under way, and what has passed of a policy's elimination period: the person is healthy after loading;
 - the growth of costs that go by the model's own tables, which start again at their start-year level: those of a child who is
-  under 6 at the save, at every later age too, college included, medical costs by age (`medical_costs: true`), long-term care, funeral costs, and Medicare premiums and
-  Medicaid limits after the last published year. Amounts entered in their place keep their growth;
+  under 6 at the save, at every later age too, college included, medical costs by age (`medical_costs: true`), long-term
+  care, funeral costs, and Medicare premiums and Medicaid limits after the last published year. Amounts entered in their
+  place keep their growth;
 - how long an insurance policy other than life insurance has run: its premium stays level for the first year after loading.
   An age-banded life insurance premium is the one at issue for that year;
 - the wages and prices of a year between the last published one and the save: Social Security from an earnings record goes by the

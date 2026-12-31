@@ -301,6 +301,10 @@ later. With older ones a command, the import of pandas or the MCP server fails.
 - **Somebody widowed before the run** (`relationships.widowed`) who marries in it waits a year for a spousal benefit
   from Social Security. The law waives the year for a person who could have had a widow(er)'s benefit in the month
   before the wedding, and the spec has no field for the late spouse's record.
+- **Federal estate tax when a spouse gets the rest of the estate.** The tax on what others get is charged to the spouse,
+  and does not lower the marital deduction (IRC §2056(b)(4)(A)). With $18,000,000 left to a child by designation in 2026
+  and $5,000,000 to the spouse, the spouse pays $1,200,000. Where the tax falls on whoever gets the property, that is the
+  right amount, but the child owes it. Where it comes out of the rest, the tax is $2,000,000.
 
 ### Corrected rules in 0.7.0
 
@@ -464,7 +468,9 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **Estimated tax paid by both spouses** on a joint return: what the two pay over the year's tax comes back in April.
   Part of it never did. A couple with two businesses of $150,000 who each pay $10,000 a quarter in 2025 owe $75,985.90
   and pay $80,000. They get $4,014.11 in April 2026, where nothing came. One payer, or withholding alone, gives the same
-  result as before.
+  result as before. When one pays a fixed `quarterly` amount and the other goes by a policy, the policy pays what the
+  fixed amount leaves of the quarter, whoever is listed first: with a quarter of $8,250 to pay and $2,500 of it fixed, the
+  two pay $8,250 in April, where it could be $10,750.
 - **What does not come every month** counts once in the `current_year` estimated tax. An IRA or HSA contribution made at
   once, and a capital loss, were taken as if they came again in every month, so the first installments were too low and
   there was a penalty. With $120,000 of profit in Texas, $7,000 paid into an IRA and $8,700 into an HSA in January 2026,
@@ -550,9 +556,9 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
     two deductions. Two spouses of 70 with pensions of $60,000 and $30,000 pay $2,331 and $621, in place of $1,900 and
     $246.
 - **Maryland's pension exclusion** is less by all the Social Security of the person with the pension, and covers an
-  employer's pension or 401(k), not an IRA. A couple of 70 with a pension of $70,000 and $39,600 of Social Security,
+  employer's pension or 401(k), not an IRA or a self-employed person's own plan (a solo 401(k)). A couple of 70 with a pension of $70,000 and $39,600 of Social Security,
   $24,000 of it with the pension, pays $1,760 for 2026 in place of $591. Somebody of 70 who lives on $60,000 a year from
-  an IRA pays $2,750 in place of $681. The largest exclusion for 2026 is $40,600, where 2025's $41,200 was kept (see
+  an IRA or a solo 401(k) pays $2,750 in place of $681. The largest exclusion for 2026 is $40,600, where 2025's $41,200 was kept (see
   "Known problems").
 - **A main home sold in Pennsylvania** is exempt whatever the gain, when it was owned and used for two of the last five
   years. The state taxed what the federal return does. A single owner with a gain of $700,000 owes the state nothing,
@@ -893,6 +899,14 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **The IRA contributions of somebody who dies and leaves the account to a child** go by the decedent's own last return
   and income. With $100,000 of pay by March, a workplace plan and $7,500 put in, nothing is deducted, and the heir's
   account has the $7,500 as after-tax money. The whole $7,500 was deducted.
+- **The funeral and the final medical costs** of somebody who leaves nobody to inherit are paid from everything the estate
+  holds: the bank first, then the other accounts, and a home last. Only the bank paid, and the rest was never paid. In the
+  `single_renter` example the estate pays $40,700 in 2067, $8,350 of it from the 401(k), in place of $34,003.
+- **An IRA or a 401(k) left to somebody other than the spouse** takes no new money. Its money moves to an inherited account,
+  and it is empty, but the heir's contribution plan could go on paying into it. A surviving spouse's pension lump sum with
+  a `rollover_account` that was left to somebody else went there too: $90,000 of the spouse's ended in a child's IRA. It
+  now goes to an IRA of the spouse's own, or is paid out and taxed when there is none. This needs an account with a
+  `beneficiary` or a plan set in Python.
 
 #### Couples who pay separately
 
@@ -917,8 +931,13 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
 - **Two spouses' contribution plans in a month without enough cash for both**: each uses their own money first, and the
   two divide a joint account by what each still wants. The first listed took what there was. With $3,000 in a joint
   account and $2,500 a month planned for each, both get $1,500, where it was $2,500 and $500. This holds for a couple on
-  a joint return too, and which spouse comes first in `relationships.marriages` no longer changes a result. To keep
-  money from the plans, put it in a bank account with `reserve: true`.
+  a joint return too. To keep money from the plans, put it in a bank account with `reserve: true`.
+- **Which spouse comes first** in `relationships.marriages` no longer changes the result of a couple who live alone or
+  with children and who file in the same way, jointly or separately, in every year. A gift from a survivor's IRAs
+  (`donation_type: qcd`) comes from their own before the late spouse's: of $5,000 with $3,000 in their own, $2,000 comes from
+  the other. It came from the first one built. The first spouse, the head, still decides a few things: which of two
+  homes is the main one, whose state the couple files in, who inherits from a third adult, and who pays a joint return's
+  April balance once the two file separately. See "The head" in the [household spec reference](household-spec.md).
 
 #### Homes and mortgages
 
@@ -1337,6 +1356,9 @@ who lives in the U.S.
 - **The `Capital Gains` column in the year a married person dies** has the gains that person realized before the death.
   They were on the joint return, and taxed, but not in the column. Somebody who sells $90,000 of a fund that cost $9,000
   in April and then dies has $81,000 in the column, where it was $0.
+- **The `Medical Costs` column in the year of a death** leaves out the bill of the month of the death, which is not
+  paid: that month is in the final medical costs, which the estate pays and the column has never included. In the
+  `single_renter` example the column has $30,258 for 2067, where it was $32,885.
 - **`--checks strict`** no longer fails in the year of a wedding for a couple of whom one sold investments before it
   while the other had cash.
 - **`run --collect month --format parquet`** works. It stopped with an `ArrowTypeError`.
