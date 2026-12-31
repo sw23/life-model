@@ -130,6 +130,10 @@ default economy, where they stayed the same. A donor-advised fund changes only w
 Monte Carlo run. The warning `ss_fra_by_birth_year` is gone, and the migration takes
 its code out of `meta.accepted_warnings`.
 
+The command lists these defaults only for a format 1 file. A file that is already in format 2, written by a development
+version of 0.7.0 or stored by the web app before the release, gets the new defaults without a list: its results change in the
+same way.
+
 ### Public pensions
 
 Each program a person has a claim on is one entry, with the fields it had before.

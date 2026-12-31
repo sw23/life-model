@@ -585,7 +585,7 @@ class SocialSecurity(LifeModelAgent):
         pia_override_monthly: float | None = None,
         fra_from_birth_year: bool = True,
         spousal_benefit: bool = True,
-        earnings_test: bool = False,
+        earnings_test: bool = True,
         survivor_claim_age: float | None = None,
     ):
         """Models Social Security benefits for a person

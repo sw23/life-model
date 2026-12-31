@@ -361,8 +361,9 @@ These keep their names and give something else:
   price, and 1.0 is the month the plan is made in. It can be set as before.
 - **`hsa.eligible_months(year)`** goes by the person the account was opened for, so an HSA inherited from a spouse gives
   the survivor no months.
-- **`SocialSecurity(...)`** pays the spousal benefit and goes by the full retirement age of the birth year:
-  `spousal_benefit` and `fra_from_birth_year` default to `True`, where they were `False`. Pass `False` for the old figures.
+- **`SocialSecurity(...)`** pays the spousal benefit, goes by the full retirement age of the birth year and applies the
+  retirement earnings test: `spousal_benefit`, `fra_from_birth_year` and `earnings_test` default to `True`, where they were
+  `False`. Pass `False` for the old figures. A household spec already had the earnings test on.
 - **`HomeExpenses(...)`** has maintenance, improvements and HOA dues grow with inflation: `maintenance_growth_pct`,
   `improvement_growth_pct` and `hoa_growth_pct` default to `None`, where they were `0.0`. Pass `0` for costs that stay the
   same.
