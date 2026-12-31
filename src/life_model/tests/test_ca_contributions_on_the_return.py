@@ -136,6 +136,36 @@ class TestTheAges(Lines):
         pat = ran(employee(birth="2008-06", age=17, jobs=[job(36000)]))["pat"]
         self.check(pat, T1_22215=162.50, T1_30800=804.375, T1_44800=0)
 
+    def test_the_second_additional_contribution_after_turning_18(self):
+        # T4127 (chapter 6, factor C2): the pensionable earnings to date and the payment's, over 74,600 x 6/12 = 37,300,
+        # up to 85,000 x 6/12 = 42,500, at 4%. The pay to June is not pensionable. The six months of 120,000 are 60,000,
+        # over both: 5,200. Those of 75,000 are 37,500: 200. Those of 60,000 are under both. What is withheld is what is
+        # required.
+        for salary, second in ((120000, 208.00), (75000, 8.00), (60000, 0.00)):
+            with self.subTest(salary=salary):
+                pat = ran(employee(birth="2008-06", age=17, jobs=[job(salary)]))["pat"]
+                withheld = pat.profile("CA").payments[2026].contributions
+                self.assertAlmostEqual(withheld.get("cpp2", 0.0), second, places=6)
+                self.check(pat, T1_44800=0, T1_22215=withheld["cpp"] / 5.95 + second)
+
+    def test_a_job_that_starts_after_the_18th_birthday(self):
+        # From August: five months of 10,000 are 50,000, over 42,500 too.
+        spec = employee(birth="2008-06", age=17, jobs=[])
+        new = {**job(120000), "id": "new"}
+        spec["events"] = [{"action": "change_job", "person": "pat", "new_job": new, "at": {"year": 2026, "month": 8}}]
+        withheld = ran(spec)["pat"].profile("CA").payments[2026].contributions
+        self.assertAlmostEqual(withheld["cpp2"], 208.00, places=6)
+
+    def test_the_second_additional_contribution_before_turning_70(self):
+        withheld = ran(self.turning_70(jobs=[job(75000)]))["pat"].profile("CA").payments[2026].contributions
+        self.assertAlmostEqual(withheld["cpp2"], 8.00, places=6)
+
+    def test_two_jobs_at_one_employer_after_turning_18(self):
+        # As one job of 75,000.
+        jobs = [job(50000), job(25000, "other")]
+        withheld = ran(employee(birth="2008-06", age=17, jobs=jobs))["pat"].profile("CA").payments[2026].contributions
+        self.assertAlmostEqual(withheld["cpp2"], 8.00, places=6)
+
     def test_a_business_owner_who_turns_70(self):
         # Half of the year's 60,000: (30,000 - 1,750) x 11.9%.
         self.check(ran(self.turning_70(jobs=[business(60000)]))["pat"], T1_13500=60000, T1_42100=3361.75)

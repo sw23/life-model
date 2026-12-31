@@ -446,23 +446,38 @@ class CATaxSystem(TaxSystemDefaults):
         payments = ca_profile(job.owner).payments_for(job.model.year)
         return payments.employer_wages(job.employer_pay, CPP, range(1, through + 1))
 
+    def _pensionable_before(self, job: Any) -> float:
+        """What the employer of ``job`` paid in the earlier months of the year that CPP applies to, in CAD."""
+        model, owner = job.model, job.owner
+        law = year_law(owner, model.year).payroll
+        months = pensionable_months(owner.birth_year, owner.birth_month, model.year, law)
+        return sum(
+            payment.payroll_wages * self._cad_rate(model, payment.job.currency)
+            for payment in job.employer_pay.payments
+            if payment.period < model.period and model.month - (model.period - payment.period) in months
+        )
+
     def _before_month(self, job: Any, pay: Any, rate: float) -> PaidEarlier:
         """What the employer paid and withheld in the year before this month, in CAD."""
         wages = (pay.prior_payroll_wages - pay.employer_month_payroll_wages) * rate
-        return PaidEarlier(wages, self._contributed(job, job.model.month - 1))
+        return PaidEarlier(
+            wages, self._contributed(job, job.model.month - 1), pensionable_wages=self._pensionable_before(job)
+        )
 
     def _earlier(self, job: Any, pay: Any, rate: float) -> PaidEarlier:
         """What the employer paid and withheld in the year before ``pay``, in CAD."""
         before, month = pay.prior_payroll_wages * rate, pay.employer_month_payroll_wages * rate
+        pensionable = self._pensionable_before(job) + month  # read only in a month that is pensionable
         if pay.separate:
-            return PaidEarlier(before, self._contributed(job, job.model.month), exemption_used=month > 0)
+            contributed = self._contributed(job, job.model.month)
+            return PaidEarlier(before, contributed, exemption_used=month > 0, pensionable_wages=pensionable)
         # The month's paycheque is figured again at a true-up, so what the month's earlier payments contributed on is figured
         # with it. What this paycheque withheld is not "earlier" for it.
         start = self._before_month(job, pay, rate)
         cpp_wages = start.cpp_wages
         if month:
             cpp_wages += self._contributions(job, month, start).cpp_wages
-        return PaidEarlier(before, cpp_wages, month_wages=month)
+        return PaidEarlier(before, cpp_wages, month_wages=month, pensionable_wages=pensionable)
 
     def payroll(self, job: Any, pay: Any) -> list[PayrollItem]:
         """CPP, CPP2 and EI on one payment by a job in Canada, with the employer's share: the same for CPP and CPP2, a

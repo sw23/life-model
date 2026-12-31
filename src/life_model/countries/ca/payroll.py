@@ -51,7 +51,7 @@ CPP, CPP2, EI = "cpp", "cpp2", "ei"
 class PaidEarlier:
     """What an employer paid and withheld on earlier in the year."""
 
-    #: Pensionable and insurable wages.
+    #: The wages contributions are figured on, all of them insurable.
     wages: float = 0.0
     #: The wages CPP was withheld on (after the exemption).
     cpp_wages: float = 0.0
@@ -59,6 +59,8 @@ class PaidEarlier:
     exemption_used: bool = False
     #: The part of ``wages`` paid earlier in this month, which the month's share of the exemption was used on.
     month_wages: float = 0.0
+    #: The part of ``wages`` paid in months CPP applies to (T4127, factor PIYTD); None: all of them.
+    pensionable_wages: float | None = None
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,8 @@ def contributions_on(
         room = (law.cpp_ympe - law.cpp_basic_exemption) * share - earlier.cpp_wages
         cpp_wages = min(max(0.0, wages - exemption), max(0.0, room))
         low, high = law.cpp_ympe * share, law.cpp2_yampe * share
-        cpp2_wages = max(0.0, min(before + wages, high) - max(before, low))
+        so_far = before if earlier.pensionable_wages is None else earlier.pensionable_wages
+        cpp2_wages = max(0.0, min(so_far + wages, high) - max(so_far, low))
     ei_wages = max(0.0, min(before + wages, law.ei_max_insurable_earnings) - before) if wages > 0 else 0.0
     return Contributions(
         cpp_wages=cpp_wages,
