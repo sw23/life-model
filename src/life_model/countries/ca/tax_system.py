@@ -221,7 +221,8 @@ class CATaxSystem(TaxSystemDefaults):
                 entry.amount_in(self.currency, fx, field="gross"),
             )
 
-        items = [item(entry) for entry in entries_for(self.country, member.income.entries) if not sale_gain(entry)]
+        entries = entries_for(self.country, member.income.entries, model)
+        items = [item(entry) for entry in entries if not sale_gain(entry)]
         items += [item(entry) for who, entry in inputs.hypothetical if who is member]
         pools = ca_profile(member).acb_pools
         for month, gain, source in pools.gains.get((member.unique_id, year), ()):

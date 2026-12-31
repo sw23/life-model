@@ -128,7 +128,7 @@ def booked(member: Any, unit: FilingUnit, inputs: TaxInputs, currency: str, conv
     ``conversion`` (a :class:`~life_model.cross_border.FxConversion`) when given; each is what ``unit``'s system
     taxes of it (:meth:`~life_model.tax.income.IncomeEntry.taxable_for`)."""
     yield from booked_entries(
-        member, entries_for(unit.system, member.income.entries), currency, conversion, unit.system
+        member, entries_for(unit.system, member.income.entries, member.model), currency, conversion, unit.system
     )
     yield from booked_entries(
         member, (entry for who, entry in inputs.hypothetical if who is member), currency, conversion, unit.system

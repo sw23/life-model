@@ -344,7 +344,8 @@ _DEDUCTION_KINDS = {
 _PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
 
 
-#: The sources of the entries that the return posts on the ledgers for itself (``TaxSystem.return_sources``).
+#: The sources of the entries that the return posts on the ledgers for itself (``TaxSystem.return_sources``); that of the IRA
+#: deduction has the contributions' own entries too, which are for the U.S. return alone.
 RETURN_SOURCES = frozenset(
     {
         CAPITAL_LOSS_DEDUCTION_SOURCE,
@@ -353,6 +354,7 @@ RETURN_SOURCES = frozenset(
         NET_OPERATING_LOSS_SOURCE,
         STUDENT_LOAN_INTEREST_SOURCE,
         "form_8814",
+        "ira_deduction",
         "se_tax_deduction",
         "taxable_dependent_care_benefits",
     }

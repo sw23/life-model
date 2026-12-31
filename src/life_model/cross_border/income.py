@@ -100,14 +100,14 @@ class SeenEntry:
         return self.entry.source_country
 
 
-def entries_for(country: str, entries: Iterable[IncomeEntry]) -> list[IncomeEntry]:
-    """``entries`` without those that another country's return posted for itself (``TaxSystem.return_sources``): what of a
-    person's income ledger the system of ``country`` has to do with."""
-    from ..tax_coordinator import registered_tax_systems
+def entries_for(country: str, entries: Iterable[IncomeEntry], model: Any) -> list[IncomeEntry]:
+    """``entries`` without those that the return of another country ``model`` involves posted for itself
+    (``TaxSystem.return_sources``): what of a person's income ledger the system of ``country`` has to do with."""
+    from ..tax_coordinator import involved_tax_systems
 
     others = {
         source
-        for system in registered_tax_systems()
+        for system in involved_tax_systems(model)
         if system.country != country
         for source in getattr(system, "return_sources", ())
     }
@@ -121,13 +121,16 @@ def entries_seen(
     hypothetical: Iterable[IncomeEntry] = (),
     *,
     current_month: int,
+    model: Any = None,
 ) -> Iterator[SeenEntry]:
     """The ``entries`` (then the ``hypothetical`` additions) that system ``country`` sees under its ``segments``, in
     order: every entry of a ``RESIDENT`` or ``CITIZEN_ABROAD`` month, and the entries of a ``NONRESIDENT`` month
-    sourced in ``country``, but none that another country's return posted for itself (:func:`entries_for`). An entry
+    sourced in ``country``; with the ``model``, none that another country's return posted for itself (:func:`entries_for`). An entry
     without a month (a hypothetical addition) belongs to ``current_month``."""
     kinds = kind_by_month(segments)
-    for items, is_hypothetical in ((entries_for(country, entries), False), (hypothetical, True)):
+    if model is not None:
+        entries = entries_for(country, entries, model)
+    for items, is_hypothetical in ((entries, False), (hypothetical, True)):
         for entry in items:
             month = entry.month if entry.month is not None else current_month
             kind = kinds.get(month)
