@@ -8,6 +8,7 @@ import {
   birthMonth,
   canRemoveAccount,
   contributionTo,
+  count,
   followPay,
   freeId,
   homeRegion,
@@ -32,6 +33,7 @@ import {
   updatePerson,
 } from "../household/edit";
 import { type Lost, setCountry } from "../household/country";
+import type { Notes } from "../household/links";
 import {
   accountChoices,
   accountKind,
@@ -83,8 +85,6 @@ const OTHER_ITEMS = [
   ["giving", "donation", "donations"],
 ] as const;
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 interface Props {
   household: Household;
   catalog: Catalog;
@@ -97,8 +97,9 @@ interface Props {
 }
 
 export interface EditorProps extends Props {
-  /** Change to `next`, asking first when that drops more than `expected` events. */
-  onRemove(what: string, next: Household, expected?: number): void;
+  /** Change to `next`, which `remove` makes with notes of what else changed, asking first when that drops more than `expected`
+   * events. */
+  onRemove(what: string, remove: (notes: Notes) => Household, expected?: number): void;
 }
 
 export function HouseholdEditor(props: Props) {
@@ -116,11 +117,22 @@ export function HouseholdEditor(props: Props) {
 }
 
 function Cards(props: Props) {
-  const { household, onChange } = props;
-  const onRemove: EditorProps["onRemove"] = (what, next, expected = 0) => {
+  const { household, onChange, onNotice } = props;
+  const tell = (what: string, next: Household, notes: Notes) => {
+    onChange(next);
+    if (notes.length > 0) onNotice([what, ...notes].join(" "), household);
+  };
+  const onRemove: EditorProps["onRemove"] = (what, remove, expected = 0) => {
+    const notes: Notes = [];
+    const next = remove(notes);
     const lost = (household.events?.length ?? 0) - (next.events?.length ?? 0) - expected;
     const also = `${count(lost, "event that depends", "events that depend")} on it`;
-    if (lost === 0 || confirm(`Remove “${what}”, and ${also}?`)) onChange(next);
+    if (lost <= 0 || confirm(`Remove “${what}”, and ${also}?`)) tell(`Removed “${what}”.`, next, notes);
+  };
+  const marry = (married: boolean) => {
+    const notes: Notes = [];
+    const next = setMarried(household, first.id, second.id, married, notes);
+    tell(`${first.name} and ${second.name} are ${married ? "married" : "no longer married"}.`, next, notes);
   };
   const { meta, people } = household;
   const [first, second] = people;
@@ -152,7 +164,7 @@ function Cards(props: Props) {
             <input
               type="checkbox"
               checked={areMarried(household, first.id, second.id)}
-              onChange={({ target }) => onChange(setMarried(household, first.id, second.id, target.checked))}
+              onChange={({ target }) => marry(target.checked)}
             />
             {first.name} and {second.name} are married
           </label>
@@ -212,6 +224,7 @@ function describeMove(from: Country | undefined, to: Country, moved: Household, 
     ...(lost.insurance.length > 0 ? ["insurance"] : []),
     ...(lost.events.length > 0 ? [count(lost.events.length, "event", "events")] : []),
     ...(lost.randomDeaths ? ["random ages at death"] : []),
+    ...(lost.lumpSums ? ["what a pension works out from a life table, such as a lump sum"] : []),
   ]);
   const hasChildren = moved.people.some(({ children = [] }) => children.length > 0);
   return [
@@ -269,7 +282,7 @@ function PersonCard({
   const update = <L extends keyof PersonLists>(list: L, position: number, change: Partial<PersonLists[L]>) =>
     onChange(updateItem(household, index, list, position, change));
   const drop = (list: keyof PersonLists, position: number, what: string) =>
-    onRemove(what, removeItem(household, index, list, position));
+    onRemove(what, (notes) => removeItem(household, index, list, position, notes));
   const country = countryOf(household, person);
   const form = formOf(country);
   const Fields = isCountry(country) ? COUNTRY_FIELDS[country] : undefined;
@@ -297,7 +310,8 @@ function PersonCard({
     else onChange(next);
   };
   const remove = () => {
-    if (confirm(`Remove ${person.name}, with their jobs, accounts and events?`)) onChange(removePerson(household, index));
+    if (!confirm(`Remove ${person.name}, with their jobs, accounts and events?`)) return;
+    onRemove(person.name, (notes) => removePerson(household, index, notes), Infinity);
   };
   return (
     <section className="card" aria-label={person.name}>

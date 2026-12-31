@@ -36,9 +36,9 @@ export const US: CountryForm = {
   pensions: [PENSION],
   events: ["claim_social_security", "convert_to_roth", "expatriate"],
   insurance: ["health", "ltc"],
-  fields: ["healthcare", "roth_conversion", "payroll"],
+  fields: ["healthcare", "roth_conversion", "payroll", "sstb", "estimated_payments"],
   follow(before, after) {
-    const insured = withInsuranceDates(before, after);
+    const insured = withoutPayForNoHsa(before, withInsuranceDates(before, after));
     // Full retirement age is 67 only for those born since 1960.
     return after.birth === before.birth ? insured : changePension(insured, PENSION, { fra_from_birth_year: true });
   },
@@ -175,4 +175,16 @@ export function setPayrollPremium(household: Household, index: number, monthly: 
   return updateItem(household, index, "jobs", position, {
     payroll: Object.keys(payroll).length > 0 ? payroll : undefined,
   });
+}
+
+/** `after` without what an employer pays into an HSA, or takes out of pay for one, when the last of `before` is gone. */
+function withoutPayForNoHsa(before: Person, after: Person): Person {
+  const hasHsa = ({ accounts = [] }: Person) => accounts.some(({ kind }) => kind === "hsa");
+  if (!hasHsa(before) || hasHsa(after)) return after;
+  const jobs = after.jobs?.map((job) => {
+    if (job.payroll?.hsa_employee_annual === undefined && job.payroll?.hsa_employer_annual === undefined) return job;
+    const payroll = merge(job.payroll, { hsa_employee_annual: undefined, hsa_employer_annual: undefined });
+    return merge(job, { payroll: Object.keys(payroll).length > 0 ? payroll : undefined });
+  });
+  return jobs ? { ...after, jobs } : after;
 }

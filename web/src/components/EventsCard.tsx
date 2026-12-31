@@ -37,7 +37,7 @@ export function EventsCard({ household, catalog, onChange, onRemove, onNotice, o
             key={event.id ?? position}
             title={title}
             detail={describeTime(event.at, events)}
-            onRemove={() => onRemove(title, removeEvent(household, position), 1)}
+            onRemove={() => onRemove(title, (notes) => removeEvent(household, position, notes), 1)}
           >
             <EventFields
               {...{ household, catalog, event, onEditText }}

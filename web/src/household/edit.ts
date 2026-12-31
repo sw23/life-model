@@ -2,7 +2,6 @@ import { addItem, freeId, idsIn, merge, removeAt, replaceAt, updateItem, updateP
 import {
   accountKind,
   type Country,
-  COUNTRY_CODES,
   countryOf,
   DEFAULT_COUNTRY,
   followed,
@@ -12,6 +11,17 @@ import {
   residencyIn,
   termsIn,
 } from "./countries/index.ts";
+import {
+  holdsPay,
+  NO_JOB,
+  type Notes,
+  onTheirOwn,
+  setEvents,
+  spousesOf,
+  withBank,
+  withoutSavingsUsing,
+  withoutUsesOf,
+} from "./links.ts";
 import type {
   Account,
   Child,
@@ -181,30 +191,22 @@ export function addPerson(household: Household): Household {
   return { ...household, people: [...household.people, person] };
 }
 
-/** Remove a person, their marriage and the events that depend on them. */
-export function removePerson(household: Household, index: number): Household {
+/**
+ * Remove a person, and what depends on them. A joint bank account stays with a spouse who has no other. `notes` gets what
+ * else changed.
+ */
+export function removePerson(household: Household, index: number, notes: Notes = []): Household {
   const person = household.people[index];
-  const next = withoutUsesOf(withoutRecordsOf(household, person.id), idsIn(person));
-  return setMarriages(
-    { ...next, people: removeAt(next.people, index) },
-    (next.relationships?.marriages ?? []).filter(({ spouses }) => !spouses.includes(person.id)),
+  const spouses = spousesOf(household, person.id);
+  const shared = (person.accounts ?? []).filter((account) => holdsPay(account) && account.joint === true);
+  const heir = household.people.find(({ id, accounts = [] }) => spouses.includes(id) && !accounts.some(holdsPay));
+  const kept = heir ? shared : [];
+  const people = removeAt(household.people, index).map((other) =>
+    other === heir ? { ...other, accounts: [...kept, ...(other.accounts ?? [])] } : other,
   );
-}
-
-/** Without what a country's block of the household says of a person, such as a home they sold: `{person: id, ...}` items. */
-function withoutRecordsOf(household: Household, id: string): Household {
-  const change: Partial<Household> = {};
-  for (const field of new Set(COUNTRY_CODES.flatMap((code) => formOf(code)?.fields ?? []))) {
-    const block = household[field];
-    if (typeof block !== "object" || block === null) continue;
-    const kept = Object.entries(block).flatMap(([name, records]) => {
-      if (!Array.isArray(records)) return [[name, records]];
-      const others = records.filter((record) => record?.person !== id);
-      return others.length > 0 || records.length === 0 ? [[name, others]] : [];
-    });
-    change[field] = kept.length > 0 ? Object.fromEntries(kept) : undefined;
-  }
-  return merge(household, change);
+  const lost = { ...person, accounts: person.accounts?.filter((account) => !kept.includes(account)) };
+  const next = withoutUsesOf({ ...household, people }, idsIn(lost), notes);
+  return spouses.reduce((left, id) => onTheirOwn(left, id, notes), next);
 }
 
 /** Add a job, or the reason there cannot be one. */
@@ -242,15 +244,6 @@ export function setPlanJob(household: Household, index: number, position: number
     ...(starting && accountKind(account.kind)?.plan),
   });
 }
-
-/** What an employer's plan loses with its job; it keeps its balances. */
-const NO_JOB: Partial<Account> = {
-  job: undefined,
-  pretax_contrib_pct: undefined,
-  roth_contrib_pct: undefined,
-  after_tax_contrib_pct: undefined,
-  match_tiers: undefined,
-};
 
 /** The accounts that take a yearly contribution. */
 export const takesContribution = ({ kind }: Account) => accountKind(kind)?.yearly !== undefined;
@@ -312,6 +305,9 @@ export function setRetirementAge(household: Household, index: number, retirement
   });
   return updatePerson(household, index, followed(before, { ...after, contribution_plans }));
 }
+
+/** Such as "1 event" and "2 events". */
+export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const isLoan = ({ kind }: Debt) => kind === "car" || kind === "student";
 
@@ -475,8 +471,6 @@ export function hasOwnRates(value: unknown): boolean {
   );
 }
 
-const holdsPay = ({ kind, reserve }: Account) => kind === "bank" && !reserve;
-
 /** Whether the simulator can do without an account: pay and bills need a bank account. */
 export function canRemoveAccount(person: Person, position: number): boolean {
   return (person.accounts ?? []).some((account, i) => i !== position && holdsPay(account));
@@ -508,61 +502,54 @@ export function setSavings(
 
 /**
  * Remove an item and what depends on it. A removed job's 401(k) keeps its balance and stops its
- * contributions; a removed child's 529 plan keeps its balance and has no beneficiary.
+ * contributions; a removed child's 529 plan keeps its balance and has no beneficiary. `notes` gets what else changed.
  */
-export function removeItem(household: Household, index: number, list: keyof PersonLists, position: number): Household {
-  const items = (household.people[index][list] ?? []) as PersonLists[typeof list][];
+export function removeItem(
+  household: Household,
+  index: number,
+  list: keyof PersonLists,
+  position: number,
+  notes: Notes = [],
+): Household {
+  const before = household.people[index];
+  const items = (before[list] ?? []) as PersonLists[typeof list][];
   const next = updatePerson(household, index, { [list]: removeAt(items, position) } as Partial<Person>);
-  const person = followed(household.people[index], next.people[index]);
-  return withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]));
-}
-
-/** Without the events, contributions and links to accounts that depend on any of `ids`, which are gone. */
-export function withoutUsesOf(household: Household, ids: Set<string>): Household {
-  const next = withoutEventsNaming(household, ids);
-  return { ...next, people: next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, ids), ids)) };
-}
-
-function withoutLinksTo(person: Person, ids: Set<string>): Person {
-  const gone = (id: unknown) => typeof id === "string" && ids.has(id);
-  if (!person.accounts?.some(({ job, beneficiary }) => gone(job) || gone(beneficiary))) return person;
-  const accounts = person.accounts.map((account) => {
-    if (gone(account.beneficiary)) return merge(account, { beneficiary: undefined });
-    return gone(account.job) ? merge(account, NO_JOB) : account;
-  });
-  return { ...person, accounts };
-}
-
-/** Without the contributions that have lost their account, or the job or business that paid them. */
-function withoutSavingsUsing(person: Person, ids: Set<string>): Person {
-  const { contribution_plans: plans, savings_policy: policy, jobs = [], accounts = [] } = person;
-  const change: Partial<Person> = {};
-  if (plans) {
-    const hasBusiness = jobs.some(({ kind }) => kind === "self_employed");
-    const hasPayroll = jobs.some(({ kind }) => kind !== "self_employed");
-    const kept = plans.filter(({ account, profit_pct, source }) => {
-      if (ids.has(account) || (profit_pct !== undefined && !hasBusiness) || (source === "payroll" && !hasPayroll))
-        return false;
-      const target = accounts.find(({ id }) => id === account);
-      return !(target && accountKind(target.kind)?.plan && target.job === undefined);
-    });
-    if (kept.length < plans.length) change.contribution_plans = kept.length > 0 ? kept : undefined;
-  }
-  if (policy && ids.has(policy.sweep_to)) change.savings_policy = undefined;
-  else if (policy?.source_bank !== undefined && ids.has(policy.source_bank))
-    change.savings_policy = merge(policy, { source_bank: undefined });
-  return Object.keys(change).length > 0 ? merge(person, change) : person;
+  const person = followed(before, next.people[index]);
+  const cleaned = withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]), notes);
+  return spousesOf(cleaned, before.id).reduce((left, id) => withBank(left, id, notes), cleaned);
 }
 
 export function areMarried(household: Household, a: string, b: string): boolean {
   return (household.relationships?.marriages ?? []).some(({ spouses }) => spouses.includes(a) && spouses.includes(b));
 }
 
-export function setMarried(household: Household, a: string, b: string, married: boolean): Household {
-  const others = (household.relationships?.marriages ?? []).filter(
-    ({ spouses }) => !(spouses.includes(a) && spouses.includes(b)),
-  );
-  return setMarriages(household, married ? [...others, { spouses: [a, b] }] : others);
+/** Marry two people, or end their marriage and what they shared by it. `notes` gets what else changed. */
+export function setMarried(household: Household, a: string, b: string, married: boolean, notes: Notes = []): Household {
+  const couple = [a, b];
+  const marriages = household.relationships?.marriages ?? [];
+  // Nobody can have two marriages.
+  const over = marriages.filter(({ spouses }) => (married ? spouses.some((id) => couple.includes(id)) : couple.every((id) => spouses.includes(id))));
+  const kept = marriages.filter((marriage) => !over.includes(marriage));
+  const next = setMarriages(household, married ? [...kept, { spouses: couple }] : kept);
+  const ended = over.flatMap(({ spouses }) => spouses);
+  const single = [...new Set(ended)].reduce((left, id) => onTheirOwn(left, id, notes), next);
+  const pointless = (single.events ?? []).filter((event) => {
+    const { action, person, spouse, home } = event;
+    if (married) return action === "marry" && couple.includes(person) && couple.includes(String(spouse));
+    // What the law gives someone whose spouse buys a home, such as a withdrawal for it.
+    return action !== "sell_home" && typeof home === "string" && couple.includes(person) && isOfSpouse(single, home, person, couple);
+  });
+  if (pointless.length === 0) return single;
+  notes.push(`${count(pointless.length, "event", "events")} that no longer ${pointless.length === 1 ? "applies" : "apply"} went too.`);
+  const left = setEvents(single, (single.events ?? []).filter((event) => !pointless.includes(event)));
+  return withoutUsesOf(left, idsIn(pointless), notes);
+}
+
+/** Whether the home with an id is, or will be, the other one's of a couple. */
+function isOfSpouse(household: Household, home: string, person: string, couple: string[]): boolean {
+  const other = couple.find((id) => id !== person);
+  const bought = household.events?.some((event) => event.person === other && homeIn(event).id === home);
+  return bought === true || household.people.some(({ id, housing = [] }) => id === other && housing.some((item) => item.id === home));
 }
 
 function setMarriages(household: Household, marriages: Marriage[]): Household {
@@ -766,34 +753,8 @@ export function followPay(
   return household;
 }
 
-/** Remove an event and the events that depend on it: timed after it, or about a home it buys. */
-export function removeEvent(household: Household, position: number): Household {
+/** Remove an event and what depends on it: the events timed after it or about what it brings, and savings in an account it opens. */
+export function removeEvent(household: Household, position: number, notes: Notes = []): Household {
   const events = household.events ?? [];
-  return withoutEventsNaming(setEvents(household, removeAt(events, position)), idsIn(events[position]));
-}
-
-function setEvents(household: Household, events: LifeEvent[]): Household {
-  return merge(household, { events: events.length > 0 ? events : undefined });
-}
-
-/** Without the events that name any of `ids`, or anything that those events would have brought. */
-function withoutEventsNaming(household: Household, ids: Set<string>): Household {
-  const gone = new Set(ids);
-  let kept = household.events ?? [];
-  for (;;) {
-    const dropped = kept.filter((event) => namesAny(event, gone));
-    if (dropped.length === 0) return household.events ? setEvents(household, kept) : household;
-    idsIn(dropped, gone);
-    kept = kept.filter((event) => !dropped.includes(event));
-  }
-}
-
-/** Fields of an event that hold prose or something's own id, not a reference. */
-const NOT_REFERENCES = new Set(["id", "name", "action", "kind", "company"]);
-
-function namesAny(value: unknown, ids: Set<string>): boolean {
-  if (typeof value === "string") return ids.has(value);
-  if (Array.isArray(value)) return value.some((item) => namesAny(item, ids));
-  if (value === null || typeof value !== "object") return false;
-  return Object.entries(value).some(([field, item]) => !NOT_REFERENCES.has(field) && namesAny(item, ids));
+  return withoutUsesOf(setEvents(household, removeAt(events, position)), idsIn(events[position]), notes);
 }

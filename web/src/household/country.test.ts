@@ -15,7 +15,7 @@ describe("changing the country", () => {
       for (const to of COUNTRY_CODES) {
         const { household, lost } = setCountry(newHousehold(2026, from), to);
         expect(household, `${from} to ${to}`).toEqual(newHousehold(2026, to));
-        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false });
+        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false, lumpSums: false });
       }
   });
 
@@ -34,7 +34,7 @@ describe("changing the country", () => {
     const foreign = ["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => there.isAccount({ kind }));
     expect(foreign).toEqual(["401k", "rrsp"]);
     const inCanada = foreignTo(COUNTRIES.CA, [COUNTRIES.US, third]);
-    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "third"]);
+    expect(inCanada.fields).toEqual([...COUNTRIES.US.fields, "third"]);
     expect(["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => inCanada.isAccount({ kind }))).toEqual(["401k", "isa", "annuity"]);
   });
 
