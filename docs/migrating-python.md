@@ -278,6 +278,7 @@ the list of changes. `migrate_text(text)` does the same for the text of a file.
 | `job.post_withholding(items, bank, cause, supplemental=, payroll_wages=)` | `job.post_withholding(items, bank, cause)` |
 | `StockPlan(job, espp=ESPP(contribution_pct=10))` | `ESPP(job, contribution_pct=10)`, read back as `job.espp` |
 | `plan.espp_discount_total` | `job.espp.discount_total` |
+| `life_model.work.stock.ESPP_ANNUAL_LIMIT`, `ESPP_MAX_DISCOUNT_PCT` | `job.stock_purchase_limits()`, the limits of the job's country (None without any); the U.S. ones are `value_annual` and `discount_pct` of `life_model.countries.us.tax_system.STOCK_PURCHASE_LIMITS` |
 
 ### Accounts
 
@@ -396,6 +397,7 @@ and `person.filing_status` can still be read and set.
 | `life_model.countries.us.spec_builders.person_arguments`, `.attach_sep_account`, `.marry` | Gone: the steps are in the builders of the U.S. spec fragment |
 | `life_model.countries.us.cross_border.USReturnAbroad.taxable_compensation`, `.compensation_limit` | Gone: `life_model.countries.us.tax.household.ira_compensation_limit(unit, member)` is the limit |
 | `USProfile.pfic_unrealized`, `.pfic_inclusions`, `USIncomeView.pfic_inclusion(account)` | `life_model.countries.us.foreign_funds`: `marks(account, lot, owner, share)`, which have each lot's `basis` and `inclusions`, and `inclusion(account, owner, share)` |
+| `life_model.countries.us.spec.LEGACY_FIELDS` | `fields()` of that module is the whole list, and `life_model.spec.fragments.fragment_for("US").legacy_fields` has the paths of the U.S.'s own |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.

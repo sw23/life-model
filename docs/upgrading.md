@@ -25,6 +25,12 @@ too, and the web app does when it opens a household:
 | `insurance[].deductible`, except on `health` and `ltc`, and `max_claims_per_year`, except on `ltc` | Gone. No run read them |
 | `jobs[].stock_plan.refresher_start_year` | `refresher_delay_years`: it is a number of years |
 
+A home's municipality, and whether its buyer is a first-time buyer, are fields of any home and purchase, not of a
+`canada` block: `home.canada: {municipality: Toronto, first_time_buyer: true}` of a `buy_home` event is now
+`home.municipality: Toronto` and `first_time_buyer: true` of the event, and `housing[].canada.municipality` is
+`housing[].municipality`. The municipality of a home that is owned already is a record, which nothing reads. In a country
+whose rules do not read one of these, the validator warns (`unused_field`).
+
 A 529 plan without a `plan_state` no longer counts as New York's: the state is not known. No result depends on it.
 
 An unknown field in a spec is still refused, and the error now says what to do: check the spelling, or upgrade life-model,
@@ -209,7 +215,10 @@ All of them are optional. The [household spec reference](household-spec.md) desc
 | `accidental: true` on a `die` event | The death is an accident: a widow(er)'s Social Security then asks for no nine months of marriage. The law wants the death within three months of the injury, and a person who could be expected at the wedding to live nine months |
 | `people[].tax_history.us.ira_deducted_after_70_half` | IRA contributions were deducted at 70½ or later, and gifts are made from the IRA (`donation_type: qcd`) |
 | `tax_elections: [{election: child_benefit_recipient, person: kim}]` | In Ontario, the child benefits go to somebody else than the mother |
-| `people[].tax_history.canada` | A Canadian household has facts from before the run: `returns` (net income, and the rent or property tax paid, which set the family benefits of the first months), `designated_years` (years the principal residence exemption of homes already sold used) and `last_lived_in_own_home` (the tests of a first-time buyer) |
+| `people[].tax_history.canada` | A Canadian household has facts from before the run: `returns` (net income, and the rent or property tax paid, which set the family benefits of the first months), `designated_years` (years the principal residence exemption of homes already sold used) |
+| `people[].last_lived_in_own_home` | A home that the person owned and lived in was sold before the run: the year they last lived in it, which the tests of a first-time buyer in Canada look back at. Each owner of a joint one gives it |
+| `housing[].municipality`, also on the `home` of a `buy_home` event | The home is in a city or town with a transfer tax of its own (Toronto's, in Canada), which counts when an event buys the home |
+| `first_time_buyer: true` on a `buy_home` event | The buyer is a first-time buyer. In Canada this decides refunds of the land transfer taxes |
 | `people[].tax_history.us.returns: [{year: 2025, tax: 8000, agi: 60000}]` | Somebody pays estimated tax by `policy: safe_harbor`, or has tax withheld and may owe the underpayment penalty in the first year |
 | `accounts[].lots[].us` | Nothing to give by hand, as a rule: a household saved during a run writes in it what earlier U.S. returns included of a fund outside the U.S. |
 | `meta.accepted_warnings: [code@path]` | A warning is right to keep in one place only: `fraction_percent@people[alex].jobs[main].raise_pct`, with the path that `life-model validate` shows, or with ids in it. A code alone accepts the warning everywhere, as before |
@@ -255,12 +264,27 @@ Others stopped the run with a Python error, some only in the year they mattered.
 - `grant_without_value`: a stock grant with an `unvested_value` and nothing left to vest, or without a value.
 - `invalid_scenario`: a scenario of your own with a value that the configuration refuses.
 - An account, a mortgage, a job or a rental that an event adds is held to the rules of one that is there at the start.
+- `stock_purchase_discount`: an `espp.discount_pct` over the limit of the job's country. It passed validation.
+
+**A percent that stops at 100 is refused above it** (`schema.less_than_equal`): the `survivor_pct` of a pension or an
+annuity, a credit card's `spending_charged_pct`, a stock purchase plan's `contribution_pct` and a prepayment privilege's
+`annual_limit_pct`. More than 100 passed validation.
+
+**Terms that need a country's rules** are refused where those rules have no say. A U.S. household gets none of these
+errors.
+
+| Code | What the spec has | What to do |
+|---|---|---|
+| `us_term_abroad` | `kind: iso` on an option of a job outside the U.S. The option was not income when it was exercised: a Canadian who exercised one for a gain of 50,000 in 2027 paid 17,172 of income tax that year, and 35,531 as `kind: nso` | Give `kind: nso` |
+| `us_term_abroad` | `instrument: i_bond` of an owner that the U.S. does not tax, on a holding without `country: US`. Its interest stayed untaxed until it was cashed: on 100,000 at 4%, income tax was 17,292 in 2026, against 18,500 for a CD | Give the holding `country: US`, or use another instrument |
+| `no_rrsp_account` | A `convert_rrsp_to_rrif` event without an `account`, of a person who (with a spouse) has no RRSP and no FHSA | Add the account, or remove the event |
+| `account_kind_country` | An account of a U.S. kind (`401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`) with another `country`. Without a `country` it is in the U.S., wherever its owner lives | Leave `country` out |
 
 **New warnings.** A run with `--checks strict` stops on one, unless `meta.accepted_warnings` names it.
 
 | Code | What it means |
 |---|---|
-| `unused_field` (for more fields), `unused_economy` | A field changes nothing as the spec stands: a `death_age` without `mortality: fixed_age`, or random draws of the economy without `mode: stochastic` |
+| `unused_field` (for more fields), `unused_economy` | A field changes nothing as the spec stands: a `death_age` without `mortality: fixed_age`, or random draws of the economy without `mode: stochastic`. Also a term of U.S. law in a household that the U.S. has no say in: `sstb`, `state_tax_exempt`, `tax_exempt`, `marketplace`, `acquisition_debt`, `grandfathered_debt`, `pmi`, `pmi_monthly`, `upfront_insurance`, `community_property`, `qualifying_payments`, `donation_type: qcd`, `meta.default_state`, `tax_history.us` and the U.S. tax elections |
 | `fraction_percent` (for nearly every percent field) | A percent looks like a fraction, such as 0.07 for 7. Small percents that are real, such as a raise of 0.5 or a car loan at 0.9, no longer have it |
 | `ira_without_compensation` | An IRA contribution puts nothing in, since the person has no pay in those years |
 | `no_spousal_benefit` | A spouse has no Social Security entry, so no spousal benefit is paid |
@@ -1224,6 +1248,9 @@ These change results that 0.6.0 gave. They are grouped by what they are about:
   then worth $52,440 (it was $60,500).
 - **The stock plan of a job that starts later** (`start_year`) makes its sign-on grant in the job's first year. For a
   job from 2028 the grant above first vests in January 2029, $11,000. It vested $12,100 in 2027, before the job began.
+- **A stock purchase plan of a job outside the U.S.** is no longer held to the U.S. limits (a 15% discount, 25,000 of stock
+  a year, in the job's currency). On pay of 300,000 with 15% set aside, a Canadian plan buys 52,941 of stock a year, where
+  it bought 25,000. A U.S. job's plan is as it was.
 
 #### Savings, investments and the economy
 
