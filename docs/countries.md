@@ -1546,7 +1546,10 @@ of both spouses:
   dependant, and can split the pension of the months they were married in. Somebody widowed who marries again in the same year
   files as a couple with the new spouse, and claims the late spouse's unused age and pension amounts where they are worth more than
   the new one's; the last return of the one who died then has no pension split. It claims the spouse amount for the survivor, as the
-  new spouse may too, and the survivor's unused age and pension amounts only when the new spouse does not. The 2027 amounts the CRA marks as proposed are used as published.
+  new spouse may too, and the survivor's unused age and pension amounts only when the new spouse does not. That both may claim the
+  survivor follows a CRA letter of 2004 (document 2003-0050255, read in a published summary), which says that it may not be the
+  CRA's current position; the CRA's current guide does not address the case. That the survivor may choose the better of the two
+  spouses' unused amounts is an inference: the guide lets a survivor have the late spouse's and does not mention a remarriage. The 2027 amounts the CRA marks as proposed are used as published.
 - *Payroll.* Income tax is withheld on the payee's own claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
   employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
