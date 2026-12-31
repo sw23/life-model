@@ -86,6 +86,7 @@ The account kinds and events every country shares come from the core fragment (`
 
 Region field: `state`. Currency: USD.
 
+- Blocks: `us` of [TaxLot](#taxlot).
 - Fields of the neutral models: `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`, `people[].jobs[].payroll`, `people[].jobs[].sstb`, `estimated_payments`.
 - Account kinds: `401k`, `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax`, `inherited_roth`.
 - Public pensions (`people[].public_pensions`): `social_security`.
@@ -579,6 +580,16 @@ One brokerage tax lot.
 | `cost_basis` | number | money | **required** |  | Cost basis. |
 | `acquired_year` | integer (optional) | year | — |  | Year acquired (long-term once held a year). Defaults to the start year. |
 | `acquired_month` | integer (optional) |  | — |  | Month acquired (defaults to January of an earlier year, else the first simulated month). Lots are sold in order of year and month, so give the month of lots bought in one year. |
+| `us` | [USTaxLot](#ustaxlot) (optional) |  | — |  | United States (US) fields of this taxlot. |
+
+## USTaxLot
+
+U.S. figures of a tax lot (accounts[].lots[].us) in an account outside the U.S. that a U.S. person owns, whose change in value the U.S. taxes each year (IRC §1296, Form 8621). A household saved during a run has them. They are of the whole lot; of a joint account each owner who is a U.S. person has half.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `adjusted_basis` | number (optional) | USD | — |  | The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was acquired or of the run's first month for one from before it, and included. |
+| `included` | number | USD | `0` |  | What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction. |
 
 ## CanadaBrokerage
 

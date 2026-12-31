@@ -560,6 +560,19 @@ class _Extractor:
             **self.fragment_fields("person", person, job_ids=job_ids),
         )
 
+    def tax_lots(self, account) -> list:
+        """The spec ``lots`` of a brokerage account, in the engine's order, with the country blocks they were built with."""
+        return [
+            s.TaxLot(
+                value=lot.value,
+                cost_basis=lot.cost_basis,
+                acquired_year=lot.acquired_year,
+                acquired_month=self._lot_month(lot),
+                **self.item_blocks(lot, "TaxLot"),
+            )
+            for lot in account.lots
+        ]
+
     @staticmethod
     def item_blocks(agent, model_name: str) -> dict[str, Any]:
         """Each country block on the item ``agent`` was built from (``agent.country_blocks``), by its spec field, for
@@ -906,26 +919,16 @@ class _Extractor:
                 len(lots) == 1
                 and lots[0].value == lots[0].cost_basis
                 and (lots[0].acquired_year, lots[0].acquired_month) == (self.start, self.model.month)
+                and not lots[0].country_blocks
             ):
                 balance, spec_lots = lots[0].value, None
             else:
-                balance = None
-                spec_lots = [
-                    s.TaxLot(
-                        value=lot.value,
-                        cost_basis=lot.cost_basis,
-                        acquired_year=lot.acquired_year,
-                        acquired_month=self._lot_month(lot),
-                    )
-                    for lot in lots
-                ]
+                balance, spec_lots = None, self.tax_lots(account)
             out.append(
                 s.BrokerageAccount(
                     kind="brokerage",
                     id=self.item_id(account),
                     company=account.company,
-                    balance=balance,
-                    lots=spec_lots,
                     growth_pct=_growth(account._growth_rate_override),
                     dividend_yield_pct=account._dividend_yield_override,
                     reinvest_dividends=account.reinvest_dividends,
@@ -933,6 +936,8 @@ class _Extractor:
                     security=account.security,
                     community_property=self.community_property(account, account.joint_owner is not None),
                     **{
+                        "balance": balance,
+                        "lots": spec_lots,
                         **self.item_blocks(account, "BrokerageAccount"),
                         **self.fragment_fields("account", person, item=account),
                     },

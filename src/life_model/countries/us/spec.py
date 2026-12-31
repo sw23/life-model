@@ -12,7 +12,8 @@ fragment's where they have always been (:data:`AFTER`), so the assembled unions,
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
 and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
 the treatment of a non-resident spouse as a resident, which the profile and
-:func:`~life_model.countries.us.cross_border.us_election` read.
+:func:`~life_model.countries.us.cross_border.us_election` read. Its one block is a tax lot's (``accounts[].lots[].us``,
+:func:`tax_lot_block`): the U.S. basis of a U.S. person's fund outside the U.S.
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -93,6 +94,33 @@ def elections() -> tuple[Any, ...]:
 
 
 @cache
+def tax_lot_block() -> Any:
+    """The U.S. block of a brokerage account's tax lot (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class USTaxLot(s.SpecModel):
+        """U.S. figures of a tax lot (accounts[].lots[].us) in an account outside the U.S. that a U.S. person owns, whose change in
+        value the U.S. taxes each year (IRC §1296, Form 8621). A household saved during a run has them. They are of the whole lot; of
+        a joint account each owner who is a U.S. person has half."""
+
+        adjusted_basis: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in "
+            "income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was "
+            "acquired or of the run's first month for one from before it, and included.",
+            unit="money",
+        )
+        included: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have "
+            "deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction.",
+            unit="money",
+        )
+
+    return USTaxLot
+
+
+@cache
 def expatriate_event() -> Any:
     """The ``expatriate`` event model (built once, after the schema's models)."""
     from ...spec import schema as s
@@ -127,6 +155,8 @@ def fragment() -> Any:
     return SpecFragment(
         country="US",
         region_help=REGION_HELP,
+        block_field="us",
+        item_blocks={"TaxLot": tax_lot_block()},
         accounts=(
             s.Job401k,
             s.TraditionalIRA,

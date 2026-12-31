@@ -734,12 +734,19 @@ class _Builder:
     def deliver_item_blocks(item: Any, agent: Any) -> None:
         """Give each country block the spec item sets (``SpecFragment.item_blocks``: ``jobs[].canada``) to the agent
         built from it, as ``agent.country_blocks[<country>]`` (:func:`life_model.countries.item_block`)."""
-        for fragment in fragments.fragments():
-            if not fragment.item_blocks or agent is None:
-                continue
-            block = getattr(item, fragment.block_field, None)
-            if block is not None:
-                agent.__dict__.setdefault("country_blocks", {})[fragment.country] = block
+        blocks = {} if agent is None else _Builder.item_blocks(item)
+        if blocks:
+            agent.__dict__.setdefault("country_blocks", {}).update(blocks)
+
+    @staticmethod
+    def item_blocks(item: Any) -> dict[str, Any]:
+        """The country blocks the spec item sets, by country code."""
+        found = {
+            fragment.country: getattr(item, fragment.block_field, None)
+            for fragment in fragments.fragments()
+            if fragment.item_blocks
+        }
+        return {country: block for country, block in found.items() if block is not None}
 
     # --- residence ---
 
@@ -947,7 +954,9 @@ class _Builder:
                 lots = []
                 for lot in account.lots:
                     year, month = acquisition_date(lot.acquired_year, lot.acquired_month, now)
-                    lots.append(Lot(lot.value, lot.cost_basis, f"{year:04d}-{month:02d}"))
+                    lots.append(
+                        Lot(lot.value, lot.cost_basis, f"{year:04d}-{month:02d}", country_blocks=self.item_blocks(lot))
+                    )
             return BrokerageAccount(
                 person,
                 company=account.company,

@@ -4680,6 +4680,7 @@ def _assemble() -> None:
     _assemble_item_blocks(found)
     _assemble_regions(found)
     containers = (
+        BrokerageAccount,
         Residence,
         ChangeJobEvent,
         BuyHomeEvent,

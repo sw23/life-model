@@ -20,7 +20,9 @@ neutral validator and the builder read it (:mod:`life_model.spec.residence`).
 * ``election_without_marriage`` (a warning): separate returns elected by someone who is not married in the run;
 * ``election_after_revocation`` (a warning): an election is made again after it ended, when the law no longer allows it
   without the IRS's consent: the foreign earned income exclusion before the sixth tax year after the year it was
-  revoked for (IRC §911(e)(2)), the treatment of a spouse as a resident ever again (§6013(g)(6)).
+  revoked for (IRC §911(e)(2)), the treatment of a spouse as a resident ever again (§6013(g)(6));
+* ``lot_figures_unused`` (a warning): a tax lot has U.S. figures (``accounts[].lots[].us``) in an account the U.S. does not mark to
+  market: one in the U.S., or without an owner who is a U.S. person.
 
 A spec with no U.S. person abroad, foreign account or repeated election gets no finding.
 """
@@ -134,8 +136,37 @@ def _separate_returns_unmarried(spec: Any) -> "Iterator[Any]":
             )
 
 
+def _unused_lot_figures(spec: Any) -> "Iterator[Any]":
+    """``lot_figures_unused`` for a brokerage account with U.S. figures that nothing reads."""
+    from ...spec.validate import WARNING, Finding
+    from .cross_border import RESIDENT_SPOUSE_ELECTION
+
+    people = {p.id: p for p in spec.people}
+    elected = {made.person for made in spec.tax_elections if made.election == RESIDENT_SPOUSE_ELECTION}
+    for i, p in enumerate(spec.people):
+        for k, item in enumerate(p.accounts):
+            if not any(getattr(lot, "us", None) is not None for lot in getattr(item, "lots", None) or ()):
+                continue
+            couple = {
+                pid for marriage in spec.relationships.marriages if p.id in marriage.spouses for pid in marriage.spouses
+            }
+            owners = {p.id} | (couple if item.joint else set())
+            abroad = (item.country or _first_country(spec, p)) != US
+            if abroad and (elected & (couple | owners) or any(_us_person(spec, people[pid]) for pid in owners)):
+                continue
+            yield Finding(
+                WARNING,
+                f"people[{i}].accounts[{k}].lots",
+                "the U.S. figures of these lots (us) change nothing: the U.S. marks to market only an account outside the U.S. that "
+                "a U.S. person owns.",
+                "remove them, or correct the account's country or the owner's citizenship.",
+                "lot_figures_unused",
+            )
+
+
 def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
     """The U.S. findings of ``spec`` (see the module docstring)."""
+    yield from _unused_lot_figures(spec)
     yield from _repeated_elections(spec)
     yield from _separate_returns_unmarried(spec)
     from ...model import month_index
