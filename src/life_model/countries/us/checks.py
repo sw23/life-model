@@ -27,6 +27,8 @@ the U.S. config only when the spec gives it something to check:
   ages and 401(k) match and percents.
 """
 
+import math
+from collections.abc import Iterable
 from typing import Any
 
 from .config import DEFAULT_STATE_KEY
@@ -155,24 +157,82 @@ def check_conversion_refs(checker: Any, accounts: dict, source: Any, target: Any
             checker.error(f"{path}.target", f"{target!r} is not a roth_ira of the person", code="unknown_reference")
 
 
-def check_bracket(checker: Any, rate_pct: float | None, path: str) -> None:
-    """A conversion fills one of the federal brackets of the run's first or last year (``unknown_bracket``)."""
+def check_bracket(checker: Any, p: Any, rate_pct: float | None, path: str, years: "Iterable[int]") -> None:
+    """A conversion of ``p`` in each of ``years`` fills one of the brackets of their federal return (``unknown_bracket``), which
+    has a top: not the highest. A scenario can give the filing statuses brackets of different rates."""
     if rate_pct is None:
         return
     from .tax.federal import FilingStatus
 
-    rates = {
-        float(rate)
-        for year in (checker.start, checker.end)
-        for _, _, rate in checker.config.for_year(year).get_federal_tax_brackets(FilingStatus.SINGLE)
-    }
-    if not any(abs(rate - rate_pct) < 1e-9 for rate in rates):
-        checker.error(
-            f"{path}.fill_bracket_pct",
-            f"there is no {rate_pct:g}% bracket: the federal ones are {', '.join(f'{rate:g}' for rate in sorted(rates))}.",
-            "name the bracket to fill by its rate.",
-            "unknown_bracket",
+    def table(year: int, status: Any) -> dict[float, bool]:
+        """Each bracket's rate, and whether the bracket has a top."""
+        rows = checker.config.for_year(year).get_federal_tax_brackets(status)
+        return {float(rate): math.isfinite(high) for _, high, rate in rows}
+
+    def has(rates: dict[float, bool], filled: bool = True) -> bool:
+        return any(abs(rate - rate_pct) < 1e-9 for rate, top in rates.items() if top or not filled)
+
+    if all(has(table(year, status)) for year in (checker.start, checker.end) for status in FilingStatus):
+        return
+    for year in years:
+        tables = {status: table(year, status) for status in sorted(_statuses(checker, p, year), key=lambda s: s.value)}
+        if any(has(rates) for rates in tables.values()):
+            continue
+        rates = ", ".join(
+            f"{rate:g}" for rate in sorted({r for rates in tables.values() for r, top in rates.items() if top})
         )
+        if any(has(rates, filled=False) for rates in tables.values()):
+            message = f"{rate_pct:g}% is the top bracket, which has no top to fill to."
+        else:
+            message = f"there is no {rate_pct:g}% bracket to fill in {year}: the federal ones with a top are {rates}"
+            alone = "" if len(tables) > 1 else next(iter(tables)).name.lower().replace("_", " ")
+            message += f" (filing status: {alone})." if alone else "."
+        fix = f"name one that has a top ({rates}), or convert a yearly amount."
+        checker.error(f"{path}.fill_bracket_pct", message, fix, "unknown_bracket")
+        return
+
+
+def _statuses(checker: Any, p: Any, year: int) -> set:
+    """The filing statuses the spec person ``p`` can have in ``year``, as far as the spec tells (one too many rather than one
+    too few): a joint or separate return while married, and else that of a head of household with somebody who qualifies them."""
+    from ...spec import schema as s
+    from .tax.federal import FilingStatus
+
+    spec = checker.spec
+    partners = _spouse_ids(checker, p)
+    couple = [checker.people[i] for i in (p.id, *partners) if i in checker.people]
+    abroad = any(checker.lived_in(one) != [US] for one in couple)
+    found = set()
+    if partners:
+        joint = bool(_joint_partners(checker, p))
+        if joint:
+            found.add(FilingStatus.MARRIED_FILING_JOINTLY)  # (whose brackets a surviving spouse with a child has too)
+        if abroad or spec.tax_elections or not joint:
+            found.add(FilingStatus.MARRIED_FILING_SEPARATELY)
+        changes = any(isinstance(event, s.DieEvent | s.DivorceEvent | s.MarryEvent) for event in spec.events)
+        if not changes and not abroad and all(one.mortality == "immortal" for one in couple):
+            return found
+    ages = [year - child.birth_year for child in p.children if child.birth_year <= year]
+    minor = any(age < 18 for age in ages)
+    if minor or p.dependents or any(age < 24 for age in ages):
+        found.add(FilingStatus.HEAD_OF_HOUSEHOLD)
+    if partners or abroad or not minor:
+        found.add(FilingStatus.SINGLE)
+    return found
+
+
+def _conversion_years(checker: Any, p: Any) -> range:
+    """The years in which the standing Roth conversion of ``p`` converts: up to its ``until_age`` and their death."""
+    last = checker.end
+    if p.roth_conversion.until_age is not None:
+        last = min(last, checker._year_at(p, p.roth_conversion.until_age) - 1)
+    if p.mortality == "fixed_age" and p.death_age is not None:
+        last = min(last, checker._year_at(p, p.death_age))
+    by_id = _events_by_id(checker)
+    for event in checker.spec.events:
+        if event.action == "die" and event.person == p.id:
+            last = min(last, checker.resolve(event.at, event.person, by_id) or last)
+    return range(checker.start, last + 1)
 
 
 def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
@@ -182,7 +242,7 @@ def check_policies(checker: Any, index: int, p: Any, path: str) -> None:
     if rc is not None:
         accounts = checker._person_accounts(p)
         check_conversion_refs(checker, accounts, rc.source, rc.target, f"{path}.roth_conversion")
-        check_bracket(checker, rc.fill_bracket_pct, f"{path}.roth_conversion")
+        check_bracket(checker, p, rc.fill_bracket_pct, f"{path}.roth_conversion", _conversion_years(checker, p))
     check_business_plan(checker, p, path)
     check_ira_compensation(checker, p, path)
     check_payroll(checker, p, path)
@@ -476,8 +536,9 @@ def check_event(checker: Any, index: int, event: Any, path: str, year: int | Non
     if isinstance(event, s.ConvertToRothEvent):
         if event.at.day is not None and event.fill_bracket_pct is not None and event.at.month != 12:
             checker.error(f"{path}.at.day", "A bracket-fill conversion with a day must be scheduled in December.")
-        check_bracket(checker, event.fill_bracket_pct, path)
         if event.person in checker.people:
+            when = checker.start if year is None else min(max(year, checker.start), checker.end)
+            check_bracket(checker, checker.people[event.person], event.fill_bracket_pct, path, (when,))
             check_conversion_refs(
                 checker, checker._person_accounts(checker.people[event.person]), event.source, event.target, path
             )

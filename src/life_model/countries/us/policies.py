@@ -15,6 +15,7 @@
 ``life_model.policies`` answers these names too (their legacy import path).
 """
 
+import math
 from typing import TYPE_CHECKING
 
 from ...ledger import FlowKind
@@ -83,7 +84,7 @@ class RothConversionPolicy:
 
 def bracket_top(person: "Person", rate_pct: float) -> float:
     """The top of the ordinary bracket taxed at ``rate_pct`` for ``person``'s return this year (taxable
-    income dollars)."""
+    income dollars). The highest bracket has none (``ValueError``)."""
     from ...people.payment_unit import PaymentUnit
     from .tax.federal import get_federal_tax_brackets
 
@@ -92,6 +93,8 @@ def bracket_top(person: "Person", rate_pct: float) -> float:
         unit.coordinator.filing_unit("US").state.filing_status, unit.config
     ):
         if abs(rate - rate_pct) < 1e-9:
+            if math.isinf(high):
+                raise ValueError(f"the {rate_pct:g}% bracket is the top one, which has no top to fill to")
             return float(high)
     raise ValueError(f"no {rate_pct:g}% bracket for this return")
 

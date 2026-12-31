@@ -3,6 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
+import copy
 from typing import Any
 
 import yaml
@@ -337,6 +338,15 @@ class FinancialConfig:
     # ------------------------------------------------------------------
     # Scenario application (re-validated through Pydantic)
     # ------------------------------------------------------------------
+    def with_scenario(self, scenario: str) -> "FinancialConfig":
+        """A copy of this config with the named scenario applied (:meth:`apply_scenario`); this one is unchanged."""
+        from .scenarios import get_scenario
+
+        config = copy.copy(self)  # (applying a scenario replaces what the copy shares, and changes none of it)
+        config._pending = list(self._pending)
+        config.apply_scenario(scenario, get_scenario(scenario))
+        return config
+
     def apply_scenario(self, scenario: str, overrides: dict[str, Any]) -> None:
         """Apply scenario overrides, re-validating the merged config.
 

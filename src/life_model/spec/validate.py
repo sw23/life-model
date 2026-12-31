@@ -408,8 +408,8 @@ def validate_spec(
     """Validate a spec (a ``HouseholdSpec``, a dict, or JSON text); returns every finding.
 
     Raw data that fails the schema returns the schema errors (the semantic checks need a valid
-    spec). ``config`` supplies the state packs and Social Security ages (packaged defaults when
-    None). Warnings whose code is in ``meta.accepted_warnings`` are dropped unless
+    spec). ``config`` supplies the state packs, ages and limits (packaged defaults when None), with ``meta.scenario``
+    applied, as the run has them. Warnings whose code is in ``meta.accepted_warnings`` are dropped unless
     ``include_accepted``; the assumption warnings (:data:`ASSUMPTION_CODES`) are returned only with
     ``include_assumptions``. The last ``live_events`` of the events are those applied to a running model
     (:mod:`life_model.spec.live`): of the events of one day they fire last, in the order listed.
@@ -430,11 +430,13 @@ def validate_spec(
             )
         except ValidationError as error:
             return _schema_findings(error)
-    config = config or default_financial_config()
+    config, refused = _run_config(spec, config or default_financial_config())
     findings: list[Finding] = []
     findings += not_yet_supported_findings(spec)
     findings += fraction_percent_findings(spec)
     findings += _SpecChecker(spec, config, live_events).run()
+    if refused is not None and not any(f.path == "meta.scenario" for f in findings):
+        findings.append(Finding(ERROR, "meta.scenario", refused, "correct the scenario's file.", "invalid_scenario"))
     findings += _unknown_codes(spec, {f.code for f in findings})
     if not include_assumptions:
         findings = [f for f in findings if f.code not in ASSUMPTION_CODES]
@@ -442,6 +444,20 @@ def validate_spec(
         accepted = set(spec.meta.accepted_warnings or ())
         findings = [f for f in findings if not (f.level == WARNING and f.code in accepted)]
     return findings
+
+
+def _run_config(spec: s.HouseholdSpec, config: FinancialConfig) -> tuple[FinancialConfig, str | None]:
+    """The config a run of ``spec`` has: ``config`` with ``meta.scenario`` applied (a copy; the config of a model that is
+    built has it already), and why the scenario cannot be applied, if so. An unknown name leaves ``config`` as it is."""
+    scenario = spec.meta.scenario
+    if scenario is None or scenario == config.scenario:
+        return config, None
+    try:
+        return config.with_scenario(scenario), None
+    except (KeyError, FileNotFoundError):
+        return config, None  # life_model.api reports it
+    except ValueError as error:
+        return config, str(error)
 
 
 def _unknown_codes(spec: s.HouseholdSpec, found: set[str]) -> list[Finding]:
