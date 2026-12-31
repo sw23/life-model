@@ -2836,6 +2836,37 @@ class _SpecChecker:
                         "late_spouse_program",
                     )
 
+        self.check_final_returns()
+
+    def check_final_returns(self) -> None:
+        """The people whose last returns are still to be settled died in the first year before the start, and are nobody else's
+        id."""
+        seen = {person.id for person in self.spec.people}
+        for i, final in enumerate(self.spec.relationships.final_returns or ()):
+            path = f"relationships.final_returns[{i}]"
+            self.check_person_ref(final.settled_by, f"{path}.settled_by")
+            year, month = (int(part) for part in final.died.split("-"))
+            first = self.spec.meta.year_to_date_from or 1
+            if year != self.start or not first <= month < self.start_month or not blocks_of(self.spec):
+                self.error(
+                    f"{path}.died",
+                    f"a last return is settled in the year of the death, and {final.died} is not one of the months that the "
+                    f"household's year_to_date blocks cover before {self.start}-{self.start_month:02d}.",
+                    "leave the entry out; a spouse who died earlier is a relationships.widowed entry.",
+                    "final_return_not_of_the_year",
+                )
+            if final.person.id in seen:
+                self.error(f"{path}.person.id", f"duplicate person id {final.person.id!r}", "give another id.")
+            seen.add(final.person.id)
+        for i, final in enumerate(self.spec.relationships.final_returns or ()):
+            if final.spouse is not None and (final.spouse not in seen or final.spouse == final.person.id):
+                self.error(
+                    f"relationships.final_returns[{i}].spouse",
+                    f"unknown person {final.spouse!r}",
+                    "name a person of the household, or of another of the final_returns.",
+                    "unknown_reference",
+                )
+
     def check_marriage_month(self, marriage: Any, path: str) -> None:
         """Error on the ``month`` of a marriage without a year, or after the run's first month."""
         if marriage.month is None:

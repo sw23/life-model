@@ -1706,6 +1706,7 @@ class Person(LifeModelAgent):
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
         self.spouse_death_year = self.spouse_death_month = None
         self.late_spouse = None
+        self._widowed_year = None  # (what is over at the end of the year of a death is the widowhood)
         if link_spouse:
             # Merge the spouse's family into this person's family so the couple settles as a
             # single joint tax unit (otherwise each spouse could sit in a separate family and
@@ -2903,6 +2904,30 @@ class Person(LifeModelAgent):
                 **fx,
             )
         )
+
+    def died_before_the_run(self, month: "tuple[int, int]", survivor: "Person | None") -> None:
+        """Take this person out of a run that goes on with a year (:meth:`LifeModel.resume_year
+        <life_model.model.LifeModel.resume_year>`) in whose earlier ``month`` they died, as a death in the run does once the
+        estate has passed. Their last return is still to be settled, by whoever has them in :attr:`final_returns`. ``survivor``
+        was their spouse then."""
+        from ..model import month_index
+
+        self.is_deceased = True
+        self._death_month_index = month_index(*month)
+        self.main_homes.append((month, None))
+        if survivor is not None:
+            if survivor.spouse is None:
+                survivor.get_married(self, log_event=False)
+                survivor.spouse = None
+                survivor._widowed_year = month[0]
+                survivor.spouse_death_year, survivor.spouse_death_month = month
+                survivor.late_spouse = self
+            else:  # who has married again
+                self.spouse = survivor
+                for record in self._records():
+                    record.on_marriage(survivor)
+            survivor.deceased_spouse_this_year = self
+        self._remove_from_simulation()
 
     def _remove_from_simulation(self):
         """Remove the deceased and any now-empty owned agents from the model, and zero the

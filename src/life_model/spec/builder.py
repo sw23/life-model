@@ -1470,6 +1470,22 @@ class _Builder:
         head.get_married(spouse, log_event=log_event)
         self.build_stage("marriage", self.spec.person(head.spec_id), head, item=marriage, spouse=spouse)
 
+    def build_final_returns(self, finals: "list[s.FinalReturn]") -> None:
+        """The people who died earlier in a first year under way: they are built like those of the household, with the year's
+        figures, and leave it at once, in the order they died."""
+        late = {}
+        for final in finals:
+            alone = {"people": [final.person], "relationships": s.Relationships(), "events": []}
+            spec = self.spec.model_copy(update=alone)
+            built = BuiltHousehold(model=self.model, family=self.family, spec=spec, items=self.built.items)
+            person = late[final.person.id] = _Builder.resume(built, spec).run().people[final.person.id]
+            person.settled_by = self.person(final.settled_by)
+            person.settled_by.final_returns.append(person)
+        for final in sorted(finals, key=lambda one: one.died):
+            year, month = (int(part) for part in final.died.split("-"))
+            spouse = None if final.spouse is None else late.get(final.spouse) or self.person(final.spouse)
+            late[final.person.id].died_before_the_run((year, month), spouse)
+
     # --- driver ---
 
     def run(self) -> BuiltHousehold:
@@ -1585,6 +1601,7 @@ class _Builder:
                 # state, not an event of the run; another one of the start year is logged as that year's event.
                 now = marriage.year == self.model.start_year and marriage.month in (None, self.model.start_month)
                 self.marry(head, spouse, marriage, log_event=now)
+        self.build_final_returns(spec.relationships.final_returns or [])
         self.build_stage_for_all("household")
 
         life_events = ev.compile_events(self, timing)

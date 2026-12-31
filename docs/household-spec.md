@@ -1856,6 +1856,7 @@ Relationships between people.
 |---|---|---|---|---|---|
 | `marriages` | list[[Marriage](#marriage)] |  | [] |  | Marriages. |
 | `widowed` | list[[Widowed](#widowed)] (optional) |  | — |  | Spouses who died before the run. |
+| `final_returns` | list[[FinalReturn](#finalreturn)] (optional) |  | — |  | People who died in the first year before the start, whose returns are still to be settled. |
 
 ## Marriage
 
@@ -1880,6 +1881,17 @@ A marriage that ended with a spouse's death before the run (the spouse is not on
 | `birth_day` | integer (optional) |  | — | `LateSpouse.birth_day` | The late spouse's day of birth (1-31). |
 | `public_pensions` | list[one of: [SocialSecurity](#socialsecurity), [CanadaCPP](#canadacpp), [CanadaOAS](#canadaoas)] (optional) |  | — | `SocialSecurity.survivor_benefits` | The late spouse's own public pension, on whose record the survivor is paid: a social_security entry, as the person's own would be written, with the earnings_history to the death or a pia_override_monthly in the dollars of the year of the death, and the claim_age if the benefit had started. The survivor's own entry has their survivor_claim_age. |
 | `remarried_until` | string (optional) |  | — | `SurvivorBenefit.start_period` | The last month (YYYY-MM) of a later marriage made before 60 that has ended: the widow(er)'s benefit is not paid while such a marriage lasts. |
+
+## FinalReturn
+
+Somebody who died in the first year before the start, for a household that starts part-way through it: their last return is still to be settled in December, by whoever settles their estate.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `died` | string |  | **required** | `Person.death_period` | The month of the death (YYYY-MM). |
+| `settled_by` | string |  | **required** | `Person.final_returns` | Who settles the return: the surviving spouse, else the heir. |
+| `spouse` | string (optional) |  | — | `Person.deceased_spouse_this_year` | Their spouse at the death: one of the people, or somebody else in the list who died later in the year. In the U.S. the two file a joint return for the year. |
+| `person` | [Person](#person) |  | **required** |  | The person, with their year_to_date and tax_history. What they had is the heir's already, so they have no accounts, jobs or budget here; giving and healthcare hold what they gave and paid for care this year. |
 
 ## ForeignEarnedIncomeExclusion
 

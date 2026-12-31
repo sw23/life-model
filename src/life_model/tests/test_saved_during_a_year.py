@@ -95,6 +95,58 @@ class TestTheYearsLimits(SavedHouseholdCase):
         ira = next(a for a in saved[6].people[0].accounts if a.kind == "traditional_ira")
         self.assertAlmostEqual(ira.year_to_date.contributed, 3_750)  # half of 7,500
 
+    def test_plans_of_a_yearly_amount(self):
+        """A plan goes on with what is left of its yearly amount, as one up to the limit does."""
+        accounts = [
+            bank(150_000),
+            {"kind": "traditional_ira", "id": "ira", "balance": 1_000, "growth_pct": 5},
+            {"kind": "roth_ira", "id": "roth", "balance": 1_000, "growth_pct": 5},
+            {"kind": "hsa", "id": "hsa", "balance": 1_000, "growth_pct": 5},
+            {"kind": "401k", "id": "plan", "job": "job", "pretax_balance": 1_000, "growth_pct": 5},
+        ]
+        plans = [
+            {"account": "ira", "amount_annual": 2_400},
+            {"account": "roth", "max_out": True},
+            {"account": "hsa", "amount_annual": 3_000, "source": "payroll"},
+            {"account": "plan", "amount_annual": 9_000, "source": "payroll", "bucket": "roth"},
+        ]
+        john = person("John", "1984-06", accounts, jobs=[job(140_000)], contribution_plans=plans)
+        saved = self.assert_goes_on(household(john, end=2028), 5, 6, 7, 11)
+        given = {one.account: one.year_to_date for one in saved[6].people[0].contribution_plans}
+        self.assertAlmostEqual(given["ira"].contributed, 1_200)
+        self.assertAlmostEqual(given["roth"].contributed, 3_750)
+
+    def test_an_ira_with_after_tax_money(self):
+        """Form 8606 takes the whole year's distributions, conversions and nondeductible contributions together."""
+        accounts = [
+            bank(20_000),
+            {
+                "kind": "traditional_ira",
+                "id": "ira",
+                "balance": 300_000,
+                "nondeductible_basis": 60_000,
+                "growth_pct": 5,
+            },
+            {"kind": "roth_ira", "id": "roth", "balance": 1_000, "growth_pct": 5},
+            {
+                "kind": "401k",
+                "id": "plan",
+                "job": "job",
+                "pretax_balance": 5_000,
+                "pretax_contrib_pct": 5,
+                "growth_pct": 5,
+            },
+        ]
+        john = person("John", "1963-06", accounts, jobs=[job(160_000)], spend=210_000)
+        john |= {
+            "contribution_plans": [{"account": "ira", "amount_annual": 6_000}],
+            "roth_conversion": {"amount_annual": 9_000, "source": "ira", "target": "roth"},
+        }
+        saved = self.assert_goes_on(household(john, end=2027), 6, 11, 18)
+        block = next(one for one in saved[6].people[0].accounts if one.kind == "traditional_ira").year_to_date
+        self.assertEqual(block.basis_at_year_start, 60_000)
+        self.assertGreater(block.basis_recovered, 0)
+
     def test_deferrals_and_their_match(self):
         plan = {
             "kind": "401k",

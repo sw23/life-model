@@ -4069,13 +4069,36 @@ class Widowed(SpecModel):
         return self
 
 
+class FinalReturn(SpecModel):
+    """Somebody who died in the first year before the start, for a household that starts part-way through it: their last
+    return is still to be settled in December, by whoever settles their estate."""
+
+    died: YearMonth = spec_field(description="The month of the death (YYYY-MM).", core="Person.death_period")
+    settled_by: Identifier = spec_field(
+        description="Who settles the return: the surviving spouse, else the heir.", core="Person.final_returns"
+    )
+    spouse: Identifier | None = spec_field(
+        None,
+        description="Their spouse at the death: one of the people, or somebody else in the list who died later in the year. In "
+        "the U.S. the two file a joint return for the year.",
+        core="Person.deceased_spouse_this_year",
+    )
+    person: "Person" = spec_field(
+        description="The person, with their year_to_date and tax_history. What they had is the heir's already, so they have "
+        "no accounts, jobs or budget here; giving and healthcare hold what they gave and paid for care this year."
+    )
+
+
 class Relationships(SpecModel):
     """Relationships between people."""
 
-    _OMIT_WHEN_NONE = ("widowed",)
+    _OMIT_WHEN_NONE = ("widowed", "final_returns")
 
     marriages: list[Marriage] = spec_field(default_factory=list, description="Marriages.")
     widowed: list[Widowed] | None = spec_field(None, description="Spouses who died before the run.")
+    final_returns: list[FinalReturn] | None = spec_field(
+        None, description="People who died in the first year before the start, whose returns are still to be settled."
+    )
 
 
 # --- Events --------------------------------------------------------------------------------------
@@ -4907,6 +4930,7 @@ def _assemble() -> None:
         BuyHomeEvent,
         Person,
         Widowed,
+        FinalReturn,
         Relationships,
         MoveEvent,
         AddAccountEvent,

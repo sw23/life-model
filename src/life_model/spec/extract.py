@@ -145,6 +145,8 @@ class _Extractor:
         #: blocks): one that has begun, or was given them.
         self.year_under_way = model.month > 1 and (self.stepped or model.year_in_progress)
         self.person_ids: dict[int, str] = {}
+        #: Those of the people whose final returns are written, who are not among :attr:`person_ids`.
+        self.late_ids: set[str] = set()
         self.item_ids: dict[int, str] = {}
         #: The spec ids of the jobs written.
         self.written_jobs: set[str] = set()
@@ -341,14 +343,17 @@ class _Extractor:
         return person is not None and person.unique_id in self.person_ids
 
     def assign_person_ids(self, people) -> None:
-        used: set[str] = set()
         for person in people:
-            pid = getattr(person, "spec_id", None) or _slug(person.name)
-            base, n = pid, 2
-            while pid in used:
-                pid, n = f"{base}_{n}", n + 1
-            used.add(pid)
-            self.person_ids[person.unique_id] = pid
+            self.name_person(person)
+
+    def name_person(self, person) -> None:
+        """Give ``person`` a spec id that nobody else has: the one they were built from, else their name's."""
+        used = {*self.person_ids.values(), *self.late_ids}
+        pid = getattr(person, "spec_id", None) or _slug(person.name)
+        base, n = pid, 2
+        while pid in used:
+            pid, n = f"{base}_{n}", n + 1
+        self.person_ids[person.unique_id] = pid
 
     def item_id(self, agent, generated: str | None = None) -> str | None:
         """The agent's explicit spec id, else ``generated`` (registered for references)."""
@@ -670,7 +675,8 @@ class _Extractor:
             for item in items
             if getattr(item, "id", None) is not None
         }
-        for person in household.people:
+        late = [final.person for final in household.relationships.final_returns or ()]
+        for person in (*household.people, *late):
             for entry in (person.year_to_date.income if person.year_to_date is not None else None) or ():
                 if entry.item not in written:
                     entry.item = None
@@ -1673,7 +1679,30 @@ class _Extractor:
             if died[0] is not None and person.spouse is None and all((e.year, e.month) != died for e in entries):
                 entries.append(s.Widowed(person=self.pid(person), year=died[0], month=died[1]))
             widowed += sorted(entries, key=lambda entry: (entry.year, entry.month or 1))
-        return s.Relationships(marriages=marriages, widowed=widowed or None)
+        return s.Relationships(marriages=marriages, widowed=widowed or None, final_returns=self.final_returns(people))
+
+    def final_returns(self, people) -> "list[s.FinalReturn] | None":
+        """The people who died earlier in a year under way, whose last returns ``people`` settle."""
+        if not self.year_under_way:
+            return None
+        gone = ("accounts", "jobs", "debts", "housing", "insurance", "public_pensions", "children", "dependents")
+        found, ids = [], {person.unique_id: self.pid(person) for person in people}
+        settled = [(heir, person) for heir in people for person in heir.final_returns]
+        for heir, person in settled:
+            self.name_person(person)
+            born = person.birth_year * 12 + person.birth_month
+            nothing = {**{name: [] for name in gone}, "spending": None, "mortality": "immortal", "death_age": None}
+            nothing["age"] = (self.start * 12 + self.model.month - born) // 12
+            written = self.person(person).model_copy(update=nothing)
+            ids[person.unique_id] = self.person_ids.pop(person.unique_id)  # nothing else names them
+            self.late_ids.add(written.id)
+            died = person.death_period
+            found.append(s.FinalReturn(died=f"{died[0]}-{died[1]:02d}", settled_by=self.pid(heir), person=written))
+        for final, (_, person) in zip(found, settled, strict=True):
+            survivors = (*people, *(other for _, other in settled))
+            survivor = next((one for one in survivors if one.deceased_spouse_this_year is person), None)
+            final.spouse = None if survivor is None else ids[survivor.unique_id]
+        return found or None
 
     def prior_residence(self, person) -> "list[s.PriorResidence] | None":
         """Years lived in each country before the spec's start: the ones given, plus the years of the run so far."""

@@ -1,0 +1,75 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""A household saved later in the year of a death still has the last return of the person who died to settle in December
+(``relationships.final_returns``)."""
+
+import unittest
+
+from ..spec import HouseholdSpec
+from ..spec.validate import validate_spec
+from .saved_household_helpers import SavedHouseholdCase, bank, event, household, job, person
+
+GIFT = {"kind": "donation", "charity": "Community Food Bank", "amount_annual": 24_000}
+
+
+class TestALastReturn(SavedHouseholdCase):
+    def test_a_joint_return_with_the_survivor(self):
+        john = person("John", "1958-03", [bank(50_000)], jobs=[job(120_000)], retire=70, giving=[GIFT])
+        jane = person("Jane", "1960-05", spend=20_000)
+        spec = household(john, jane, married=True, end=2028, state="CA", events=[event("die", "john", 2026, 9)])
+        saved = self.assert_goes_on(spec, 8, 9, 11, 12)
+        self.assertIsNone(saved[8].relationships.final_returns)
+        self.assertIsNone(saved[12].relationships.final_returns)
+        (final,) = saved[9].relationships.final_returns
+        self.assertEqual((final.died, final.settled_by, final.spouse), ("2026-09", "jane", "jane"))
+        self.assertEqual((final.person.accounts, final.person.jobs), ([], []))
+        wages = sum(one.amount for one in final.person.year_to_date.income if one.type == "wages")
+        self.assertAlmostEqual(wages, 90_000)
+
+    def test_a_return_of_ones_own_that_an_heir_settles(self):
+        john = person("John", "1950-03", [bank(50_000)], jobs=[job(90_000)], retire=80)
+        jane = person("Jane", "1980-05", jobs=[job(40_000, id="other", company="Bargain Ben")])
+        saved = self.assert_goes_on(household(john, jane, end=2028, events=[event("die", "john", 2026, 9)]), 9, 11)
+        self.assertIsNone(saved[9].relationships.final_returns[0].spouse)
+
+    def test_a_survivor_who_marries_again_in_the_year(self):
+        john = person("John", "1958-03", [bank(50_000)], jobs=[job(120_000)], retire=70)
+        jane, morgan = person("Jane", "1960-05", spend=20_000), person("Morgan", "1961-05")
+        events = [event("die", "john", 2026, 3), event("marry", "jane", 2026, 7, spouse="morgan")]
+        spec = household(john, jane, morgan, married=True, end=2028, events=events)
+        self.assert_goes_on(spec, 5, 8, 11)
+        # From the year after the death, the new couple files jointly and pays each budget once: 20,000 and 30,000.
+        model, _ = self.saves(spec)
+        frame = model.result().model_frame.set_index("Year")
+        self.assertAlmostEqual(frame.at[2027, "Spending"], 50_000)
+        self.assertEqual(
+            [one.filing_status for one in model.tax_returns.values() if one.year == 2027], ["MARRIED_FILING_JOINTLY"]
+        )
+
+    def test_two_deaths_in_one_year(self):
+        john = person("John", "1950-03", [bank(50_000)], jobs=[job(90_000)], retire=80)
+        jane = person("Jane", "1951-05", jobs=[job(60_000, id="other", company="Bargain Ben")], retire=80)
+        morgan = person("Morgan", "1981-05")
+        events = [event("die", "john", 2026, 3), event("die", "jane", 2026, 8)]
+        saved = self.assert_goes_on(household(john, jane, morgan, married=True, end=2028, events=events), 5, 9, 11)
+        found = [(one.person.id, one.spouse) for one in saved[9].relationships.final_returns]
+        self.assertEqual(found, [("jane", None), ("john", "jane")])
+
+    def test_a_death_of_another_year_is_refused(self):
+        jane = person("Jane", "1960-05") | {"year_to_date": {}, "age": 66}
+        john = person("John", "1958-03") | {"accounts": []}
+        spec = household(jane, end=2028)
+        spec["meta"]["start"] = "2026-07"
+        for died, refused in (("2026-05", False), ("2026-07", True), ("2025-12", True)):
+            with self.subTest(died=died):
+                final = {"died": died, "settled_by": "jane", "person": john}
+                spec["relationships"] = {"final_returns": [final]}
+                found = {one.code for one in validate_spec(HouseholdSpec.model_validate(spec))}
+                self.assertEqual("final_return_not_of_the_year" in found, refused)
+
+
+if __name__ == "__main__":
+    unittest.main()

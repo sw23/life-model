@@ -95,7 +95,7 @@ class SavedHouseholdCase(unittest.TestCase):
 
 def _seen(model: Any) -> tuple[Any, Any, dict]:
     result = model.result()
-    names = {p.unique_id: p.name for p in model.household.people.values()}
+    names = {p.unique_id: p.name for p in (*model.household.people.values(), *model.deceased_people)}
     returns = {
         (system, year, names.get(unit, str(unit))): result.tax_returns.result((system, year, unit))
         for system, year, unit in result.tax_returns.system_keys()
