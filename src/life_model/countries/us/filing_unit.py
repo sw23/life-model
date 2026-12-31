@@ -45,7 +45,6 @@ from .income_rules import (
     federal_deductions_by_month,
     ledger_benefit_test_income,
     ledger_fica_wages,
-    ledger_ira_deduction,
     ledger_ordinary_taxable,
     ledger_preferential_income,
     ledger_retirement_income,
@@ -1564,20 +1563,17 @@ class USFilingUnit:
 
     def _post_contributions_to_come(self) -> None:
         """Post the deductions of a projected year that depend on the whole of it: half the self-employment tax, student
-        loan interest, and those for IRA and HSA contributions, made and to come (:func:`_deductions_to_come`), as far as
-        the year's income allows them."""
+        loan interest, and those for IRA and HSA contributions, made and to come (:func:`_deductions_to_come`). The income
+        limit of the IRA deduction applies to the two together."""
         to_come = {
             source: [(m, amount) for m in self.members if (amount := _deductions_to_come(m, source)) > 0]
             for source in _CONTRIBUTION_DEDUCTIONS
         }
-        for member, amount in to_come["hsa_deduction"]:
-            add_deduction(member.income, amount, source="hsa_deduction")
-        made = {member.unique_id: ledger_ira_deduction(member.income) for member in self.members}
-        refigure_income_limited_deductions(self, settled=True)
-        for member, amount in to_come["ira_deduction"]:
-            # An income that does not allow all of what has been contributed allows none of the rest.
-            if ledger_ira_deduction(member.income) >= made[member.unique_id] - _LEAST_SAVING:
-                add_deduction(member.income, amount, source="ira_deduction")
+        for source, deductions in to_come.items():
+            for member, amount in deductions:
+                add_deduction(member.income, amount, source=source)
+        ira = {member.unique_id: amount for member, amount in to_come["ira_deduction"]}
+        refigure_income_limited_deductions(self, settled=True, ira_to_come=ira)
 
     def projected_tax_for_estimates(self, *, refresh_ledger: bool = False) -> float:
         """Form 2210's tax on :meth:`projected_taxes` (a pure read unless ``refresh_ledger``)."""

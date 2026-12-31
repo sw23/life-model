@@ -115,6 +115,18 @@ class TestContributions(_Installments):
         person.model.run()
         self.assertEqual(self.assert_even(person).adjustments.get("ira_deduction", 0.0), 0)
 
+    def test_a_monthly_plan_that_the_income_partly_allows(self):
+        """The plan's whole year is held to the income limit (IRC §219(g)(2)), not only what has been paid so far."""
+        person = _owner(20_000)
+        job = Job(person, company="Co", role="R", salary=Salary(person.model, base_annual=72_000, raise_pct=0))
+        Job401kAccount(job=job, pretax_contrib_pct=5)
+        ira = TraditionalIRA(person, balance=0, growth_pct=0)
+        person.add_contribution_plan(ContributionPlan(ira, amount_annual=7_200))
+        person.model.run()
+        # Self-employment tax of 2,825.91, so a MAGI of 72,000 - 3,600 + 20,000 - 1,412.96 = 86,987.04. In 2026 the range is
+        # 81,000 to 91,000 and the limit 7,500: 7,500 x 4,012.96 / 10,000 = 3,009.72, rounded up to 3,010.
+        self.assertAlmostEqual(self.assert_even(person).adjustments["ira_deduction"], 3_010, places=2)
+
 
 class TestCapitalLosses(_Installments):
     def _with_gain(self, amount: float, carried: float = 0.0) -> Person:
