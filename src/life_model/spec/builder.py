@@ -1520,6 +1520,7 @@ class _Builder:
                 currency=sold.currency,
             ),
         )
+        home.spec_id = sold.id
         if sold.main:
             home.rank = min(one.rank for one in person.homes) - 1
         home.resume_year({"property_tax_paid": sold.property_tax_paid or 0.0})

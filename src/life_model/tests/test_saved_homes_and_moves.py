@@ -8,6 +8,7 @@ person lived earlier in it, and what education credits and returned contribution
 
 import unittest
 
+from ..spec import build_model
 from .saved_household_helpers import SavedHouseholdCase, bank, event, household, job, person
 
 HOUSE = {
@@ -98,6 +99,17 @@ class TestHomes(SavedHouseholdCase):
         )
         saved = self.assert_goes_on(spec, 5, 9, 11)
         self.assertEqual(saved[9].people[0].year_to_date.us.main_homes_sold, ["house"])
+
+    def test_a_main_home_sold_with_no_gain_that_is_taxed(self):
+        """The home keeps its id when the household is saved again: no income names it."""
+        home = {**HOUSE, "mortgage": None}
+        spec = household(self.owner(home), end=2027, events=[event("sell_home", "john", 2026, 2, home="house")])
+        _, saved = self.saves(spec, 3)
+        _, again = self.saves(saved[3].model_dump(mode="json", by_alias=True), 4)
+        so_far = again[4].people[0].year_to_date
+        self.assertEqual([sold.id for sold in so_far.homes_sold], ["house"])
+        self.assertEqual(so_far.us.main_homes_sold, ["house"])
+        build_model(again[4])
 
 
 class TestAMove(SavedHouseholdCase):
