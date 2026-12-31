@@ -72,7 +72,9 @@ __all__ = [
     "gst_payments",
     "housing_paid",
     "ontario_child_benefit",
+    "property_credit",
     "refigure",
+    "sales_tax_credit",
     "trillium_amount",
     "trillium_payments",
 ]
@@ -184,13 +186,25 @@ def trillium_amount(
 ) -> float:
     """The Ontario Trillium Benefit a year, before the rules on small amounts: the sales tax credit, and the energy and
     property tax credit on what the family ``paid`` for its homes."""
+    sales = sales_tax_credit(adults, children, senior, income, law)
+    return sales + property_credit(adults, children, senior, income, paid, law)
+
+
+def sales_tax_credit(adults: int, children: int, senior: bool, income: float, law: CAOntarioBenefitsYear) -> float:
+    """The Ontario sales tax credit a year, for each adult and child."""
     family = adults > 1 or children > 0
     threshold = law.sales_tax_credit_threshold
     if family:
         threshold = law.sales_tax_credit_senior_family_threshold if senior else law.sales_tax_credit_family_threshold
     over = max(0.0, income - threshold)
-    sales = max(0.0, (adults + children) * law.sales_tax_credit - pct(law.sales_tax_credit_reduction_pct) * over)
+    return max(0.0, (adults + children) * law.sales_tax_credit - pct(law.sales_tax_credit_reduction_pct) * over)
 
+
+def property_credit(
+    adults: int, children: int, senior: bool, income: float, paid: HousingPaid, law: CAOntarioBenefitsYear
+) -> float:
+    """The Ontario energy and property tax credit a year, on what the family ``paid`` for its homes."""
+    family = adults > 1 or children > 0
     cost = paid.property_tax + pct(law.rent_pct) * paid.rent
     maximum = law.senior_property_tax_max if senior else law.property_tax_max
     flat = law.senior_property_tax_flat if senior else law.property_tax_flat
@@ -200,7 +214,7 @@ def trillium_amount(
     else:
         threshold = law.property_credit_family_threshold if senior or family else law.property_credit_threshold
     over = max(0.0, income - threshold)
-    return sales + max(0.0, credit - pct(law.property_credit_reduction_pct) * over)
+    return max(0.0, credit - pct(law.property_credit_reduction_pct) * over)
 
 
 # --------------------------------------------------------------------------------------------------
@@ -286,8 +300,13 @@ def trillium_payments(family: Family, base_year: int, first: "tuple[int, int] | 
     months = benefit_year_months(base_year)
 
     def entitled(of: Family, when: tuple[int, int]) -> float:
-        children = len(of.under(law.child_age, when))
-        return trillium_amount(len(of.adults), children, senior, income, paid, law) / _MONTHS
+        adults, children = len(of.adults), len(of.under(law.child_age, when))
+        year = 0.0
+        if _has_credit(of, when, law.sales_tax_credit_adult_age):
+            year += sales_tax_credit(adults, children, senior, income, law)
+        if _has_credit(of, when, law.property_credit_adult_age):
+            year += property_credit(adults, children, senior, income, paid, law)
+        return year / _MONTHS
 
     total = sum(entitled(family, when) for when in months)
     if total <= law.least_payment:
@@ -301,6 +320,13 @@ def trillium_payments(family: Family, base_year: int, first: "tuple[int, int] | 
         return year <= law.single_payment_max
 
     return _pay(TRILLIUM, monthly, months, small, family, family.adults[0], base_year, first)
+
+
+def _has_credit(family: Family, when: tuple[int, int], adult_age: int) -> bool:
+    """Whether ``family`` has a credit of Ontario's for the month ``when``: a couple, a parent (of a child of any age) or somebody
+    who has reached ``adult_age`` when the month begins."""
+    parent = any(age_at_start(child, when) >= 0 for child in family.children)
+    return not family.single or parent or age_at_start(family.adults[0], when) >= adult_age
 
 
 def _pay(

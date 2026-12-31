@@ -7,13 +7,14 @@
 (Schedule 8), and the income tax a payer withholds (the CRA's T4127 formulas, option 1).
 
 * :func:`contributions_on`: CPP (base and first additional), CPP2 and EI on one payment, after what the same employer
-  paid and withheld earlier in the year. The basic exemption is a twelfth a month.
+  paid and withheld earlier in the year. The basic exemption is a twelfth a month, on all that the employer pays the
+  person in the month: two positions at one employer share it, as they share the yearly maximums.
 * :func:`settle_contributions`: the year's contributions as the return sees them: an employee's over-contribution (two
   employers, or an exemption not used in full) is refunded, and a self-employed person pays both halves.
 * :func:`paycheque_tax`, :func:`pension_tax` and :func:`lump_sum_tax`: the withholding. A periodic payment is taxed as a
   twelfth of the tax on twelve of them, with the credits Form TD1 lets the payee claim from their own age and income (no
-  spouse amount, no low-income credit); a bonus, at the tax it adds to the year's. The CPP and EI credited are never less
-  than the employer has withheld.
+  spouse amount, no low-income credit), at one payer (:mod:`~life_model.countries.ca.td1`); a bonus, at the tax it adds
+  to the year's. The CPP and EI credited are never less than the employer has withheld.
 """
 
 from dataclasses import dataclass, replace
@@ -40,6 +41,8 @@ __all__ = [
 ]
 
 MONTHS = 12
+#: A refund of less than this is the rounding of the arithmetic.
+_HALF_CENT = 0.005
 #: The names of the contributions withheld from pay.
 CPP, CPP2, EI = "cpp", "cpp2", "ei"
 
@@ -48,12 +51,16 @@ CPP, CPP2, EI = "cpp", "cpp2", "ei"
 class PaidEarlier:
     """What an employer paid and withheld on earlier in the year."""
 
-    #: Pensionable and insurable wages.
+    #: The wages contributions are figured on, all of them insurable.
     wages: float = 0.0
     #: The wages CPP was withheld on (after the exemption).
     cpp_wages: float = 0.0
     #: Whether this month's share of the exemption is already used (a payment beside the month's paycheque).
     exemption_used: bool = False
+    #: The part of ``wages`` paid earlier in this month, which the month's share of the exemption was used on.
+    month_wages: float = 0.0
+    #: The part of ``wages`` paid in months CPP applies to (T4127, factor PIYTD); None: all of them.
+    pensionable_wages: float | None = None
 
 
 @dataclass(frozen=True)
@@ -98,11 +105,12 @@ def contributions_on(
     before = earlier.wages
     cpp_wages = cpp2_wages = 0.0
     if pensionable and wages > 0:
-        exemption = 0.0 if earlier.exemption_used else law.cpp_basic_exemption / MONTHS
+        exemption = 0.0 if earlier.exemption_used else max(0.0, law.cpp_basic_exemption / MONTHS - earlier.month_wages)
         room = (law.cpp_ympe - law.cpp_basic_exemption) * share - earlier.cpp_wages
         cpp_wages = min(max(0.0, wages - exemption), max(0.0, room))
         low, high = law.cpp_ympe * share, law.cpp2_yampe * share
-        cpp2_wages = max(0.0, min(before + wages, high) - max(before, low))
+        so_far = before if earlier.pensionable_wages is None else earlier.pensionable_wages
+        cpp2_wages = max(0.0, min(so_far + wages, high) - max(so_far, low))
     ei_wages = max(0.0, min(before + wages, law.ei_max_insurable_earnings) - before) if wages > 0 else 0.0
     return Contributions(
         cpp_wages=cpp_wages,
@@ -145,10 +153,15 @@ def settle_contributions(
     profit: float,
     law: CAPayrollYear,
     months: int = MONTHS,
+    insurable: float | None = None,
+    profit_share: float = 1.0,
 ) -> ReturnContributions:
-    """Schedule 8 and the EI overpayment: ``slips`` are each employer's pensionable (and insurable) wages for the year,
-    ``cpp``, ``cpp2`` and ``ei`` what was withheld, and ``profit`` the net business income. For a year CPP applies to in
-    part (``months``), the wages and profit are prorated. EI premiums on small earnings are refunded (Form T2204)."""
+    """Schedule 8 and the EI overpayment: ``slips`` are each employer's pensionable wages (box 26: those paid in a month CPP
+    applies to) and ``insurable`` the year's insurable wages (the slips' by default), ``cpp``, ``cpp2`` and ``ei`` what was
+    withheld, and ``profit`` the net business income. For a year CPP applies to in part (``months``), the maximums and the
+    exemption are prorated (Schedule 8, Part 2), and the wages are not. ``profit_share`` is the part of ``profit`` that
+    counts: it is prorated for the ages CPP starts and ends at, not for a death (Parts 4 and 5, notes 1 and 2). EI premiums on
+    small earnings are refunded (Form T2204)."""
     share = months / MONTHS
     ympe, yampe = law.cpp_ympe * share, law.cpp2_yampe * share
     exemption = law.cpp_basic_exemption * share
@@ -157,16 +170,16 @@ def settle_contributions(
     both = base_rate + additional_rate
 
     # Part 3: employment
-    pensionable = min(yampe, sum(min(slip, law.cpp2_yampe) for slip in slips) * share)
+    pensionable = min(yampe, sum(min(slip, law.cpp2_yampe) for slip in slips))
     second_wages = max(0.0, pensionable - ympe)
     wages = max(0.0, pensionable - second_wages - exemption)
     required = (wages * base_rate, wages * additional_rate, second_wages * second_rate)
     actual = (cpp * base_rate / both, cpp * additional_rate / both, cpp2)
-    refund = max(0.0, sum(actual) - sum(required))
+    refund = _owed_back(sum(actual) - sum(required))
     base, additional, second = required if refund else actual
 
     # Part 5 (Part 4 when there is no employment): self-employment, on the earnings employment left
-    earned = max(0.0, profit) * share
+    earned = max(0.0, profit) * profit_share
     unused_exemption = max(0.0, exemption - pensionable)
     ceiling = ympe - exemption
     first_wages = min(earned, max(0.0, ceiling - (base + additional) / both))
@@ -178,10 +191,10 @@ def settle_contributions(
     own_base = 2 * base_rate * first_wages
     own_enhanced = 2 * additional_rate * first_wages + 2 * second_rate * own_second
 
-    insurable = min(law.ei_max_insurable_earnings, sum(slips))
-    ei_required = insurable * pct(law.ei_employee_rate_pct)
+    insured = min(law.ei_max_insurable_earnings, sum(slips) if insurable is None else insurable)
+    ei_required = insured * pct(law.ei_employee_rate_pct)
     # Form T2204: what is above the required premium, or above the earnings over the refund level if that is more.
-    ei_refund = min(ei, max(0.0, ei - ei_required, ei - max(0.0, insurable - law.ei_refund_earnings)))
+    ei_refund = min(ei, _owed_back(max(ei - ei_required, ei - max(0.0, insured - law.ei_refund_earnings))))
     return ReturnContributions(
         cpp_credit_base=base,
         ei_credit_base=ei - ei_refund,
@@ -192,6 +205,11 @@ def settle_contributions(
         self_employed_credit_base=own_base / 2,
         self_employed_deduction=own_base / 2 + own_enhanced,
     )
+
+
+def _owed_back(over: float) -> float:
+    """What comes back of contributions that are ``over`` the required ones by so much (negative: under them)."""
+    return over if over >= _HALF_CENT else 0.0
 
 
 # --------------------------------------------------------------------------------------------------
