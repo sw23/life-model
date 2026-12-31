@@ -111,7 +111,7 @@ def us_frame_columns() -> tuple:
         money(
             "stat_ss_income",
             "SS Income",
-            "Social Security benefits received in the year.",
+            "Social Security benefits received in the year, less those an estate paid back.",
             after="Interest Paid",
             flow=True,
             default=True,

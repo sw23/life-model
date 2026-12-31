@@ -1339,7 +1339,7 @@ class SocialSecurity(LifeModelAgent):
         due, self.withholding_due = self.withholding_due, 0.0
         unpaid = person.deduct_from_bank_accounts(
             due,
-            kind=FlowKind.BENEFIT,
+            kind=FlowKind.BENEFIT_REPAID,
             sink="Social Security",
             cause="benefits overpaid before the death",
             currency="USD",
@@ -1349,7 +1349,7 @@ class SocialSecurity(LifeModelAgent):
             # The year's benefits are those received less those repaid, at least nothing (IRC §86(d)(2)(A)).
             off = min(repaid, max(0.0, ledger_social_security_benefits(person.income)))
             person.income.repay_social_security(off, currency="USD", source_country="US")
-            person.stat_ss_income = snap_money(person.stat_ss_income - repaid)
+            person.stat_ss_income = snap_money(person.stat_ss_income - off)
             money = self.model.format_money(repaid)
             self.model.event_log.add(Event(f"{person.name}'s estate repaid {money} of Social Security benefits"))
 

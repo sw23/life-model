@@ -799,7 +799,7 @@ def _information_return_simulated(sim: _Year, item, r: "TaxReturn | None") -> di
         repaid = sum(
             e.amount
             for e in sim.entries()
-            if e.kind == FlowKind.BENEFIT.value
+            if e.kind == FlowKind.BENEFIT_REPAID.value
             and e.sink == "Social Security"
             and (person is None or e.agent_id == person.unique_id)
         )

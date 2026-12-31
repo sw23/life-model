@@ -15,6 +15,7 @@ fixture run's own (``earnings_test_exempt_amounts``)."""
 
 import unittest
 
+import life_model
 from life_model.countries.us.agents.social_security import earnings_test_exempt_amounts
 from life_model.tests.test_social_security_marriage import FRA_1957, _built, _checks
 from life_model.tests.test_survivor_benefits import _death, _person
@@ -74,7 +75,7 @@ class TestDeathOfAWorker(unittest.TestCase):
     def test_the_estate_repays_what_no_surviving_spouse_can(self):
         model, result = self._run(self._survivor(pia=1000), death=(2027, 6), end_year=2028, marriages=())
         ledger = result.ledger
-        repaid = ledger[(ledger["kind"].astype(str) == "benefit") & (ledger["to_name"].isna())]
+        repaid = ledger[ledger["kind"].astype(str) == "benefit_repaid"]
         self.assertEqual([(y, m) for y, m in zip(repaid["year"], repaid["month"])], [(2027, 6)])
         self.assertEqual(sum(repaid["amount"]), min(6 * 2250, self._excess(model, sum(self._wages(result, 2027)))))
         # The last return has the year's benefits less the repayment (IRC §86(d)(2)(A)), at least nothing.
@@ -82,6 +83,41 @@ class TestDeathOfAWorker(unittest.TestCase):
         last = [r for (year, _), r in result.tax_returns.items() if year == 2027 and r.wages > 0]
         self.assertEqual((last[0].social_security_gross, last[0].social_security_taxable), (0, 0))
         self.assertEqual(checks["b", 2028, 1], 1000)
+
+    def test_a_repayment_is_not_a_benefit(self):
+        # Of 2027 Alex was paid nothing (all withheld) and Blake 12,000: the repayment concerns the benefits of 2026.
+        model, result = self._run(self._survivor(pia=1000), death=(2027, 6), end_year=2028, marriages=())
+        ledger = result.ledger
+        benefits = ledger[(ledger["kind"].astype(str) == "benefit") & (ledger["year"] == 2027)]
+        self.assertEqual((benefits["amount"].sum(), benefits["to_name"].isna().any()), (12_000, False))
+        income = dict(zip(result.model_frame["Year"], result.model_frame["SS Income"]))
+        self.assertEqual(income[2027], 12_000)
+        returns = [r.social_security_gross for (year, _), r in result.tax_returns.items() if year == 2027]
+        self.assertEqual(sum(returns), income[2027])
+        repaid = min(6 * 2250, self._excess(model, sum(self._wages(result, 2027))))
+        text = life_model.explain(result, 2027)
+        self.assertIn(f"- benefit repaid: Social Security: ${repaid:,.0f}", text)
+        self.assertNotIn("- benefit: ", text)
+
+    def test_social_security_income_is_never_negative(self):
+        # Alex, alone, dies in January 2028: the year's benefits are 0, and all of the excess of 2027 is repaid.
+        _, result = self._run(death=(2028, 1), marriages=())
+        self.assertTrue((result.ledger["kind"].astype(str) == "benefit_repaid").any())
+        self.assertGreaterEqual(result.model_frame["SS Income"].min(), 0)
+
+    def test_a_repayment_within_the_years_benefits_lowers_them(self):
+        # Alex claims in July 2026, earns 40,000 a year and dies in December 2026.
+        _, result = self._run(death=(2026, 12), job=40_000, marriages=(), end_year=2027)
+        ledger = result.ledger
+        kind = ledger["kind"].astype(str)
+        received, repaid = (ledger[kind == name]["amount"].sum() for name in ("benefit", "benefit_repaid"))
+        self.assertGreater(repaid, 0)
+        self.assertGreater(received, repaid)
+        self.assertAlmostEqual(result.model_frame["SS Income"].iloc[0], received - repaid)
+
+    def test_no_other_household_has_the_kind(self):
+        _, result = self._run(self._survivor(), death=(2027, 6), end_year=2028)
+        self.assertNotIn("benefit_repaid", set(result.ledger["kind"].astype(str)))
 
 
 if __name__ == "__main__":

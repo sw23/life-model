@@ -48,7 +48,7 @@ involves no country (no people) carries every country's columns. The data collec
 | RMDs | `stat_required_min_distrib` | STATS | Job401kAccount, RegisteredAccount, TraditionalIRA | sum | yes | yes |  | Required minimum distributions taken in the year. |
 | Housing | `stat_housing_costs` | STATS | Person | sum | yes | yes |  | Mortgage payments, home expenses and rent paid in the year. |
 | Interest Paid | `stat_interest_paid` | STATS | Person | sum | yes | yes |  | Interest charged on mortgages, loans and carried debt. |
-| SS Income | `stat_ss_income` |  | Person | sum | yes | yes | US | Social Security benefits received in the year. |
+| SS Income | `stat_ss_income` |  | Person | sum | yes | yes | US | Social Security benefits received in the year, less those an estate paid back. |
 | Charity | `stat_charitable_donations` | STATS | Donation, DonorAdvisedFund | sum | yes | yes |  | Charitable donations (direct and DAF grants) in the year. |
 | Federal Taxes | `stat_taxes_paid_federal` |  | Person | sum | yes | yes | US | Federal income tax, including penalties. |
 | State Taxes | `stat_taxes_paid_state` |  | Person | sum | yes | yes | US | State income tax. |
@@ -310,6 +310,7 @@ deferrals, withholding and premiums post there; the take-home moves on converted
 | `debt_service` | Loan payments and the interest charged on debt. |
 | `premium` | Insurance premiums (and whole-life cash value credited from them), and an annuity's value when it is annuitized for life. |
 | `benefit` | Social Security, pensions, insurance payouts, debt relief. |
+| `benefit_repaid` | Benefits paid back to their program: what somebody who died had been overpaid, from the estate. |
 | `transfer` | Money moved between household accounts. |
 | `gift` | Charity, trust funding, and gifts received. |
 | `inheritance` | Assets passing at a death. |
