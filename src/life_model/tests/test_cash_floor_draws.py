@@ -105,7 +105,7 @@ class TestADrawForAnEstateTax(unittest.TestCase):
 
     def test_a_sale_of_more_than_the_tax_is_reported(self):
         raise_cash = PaymentUnit._raise_cash
-        too_much = lambda unit, source, amount: raise_cash(unit, source, amount + 500)
+        too_much = lambda unit, source, amount, **how: raise_cash(unit, source, amount + 500, **how)
         found = _violations_of(self._heir(), mock.patch.object(PaymentUnit, "_raise_cash", too_much))
         self.assertEqual([(v.year, v.month) for v in found], [(2026, 12)])
         self.assertAlmostEqual(found[0].amount, 500, places=2)

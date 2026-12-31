@@ -197,6 +197,11 @@ class FixedIncomeHolding(FinancialAccount):
     # --- helpers ---
 
     @property
+    def stated_rate_pct(self) -> float:
+        """The holding's rate (its CD rate, coupon, fixed rate or distribution yield), percent."""
+        return self.rate_pct
+
+    @property
     def months_held(self) -> int:
         return month_index(self.model.year, self.model.month) - month_index(*self.purchased)
 

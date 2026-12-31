@@ -108,13 +108,25 @@ match looks harmless, ask the owner.
   from the treatments of every system taxing its owner, the most-taxed winning (`account/classes.py`; the U.S. 59.5
   rule is the Roth treatment's `roth_qualified`). Within a class each member's accounts are drawn by their kinds'
   `draw_rank` (`class_draws`, from each account type's `waterfall_draws`; unranked kinds after the ranked ones), and
-  the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats; optional household-wide
+  the U.S. ranks give the engine's historical order, so a new rank or step changes U.S. floats. A person's like accounts
+  (two IRAs, two cards) go by registry order: the canonical order for a spec-built model, else the stable order the first
+  month puts them in (`ModelRegistries.put_in_order`: `account/draw_order.py`, lowest rate first, then name, balance and the
+  other terms). Build order still decides two things: which one money without a named destination goes to
+  (`PersonRegistry.first`), and which of two that are alike in every term is drawn first, which matters when something
+  names one of them (a contribution plan, a savings policy). Optional household-wide
   `withdrawal_floors` cap waterfall draws per non-bank source (`"tax_free"`/`"roth"` covers both tax-free steps) while
   leaving RMDs, HSA medical reimbursements, Roth conversions, contribution plans and explicit events
-  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). In December, payment units whose sale can book a
-  gain on another unit's return (the title holders of a joint brokerage account) settle first
-  (`PaymentUnit.in_settlement_order`). Settlement is order-independent:
-  `tests/test_construction_order.py` builds households in shuffled construction orders and requires
+  unaffected. An unpaid gap becomes debt (`shortfall_debt` events). Payment units that can use the same account
+  (a couple who pay separately, with a joint bank or brokerage account or reserve) take the waterfall's steps together
+  (`people/shared_settlement.py`): before each step a joint account is divided by what each still needs beyond their own
+  money, so neither borrows or draws an IRA while there is money in it, and in December their sales are sized together,
+  because each books half of a joint account's gain on the other's return (spouses who pay separately always raise
+  December's cash before either return is figured, since a return may go by the income of both). `Person.cash` (money of somebody without a
+  bank account) is among their `usable_bank_accounts` as a `Cash` (`account/cash.py`), so whatever pays from a person's
+  banks (bills, taxes, contribution plans, sweeps, gifts, premiums) pays from it: go by that list or
+  `deduct_from_bank_accounts`, not by `bank_accounts`. Settlement is order-independent:
+  `tests/test_construction_order.py`, `tests/test_like_accounts_order.py` and
+  `tests/test_couples_who_pay_separately.py` build households in shuffled construction orders and require
   identical frames.
 - **The federal return.** `USFilingUnit.get_income_taxes_due` computes the return the
   waterfall sizes against; the return-level rules live in `countries/us/tax/`: `household.py` (deduction choice
