@@ -53,6 +53,12 @@ words and the repo's own vocabulary quiet without a word list. Its limit: a priv
 also an ordinary word in this repo (a surname like ``Bond``, an employer like ``Target``) is not
 reported, and neither is one that has already leaked into that many other committed files.
 Under ``--all-tracked`` an ordinary word that occurs in only a few tracked files can be reported.
+
+Only newly added values are reported, except under ``--all-tracked``: a token that the version of the
+same file at HEAD already contains is skipped, so a word that happens to match does not block every
+later change to that file. A file that was moved or renamed counts as new. So a private value that was
+committed anyway is not reported again; ``--all-tracked`` finds it.
+
 A token can also be declared not private by listing the value in ``.leak-check-allow`` inside the
 private directory (one value per line, ``#`` comments); that file stays private with the rest.
 
@@ -515,7 +521,7 @@ def run(args: argparse.Namespace) -> int:
     if not raw_findings:
         return 0
 
-    # Common tokens: those found in enough other tracked files at HEAD.
+    # The tracked files at HEAD that hold each token: enough of them make it common.
     holders: dict[tuple, set[str]] = defaultdict(set)
     if root is not None:
         corpus_matcher = Matcher({token for _, token, _, _ in raw_findings})
@@ -529,6 +535,8 @@ def run(args: argparse.Namespace) -> int:
     at: dict[tuple[str, int, int], tuple] = {}
     for path, token, line, column in raw_findings:
         if len(holders[token] - {path}) >= args.common_min_files:
+            continue
+        if path in holders[token] and not args.all_tracked:  # already committed in this file
             continue
         where = (path, line, column)
         if where not in at or len(token[1]) > len(at[where][1]):

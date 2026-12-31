@@ -23,7 +23,7 @@ repos:
       - id: nbstripout
         files: \.ipynb$
 
-  # Fails when a staged file contains a distinctive value from the git-ignored my-models/ directory,
+  # Fails when a commit adds a distinctive value from the git-ignored my-models/ directory to a file,
   # never printing the value. Standard library only; a no-op where my-models/ does not exist.
   - repo: local
     hooks:

@@ -297,6 +297,52 @@ class ExplicitFilesTest(_Fixture):
         self.assertEqual(code, 1, output)
 
 
+class AlreadyCommittedValueTest(_Fixture):
+    """A value that the committed version of a file already has does not block a later change to it."""
+
+    def test_a_change_elsewhere_in_the_file_passes(self):
+        self.stage("docs/once.md", "A new first line.\nThistlewood appears in one tracked file only.\n")
+        for args in ((), ("docs/once.md",)):
+            with self.subTest(args=args):
+                code, output = self.run_check(*args)
+                self.assertEqual(code, 0, output)
+
+    def test_a_value_added_to_the_file_is_reported_alone(self):
+        self.stage("docs/once.md", "Thistlewood appears in one tracked file only.\nOwed: 98,765.43\n")
+        for args in ((), ("docs/once.md",)):
+            with self.subTest(args=args):
+                code, output = self.run_check(*args)
+                self.assertEqual(code, 1, output)
+                (line,) = self.findings(output)
+                self.assertTrue(line.startswith("docs/once.md:2:7: matches a private number"), line)
+
+    def test_a_longer_value_around_a_committed_one_is_reported(self):
+        self.stage("docs/once.md", "4821 Thistlewood Lane\n")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+
+    def test_a_value_committed_in_another_file_is_still_new_here(self):
+        self.stage("docs/a.md", "Household notes, with Thistlewood added.\n")
+        code, output = self.run_check()
+        self.assertEqual(code, 1, output)
+
+    def test_every_tracked_file_can_still_be_checked_in_full(self):
+        self.stage("docs/once.md", "A new first line.\nThistlewood appears in one tracked file only.\n")
+        code, output = self.run_check("--all-tracked")
+        self.assertEqual(code, 1, output)
+        self.assertEqual([line.split(":")[:2] for line in self.findings(output)], [["docs/once.md", "2"]])
+
+    def test_the_first_commit_has_nothing_committed_to_compare_with(self):
+        fresh = self.repo.parent / "fresh"
+        fresh.mkdir()
+        _git(fresh, "init", "-q")
+        self.make_private(fresh / "my-models")
+        (fresh / "notes.md").write_text("Thistlewood\n")
+        _git(fresh, "add", "notes.md")
+        code, output = self.run_check(cwd=fresh)
+        self.assertEqual(code, 1, output)
+
+
 class AllTrackedTest(_Fixture):
     def test_every_tracked_file_is_checked(self):
         code, output = self.run_check("--all-tracked")

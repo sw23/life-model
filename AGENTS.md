@@ -52,8 +52,10 @@ spec, an unknown example/scenario, a year outside the run) or 1 (runtime error).
 name, employer or balance in a tracked file, a test, a fixture, a commit message or a PR; refer to
 household files by path. The CLI refuses to write outputs inside `src/`. Example specs and test
 fixtures use only synthetic names (a test enforces an allowlist). A pre-commit hook
-(`scripts/check_private_leak.py`) refuses a file that holds a distinctive value from `my-models/`,
-also in a linked worktree; it runs only in a clone where `pre-commit install` has been run.
+(`scripts/check_private_leak.py`) refuses a commit that adds a distinctive value from `my-models/`
+to a file, also in a linked worktree; it runs only in a clone where `pre-commit install` has been run.
+It is a backstop: it does not see commit messages, PR text or rounded amounts. Never skip it: if a
+match looks harmless, ask the owner.
 
 ## Architecture
 
