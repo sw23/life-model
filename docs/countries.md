@@ -1524,8 +1524,10 @@ of both spouses:
 - *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
   A net capital loss is carried forward, never back. The Canada caregiver amount, the disability amounts and the Canada
   workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
-  dependant, and can split the pension of the months they were married in. The 2027 amounts the CRA marks as proposed are used as published.
-- *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
+  dependant, and can split the pension of the months they were married in. Somebody widowed who marries again in the same year
+  files as a couple with the new spouse; the last return of the one who died then has no pension split, and claims the spouse
+  amount and the survivor's unused age and pension amounts only when the new spouse claims neither. The 2027 amounts the CRA marks as proposed are used as published.
+- *Payroll.* Income tax is withheld on the payee's own claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
   employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
   withheld on the two together. Two employers each withhold on their own pay, with the basic claim, so tax is due in April.

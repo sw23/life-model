@@ -63,7 +63,7 @@ from .benefits import after_death, ccb_payments, family_of, gst_payments, housin
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS
 from .children import leave_children, require_costs
 from .config import CATaxYear
-from .couple import settle_couple
+from .couple import settle_after_remarriage, settle_couple
 from .estate import (
     CRA,
     designate_homes,
@@ -400,18 +400,36 @@ class CATaxSystem(TaxSystemDefaults):
         age and pension amounts to a spouse, pension income splitting by the members' ``pension_split`` election for
         the year (``auto``: the split giving the lowest combined tax), and the spouse amount. Each return's answer is
         its :class:`~life_model.countries.ca.t1.CoupleTerms`, as ``{"terms": terms}``
-        (:func:`~life_model.countries.ca.couple.settle_couple`)."""
+        (:func:`~life_model.countries.ca.couple.settle_couple`), and None for somebody who had no spouse in the year. A
+        couple is two people married to each other, or one who died in the year and their surviving spouse. When that
+        one has married again, the couple is the new one
+        (:func:`~life_model.countries.ca.couple.settle_after_remarriage`)."""
         members = [unit.members[0] for unit in units]
-        if len(members) != 2 or not (members[0].spouse is members[1] or members[1].spouse is members[0]):
+        couples, remarried = _couples(members)
+        if not couples:
             return None
         law = year_law(members[0], year)
-        facts = [
-            t1_facts(who, year, self.income(who, year, asked), law, ca_profile(who).carried_into(year))
-            for who, asked in zip(members, inputs, strict=True)
-        ]
-        elections = tuple(ca_profile(who).election("pension_split", year, "auto") for who in members)
-        settled = settle_couple((facts[0], facts[1]), elections, law)
-        return [{"terms": terms} for terms in settled.terms]
+
+        def facts(i: int):
+            who = members[i]
+            return t1_facts(who, year, self.income(who, year, inputs[i]), law, ca_profile(who).carried_into(year))
+
+        found: list[Any] = [None] * len(members)
+        for couple in couples:
+            elections = tuple(ca_profile(members[i]).election("pension_split", year, "auto") for i in couple)
+            pair = (facts(couple[0]), facts(couple[1]))
+            earlier = [remarried.get(i) for i in couple]
+            if earlier == [None, None]:
+                settled = settle_couple(pair, elections, law)
+            else:
+                died = [None if i is None else facts(i) for i in earlier]
+                lasts, settled = settle_after_remarriage((died[0], died[1]), pair, elections, law)
+                for i, last in zip(earlier, lasts, strict=True):
+                    if i is not None:
+                        found[i] = {"terms": last}
+            for i, terms in zip(couple, settled.terms, strict=True):
+                found[i] = {"terms": terms}
+        return found
 
     def expected_unpaid(self, unit: FilingUnit, year: int, inputs: TaxInputs | None = None) -> float:
         """The year's tax on the income so far, less what was withheld and paid in instalments (never negative)."""
@@ -916,6 +934,30 @@ class CATaxSystem(TaxSystemDefaults):
         """Raises :class:`~life_model.countries.ca.features.CountryFeatureMissing` until the ``cross_border`` feature
         is filled in."""
         raise missing("cross_border")
+
+
+def _couples(members: "list[Any]") -> "tuple[list[tuple[int, int]], dict[int, int]]":
+    """The couples among ``members``, by index: those married to each other, then somebody who died and their survivor
+    (the last to die when a survivor lost two). And for a survivor who is in a later marriage, the index of the spouse
+    who died before it."""
+
+    def spouse_of(i: int) -> "int | None":
+        return next((j for j, other in enumerate(members) if members[i].spouse is other), None)
+
+    couples = [(i, j) for i in range(len(members)) if (j := spouse_of(i)) is not None and i < j and spouse_of(j) == i]
+    taken = {i for couple in couples for i in couple}
+    remarried: dict[int, int] = {}
+    dead = [i for i, who in enumerate(members) if who.is_deceased and i not in taken]
+    for i in sorted(dead, key=lambda i: members[i].death_period, reverse=True):
+        survivor = spouse_of(i)
+        if survivor is None or i in taken:
+            continue
+        if survivor in taken:
+            remarried.setdefault(survivor, i)
+        else:
+            couples.append((min(i, survivor), max(i, survivor)))
+            taken |= {i, survivor}
+    return couples, remarried
 
 
 def _net_tax_owing(result: TaxResult) -> float:
