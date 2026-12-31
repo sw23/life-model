@@ -2392,6 +2392,8 @@ Debt = Annotated[
 
 #: Compounding convention of a quoted mortgage rate (``debt.terms.MortgageRateCompounding``).
 MortgageRateCompounding = Literal["monthly", "semiannual"]
+#: What was paid at once for a mortgage's insurance (``housing.home.UpfrontInsuranceKind``).
+UpfrontInsuranceKind = Literal["premium", "guarantee_fee"]
 
 
 class OriginalSchedule(SpecModel):
@@ -2427,6 +2429,18 @@ class MortgagePrepaymentPrivilege(SpecModel):
     )
 
 
+_UPFRONT_INSURANCE_KIND_DESC = (
+    "'premium' (unset): for the months after it, deducted over 84 months from the month of the loan, or its term when that is "
+    "shorter (the FHA's, or private insurance). 'guarantee_fee': a VA funding fee or a USDA guarantee fee, deducted in the "
+    "year it is paid."
+)
+
+
+def _check_upfront_insurance(loan: "Mortgage | RefinanceEvent") -> None:
+    if loan.upfront_insurance_kind is not None and loan.upfront_insurance is None:
+        raise ValueError("upfront_insurance_kind needs upfront_insurance, the amount")
+
+
 class Mortgage(_LoanTerms):
     __doc__ = (
         "The mortgage on a home. "
@@ -2437,6 +2451,7 @@ class Mortgage(_LoanTerms):
     )
 
     CORE_CLASS = "Mortgage"
+    _OMIT_WHEN_NONE = ("upfront_insurance", "upfront_insurance_kind")
 
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly",
@@ -2488,6 +2503,19 @@ class Mortgage(_LoanTerms):
         unit="money/month",
         core="Mortgage.pmi_monthly",
     )
+    upfront_insurance: NonNegativeMoney | None = spec_field(
+        None,
+        description="What was paid at once for the loan's insurance when it was made, in cash or added to the loan (in the "
+        "U.S. the FHA's upfront premium, private insurance paid at closing, or a VA or USDA fee). It moves no money: a U.S. "
+        "return that itemizes deducts it from 2026, as upfront_insurance_kind says. Unset on a purchase whose loan pays its "
+        "own fee: a fee at the rate of a program (FHA, VA or USDA) is deducted as mortgage insurance. 0: the fee is a "
+        "charge of the lender, which is not.",
+        unit="money",
+        core="Mortgage.upfront_insurance",
+    )
+    upfront_insurance_kind: UpfrontInsuranceKind | None = spec_field(
+        None, description=_UPFRONT_INSURANCE_KIND_DESC, core="Mortgage.upfront_insurance_kind"
+    )
     appraised_value: NonNegativeMoney | None = spec_field(
         None,
         description="What the home was appraised at for this loan, when it refinanced an earlier one: PMI is measured "
@@ -2495,6 +2523,11 @@ class Mortgage(_LoanTerms):
         unit="money",
         core="Mortgage.appraised_value",
     )
+
+    @model_validator(mode="after")
+    def _kind_of_insurance(self) -> "Mortgage":
+        _check_upfront_insurance(self)
+        return self
 
     @model_validator(mode="after")
     def _lump_sums(self) -> "Mortgage":
@@ -3228,7 +3261,8 @@ class EstimatedPayments(SpecModel):
     prior_year_tax: NonNegativeMoney | None = spec_field(
         None,
         description="Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when "
-        "the run starts mid-year. A household saved during a run has that of its last return.",
+        "the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has "
+        "that of its last return.",
         unit="money",
         core="EstimatedPayments.prior_year_tax",
     )
@@ -4182,7 +4216,7 @@ class RefinanceEvent(EventBase):
     refinance without ``rate_pct`` takes the economy's market mortgage rate of the event's month
     (``economy.mortgage_rate``)."""
 
-    _OMIT_WHEN_NONE = ("rate_pct", "pmi")
+    _OMIT_WHEN_NONE = ("rate_pct", "pmi", "upfront_insurance", "upfront_insurance_kind")
 
     ACTS_ON: ClassVar[str | None] = "debt"
 
@@ -4214,11 +4248,21 @@ class RefinanceEvent(EventBase):
         "value. Unset: as the old loan (its pmi). Set true when the old loan's PMI had been cancelled "
         "(pmi: false) and the new one needs it; false for a lender-paid policy.",
     )
+    upfront_insurance: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of costs paid at once for the insurance of a mortgage's new loan (in the U.S. the FHA's upfront "
+        "premium, or the VA's 0.5% on a loan that lowers the rate). Unset: none of the costs is insurance.",
+        unit="money",
+    )
+    upfront_insurance_kind: UpfrontInsuranceKind | None = spec_field(None, description=_UPFRONT_INSURANCE_KIND_DESC)
 
     @model_validator(mode="after")
     def _one_term(self) -> "RefinanceEvent":
         if (self.term_years is None) == (self.term_months is None):
             raise ValueError("refinance needs exactly one of term_years or term_months")
+        _check_upfront_insurance(self)
+        if (self.upfront_insurance or 0.0) > self.costs:
+            raise ValueError("a refinance's upfront_insurance is a part of its costs, so at most costs")
         return self
 
 

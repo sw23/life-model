@@ -26,6 +26,7 @@ another tax system reads. ``life_model.tax.income`` keeps the grouping names, :d
 """
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ...tax.income import IncomeEntry, IncomeType, entry_in
@@ -53,10 +54,14 @@ __all__ = [
     "add_deduction",
     "capital_gains_by_month",
     "early_distributions",
+    "employer_plan_income",
+    "entries_by_months_earned",
     "entry_in_usd",
     "federal_deductions_by_month",
     "fica_wages",
+    "main_home_gains",
     "net_investment_income",
+    "old_age_benefits",
     "ordinary_taxable",
     "preferential_income",
     "retirement_income",
@@ -266,6 +271,51 @@ def special_distributions(ledger: "IncomeLedger") -> dict[str, float]:
     return out
 
 
+def employer_plan_income(ledger: "IncomeLedger") -> float:
+    """The part of :func:`ledger_retirement_income` that an employer's plan paid: pensions, and what comes out of 401(k)s
+    (withdrawals, required minimums and conversions inside the plan). Not an IRA, an annuity bought from an insurer, an HSA
+    or an inherited account."""
+    from .agents.job401k import Job401kAccount
+
+    return sum(
+        entry.amount
+        for entry in ledger.legacy_entries()
+        if (entry.income_type is IncomeType.PENSION and entry.source != "annuity")
+        or (
+            entry.income_type is IncomeType.PRETAX_DISTRIBUTION
+            and (entry.source == "401k" or isinstance(entry.origin, Job401kAccount))
+        )
+    )
+
+
+def old_age_benefits(ledger: "IncomeLedger") -> float:
+    """The U.S. Social Security received in the year, taxed or not."""
+    return sum(
+        entry.gross
+        for entry in ledger.legacy_entries()
+        if entry.income_type is IncomeType.SS_BENEFIT and entry.source == "social_security"
+    )
+
+
+def main_home_gains(person: "Person") -> "dict[int | None, float]":
+    """What of ``person``'s capital gains this year is the federally taxed gain on a main home, by the month of the sale:
+    of a sale that met the tests of IRC §121 on their return (``USProfile.main_homes_sold``), and at most their net gain
+    of the year, since a loss on something else comes off it."""
+    from .profile import us_record
+
+    record = us_record(person)
+    sold = [] if record is None else [home for home, year in record.main_homes_sold if year == person.model.year]
+    if not sold:
+        return {}
+    out: dict[int | None, float] = {}
+    for entry in person.income.legacy_entries():
+        if entry.source == "home_sale" and any(entry.origin is home for home in sold):
+            out[entry.month] = out.get(entry.month, 0.0) + entry.amount
+    total = sum(out.values())
+    net = max(0.0, sum(capital_gains_by_month(person.income).values()))
+    return {month: amount * min(1.0, net / total) for month, amount in out.items()} if total > 0 else {}
+
+
 #: The kind (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) of each federal deduction the ledger holds
 #: as negative ordinary income, by its ``source``, and of the pre-tax items a paycheck's entry leaves out of its amount.
 _DEDUCTION_KINDS = {
@@ -278,13 +328,25 @@ _DEDUCTION_KINDS = {
 _PAY_ITEM_KINDS = {"deferral:401k": "401k_deferral", "section_125:hsa": "hsa"}
 
 
+#: The sources of the entries that take capital gains and losses off each other or out of the year's income.
+_NETTING_SOURCES = frozenset({CAPITAL_LOSS_NETTING_SOURCE, CAPITAL_LOSS_CARRYFORWARD_SOURCE})
+
+#: The sources of the year-end entries that belong to no month in particular.
+_YEARLY_ADJUSTMENTS = (
+    STUDENT_LOAN_INTEREST_SOURCE,
+    NET_OPERATING_LOSS_SOURCE,
+    "taxable_dependent_care_benefits",
+    "form_8814",
+)
+
+
 def capital_gains_by_month(ledger: "IncomeLedger") -> "dict[int | None, float]":
     """The year's own capital gains and losses in the ledger by the month booked, before the return nets them."""
     out: dict[int | None, float] = {}
     for entry in ledger.legacy_entries():
         if entry.income_type not in (IncomeType.SHORT_TERM_CAPITAL_GAIN, IncomeType.LONG_TERM_CAPITAL_GAIN):
             continue
-        if entry.source not in (CAPITAL_LOSS_NETTING_SOURCE, CAPITAL_LOSS_CARRYFORWARD_SOURCE):
+        if entry.source not in _NETTING_SOURCES:
             out[entry.month] = out.get(entry.month, 0.0) + entry.amount
     return out
 
@@ -308,12 +370,61 @@ def _federal_deductions_in(entry: "IncomeEntry") -> "dict[str, float]":
     return {kind: attributes[key] * scale for key, kind in _PAY_ITEM_KINDS.items() if attributes.get(key)}
 
 
-def federal_deductions_by_month(ledger: "IncomeLedger") -> "dict[int | None, dict[str, float]]":
-    """The federal deductions and exclusions a state may not allow
-    (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) in the ledger, by the month booked and by kind.
-    The employer's HSA contributions, which are never on the ledger as income, are spread over the year."""
-    out: dict[int | None, dict[str, float]] = {}
+def _months_of_income(ledger: "IncomeLedger", kinds: "Iterable[IncomeType]") -> "dict[int | None, float]":
+    """The ledger's income of ``kinds`` by the month booked, before the return nets capital gains and losses."""
+    out: dict[int | None, float] = {}
     for entry in ledger.legacy_entries():
+        if entry.income_type in kinds and entry.source not in _NETTING_SOURCES:
+            out[entry.month] = out.get(entry.month, 0.0) + entry.amount
+    return out
+
+
+def entries_by_months_earned(
+    person: "Person", losses: "Mapping[int | None, float] | None" = None
+) -> "list[IncomeEntry]":
+    """``person``'s U.S. income entries, with those the return figures at the year end put in the months of what they come
+    from, for part-year state returns (California's Schedule CA (540NR), line 15, and New York's Form IT-203 instructions,
+    line 18: an adjustment goes with the income it relates to):
+
+    * half the self-employment tax, and a self-employed owner's own plan contributions, by the business profit;
+    * the netting of capital gains and losses by the gains or losses it takes away, and the deduction of a net loss by the
+      months of the return's ``losses``, or over the year for a loss of earlier years;
+    * the part of an IRA deduction that the income does not allow by the contributions;
+    * student loan interest, a net operating loss, taxable dependent care benefits and a child's income on a parent's
+      return over the year."""
+    ledger, model = person.income, person.model
+    even = dict.fromkeys(range(model.first_month_of_year, 13), 1.0)
+    weights: dict[str | None, Mapping[int | None, float]] = dict.fromkeys(_YEARLY_ADJUSTMENTS, even)
+    profit = _months_of_income(ledger, (IncomeType.SELF_EMPLOYMENT,))
+    weights["se_tax_deduction"] = weights["self_employed_plan"] = profit
+    weights[CAPITAL_LOSS_DEDUCTION_SOURCE] = losses or even
+    out = []
+    for entry in ledger.legacy_entries():
+        months = weights.get(entry.source)
+        if entry.source in _NETTING_SOURCES:
+            months = _months_of_income(ledger, (entry.income_type,))
+        elif entry.source == "ira_deduction" and entry.amount > 0:
+            months = {}
+            for other in ledger.legacy_entries():
+                if other.source == entry.source and other.amount < 0:
+                    months[other.month] = months.get(other.month, 0.0) - other.amount
+        total = sum(months.values()) if months else 0.0
+        if not months or abs(total) < 0.005:
+            out.append(entry)
+            continue
+        out.extend(replace(entry, amount=entry.amount * part / total, month=month) for month, part in months.items())
+    return out
+
+
+def federal_deductions_by_month(
+    ledger: "IncomeLedger", entries: "Iterable[IncomeEntry] | None" = None
+) -> "dict[int | None, dict[str, float]]":
+    """The federal deductions and exclusions a state may not allow
+    (:data:`~life_model.countries.us.config.StateDisallowedDeduction`) in the ledger, by the month booked (that of
+    ``entries``, when given) and by kind. The employer's HSA contributions, which are never on the ledger as income, are
+    spread over the year."""
+    out: dict[int | None, dict[str, float]] = {}
+    for entry in ledger.legacy_entries() if entries is None else entries:
         for kind, amount in _federal_deductions_in(entry).items():
             month = out.setdefault(entry.month, {})
             month[kind] = month.get(kind, 0.0) + amount
@@ -322,6 +433,11 @@ def federal_deductions_by_month(ledger: "IncomeLedger") -> "dict[int | None, dic
         for number in range(1, 13):
             out.setdefault(number, {})["employer_hsa"] = employer / 12
     return out
+
+
+def ledger_ira_deduction(ledger: "IncomeLedger") -> float:
+    """The deduction for traditional IRA contributions in the ledger (Schedule 1 line 20)."""
+    return -sum(e.amount for e in ledger.legacy_entries() if e.source == "ira_deduction")
 
 
 def ledger_wages(ledger: "IncomeLedger") -> float:
@@ -353,19 +469,19 @@ def ledger_benefit_test_income(ledger: "IncomeLedger") -> float:
 
 def set_taxable_social_security(ledger: "IncomeLedger", taxable: float) -> None:
     """Set the U.S. return's taxable portion of this year's benefits, spread over the benefit entries in
-    proportion to their gross (entries without a gross, e.g. ones added directly with an
-    amount, are left alone). With a ``view`` (a model with more than one country, whose other systems read
-    the same entries) the portion is kept for the U.S. return's copies and the shared entries are untouched;
-    otherwise it is each entry's ``amount``."""
+    proportion to their gross, which is negative for benefits paid back and for the copy that takes a month out of a
+    full year's figures (entries without a gross, e.g. ones added directly with an amount, are left alone). With a
+    ``view`` (a model with more than one country, whose other systems read the same entries) the portion is kept for
+    the U.S. return's copies and the shared entries are untouched; otherwise it is each entry's ``amount``."""
     view = ledger.view
     benefit_entries = [
         e
         for e in ledger.entries
-        if e.income_type == IncomeType.SS_BENEFIT and e.gross > 0 and (view is None or view.keeps(e))
+        if e.income_type == IncomeType.SS_BENEFIT and e.gross and (view is None or view.keeps(e))
     ]
     gross = sum(e.gross for e in benefit_entries)
     for entry in benefit_entries:
-        share = taxable * entry.gross / gross if gross > 0 else 0.0
+        share = taxable * entry.gross / gross if gross else 0.0
         if view is None:
             entry.amount = share
         else:

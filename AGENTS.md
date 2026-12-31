@@ -131,7 +131,8 @@ match looks harmless, ask the owner.
   FlatWithholding(...))` withholds federal, FICA (per employer: a person's jobs with the same `company` and country
   share `Job.employer_pay`, `work/employer_pay.py`) and state tax from each paycheck (bonuses and
   RSU vests as supplemental wages), `person.estimated_payments = EstimatedPayments(...)` pays quarterly; such a
-  unit's December settlement figures the return and accrues the balance due (`TaxDue:<id>`, a liability) or
+  unit's December settlement figures the return (last year's tax after a marriage, a death or an election of separate
+  returns: `countries/us/prior_year_tax.py`) and accrues the balance due (`TaxDue:<id>`, a liability) or
   refund (`TaxRefund:<id>`, an asset), paid in April. Without either the year settles as a December lump.
   These run through the tax systems: a job asks its own country's `TaxSystem.payroll` for the payroll items
   (FICA; the system reads where the work is done, `Job.work_country`: the owner's residence for a remote job) and
