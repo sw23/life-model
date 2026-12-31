@@ -1264,18 +1264,20 @@ class _SpecChecker:
         return place
 
     def _situs_items(self):
-        """``(path, item, owner's first-residence country)`` for every item that takes ``country`` / ``currency``."""
+        """``(path, item, the country it is in when it names none)`` for every item that takes ``country`` / ``currency``: the
+        owner's first residence's, or that of an account of a country's own kind."""
         owners = {p.id: self.first_country(p) for p in self.spec.people}
         for i, p in enumerate(self.spec.people):
             for collection in ("jobs", "accounts", "debts", "housing", "insurance"):
                 for k, item in enumerate(getattr(p, collection)):
                     if type(item).__name__ in s.SITUS_MODELS:
-                        yield f"people[{i}].{collection}[{k}]", item, owners[p.id]
+                        yield f"people[{i}].{collection}[{k}]", item, fragments.account_country(item) or owners[p.id]
         for i, event in enumerate(self.spec.events):
             for name in ("account", "home", "new_job", "rental"):
                 item = getattr(event, name, None)
                 if item is not None and type(item).__name__ in s.SITUS_MODELS:
-                    yield f"events[{i}].{name}", item, owners.get(getattr(event, "person", None), self.default_country)
+                    first = owners.get(getattr(event, "person", None), self.default_country)
+                    yield f"events[{i}].{name}", item, fragments.account_country(item) or first
 
     def check_situs(self) -> None:
         """An item's ``country`` must be a simulated country, its ``currency`` a known one, and a kind not marked
@@ -1286,6 +1288,16 @@ class _SpecChecker:
             if item.country is not None:
                 country = self.check_place(item.country, {}, path)
                 if country is None:
+                    continue
+                whose = fragments.account_country(item)
+                if whose not in (None, country):
+                    self.error(
+                        f"{path}.country",
+                        f"a {item.kind} is an account of {get_country(whose).name} ({whose}), not of "
+                        f"{get_country(country).name} ({country}).",
+                        f"leave country out, or use a kind of {country}'s (see Countries in docs/household-spec.md).",
+                        "account_kind_country",
+                    )
                     continue
             if item.currency is None:
                 continue

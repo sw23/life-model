@@ -19,7 +19,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from ..countries import UnknownCountryError, get_country
-from .fragments import CountryField, fragments
+from .fragments import CountryField, account_country, fragments
 from .schema import SITUS_MODELS, Home, Person
 
 __all__ = ["check_country_fields", "drop_unread_terms"]
@@ -65,7 +65,7 @@ class _CountryFields:
         found = {}
         for path, item, first in self.checker._situs_items():
             country = item.country
-            if country is None and path.startswith("events["):
+            if country is None and path.startswith("events[") and account_country(item) is None:
                 event = self.spec.events[int(path[len("events[") : path.index("]")])]
                 owner, month = self.checker.people.get(event.person), self.checker.month_of(event)
                 country = first if owner is None or month is None else self.checker.country_in(owner, month)

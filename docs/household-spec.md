@@ -679,7 +679,7 @@ Builds: `Job401kAccount`.
 | `roth_basis` | number (optional) | USD | — | `Job401kAccount.roth_basis` | Roth contributions in roth_balance: a Roth distribution before 59.5 is taxed and penalized on its earnings share. After a loss it can be more than roth_balance. Unset treats the whole Roth balance as basis. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## MatchTier
@@ -707,7 +707,7 @@ Builds: `TraditionalIRA`.
 | `nondeductible_basis` | number (optional) | USD | — | `TraditionalIRA.nondeductible_basis` | Form 8606 basis (line 14 of the last filed 8606): distributions and conversions recover it pro rata across the person's traditional IRAs. After a loss it can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## RothIRA
@@ -727,7 +727,7 @@ Builds: `RothIRA`.
 | `conversion_basis` | number (optional) | USD | — | `RothIRA.conversion_basis` | Converted amounts not yet withdrawn (assumed more than five years old: tax- and penalty-free). After a loss they can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## HealthSavingsAccount
@@ -750,7 +750,7 @@ Builds: `HealthSavingsAccount`.
 | `basis` | number (optional) | USD | — | `HealthSavingsAccount.basis` | Contribution basis (informational: HSA distributions are tax-free for medical costs). After a loss it can be more than the balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Plan529
@@ -772,7 +772,7 @@ Builds: `Plan529`.
 | `basis` | number (optional) | USD | — | `Plan529.basis` | Contributions in the balance; the rest is earnings, taxed and penalized pro rata on a non-qualified withdrawal. After a loss it can be more than the balance. Unset: the whole balance. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this plan; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the plan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## InheritedPretaxAccount
@@ -793,7 +793,7 @@ Builds: `InheritedPretaxAccount`.
 | `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `InheritedPretaxAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## InheritedRothAccount
@@ -813,7 +813,7 @@ Builds: `InheritedRothAccount`.
 | `growth_pct` | number \\| `"economy"` | percent (warns up to 0.25) | `"economy"` | `InheritedRothAccount.growth_pct` | Annual return; 'economy' follows the equity return. |
 | `allocation_pct` | map[`"equity"` \\| `"bond"` \\| `"cash"` \\| string → number] (optional) | percent | — | `Investment.allocation` | Asset allocation in percent by asset class (equity, bond, cash; sums to 100), e.g. {equity: 70, bond: 30}: the account grows at the blend of the economy's returns, rebalanced yearly. A numeric growth_pct overrides it. A class alone is in the home market of the account's currency; '<class>:<country>' (equity:US, bond:CA) is that country's market, which earns its currency's economy return plus the month's exchange-rate move. |
 | `expense_ratio_pct` | number (optional) | percent | — | `Investment.expense_ratio_pct` | Fund expense ratio (percent a year), netted out of the return. |
-| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the owner's country of residence when it is created. Fixed after. |
+| `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this account; default: the one country that has the kind, wherever the owner lives. No other can be given. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the account's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
 
 ## Pension

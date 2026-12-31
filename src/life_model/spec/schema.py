@@ -176,11 +176,12 @@ def _id_field(what: str) -> Any:
 SITUS_MODELS: list[str] = []
 
 
-def situs_fields(what: str, *, foreign_currency_ok: bool = False):
+def situs_fields(what: str, *, foreign_currency_ok: bool = False, own_kind: bool = False):
     """Class decorator: append the optional ``country`` and ``currency`` fields to an item model.
 
     Both are omitted from the dump when unset (the output-shape rule). ``foreign_currency_ok`` marks a kind
-    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule).
+    whose currency may differ from its country's (the validator's ``currency_mismatch`` rule), and ``own_kind`` an account that only
+    one country has, the one it is in.
     """
 
     def decorate(model: type[BaseModel]) -> type[BaseModel]:
@@ -195,8 +196,12 @@ def situs_fields(what: str, *, foreign_currency_ok: bool = False):
             str | None,
             spec_field(
                 None,
-                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; default: the owner's "
-                "country of residence when it is created. Fixed after.",
+                description=f"Country (ISO 3166-1 alpha-2) whose rules govern this {what}; "
+                + (
+                    "default: the one country that has the kind, wherever the owner lives. No other can be given."
+                    if own_kind
+                    else "default: the owner's country of residence when it is created. Fixed after."
+                ),
             ),
         )
         model.__pydantic_fields__["currency"] = FieldInfo.from_annotated_attribute(
@@ -1318,7 +1323,7 @@ class BrokerageAccount(SpecModel):
         return self
 
 
-@situs_fields("plan")
+@situs_fields("plan", own_kind=True)
 class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
@@ -1423,7 +1428,7 @@ class Job401k(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
@@ -1460,7 +1465,7 @@ class TraditionalIRA(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
@@ -1505,7 +1510,7 @@ class RothIRA(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class HealthSavingsAccount(SpecModel):
     """A health savings account."""
 
@@ -1574,7 +1579,7 @@ class HealthSavingsAccount(SpecModel):
     )
 
 
-@situs_fields("plan")
+@situs_fields("plan", own_kind=True)
 class Plan529(SpecModel):
     """A 529 education savings plan."""
 
@@ -1629,7 +1634,7 @@ _FIRST_YEAR_DESC = (
 )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class InheritedPretaxAccount(SpecModel):
     """A traditional IRA or 401(k) inherited from someone other than a spouse, paid out over ten years (SECURE Act 10-year
     rule): an even slice each January, and more when the household's bills need it, without the 10% penalty. Every heir
@@ -1677,7 +1682,7 @@ class InheritedPretaxAccount(SpecModel):
     )
 
 
-@situs_fields("account")
+@situs_fields("account", own_kind=True)
 class InheritedRothAccount(SpecModel):
     """A Roth IRA or Roth 401(k) inherited from someone other than a spouse (SECURE Act 10-year rule): free of tax and
     penalty at any age, drawn when the household's bills need it, and paid into the bank at the end of the last year."""

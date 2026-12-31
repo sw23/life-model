@@ -89,6 +89,7 @@ __all__ = [
     "FragmentRegistrationError",
     "SpecFragment",
     "account_builder",
+    "account_country",
     "check_point_functions",
     "close_registration",
     "discriminator_values",
@@ -414,6 +415,14 @@ def discriminator_values(model: type[BaseModel], key: str) -> tuple[Any, ...]:
 def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
     """The fragment whose ``slot`` (``elections``, ``public_pensions``, ``documents``) holds the spec model ``model``."""
     return next((fragment for fragment in fragments() if model in getattr(fragment, slot)), None)
+
+
+def account_country(item: Any) -> str | None:
+    """The country whose law the kind of the spec account ``item`` is (a U.S. ``401k``: ``SpecFragment.accounts``), and so the country it
+    is in without saying so. None for an account of a kind every country has, for a generic registered account, whose entry
+    names its country, and for anything else."""
+    owner = owner_of(type(item), "accounts")
+    return None if owner is None else owner.country
 
 
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:

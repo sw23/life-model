@@ -268,7 +268,7 @@ is empty by default.
 | `country` | The country's code (None for the core fragment, `spec/core_fragment.py`). |
 | `region_help` | What a spec writer should know about the region codes (which have a tax pack, a default), added to the description of the region field on `Residence`, `Person` and `MoveEvent`. |
 | `item_blocks`, `block_field` | Blocks on neutral items, `{schema model name: block model}`, each at `<block_field>` of that model (`jobs[].canada`, `people[].tax_history.canada`). |
-| `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. |
+| `accounts`, `account_kinds` | Account models with a `kind` literal, and the codes of registered kinds written as the generic `{kind, country}` entry. An account of one of the models is in the fragment's country without saying so, wherever its owner lives, and naming another country is the validator error `account_kind_country`. |
 | `account_builders` | `{kind: (AccountBuild) -> account}` for each of `accounts`; an account of a kind without one is refused when the household is built. |
 | `events`, `event_builders` | Event models with an `action` literal, and `{action: (FragmentEventContext) -> LifeEvents}`; an event without a builder is refused when the household is built. |
 | `event_accounts` | `{action: field names}`: the fields of `events` that name accounts by id (`{"fhsa_transfer": ("account", "to")}`). Such an event fires after the `add_account` event of its day that opens the account, and one dated before it is the validator error `event_order`. |

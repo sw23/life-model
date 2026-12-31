@@ -174,10 +174,12 @@ class AccountBuild:
         """A spec growth rate as the core takes it (``"economy"``: None)."""
         return _growth(value)
 
-    @staticmethod
-    def situs(item: Any) -> dict[str, Any]:
-        """The ``country=`` / ``currency=`` keyword arguments of a spec item that sets them."""
-        return _situs(item)
+    def situs(self, item: Any) -> dict[str, Any]:
+        """The ``jurisdiction=`` / ``currency=`` keyword arguments of the spec account ``item``, when it sets them or its owner lives
+        outside the country whose kind it is."""
+        whose = fragments.account_country(item)
+        away = {} if whose in (None, self.person.residence.country) else {"jurisdiction": whose}
+        return away | _situs(item)
 
 
 # --- Canonical order -----------------------------------------------------------------------------
