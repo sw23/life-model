@@ -117,7 +117,7 @@ class USPayrollBenefits(PayPart):
             hsa_employer = deductions.hsa_employer_annual / 12
         hsa = 0.0
         owner = job.owner
-        account = owner.hsas[0] if owner.hsas else None
+        account = owner.model.registries.hsa_accounts.first(owner)
         if account is not None:
             for plan in owner.payroll_contribution_plans(job):
                 if plan.account is account:
@@ -196,7 +196,7 @@ class USPayrollBenefits(PayPart):
         )
         if not (delta.hsa or delta.hsa_employer):
             return
-        account = owner.hsas[0] if owner.hsas else None
+        account = owner.model.registries.hsa_accounts.first(owner)
         if account is None:  # pragma: no cover - on_paycheck books no HSA money without an HSA
             return
         hsa_in = ledger.post_transfer(
