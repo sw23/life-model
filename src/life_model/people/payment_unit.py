@@ -484,8 +484,18 @@ class PaymentUnit:
                 self._shares[account] += account.balance - balance
 
     def _cash_held(self) -> list[Cash]:
-        """The cash members hold outside any bank account, as accounts the unit pays from (none without any)."""
-        return [Cash(member) for member in self.members if member.cash > 0]
+        """The cash members hold outside any bank account, as accounts the unit pays from (none without any), by owner
+        name, as bank accounts of one yield go."""
+        return [Cash(member) for member in self._by_name() if member.cash > 0]
+
+    def _by_name(self) -> "list[Person]":
+        return sorted(self.members, key=lambda member: member.name)
+
+    def _pocket(self) -> "Person":
+        """Who gets as cash what the unit is paid when it has no bank account: the last living member by name, who is the
+        last of them to pay (:meth:`_cash_held`), whichever of them heads the unit."""
+        living = [member for member in self._by_name() if not member.is_deceased]
+        return living[-1] if living else self.members[0]
 
     def withdraw_from_class(self, treatment_class: str, amount: float) -> float:
         """Withdraw ``amount`` (what should reach the banks, in the payment currency) from the members' money in
@@ -702,7 +712,7 @@ class PaymentUnit:
                 target = mine[-1] if mine else (accounts[-1] if accounts else None)
                 if target is None:
                     payers[code] = self._payer_account()
-                    self.members[0].receive_cash(-total, source="refundable tax credits", post=False)
+                    self._pocket().receive_cash(-total, source="refundable tax credits", post=False)
                     continue
                 payers[code] = target
                 # What the currency's lines post from the bank: a refund line arriving in another currency is
@@ -749,7 +759,7 @@ class PaymentUnit:
         accounts = self._bank_accounts_in_draw_order()
         if accounts:
             return accounts[0]
-        return self.members[0].cash_destination
+        return self._pocket().cash_destination
 
     @classmethod
     def allocate_floor_budgets(cls, units: "list[PaymentUnit]") -> None:
@@ -1576,7 +1586,8 @@ class PaymentUnit:
                 if refund <= 0:
                     continue
                 accounts = self._bank_accounts_in_draw_order()
-                target = accounts[-1] if accounts else member.cash_destination
+                holder = self._pocket()
+                target = accounts[-1] if accounts else holder.cash_destination
                 arrived = model.ledger.post_transfer(
                     refund,
                     label,
@@ -1586,7 +1597,7 @@ class PaymentUnit:
                     agent=member,
                 )
                 if isinstance(target, str):
-                    member.cash += arrived
+                    holder.cash += arrived
                 else:
                     target.balance += arrived
                 set_tax_balance(member, label, 0.0)
@@ -1846,14 +1857,14 @@ class PaymentUnit:
             # With one funding account, each tax line stays one entry.
             funding = deque(paid_from.items()) if any(account is not payer for account in paid_from) else None
         else:
-            # The refund lands in the highest-yield bank (or the head's cash pocket without one).
+            # The refund lands in the highest-yield bank (or, without one, in :meth:`_pocket`).
             accounts = self._bank_accounts_in_draw_order()
             if accounts:
                 post_payer = accounts[-1]
                 post_payer.balance += -net_due
             else:
                 post_payer = payer
-                self.members[0].receive_cash(-net_due, source="refundable tax credits", post=False)
+                self._pocket().receive_cash(-net_due, source="refundable tax credits", post=False)
             shortfall = 0.0
             funding = None
         for line in bill_lines:
