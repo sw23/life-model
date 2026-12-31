@@ -1180,6 +1180,47 @@ def post_projected_deductions(unit: "USFilingUnit") -> None:
     _student_loan_deduction(unit)
 
 
+class _ProjectedIRAYear:
+    """The year's distributions and conversions from ``member``'s traditional IRAs on the ledgers of a projected year, where
+    their income stands for the whole year's (:attr:`USFilingUnit.year_over_months
+    <life_model.countries.us.filing_unit.USFilingUnit.year_over_months>`), taxed as the year end will
+    (:func:`_apply_ira_income_limits`). Only the ledger changes."""
+
+    def __init__(self, unit: "USFilingUnit", member: "Person", to_come: "dict[int, float]"):
+        self.member = member
+        self.form = Form8606(member)
+        self.to_come = to_come.get(member.unique_id, 0.0)
+        contributed = _ira_contributions(member, "traditional") + self.to_come
+        self.contributed = min(contributed, ira_compensation_limit(unit, member))
+        self.limited = self.contributed > 0 and _ira_deduction_range(unit, member) is not None
+        self.distributed = self.form.distributed * unit.year_over_months
+        self.more = self.distributed - self.form.distributed
+        #: Their income as the ledger has it.
+        self.income = _ira_distribution_income(member) * unit.year_over_months
+
+    def tax_before_the_deduction(self) -> None:
+        """With all the year's contributions as basis, for the income that limits their deduction."""
+        if self.limited:
+            self._post(self.form.untaxed_before_the_deduction(self.contributed, self.more, self.to_come))
+        else:
+            self._post(self.form.untaxed(more=self.more, to_come=self.to_come))
+
+    def tax(self, nondeductible: float) -> None:
+        """With the ``nondeductible`` part of the contributions as basis."""
+        if self.limited:
+            self._post(
+                self.form.untaxed(
+                    contributed=self.contributed, nondeductible=nondeductible, more=self.more, to_come=self.to_come
+                )
+            )
+
+    def _post(self, untaxed: float) -> None:
+        change = self.distributed - untaxed - self.income
+        if abs(change) >= 0.005 and not self.member.is_deceased:
+            self.member.income.add(IncomeType.PRETAX_DISTRIBUTION, change, source="ira", currency=US_TAX_CURRENCY)
+            self.income += change
+
+
 def refigure_income_limited_deductions(
     unit: "USFilingUnit", *, settled: bool, ira_to_come: "dict[int, float] | None" = None
 ) -> None:
@@ -1190,8 +1231,9 @@ def refigure_income_limited_deductions(
     For ledgers that stand for another income than the return's (a full year's, :meth:`USFilingUnit.annual_agi
     <life_model.countries.us.filing_unit.USFilingUnit.annual_agi>`) and are put back afterwards. Only the ledgers change:
     no contribution is returned and no basis recorded, as :func:`post_year_end_adjustments` did on the return.
-    ``ira_to_come`` is what the ledgers deduct for traditional IRA contributions that the rest of the year will bring, by
-    ``unique_id``: the limits apply to them with those made."""
+    ``ira_to_come``, for a projected year, is what the ledgers deduct for traditional IRA contributions that the rest of
+    the year will bring, by ``unique_id``: the limits apply to them with those made, and the year's Form 8606 has what they
+    leave in the basis of its distributions."""
     if settled:
         _post_self_employment_deductions(unit)
         for member in unit.members:
@@ -1204,19 +1246,27 @@ def refigure_income_limited_deductions(
     if unit.config.tax.federal.ira_phaseouts is not None:
         from ..agents.traditional_ira import ira_contribution_limit
 
+        projected = [_ProjectedIRAYear(unit, m, ira_to_come) for m in unit.members] if ira_to_come is not None else []
+        for year in projected:
+            year.tax_before_the_deduction()
         magi = sum(_agi_before_ira_deduction(unit))
         abroad = getattr(unit, "abroad", None)
         if abroad is not None:
             magi += abroad.excluded
+        nondeductible = {}
         for member in unit.members:
             contributed = _ira_contributions(member, "traditional") + (ira_to_come or {}).get(member.unique_id, 0.0)
             if contributed <= 0:
                 continue
             limit = ira_contribution_limit(member, member.model.year)
             contributed = min(contributed, ira_compensation_limit(unit, member))
-            change = _ira_deducted(member) - _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            allowed = _ira_deduction_allowed(unit, member, contributed, limit, magi)
+            nondeductible[member.unique_id] = contributed - allowed
+            change = _ira_deducted(member) - allowed
             if change:
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)
+        for year in projected:
+            year.tax(nondeductible.get(year.member.unique_id, 0.0))
     if settled:
         _student_loan_deduction(unit, losses_netted=True)
 
