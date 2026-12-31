@@ -444,7 +444,7 @@ The 2024-2027 entries also carry (each stamped with its Rev. Proc., IRS notice o
 | `eitc` | earned income credit: earned income amount, maximum credit, phase-out thresholds (joint and other) for 0-3+ children, the investment income limit | Rev. Proc. §32 table |
 | `dependent_care` | §129 exclusion ($5,000; $7,500 from 2026) and the §21 rate schedule (35%-20%; OBBBA's 50%-35%-20% from 2026) | IRC §21, §129; OBBBA §§70404-70405 |
 | `savers_credit` | §25B AGI ceilings of the 50/20/10% tiers. The contributions are counted less the distributions of the year and the two before it: 401(k) and IRA withdrawals, Roth ones included, and pensions, but not Roth conversions or inherited accounts. The law also counts distributions after the year end, up to the return's due date; the model figures the return in December and leaves those out, so somebody who saves one year and withdraws early in the next can get a credit the law would refuse | IRS notices (Notice 2025-67 for 2026, 2026-66 for 2027); Form 8880 line 4 |
-| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts. A worker is covered in a year in which anything goes into the 401(k) or self-employed plan of one of their jobs, also one that ended in it (a plan that nobody pays into covers nobody), and in a year in which a job with a pension that still accrues pays them; on a separate return the spouse's coverage counts too (the $0-$10,000 range), since the model's spouses live together | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
+| `ira_phaseouts` | traditional IRA deduction (covered single / joint / spouse covered) and Roth contribution ranges; the MAGI each is read at includes the taxable Social Security benefits, figured in Pub. 590-A Appendix B's order (before the IRA deduction for the deduction, after it for the Roth limit), and the Roth limit's MAGI leaves out the year's conversions to a Roth IRA. A net capital loss lowers these MAGIs, and the student loan's, by at most the $3,000 the return deducts. A worker is covered in a year in which anything goes into the 401(k) or self-employed plan of one of their jobs, also one that ended in it (a plan that nobody pays into covers nobody; a business's plan counts all year when December's payment is to bring a contribution), and in a year in which a job with a pension that still accrues pays them; on a separate return the spouse's coverage counts too (the $0-$10,000 range), since the model's spouses live together | IRS notices; Pub. 590-A; IRC §408A(c)(3)(B) |
 | `student_loan_phaseout` | §221 MAGI range (single, joint); the MAGI is the AGI before the deduction with the return's taxable Social Security (which this deduction does not lower), plus excluded foreign earned income | Rev. Proc.; Form 1040 instructions (Student Loan Interest Deduction Worksheet); IRC §86(b)(2)(A) |
 | `amt` | exemption, phase-out start and rate (25%; 50% from 2026; also the rate of a separate return's addition to its income once the exemption is gone, §55(d)(2)), 26/28% breakpoint | Rev. Proc.; OBBBA §70107 |
 | `qbi` | §199A thresholds, phase-in widths (75k/150k from 2026) and the minimum deduction ($400 in 2026, $415 in 2027) | Rev. Proc.; OBBBA §70105 |
@@ -616,7 +616,11 @@ Contribution limits are enforced per person per year and reset at year end:
   the bank at the year end, the Roth IRA's first, and is not deducted; what was converted to a Roth IRA in the meantime
   comes out of that one, and that part of the conversion is not income. So does a Roth contribution over the income
   limit. The contribution comes out with its net income (IRC §408(d)(4); Treas. Reg. §1.408-11, the last contributions
-  first), which is income of the year without the 10% additional tax. In a run that starts within a year, that year's
+  first), which is income of the year without the 10% additional tax. Money let in only because of a Python event is taken
+  back during the year too, before any other retirement money, when the cash does not cover the bills and nobody on the
+  return has been paid yet. The contributions of somebody who dies in the year keep their own limits, apart from a surviving
+  spouse's; what is over them comes out of the account of whoever has the money by then, with its net income as theirs.
+  In a run that starts within a year, that year's
   contributions are not held to the compensation, since the model does not know what was paid before the start. The
   validator warns of an IRA contribution that would put nothing in (`ira_without_compensation`).
 - `accounts.hsa` — `contribution_limit` (self-only) or `contribution_limit_family`, plus
@@ -645,7 +649,9 @@ brokerage holdings, then draws pre-tax 401ks and Traditional IRAs, sizing the dr
 penalty it triggers; emergency reserves come last. A CD or an I bond cashed early is cashed for the bill and the interest
 it forfeits. A traditional IRA distribution (or Roth conversion) is
 tax-free in proportion to the owner's Form 8606 basis (`nondeductible_basis`) over the value of all their
-traditional IRAs (the pro-rata rule); after-tax 401(k) money and Roth 401(k) money before 59.5 are taxed
+traditional IRAs (the pro-rata rule), figured for the whole year at the year end as the form does: the basis includes the
+year's own nondeductible contributions, and the value is that of December 31 with the year's distributions and conversions
+added back, so a nondeductible contribution converted in the same year is not taxed twice, in whatever month. After-tax 401(k) money and Roth 401(k) money before 59.5 are taxed
 on their earnings share.
 
 What happens to these accounts when the owner dies, and where the ten-year rule for an heir other than the spouse is

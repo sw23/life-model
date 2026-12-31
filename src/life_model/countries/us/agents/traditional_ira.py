@@ -15,6 +15,7 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ....tax.income import IncomeEntry, IncomeType
 from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_limit
+from ..compensation import hopes_for_compensation
 from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
 from ..ira_year import IRADistribution, in_dollars
 from ..person_rules import withdraw_from_traditional_iras
@@ -257,9 +258,19 @@ class TraditionalIRA(TaxAdvantagedAccount):
     @classmethod
     def waterfall_draws(cls, person: Person, accounts: list, treatment_class: str) -> list:
         """The household waterfall's step in ``tax_deferred`` for ``person``'s traditional IRAs (``accounts``): taxable
-        pro rata to the Form 8606 basis."""
+        pro rata to the Form 8606 basis.
+
+        In ``tax_free_basis`` it takes the year's contributions back, while there is no pay for them and only an event that
+        does not say what it does may bring some (:func:`~life_model.countries.us.compensation.hopes_for_compensation`).
+        What the IRAs hold counts in ``tax_deferred`` alone."""
         from ....account.classes import ClassDraw, DrawSource, draw_rank, kind_penalty_rate
 
+        if treatment_class == "tax_free_basis":
+            if not any(ira.contributions_ytd > 0 for ira in accounts) or not hopes_for_compensation(person):
+                return []
+            from ..tax.returned_contributions import take_back_traditional
+
+            return [ClassDraw((draw_rank(cls.kind), 0), partial(take_back_traditional, person), list, list)]
         if treatment_class != "tax_deferred":
             return []
         year = person.model.year

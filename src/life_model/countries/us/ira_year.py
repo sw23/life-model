@@ -16,7 +16,7 @@
 """
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ...tax.income import IncomeEntry, IncomeType
 from .income_rules import OTHER_UNTAXED_DISTRIBUTIONS, US_TAX_CURRENCY
@@ -29,6 +29,7 @@ __all__ = [
     "IRADistribution",
     "IRAYear",
     "IRAsAtDeath",
+    "ReturnedContribution",
     "add_basis",
     "contributed_iras",
     "from_dollars",
@@ -241,6 +242,14 @@ class IRAsAtDeath:
     seq: int
 
 
+class ReturnedContribution(NamedTuple):
+    """A contribution returned in the month ``period`` (the model's), with its net income."""
+
+    period: int
+    amount: float
+    income: float
+
+
 @dataclass
 class IRAYear:
     """What a person's U.S. record notes of the year in their IRAs (``USProfile.ira_year``)."""
@@ -251,8 +260,8 @@ class IRAYear:
     recovered: float = 0.0
     #: The year's nondeductible contributions added to the basis (Form 8606 line 1), in dollars.
     nondeductible: float = 0.0
-    #: What of the year's contributions was returned, with its net income, by IRA (``unique_id``).
-    returned: "dict[int, tuple[float, float]]" = field(default_factory=dict)
+    #: What of the year's contributions was returned, by IRA (``unique_id``).
+    returned: "dict[int, list[ReturnedContribution]]" = field(default_factory=dict)
     #: The person's traditional IRAs at their death, None for the living.
     at_death: IRAsAtDeath | None = None
 

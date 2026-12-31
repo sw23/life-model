@@ -7,7 +7,9 @@
 
 A contribution comes before the year is over, so it is let in while there can be compensation for it
 (:func:`may_have_compensation`), and the year end takes out what is over the year's
-(:mod:`~life_model.countries.us.tax.household`).
+(:mod:`~life_model.countries.us.tax.household`). While it is there on the strength of an event that does not say what it
+does (:func:`hopes_for_compensation`), bills that the cash does not cover take it back before any other retirement money
+(:func:`~life_model.countries.us.tax.returned_contributions.take_back_traditional`).
 
 A run that starts within a year does not know what was paid before it, so that year's contributions are not held to the
 compensation (:func:`compensation_known`): neither here, nor on the return, nor by the ``contribution_limits`` check.
@@ -16,7 +18,7 @@ compensation (:func:`compensation_known`): neither here, nor on the return, nor 
 from .income_rules import ledger_self_employment_income, ledger_wages
 from .profile import us_profile
 
-__all__ = ["compensation_known", "may_have_compensation"]
+__all__ = ["compensation_known", "hopes_for_compensation", "may_have_compensation"]
 
 
 def compensation_known(model, year: "int | None" = None) -> bool:
@@ -28,17 +30,32 @@ def may_have_compensation(person) -> bool:
     """Whether ``person``, or the spouse of a joint return, has had compensation this year, has a job still to pay some, or
     may get some from an event scheduled for later in it (:func:`_event_may_bring_pay`). Without any, an IRA takes nothing.
     True in a year whose compensation is not known (:func:`compensation_known`)."""
-    from .tax.federal import FilingStatus
-
     model = person.model
     if not compensation_known(model):
         return True
+    couple = _on_the_return(person)
+    return any(_has_pay(p) for p in couple) or _event_may_bring_pay(couple)
+
+
+def hopes_for_compensation(person) -> bool:
+    """Whether the only compensation there can be for ``person``'s IRA contributions this year is from an event that does not
+    say what it does (:func:`_event_may_bring_pay`): there has been no pay, and nothing else is to bring some."""
+    if not compensation_known(person.model):
+        return False
+    couple = _on_the_return(person)
+    return not any(_has_pay(p) for p in couple) and not _event_may_bring_pay(couple, unexplained=False)
+
+
+def _on_the_return(person) -> list:
+    """``person``, and the spouse of a joint return."""
+    from .tax.federal import FilingStatus
+
     couple = [person]
     if us_profile(person).filing_status == FilingStatus.MARRIED_FILING_JOINTLY:
         spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
         if spouse is not None:
             couple.append(spouse)
-    return any(_has_pay(p) for p in couple) or _event_may_bring_pay(couple)
+    return couple
 
 
 def _has_pay(person) -> bool:
@@ -63,10 +80,10 @@ def _taxed_pay(person, work_country: str, month: int) -> bool:
     return work_country == US or us_kinds(person, person.model.year)[month - 1] is not NONRESIDENT
 
 
-def _event_may_bring_pay(couple: list) -> bool:
+def _event_may_bring_pay(couple: list, *, unexplained: bool = True) -> bool:
     """Whether an event scheduled for later this year may bring compensation to one of ``couple``: a new job or a severance,
     or a marriage to somebody with pay. An event that does not say what it does (a Python callable) may, for somebody the
-    U.S. taxes as a resident or citizen in some month."""
+    U.S. taxes as a resident or citizen in some month; it is left out without ``unexplained``."""
     from ...account.cash_reserve import CashReserve
     from ...lifeevents import LifeEvents
     from ...people.person import Person
@@ -82,7 +99,7 @@ def _event_may_bring_pay(couple: list) -> bool:
             source = getattr(event, "spec_source", None)
             people = [arg for arg in event.event_args if isinstance(arg, Person)]
             if source is None:
-                if any(_taxed_pay(p, "", month) for p in couple for month in range(1, 13)):
+                if unexplained and any(_taxed_pay(p, "", month) for p in couple for month in range(1, 13)):
                     return True
             elif getattr(source, "action", None) == "change_job":
                 if any(p in couple for p in people) and _job_event_pays(source, people[0]):
@@ -90,7 +107,9 @@ def _event_may_bring_pay(couple: list) -> bool:
             elif getattr(source, "action", "marry") == "marry" and any(p in couple for p in people):
                 # A ``marry`` event, or a marriage of a later year in the spec's ``relationships``.
                 partners += [p for p in people if p not in couple]
-    return any(_has_pay(p) for p in partners) or (bool(partners) and _event_may_bring_pay([*couple, *partners]))
+    if any(_has_pay(p) for p in partners):
+        return True
+    return bool(partners) and _event_may_bring_pay([*couple, *partners], unexplained=unexplained)
 
 
 def _job_event_pays(source, person) -> bool:

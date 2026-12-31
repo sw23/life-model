@@ -5,7 +5,7 @@
 
 """An IRA contribution over the year's limit, taken out again before the return is due (IRC §408(d)(4)).
 
-:func:`return_excess_roth` and :func:`return_excess_traditional` move it to the owner's bank at the year end, with its
+:func:`return_excess_roth` and :func:`return_excess_traditional` (and :func:`take_back_traditional`, within the year) move it to the owner's bank at the year end, with its
 net income (§408(d)(4)(C)): the pro rata share of what the IRA earned while it held the contribution, negative after a
 loss (Treas. Reg. §1.408-11; Pub. 590-A, Worksheet 1-4). The year's last contributions come back first
 (§1.408-11(c)(2)). The model's ledger says when the contributions went in and what the IRA earned since
@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from ....ledger import FlowKind, account_label
 from ....tax.income import IncomeType
 from ..income_rules import US_TAX_CURRENCY
-from ..ira_year import contributed_iras, from_dollars, in_dollars, money_of
+from ..ira_year import ReturnedContribution, contributed_iras, from_dollars, in_dollars, money_of
 from ..profile import us_profile
 
 if TYPE_CHECKING:
@@ -45,6 +45,7 @@ __all__ = [
     "conversions_after_contributions",
     "return_excess_roth",
     "return_excess_traditional",
+    "take_back_traditional",
 ]
 
 #: Ledger causes of an IRA contribution taken out again at the year end, by the limit it was over.
@@ -190,13 +191,16 @@ def _returnable(member: "Person", ira: Any, excess: float) -> tuple[float, float
     """How much of ``excess`` of ``member``'s last contributions to ``ira`` can still come out with its net income, and
     that income.
 
-    What comes out after an earlier return of the same year is figured with it, as one return of them all: its period
-    begins before the first of the contributions returned (Treas. Reg. §1.408-11(b)(3))."""
-    before, income_before = us_profile(member).ira_year.returned.get(ira.unique_id, (0.0, 0.0))
+    What comes out with an earlier return of this month is figured with it, as one return of them all: its period begins
+    before the first of the contributions returned (Treas. Reg. §1.408-11(b)(3))."""
+    returned = us_profile(member).ira_year.returned.get(ira.unique_id, [])
+    earlier = sum(r.amount for r in returned)
+    together = [r for r in returned if r.period == ira.model.period]
+    before, income_before = sum(r.amount for r in together), sum(r.income for r in together)
     held = money_of(ira).balance
     amount, rate = excess, 0.0
     for _ in range(2):  # fewer contributions were held for less time
-        rate = _earned_since(ira, _IRAYear(ira).held_since(member, before + amount))
+        rate = _earned_since(ira, _IRAYear(ira).held_since(member, earlier + amount))
         amount = min(amount, (held + income_before - rate * before) / (1 + rate)) if rate > -1 else 0.0
     amount = max(0.0, amount)
     return amount, rate * (before + amount) - income_before
@@ -215,9 +219,9 @@ def conversions_after_contributions(entries: "list[Any]", labels: "set[str | Non
     return received - {None}
 
 
-def _pay_out(member: "Person", ira: Any, amount: float, income: float, cause: str) -> bool:
+def _pay_out(member: "Person", ira: Any, amount: float, income: float, cause: str) -> float:
     """Move a contribution of ``member``'s of ``amount`` and its net ``income`` from ``ira``, or the account that has its
-    money, to the bank of whoever holds it, and post the income. Returns whether there was income to tax."""
+    money, to the bank of whoever holds it, and post the income. Returns what arrived there."""
     from ....model import snap_money
 
     account = money_of(ira)
@@ -229,12 +233,11 @@ def _pay_out(member: "Person", ira: Any, amount: float, income: float, cause: st
     if income:
         arrived += post(income, account, destination, FlowKind.WITHDRAWAL, cause=RETURNED_INCOME, agent=member)
     holder.receive_cash(arrived, post=False)
-    if income <= 0:
-        return False
-    # An heir whose own return of the year is filed already leaves it on the return of the person who died.
-    payee = member if member.model.year in us_profile(holder).tax_returns else holder
-    payee.income.add(IncomeType.PRETAX_DISTRIBUTION, income, source=RETURNED_INCOME_SOURCE, origin=account)
-    return True
+    if income > 0:
+        # An heir whose own return of the year is filed already leaves it on the return of the person who died.
+        payee = member if member.model.year in us_profile(holder).tax_returns else holder
+        payee.income.add(IncomeType.PRETAX_DISTRIBUTION, income, source=RETURNED_INCOME_SOURCE, origin=account)
+    return arrived
 
 
 def return_excess_roth(member: "Person", excess: float, cause: str) -> bool:
@@ -249,7 +252,8 @@ def return_excess_roth(member: "Person", excess: float, cause: str) -> bool:
         amount, income = _returnable(member, ira, amount)
         if amount <= 0:
             continue
-        taxed = _pay_out(member, ira, amount, income, cause) or taxed
+        _pay_out(member, ira, amount, income, cause)
+        taxed = taxed or income > 0
         _note_returned(member, ira, amount, income)
         if money_of(ira) is ira:
             ira.basis.contribute(-amount)
@@ -260,9 +264,8 @@ def return_excess_roth(member: "Person", excess: float, cause: str) -> bool:
 def _note_returned(member: "Person", ira: Any, amount: float, income: float) -> None:
     """Take a returned contribution of ``amount`` to ``ira`` off ``member``'s contributions of the year."""
     ira.take_back_contribution(member, amount)
-    returned = us_profile(member).ira_year.returned
-    before, income_before = returned.get(ira.unique_id, (0.0, 0.0))
-    returned[ira.unique_id] = (before + amount, income_before + income)
+    returned = ReturnedContribution(ira.model.period, amount, income)
+    us_profile(member).ira_year.returned.setdefault(ira.unique_id, []).append(returned)
 
 
 def return_excess_traditional(member: "Person", excess: float) -> None:
@@ -292,6 +295,30 @@ def return_excess_traditional(member: "Person", excess: float) -> None:
             excess -= in_dollars(ira.model, _return_converted(member, ira, amount), ira.currency)
 
 
+def take_back_traditional(member: "Person", cash: float) -> float:
+    """Return what of ``member``'s traditional IRA contributions of the year brings ``cash`` (in the currency of their bank)
+    with its net income, as far as the IRAs still hold them: before there is any compensation for them they are over the
+    limit. Returns the cash raised."""
+    ledger = member.model.ledger
+    raised = 0.0
+    for ira in contributed_iras(member, "traditional"):
+        if ira.person is not member or cash - raised <= _NOTHING:
+            continue
+        wanted = ledger.source_amount_for(cash - raised, ira, member.cash_destination)
+        amount = ira.contributions_of(member)
+        for _ in range(3):  # what comes out with its net income is the cash wanted
+            amount, income = _returnable(member, ira, amount)
+            if amount <= 0 or amount + income <= wanted + _NOTHING:
+                break
+            amount *= wanted / (amount + income)
+        amount, income = _returnable(member, ira, amount)
+        if amount > _NOTHING:
+            raised += _pay_out(member, ira, amount, income, EXCESS_TRADITIONAL_OVER_COMPENSATION)
+            _note_returned(member, ira, amount, income)
+            _deduction_not_made(member, ira, amount)
+    return raised
+
+
 def _deduction_not_made(member: "Person", ira: Any, amount: float) -> None:
     """Take a returned contribution of ``amount`` to a traditional ``ira`` off the deduction."""
     amount = in_dollars(ira.model, amount, ira.currency)
@@ -304,7 +331,7 @@ def _return_converted(member: "Person", ira: Any, excess: float) -> float:
     conversion's part by itself. Returns the contributions returned."""
     record = us_profile(member).ira_year
     year = _IRAYear(ira)
-    since = year.held_since(member, excess + record.returned.get(ira.unique_id, (0.0, 0.0))[0])
+    since = year.held_since(member, excess + sum(r.amount for r in record.returned.get(ira.unique_id, [])))
     returned = 0.0
     for entry, roth in year.conversions(since):
         conversion = next((d for d in record.distributions if entry.seq in d.transfers), None)
