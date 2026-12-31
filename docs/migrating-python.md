@@ -387,9 +387,13 @@ and `person.filing_status` can still be read and set.
 | `life_model.spec.fragments.holds_legacy_field`, `.block_description` | Gone, with the per-country blocks of a person |
 | `life_model.countries.us.spec_builders.person_arguments`, `.attach_sep_account`, `.marry` | Gone: the steps are in the builders of the U.S. spec fragment |
 | `life_model.countries.us.cross_border.USReturnAbroad.taxable_compensation`, `.compensation_limit` | Gone: `life_model.countries.us.tax.household.ira_compensation_limit(unit, member)` is the limit |
+| `USProfile.pfic_unrealized`, `.pfic_inclusions`, `USIncomeView.pfic_inclusion(account)` | `life_model.countries.us.foreign_funds`: `marks(account, lot, owner, share)`, which have each lot's `basis` and `inclusions`, and `inclusion(account, owner, share)` |
 | `life_model.spec.validate.spelled_path` | `pension_path(person, path, program)` for a pension entry; a plain field path otherwise |
 
 See [Adding a country](countries.md#adding-a-country) for the slots.
+
+`life_model.countries.us.cross_border.is_us_person` is also true for somebody who lives in the U.S., where it asked for a citizenship or
+a green card.
 
 A public pension program may define `survivor_claim(survivor, deceased)`. It is asked at a death when the survivor has no claim on the
 program. Without it the survivor gets nothing, as before.
