@@ -173,7 +173,8 @@ differ when the household has random draws: a stochastic economy (`--scenario st
 `economy.mode: stochastic`), stochastic mortality or long-term-care need; otherwise the output says
 every trial was identical. `--out DIR` writes every trial's yearly frame and events (`model.parquet`
 / `events.parquet` with `Trial` and `Seed` columns, or `.csv`) plus `meta.json` and `summary.json`. A trial's frame has
-the columns of `run`'s. The worker processes end with the command, however it ends.
+the columns of `run`'s. The worker processes end with the command, however it ends: Ctrl-C ends the study and them at once, in the middle of
+their trials, and nothing is written.
 
 ### `migrate`
 
@@ -233,6 +234,7 @@ Failure:
 |---|---|---|
 | 0 | Success | (none) |
 | 2 | Invalid input: the spec fails the schema or the validator, an unknown example or scenario, a year outside the run, a last year before the first, a file that is not valid YAML or JSON, a bad change path, a refused or unwritable output path, a country `reconcile` does not support, bad flags | `validation` |
+| 130 | Interrupted (Ctrl-C) | `interrupted` |
 | 1 | Any other error while running | `runtime` |
 
 Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_year`,

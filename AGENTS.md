@@ -33,7 +33,7 @@ print(life_model.explain(result, 2035))
 ```
 
 Every command takes `--json` (one JSON object on stdout) and exits 0 (ok), 2 (invalid input: the
-spec, an unknown example/scenario, a year outside the run) or 1 (runtime error). Docs:
+spec, an unknown example/scenario, a year outside the run), 130 (Ctrl-C) or 1 (runtime error). Docs:
 
 - [docs/modeling-a-household.md](docs/modeling-a-household.md): statements -> spec -> validate ->
   run -> explain -> compare, the agent checklist and the privacy rules.

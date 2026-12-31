@@ -33,12 +33,14 @@ When it is not picklable, the runner transparently falls back to running trials 
 current process (the simulation is CPU-light, so this is only a speed difference).
 """
 
+import contextlib
 import json
 import multiprocessing
 import os
+import signal
 import threading
 import warnings
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, wait
 from pathlib import Path
 from typing import Protocol
@@ -82,9 +84,10 @@ def _money_columns() -> list[str]:
     return stats + [column.title for column in (*NEUTRAL_COLUMNS, *captured) if column.money]
 
 
-def _end_with_parent() -> None:
-    """End this worker process when the process that started the study ends, however it ends (a killed one cannot shut
-    its pool down)."""
+def _start_worker() -> None:
+    """Leave an interrupt (Ctrl-C, which a terminal sends to the workers too) to the process that started the study, and
+    end this worker process when that one ends, however it ends (a killed one cannot shut its pool down)."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     parent = multiprocessing.parent_process()
     if parent is None:
         return
@@ -94,6 +97,29 @@ def _end_with_parent() -> None:
         os._exit(1)
 
     threading.Thread(target=watch, name="end-with-parent", daemon=True).start()
+
+
+@contextlib.contextmanager
+def _workers_start_uninterrupted() -> Iterator[None]:
+    """Hold an interrupt back while the block starts worker processes, which inherit that: each would otherwise answer it
+    with a traceback until it runs :func:`_start_worker`. One that comes meanwhile arrives at the end of the block."""
+    if not hasattr(signal, "pthread_sigmask"):  # Windows
+        yield
+        return
+    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, before)
+
+
+def _end_workers(executor: ProcessPoolExecutor) -> None:
+    """End the worker processes of ``executor`` now, in the middle of their trials."""
+    if hasattr(executor, "terminate_workers"):  # Python 3.14
+        executor.terminate_workers()
+        return
+    for process in list((executor._processes or {}).values()):
+        process.terminate()
 
 
 def _run_trial(args) -> dict:
@@ -342,6 +368,9 @@ class MonteCarlo:
         stop: Ends the study early once its ``is_set()`` is true (a ``threading.Event`` another thread sets):
             :meth:`run` starts no more trials, waits for the running ones, ends the pool and raises
             :class:`StudyStopped` (keyword-only).
+
+    An interrupt (``KeyboardInterrupt``) ends the study and its worker processes at once, without waiting for the
+    running trials.
     """
 
     def __init__(
@@ -413,16 +442,20 @@ class MonteCarlo:
         return trials
 
     def _run_in_pool(self, args: list[tuple]) -> list[dict]:
-        with ProcessPoolExecutor(max_workers=self.workers, initializer=_end_with_parent) as executor:
+        with ProcessPoolExecutor(max_workers=self.workers, initializer=_start_worker) as executor:
             try:
                 # (``submit`` itself fails once the interpreter is shutting down.)
-                futures = [executor.submit(_run_trial, trial) for trial in args]
+                with _workers_start_uninterrupted():
+                    futures = [executor.submit(_run_trial, trial) for trial in args]
                 for future in futures:
                     self._check_stop()
                     while not wait([future], timeout=_STOP_POLL).done:
                         self._check_stop()
                     future.result()  # the first failure ends the study
                 return [future.result() for future in futures]
+            except KeyboardInterrupt:
+                _end_workers(executor)
+                raise
             except BaseException:
                 executor.shutdown(cancel_futures=True)
                 raise

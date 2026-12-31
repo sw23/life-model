@@ -24,11 +24,11 @@ takes one also accepts ``--example NAME`` to use a shipped synthetic example ins
 
 Every command accepts ``--json``: stdout is then exactly one JSON object, ``{"ok": true,
 "command": ..., ...}`` on success or ``{"ok": false, "command": ..., "error": {"kind":
-"validation"|"runtime", "message": ..., "findings": [...]}}`` on failure.
+"validation"|"runtime"|"interrupted", "message": ..., "findings": [...]}}`` on failure.
 
 Exit codes: 0 success; 2 invalid input (the spec fails the schema or the validator, an unknown
 example or scenario, a year outside the run, a refused output path, a country a command does not support, bad flags);
-1 any other error.
+130 an interrupt (Ctrl-C); 1 any other error.
 
 Adding a subcommand is one handler function plus one ``Command(...)`` line in :data:`COMMANDS`
 (see :class:`Command`).
@@ -50,6 +50,8 @@ from .currency import format_money, unit_name
 EXIT_OK = 0
 EXIT_RUNTIME = 1
 EXIT_INVALID = 2
+#: Ctrl-C, as a shell counts a command that signal 2 ended.
+EXIT_INTERRUPTED = 130
 
 
 class CommandFailed(Exception):
@@ -695,7 +697,7 @@ def get_parser() -> argparse.ArgumentParser:
     parser = _Parser(
         prog="life-model",
         description="Run, validate, explain and compare household financial simulations.",
-        epilog="Exit codes: 0 ok, 1 runtime error, 2 invalid input. See docs/cli.md.",
+        epilog="Exit codes: 0 ok, 1 runtime error, 2 invalid input, 130 interrupted. See docs/cli.md.",
     )
     parser.add_argument("--version", "-v", action="version", version=f"%(prog)s {__version__}")
     common = _Parser(add_help=False)
@@ -708,7 +710,7 @@ def get_parser() -> argparse.ArgumentParser:
 
 
 def _error_kind(code: int) -> str:
-    return "validation" if code == EXIT_INVALID else "runtime"
+    return {EXIT_INVALID: "validation", EXIT_INTERRUPTED: "interrupted"}.get(code, "runtime")
 
 
 def _emit(
@@ -777,6 +779,9 @@ def main(argv: list[str] | None = None) -> int:
     except api.invalid_input() as error:
         _emit(as_json, command, {}, "", EXIT_INVALID, str(error))
         return EXIT_INVALID
+    except KeyboardInterrupt:
+        _emit(as_json, command, {}, "", EXIT_INTERRUPTED, "interrupted")
+        return EXIT_INTERRUPTED
     except Exception as error:  # noqa: BLE001 - every other failure is a runtime error (exit 1)
         _emit(as_json, command, {}, "", EXIT_RUNTIME, f"{type(error).__name__}: {error}")
         return EXIT_RUNTIME
