@@ -28,10 +28,18 @@ function newOrigin(): string {
   return `${Date.now()}-${parts[0].toString(36)}${parts[1].toString(36)}`;
 }
 
+function readAnyAbout(): About | null {
+  try {
+    return JSON.parse(localStorage.getItem(ABOUT_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
 /** What is said of the stored household; null when that is nothing. */
 function readAbout(): About | null {
   try {
-    const about = JSON.parse(localStorage.getItem(ABOUT_KEY) ?? "null");
+    const about = readAnyAbout();
     return about && about.of === localStorage.getItem(KEY) ? about : null;
   } catch {
     return null;
@@ -40,7 +48,8 @@ function readAbout(): About | null {
 
 function writeAbout(about: About): void {
   try {
-    localStorage.setItem(ABOUT_KEY, JSON.stringify(about));
+    const text = JSON.stringify(about);
+    if (localStorage.getItem(ABOUT_KEY) !== text) localStorage.setItem(ABOUT_KEY, text);
   } catch {
     // Other tabs then take the household for another one, and say so.
   }
@@ -76,16 +85,24 @@ export function startAnew(): void {
   origin = newOrigin();
 }
 
-/** Save a household, but not over another tab's unless told to, with the number in it that is half typed. */
+/**
+ * Save a household, but not over another tab's unless told to, with the number in it that is half typed.
+ *
+ * What is stored already is not written again. A page hears of what another one saves a moment later, so what it shows of that may
+ * have been changed once more by then: writing it back would undo the change.
+ */
 export function save(household: Household, overwrite = false, unfinished?: Unfinished): Saved {
   try {
     if (!overwrite && isChangedElsewhere(household)) return "elsewhere";
     const text = textOf(household);
+    const isStored = text === localStorage.getItem(KEY);
     if (overwrite) startAnew();
-    else if (text !== known && text === localStorage.getItem(KEY)) origin = readAbout()?.origin ?? origin;
-    writeAbout({ of: text, origin, unfinished }); // first, since the household is what other tabs hear of
-    if (text === null) localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, text);
+    else if (text !== known && isStored) origin = readAbout()?.origin ?? origin;
+    // What is said of any other household may be of one that another tab is about to save.
+    const isOfNext = isStored && text === known && (readAnyAbout() ?? { of: text }).of !== text;
+    if (overwrite || !isOfNext) writeAbout({ of: text, origin, unfinished }); // first, since the household is what other tabs hear of
+    if (!isStored && text === null) localStorage.removeItem(KEY);
+    else if (!isStored && text !== null) localStorage.setItem(KEY, text);
     known = text;
     return "saved";
   } catch {

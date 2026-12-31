@@ -655,7 +655,8 @@ class KindedAccount:
 
     def shares_room_with(self, other: Any) -> bool:
         """Whether what ``other`` takes uses this account's contribution room: the owner's accounts under one room key do."""
-        kind, theirs = self.kind, getattr(other, "kind", None)
+        # Another account's "kind" can be a word: a fixed income holding's says what it is (a CD, a bond fund).
+        kind, theirs = self.kind, other.kind if isinstance(other, KindedAccount) else None
         return (
             theirs is not None
             and other.person is self.person  # type: ignore[attr-defined]

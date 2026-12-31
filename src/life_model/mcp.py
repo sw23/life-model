@@ -324,14 +324,17 @@ def reconcile_household(
     def body() -> dict[str, Any]:
         if actuals is not None and actuals_path is not None:
             raise api.InputError("Pass actuals or actuals_path, not both")
-        report = api.reconcile(
-            _spec_source(spec, spec_path, example),
-            year,
-            actuals=actuals if actuals is not None else actuals_path,
-            seed=seed,
-            scenario=scenario,
-            checks=checks,  # type: ignore[arg-type]
-        )
+        try:
+            report = api.reconcile(
+                _spec_source(spec, spec_path, example),
+                year,
+                actuals=actuals if actuals is not None else actuals_path,
+                seed=seed,
+                scenario=scenario,
+                checks=checks,  # type: ignore[arg-type]
+            )
+        except api.MissingRecordsError as error:
+            raise error.passed_as("actuals or actuals_path") from None
         return {"report": report.to_dict(), "markdown": report.to_markdown()}
 
     return _call(body)

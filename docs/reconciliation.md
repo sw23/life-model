@@ -150,7 +150,7 @@ events, tax returns), not engine internals, and run at each year end, after Dece
 
 | Invariant | Rule |
 |---|---|
-| `conservation` | Net worth changed by exactly the ledger's net external flow over the year (within $1). |
+| `conservation` | Net worth changed by exactly the ledger's net external flow over the year (within $1, or 1e-13 of the largest amount past ten trillion, where floating-point rounding is more). |
 | `monthly_conservation` | The same for each month of the year (catches money that appears in one month and leaves in another). |
 | `continuity` | Between two years and between two months (outside `step()`), net worth moved only by posted ledger entries. |
 | `no_negative_balances` | At no month end an asset below zero or a liability below zero. |

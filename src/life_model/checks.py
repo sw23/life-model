@@ -9,7 +9,8 @@
 liabilities, measured independently of the ledger by
 :func:`~life_model.ledger.household_balance_sheet`) must equal the year's net external flow on the
 cash-flow ledger (inflows minus outflows; transfers between household accounts net to zero), to
-within a dollar. A residual is money the simulation created or destroyed without recording why.
+within a dollar (or, past ten trillion, to within the rounding of floating-point amounts that large:
+:data:`ROUNDING_SHARE`). A residual is money the simulation created or destroyed without recording why.
 
 The model records an opening and a closing balance sheet around each simulated year and each
 simulated month (when it collects data), along with the range of ledger entries posted during it,
@@ -31,6 +32,9 @@ if TYPE_CHECKING:
 
 #: Default tolerance of the conservation check, in dollars per year.
 CONSERVATION_TOLERANCE = 1.0
+#: The share of the largest amount added up that is taken as rounding where it is more than the tolerance (from ten
+#: trillion): a few hundred times the precision of a float, for a year's few hundred additions.
+ROUNDING_SHARE = 1e-13
 
 
 @dataclass(frozen=True)
@@ -85,7 +89,9 @@ class ConservationRecord:
         return self.change - self.net_flow
 
     def ok(self, tolerance: float = CONSERVATION_TOLERANCE) -> bool:
-        return abs(self.residual) <= tolerance
+        """Whether the residual is within ``tolerance``, or within the rounding of the amounts it is the difference of."""
+        largest = max(abs(self.opening_net_worth), abs(self.closing_net_worth), abs(self.inflows), abs(self.outflows))
+        return abs(self.residual) <= max(tolerance, ROUNDING_SHARE * largest)
 
 
 class ConservationError(AssertionError):
@@ -133,16 +139,33 @@ def currencies_checked(model: "LifeModel") -> "list[str | None]":
     return [None, *model.currencies] if model.multi_currency else [None]
 
 
-def _record(model: "LifeModel", balances, month: int | None = None, currency: str | None = None) -> ConservationRecord:
-    entries = model.ledger.between(balances.ledger_start, balances.ledger_end)
+def record_between(
+    model: "LifeModel",
+    year: int,
+    opening: "BalanceSheet",
+    closing: "BalanceSheet",
+    entries: "list[LedgerEntry]",
+    *,
+    month: int | None = None,
+    currency: str | None = None,
+) -> ConservationRecord:
+    """The record of ``entries`` against the change from ``opening`` to ``closing``, in the reporting currency or in
+    ``currency``."""
     inflows, outflows = flows(model, entries, currency)
     return ConservationRecord(
-        year=balances.year,
+        year=year,
         month=month,
-        opening_net_worth=net_worth_in(balances.opening, currency),
-        closing_net_worth=net_worth_in(balances.closing, currency),
+        opening_net_worth=net_worth_in(opening, currency),
+        closing_net_worth=net_worth_in(closing, currency),
         inflows=inflows,
         outflows=outflows,
+    )
+
+
+def _record(model: "LifeModel", balances, month: int | None = None, currency: str | None = None) -> ConservationRecord:
+    entries = model.ledger.between(balances.ledger_start, balances.ledger_end)
+    return record_between(
+        model, balances.year, balances.opening, balances.closing, entries, month=month, currency=currency
     )
 
 
@@ -160,8 +183,8 @@ def conservation_records(
 def check_conservation(
     model: "LifeModel", *, tolerance: float = CONSERVATION_TOLERANCE, monthly: bool = False, currency: str | None = None
 ) -> list[ConservationRecord]:
-    """The years (or months, with ``monthly=True``) whose residual exceeds ``tolerance`` dollars (empty
-    when money is conserved), in the reporting currency or in ``currency``."""
+    """The years (or months, with ``monthly=True``) whose residual exceeds ``tolerance`` dollars and the rounding of
+    their amounts (empty when money is conserved), in the reporting currency or in ``currency``."""
     return [
         record for record in conservation_records(model, monthly=monthly, currency=currency) if not record.ok(tolerance)
     ]

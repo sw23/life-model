@@ -80,7 +80,7 @@ from typing import Any
 
 import yaml
 
-from .text import DuplicateKeyError, read_text
+from .text import DuplicateKeyError, NestedTooDeepError, read_text
 
 __all__ = [
     "Change",
@@ -1313,6 +1313,8 @@ def migrate_text(text: str, fmt: str | None = None) -> MigratedText:
         data = read_text(text, fmt)
     except DuplicateKeyError as error:
         raise MigrationError(f"{error.path}: {error}: keep one, or join what they hold") from None
+    except NestedTooDeepError as error:
+        raise MigrationError(str(error)) from None
     except (json.JSONDecodeError, yaml.YAMLError) as error:
         raise MigrationError(f"not readable as {fmt.upper()}: {error}") from None
     migrated, changes = migrate_data(data)
