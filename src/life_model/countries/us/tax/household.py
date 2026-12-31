@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from ....tax.income import IncomeType
 from ..ages import age_at_year_end, attained_age
+from ..compensation import compensation_known
 from ..income_rules import (
     RETIREMENT_INCOME_TYPES,
     STUDENT_LOAN_INTEREST_SOURCE,
@@ -52,6 +53,13 @@ from .federal import FilingStatus
 from .net_operating_loss import SOURCE as NET_OPERATING_LOSS_SOURCE
 from .net_operating_loss import net_operating_loss
 from .qbi import QBIDeduction, qbi_deduction
+from .returned_contributions import (
+    EXCESS_ROTH_OVER_COMPENSATION,
+    EXCESS_ROTH_OVER_MAGI,
+    RETURNED_INCOME_SOURCE,
+    return_excess_roth,
+    return_excess_traditional,
+)
 from .self_employment import self_employment_tax
 
 if TYPE_CHECKING:
@@ -244,7 +252,7 @@ def amt_credit_carryforward(member: "Person") -> float:
 
 
 #: Sources of pre-tax distributions that the saver's credit does not count (:func:`retirement_distributions`).
-_NOT_SAVERS_DISTRIBUTIONS = frozenset({"hsa", "roth_conversion", "inherited"})
+_NOT_SAVERS_DISTRIBUTIONS = frozenset({"hsa", "roth_conversion", "inherited", RETURNED_INCOME_SOURCE})
 
 
 def _distribution_history(member: "Person") -> dict:
@@ -254,8 +262,9 @@ def _distribution_history(member: "Person") -> dict:
 def retirement_distributions(member: "Person") -> float:
     """The year's distributions, taxed or not, from retirement plans and IRAs (Form 8880 line 4; IRC §25B(d)(2)): 401(k)
     and IRA withdrawals, Roth ones included, and pensions and qualified annuities. An HSA is not such a plan; conversions
-    (§25B(d)(2)(C)(ii)) and accounts inherited from somebody other than a spouse are left out, as the form says, and so is
-    a plan of another country. A military pension would be left out too, but a pension does not say that it is one."""
+    (§25B(d)(2)(C)(ii)), a returned contribution's net income (§25B(d)(2)(C)(i)) and accounts inherited from somebody other
+    than a spouse are left out, as the form says, and so is a plan of another country. A military pension would be left
+    out too, but a pension does not say that it is one."""
     taxed = sum(
         # A pension's payment can hold the employee's own after-tax money.
         e.received if e.income_type is IncomeType.PENSION else e.amount
@@ -672,14 +681,20 @@ def _round_ira_limit(amount: float, *, floor_200: bool = True) -> float:
 
 
 def active_participant(member: "Person") -> bool:
-    """Whether ``member`` was an active participant in a workplace plan this year (a job with a 401(k),
-    or a self-employed plan)."""
-    for job in member.jobs:
-        if job.retired:
-            continue
-        if job.retirement_account is not None or getattr(job.pay, "sep_account", None) is not None:
-            return True
-    return False
+    """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5); Pub.
+    590-A, "For Which Year(s) Are You Covered?").
+
+    * Defined contribution plans: a job or business, also one that has ended in the year, that put money in its 401(k)
+      or self-employed plan. A plan that takes nothing in the year covers nobody.
+    * Defined benefit plans: a pension whose job paid them in the year, vested or not, since whoever is eligible to
+      participate is covered."""
+    if any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in member.jobs)):
+        return True
+    year = member.model.year
+    return any(
+        pension.accrues_service and getattr(pension.sponsoring_job(), "_booked_year", None) == year
+        for pension in member.pensions
+    )
 
 
 def _ira_contributions(member: "Person", kind: str) -> float:
@@ -706,13 +721,84 @@ def _agi_before_ira_deduction(unit: "USFilingUnit") -> tuple[float, float]:
     return base, unit.taxable_social_security(additional_income=deducted)
 
 
+def _compensation(member: "Person") -> float:
+    """``member``'s compensation for the year (§219(b)(1)(B) and (f)(1); Pub. 590-A, "What Is Compensation?"): wages, and
+    self-employment earnings less the deductions for half the self-employment tax and the owner's own plan contributions
+    (a loss is not taken off the wages), without the foreign earned income the return excludes (§911(d)(9))."""
+    from ..cross_border import view_of
+
+    business = ledger_self_employment_income(member.income) + sum(
+        e.amount for e in member.income.legacy_entries() if e.source in (SE_DEDUCTION_SOURCE, "self_employed_plan")
+    )
+    view = view_of(member) if member.model.multi_country else None
+    excluded = view.excluded if view is not None else 0.0
+    return max(0.0, ledger_wages(member.income) + max(0.0, business) - excluded)
+
+
+def ira_compensation_limit(unit: "USFilingUnit", member: "Person") -> float:
+    """The most ``member`` may put in IRAs for the year by the compensation test: their own compensation (§219(b)(1)(B))
+    or, on a joint return when the spouse's is larger, that plus the spouse's less the spouse's own IRA contributions,
+    traditional and Roth (§219(c)(1)). No limit in a year whose compensation is not known (:func:`_compensation_test`)."""
+    if not _compensation_test(unit):
+        return float("inf")
+    own = _compensation(member)
+    if unit.filing_status != FilingStatus.MARRIED_FILING_JOINTLY:
+        return own
+    for spouse in unit.members:
+        if spouse is not member and _compensation(spouse) > own:
+            contributed = _ira_contributions(spouse, "traditional") + _ira_contributions(spouse, "roth")
+            return own + max(0.0, _compensation(spouse) - contributed)
+    return own
+
+
+def _compensation_test(unit: "USFilingUnit") -> bool:
+    """Whether the return holds IRA contributions to the year's compensation: not in a run's part first year
+    (:mod:`~life_model.countries.us.compensation`), unless the return excludes foreign earned income, which leaves none of
+    the pay excluded for an IRA in any month."""
+    abroad = getattr(unit, "abroad", None)
+    return compensation_known(unit.members[0].model) or (abroad is not None and abroad.excluded > 0)
+
+
+def _return_contributions_over_compensation(unit: "USFilingUnit") -> None:
+    """Take out what the members put in IRAs above the compensation test, before the return is due (§408(d)(4)). A Roth
+    IRA may take what the limit leaves after the contributions to other IRAs (§408A(c)(2)), so its money goes first."""
+    if not _compensation_test(unit):
+        return
+    for member in unit.members:
+        traditional, roth = _ira_contributions(member, "traditional"), _ira_contributions(member, "roth")
+        if traditional + roth <= 0:
+            continue
+        limit = ira_compensation_limit(unit, member)
+        roth_excess = roth - max(0.0, limit - traditional)
+        if roth_excess > 0.005:
+            return_excess_roth(member, roth_excess, EXCESS_ROTH_OVER_COMPENSATION)
+        if traditional - limit > 0.005:
+            return_excess_traditional(member, traditional - limit)
+    # The account of somebody who died may be an heir's by now, and keeps its money: only the deduction is cut.
+    died = next((m for m in unit.members if m.is_deceased), None)
+    if died is not None:
+        excess = sum(_ira_deducted(m) for m in unit.members) - sum(_compensation(m) for m in unit.members)
+        if excess > 0.005:
+            died.income.add(IncomeType.ORDINARY, excess, source="ira_deduction", currency=US_TAX_CURRENCY)
+
+
+def _spouse_covered(unit: "USFilingUnit", member: "Person") -> bool:
+    """Whether ``member``'s spouse was an active participant this year: the other person on the return or, on a separate
+    return, the spouse who files their own (one who died this year included). The model's spouses share a household, so
+    the exception for a couple who lived apart all year (§219(g)(4)) never applies."""
+    if unit.filing_status == FilingStatus.MARRIED_FILING_SEPARATELY:
+        spouse = member.spouse or getattr(member, "deceased_spouse_this_year", None)
+        return spouse is not None and active_participant(spouse)
+    return any(active_participant(m) for m in unit.members if m is not member)
+
+
 def _ira_deduction_allowed(
     unit: "USFilingUnit", member: "Person", contributed: float, limit: float, magi: float
 ) -> float:
     """The part of ``member``'s traditional IRA contributions deductible at ``magi`` (§219(g)), ``limit`` being the most
     they may contribute."""
     params, status = unit.config.tax.federal.ira_phaseouts, unit.filing_status
-    spouse_covered = any(active_participant(m) for m in unit.members if m is not member)
+    spouse_covered = _spouse_covered(unit, member)
     if active_participant(member):
         range_ = (
             params.separate
@@ -742,10 +828,26 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
     traditional IRA deduction, less the income of the year's conversions to a Roth IRA (§408A(c)(3)(B)(i); Worksheet
     2-1, line 2: an in-plan 401(k) Roth rollover is not one). Neither includes the student loan interest deduction,
     posted after these.
+
+    What was put in over the year's compensation is taken out first, with or without phase-outs in the year's
+    parameters. A contribution is taken out with its net income (:mod:`.returned_contributions`), which the MAGIs include.
+    The deduction's phase-out then reduces the dollar limit (Worksheet 1-2, lines 4 and 5), and the Roth limit's the lesser
+    of the dollar limit and the compensation (Worksheet 2-2, line 6).
     """
+    _return_contributions_over_compensation(unit)
     params = unit.config.tax.federal.ira_phaseouts
     if params is None:
         return
+    # The net income of a Roth contribution returned here is in both MAGIs too, so the limits are read again after it.
+    nondeductible: dict[int, float] = {}
+    while _apply_ira_income_limits(unit, params, nondeductible):
+        pass
+
+
+def _apply_ira_income_limits(unit: "USFilingUnit", params, nondeductible: "dict[int, float]") -> bool:
+    """:func:`_apply_ira_phaseouts` at the return's income as it stands: post what of the traditional contributions is not
+    deductible, beyond the ``nondeductible`` posted before (by member, kept up to date), and return the Roth contributions
+    over the limit. Returns whether that added income to the return."""
     status = unit.filing_status
     with unit.capital_losses_netted():
         base, benefits_before = _agi_before_ira_deduction(unit)
@@ -762,27 +864,23 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         # The phase-out reduces the member's own limit, the age-50 catch-up included (Pub. 590-A worksheets).
         limit = ira_contribution_limit(member, member.model.year)
         contributed = _ira_contributions(member, "traditional")
-        if abroad is not None:
-            # §219(b)(1)(B) and (c): at most the U.S.-taxable compensation (the couple's on a joint return); wages the
-            # exclusion leaves out do not count (§911(d)(9)). An excess traditional contribution is returned with its
-            # deduction.
-            limit = min(limit, abroad.compensation_limit(member))
-            if contributed - limit > 0.005:
-                _return_excess_traditional(member, contributed - limit)
-                contributed = limit
         if contributed > 0:
-            nondeductible = contributed - _ira_deduction_allowed(unit, member, contributed, limit, magi)
-            if nondeductible > 0:
-                member.income.add(IncomeType.ORDINARY, nondeductible, source="ira_deduction", currency=US_TAX_CURRENCY)
-                _add_nondeductible_basis(member, nondeductible)
+            eligible = min(contributed, ira_compensation_limit(unit, member))
+            total = contributed - _ira_deduction_allowed(unit, member, eligible, limit, magi)
+            more = total - nondeductible.get(member.unique_id, 0.0)
+            if more > 0:
+                member.income.add(IncomeType.ORDINARY, more, source="ira_deduction", currency=US_TAX_CURRENCY)
+                _add_nondeductible_basis(member, more)
+                nondeductible[member.unique_id] = total
         roth = _ira_contributions(member, "roth")
         if roth > 0:
-            roth_contributions.append((member, limit, roth))
+            roth_contributions.append((member, min(limit, ira_compensation_limit(unit, member)), roth))
     if not roth_contributions:
-        return
+        return False
     with unit.capital_losses_netted():
         benefits_after = unit.taxable_social_security()  # Worksheet 3
     roth_magi = base + benefits_after - _roth_ira_conversion_income(unit)  # Worksheet 2-1
+    taxed = False
     for member, limit, roth in roth_contributions:
         range_ = (
             params.separate
@@ -794,7 +892,8 @@ def _apply_ira_phaseouts(unit: "USFilingUnit") -> None:
         fraction = range_.fraction_allowed(roth_magi)
         allowed = min(roth, _round_ira_limit(limit * fraction)) if fraction > 0 else 0.0
         if roth - allowed > 0.005:
-            _return_excess_roth(member, roth - allowed)
+            taxed = return_excess_roth(member, roth - allowed, EXCESS_ROTH_OVER_MAGI) or taxed
+    return taxed
 
 
 def _roth_ira_conversion_income(unit: "USFilingUnit") -> float:
@@ -820,58 +919,6 @@ def _add_nondeductible_basis(member: "Person", amount: float) -> None:
         if take > 0:
             ira.form_8606.contribute(take)
             remaining -= take
-
-
-def _return_excess_traditional(member: "Person", excess: float) -> None:
-    """A traditional IRA contribution over the compensation limit is withdrawn before the due date (a corrective
-    distribution; its earnings are ignored): its deduction is reversed and the money lands back in the bank."""
-    from ....ledger import FlowKind
-
-    remaining = excess
-    for ira in member.traditional_iras:
-        take = min(remaining, ira.contributions_ytd, ira.balance)
-        if take <= 0:
-            continue
-        ira.balance -= take
-        ira.contributions_ytd -= take
-        destination = member.cash_destination
-        arrived = member.model.ledger.post_transfer(
-            take,
-            ira,
-            destination,
-            FlowKind.WITHDRAWAL,
-            cause="excess traditional IRA contribution returned (over U.S.-taxable compensation)",
-            agent=member,
-        )
-        member.receive_cash(arrived, post=False)
-        member.income.add(IncomeType.ORDINARY, take, source="ira_deduction", currency=US_TAX_CURRENCY)
-        remaining -= take
-
-
-def _return_excess_roth(member: "Person", excess: float) -> None:
-    """A Roth contribution over the MAGI-reduced limit is withdrawn before the due date (a corrective
-    distribution; its earnings are ignored) and lands back in the bank."""
-    from ....ledger import FlowKind
-
-    remaining = excess
-    for ira in member.roth_iras:
-        take = min(remaining, ira.contributions_ytd, ira.balance)
-        if take <= 0:
-            continue
-        ira.balance -= take
-        ira.contributions_ytd -= take
-        ira.basis.contribute(-take)
-        destination = member.cash_destination
-        arrived = member.model.ledger.post_transfer(
-            take,
-            ira,
-            destination,
-            FlowKind.WITHDRAWAL,
-            cause="excess Roth IRA contribution returned (MAGI over the limit)",
-            agent=member,
-        )
-        member.receive_cash(arrived, post=False)
-        remaining -= take
 
 
 def _student_loan_deduction(unit: "USFilingUnit", *, losses_netted: bool = False) -> None:
@@ -995,8 +1042,7 @@ def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -
             if contributed <= 0:
                 continue
             limit = ira_contribution_limit(member, member.model.year)
-            if abroad is not None and abroad.excluded > 0:
-                limit = min(limit, abroad.compensation_limit(member))
+            contributed = min(contributed, ira_compensation_limit(unit, member))
             change = _ira_deducted(member) - _ira_deduction_allowed(unit, member, contributed, limit, magi)
             if change:
                 member.income.add(IncomeType.ORDINARY, change, source="ira_deduction", currency=US_TAX_CURRENCY)

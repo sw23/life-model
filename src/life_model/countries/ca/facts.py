@@ -18,6 +18,7 @@ from .children import child_care_expenses, child_care_limit, dependants, eligibl
 from .config import CATaxYear
 from .features import missing
 from .fhsa import closing_excess, fhsa_deduction, fhsa_state
+from .home_buyers import bought_first_home
 from .payroll import CPP, CPP2, EI, MONTHS, ReturnContributions, pensionable_months, settle_contributions
 from .property import is_flipped
 from .t1 import T1Facts, T1Return
@@ -148,6 +149,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         age=age_on_return(member, year),
         cpp_credit_base=pay.cpp_credit_base,
         ei_credit_base=pay.ei_credit_base,
+        home_buyers_amount=_home_buyers_amount(member, year, law),
         enhanced_cpp_deduction=pay.enhanced_deduction,
         self_employed_cpp_credit_base=pay.self_employed_credit_base,
         self_employed_cpp_deduction=pay.self_employed_deduction,
@@ -157,7 +159,7 @@ def t1_facts(member: Any, year: int, income: Any, law: CATaxYear, carried: Carry
         rrsp_deduction=_rrsp_deduction(member, year),
         fhsa_deduction=_fhsa_deduction(member, year),
         final=_died_in(member, year),
-        split_share=_months_married(member, year),
+        split_share=_part_married(member, year),
         widowed=getattr(member, "spouse_death_year", None) == year,
         dependants=dependants(member, year, law.ontario.tax_reduction_dependant_age),
         eligible_dependant_income=eligible_dependant_income(member, year, law.federal),
@@ -184,12 +186,21 @@ def age_on_return(member: Any, year: int) -> int:
     return member.age if _died_in(member, year) else member.age_in(year)
 
 
-def _months_married(member: Any, year: int) -> float:
-    """The part of ``year`` a survivor was married, through the month their spouse died (Form T1032, line 18); 1.0 for anyone
-    else, the spouse who died included."""
-    if getattr(member, "spouse_death_year", None) != year:
-        return 1.0
-    return member.spouse_death_month / MONTHS
+def _home_buyers_amount(member: Any, year: int, law: CATaxYear) -> float:
+    """The home buyers' amount ``member`` could claim for ``year`` (:mod:`~life_model.countries.ca.home_buyers`)."""
+    federal = law.federal
+    return federal.home_buyers_amount if bought_first_home(member, year, federal.home_buyers_years) else 0.0
+
+
+def _part_married(member: Any, year: int) -> float:
+    """The part of ``member``'s ``year`` (which a death ends) that they were married in: the months from the one of a marriage
+    in it, through the one their spouse died in (Form T1032, line 18; Income Tax Act, s.60.03(1): the months "at any time
+    during which" the two were married). 1.0 for a marriage that lasted the year, and for somebody who is not married."""
+    in_year = _last_month(member, year)
+    last = member.spouse_death_month if member.spouse_death_year == year else in_year
+    married = member.profile("CA").married_on
+    first = married[1] if married is not None and married[0] == year else 1
+    return max(0, last - first + 1) / in_year
 
 
 def _rrsp_deduction(member: Any, year: int) -> float:
@@ -227,27 +238,39 @@ def return_contributions(member: Any, year: int, profit: float, law: CATaxYear) 
     withheld = payments.contributions if payments is not None else {}
     if not withheld and profit <= 0:
         return ReturnContributions()
-    slips: dict[int, float] = {}
-    for job in member.jobs:
-        if job.jurisdiction.country == "CA" and not job.self_employed:
-            wages = member.model.fx.convert(job.payroll_wages_in(year), job.currency, "CAD")
-            slips[id(job.employer_pay)] = slips.get(id(job.employer_pay), 0.0) + wages
+    months = _pensionable(member, year, law)
+    paid = [] if payments is None else payments.wages(member.model, year)
     return settle_contributions(
-        slips=tuple(slips.values()),
+        slips=tuple(sum(by_month.get(month, 0.0) for month in months) for by_month in paid),
+        insurable=sum(sum(by_month.values()) for by_month in paid),
         cpp=withheld.get(CPP, 0.0),
         cpp2=withheld.get(CPP2, 0.0),
         ei=withheld.get(EI, 0.0),
         profit=profit,
         law=law.payroll,
-        months=_pensionable(member, year, law),
+        months=len(months),
+        profit_share=_months_by_age(member, year, law) / MONTHS,
     )
 
 
-def _pensionable(member: Any, year: int, law: CATaxYear) -> int:
-    """How many months of ``year`` CPP applies to: through the month of a death in it (Schedule 8, Part 2)."""
+def _pensionable(member: Any, year: int, law: CATaxYear) -> range:
+    """The months of ``year`` CPP applies to: through the month of a death in it (Schedule 8, Part 2)."""
     months = pensionable_months(member.birth_year, member.birth_month, year, law.payroll)
-    last = member.death_period[1] if _died_in(member, year) else MONTHS
-    return sum(month <= last for month in months)
+    return range(months.start, min(months.stop, _last_month(member, year) + 1))
+
+
+def _months_by_age(member: Any, year: int, law: CATaxYear) -> int:
+    """How many months of ``year`` CPP applies to by ``member``'s age, a death in the year aside (Schedule 8, Part 4, note 1).
+    Somebody who died before the month of the last birthday did not reach that age."""
+    months = pensionable_months(member.birth_year, member.birth_month, year, law.payroll)
+    if months and months.stop - 1 > _last_month(member, year):
+        return MONTHS + 1 - months.start
+    return len(months)
+
+
+def _last_month(member: Any, year: int) -> int:
+    """The last month of ``year`` that ``member`` lived in."""
+    return member.death_period[1] if _died_in(member, year) else MONTHS
 
 
 def _periodic(entry: Any) -> bool:

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { hasLeftWindow } from "./focus";
 import { begin, change, redo, undo } from "./history";
 
 /** The text field that has the focus, if one has. */
@@ -18,17 +19,25 @@ function requested({ key, ctrlKey, metaKey, shiftKey, altKey }: KeyboardEvent): 
 /** State that can be undone and redone, also with the keyboard. */
 export function useHistory<T>(initial: () => T) {
   const [history, setHistory] = useState(() => begin(initial()));
-  /** The latest visit to a field, and its text at the start. */
-  const visit = useRef({ id: 0, text: "" });
+  /** The latest visit to a field, and its text at the start. `field` is null once the visit is over. */
+  const visit = useRef<{ id: number; text: string; field: EventTarget | null }>({ id: 0, text: "", field: null });
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
 
   useEffect(() => {
-    const onFocusIn = () => {
-      visit.current = { id: visit.current.id + 1, text: focusedText()?.value ?? "" };
+    const onFocusIn = ({ target }: FocusEvent) => {
+      if (target === visit.current.field) return; // back from another window
+      visit.current = { id: visit.current.id + 1, text: focusedText()?.value ?? "", field: target };
+    };
+    const onFocusOut = ({ target }: FocusEvent) => {
+      if (!hasLeftWindow(target as Element)) visit.current.field = null;
     };
     document.addEventListener("focusin", onFocusIn);
-    return () => document.removeEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
   }, []);
 
   useEffect(() => {

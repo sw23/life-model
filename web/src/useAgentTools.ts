@@ -1,6 +1,8 @@
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import { type AgentTool, agentTools } from "./agentTools";
+import type { Draft } from "./components/fields";
 import type { Engine, RunOutcome } from "./engine/types";
+import type { UsualRates } from "./household/edit";
 import type { Household } from "./household/types";
 import type { Simulation } from "./useSimulation";
 
@@ -20,7 +22,10 @@ interface Page {
   household: Household;
   /** Null until the household is known to be in today's format. */
   simulation: Simulation | null;
-  onReplace(household: Household): void;
+  rates: UsualRates;
+  draft: RefObject<Draft | null>;
+  /** `isAnother` tells a household that takes the place of the one on the page from that one with a change. */
+  onReplace(household: Household, isAnother: boolean): void;
 }
 
 /** Offer the page to AI agents in the browser as WebMCP tools. */
@@ -55,8 +60,12 @@ export function useAgentTools(page: Page) {
         return engine;
       },
       household: () => latest.current.household,
-      replace: (household) => {
-        latest.current.onReplace(household);
+      rates: () => latest.current.rates,
+      // Someone who has gone to another window, perhaps to the agent's, is not typing.
+      isTyping: () => latest.current.draft.current !== null && document.hasFocus(),
+      replace: (household, isAnother) => {
+        latest.current.draft.current?.finish();
+        latest.current.onReplace(household, isAnother);
         latest.current = { ...latest.current, household }; // so that outcome() waits for this one
       },
       outcome,

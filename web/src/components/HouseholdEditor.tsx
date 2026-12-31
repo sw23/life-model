@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   addAccount,
   addItem,
@@ -7,8 +8,10 @@ import {
   birthMonth,
   canRemoveAccount,
   contributionTo,
+  followPay,
   freeId,
   homeRegion,
+  isEditableDebt,
   NEW_DEBTS,
   newChild,
   newDebt,
@@ -42,7 +45,7 @@ import {
   isCountry,
 } from "../household/countries";
 import type { Catalog } from "../engine/types";
-import type { Account, Household, Person, PersonLists } from "../household/types";
+import type { Account, Household, Housing, Person, PersonLists } from "../household/types";
 import { COUNTRY_FIELDS } from "./countries";
 import { DebtEntry } from "./DebtEntry";
 import { AddMenu, Entry } from "./Entry";
@@ -50,7 +53,7 @@ import { EventsCard } from "./EventsCard";
 import { GrowthFields } from "./GrowthFields";
 import { RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
-import { CurrencySymbol, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
+import { CurrencySymbol, type DraftRef, EditingContext, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
 
 /** The oldest the simulator takes. */
 const MAX_AGE = 119;
@@ -89,6 +92,8 @@ interface Props {
   /** Say something, and offer to go back to a household if there is one. */
   onNotice(message: string, undo?: Household): void;
   onEditText(): void;
+  /** Holds the number that is being typed. */
+  draft: DraftRef;
 }
 
 export interface EditorProps extends Props {
@@ -97,6 +102,20 @@ export interface EditorProps extends Props {
 }
 
 export function HouseholdEditor(props: Props) {
+  const { household, catalog, draft } = props;
+  const edited = useRef(household);
+  const restore = (next: Household) => {
+    edited.current = next;
+    props.onChange(next);
+  };
+  return (
+    <EditingContext value={{ household, edited, restore, draft }}>
+      <Cards {...props} onChange={(next) => restore(followPay(household, next, catalog.rates))} />
+    </EditingContext>
+  );
+}
+
+function Cards(props: Props) {
   const { household, onChange } = props;
   const onRemove: EditorProps["onRemove"] = (what, next, expected = 0) => {
     const lost = (household.events?.length ?? 0) - (next.events?.length ?? 0) - expected;
@@ -262,7 +281,7 @@ function PersonCard({
   }).length;
   /** How many of the other items the form does have fields for. */
   const shown: Record<string, number> = {
-    debts: (person.debts ?? []).filter(({ kind }) => kind in NEW_DEBTS).length,
+    debts: (person.debts ?? []).filter(({ kind }) => isEditableDebt(kind)).length,
     public_pensions: (person.public_pensions ?? []).filter(({ program }) => form?.pensions.includes(program)).length,
     contribution_plans: contributions,
     insurance: Fields?.policiesShown(person) ?? 0,
@@ -388,7 +407,7 @@ function PersonCard({
       <h3>Debts</h3>
       {(person.debts ?? []).map(
         (debt, d) =>
-          debt.kind in NEW_DEBTS && (
+          isEditableDebt(debt.kind) && (
             <DebtEntry
               key={debt.id ?? d}
               debt={debt}
@@ -405,9 +424,9 @@ function PersonCard({
       <h3>Housing</h3>
       {(person.housing ?? []).map((item, h) => {
         const owned = item.kind === "home";
-        const HousingFields = owned ? OwnedHomeFields : RentalFields;
         const title = item.name || (owned ? "Home" : "Apartment");
         const value = item.current_value ?? item.purchase_price ?? 0;
+        const change = (fields: Partial<Housing>) => update("housing", h, fields);
         return (
           <Entry
             key={item.id ?? h}
@@ -415,7 +434,11 @@ function PersonCard({
             detail={owned ? money(value) : `${money(item.rent_monthly ?? 0)} a month`}
             onRemove={() => drop("housing", h, title)}
           >
-            <HousingFields item={item} fees={form?.homeFees} onChange={(change) => update("housing", h, change)} />
+            {owned ? (
+              <OwnedHomeFields item={item} fees={form?.homeFees} onChange={change} onEditText={onEditText} />
+            ) : (
+              <RentalFields item={item} onChange={change} />
+            )}
           </Entry>
         );
       })}

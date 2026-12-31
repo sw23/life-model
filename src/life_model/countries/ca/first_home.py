@@ -43,6 +43,7 @@ __all__ = [
     "cannot_open",
     "from_the_marriage",
     "has_started",
+    "keep_homes",
     "month_number",
     "owned_homes",
     "owned_recently",
@@ -168,4 +169,19 @@ def owned_homes(person: Any) -> list[Owned]:
     spouse = person.spouse
     if spouse is not None and "CA" in spouse.profiles:
         found.extend(from_the_marriage(_homes_of(spouse, False), married_since(person)))
+    found.extend(home for _, home in person.profile("CA").late_spouses_homes if home.own)
     return found
+
+
+def keep_homes(person: Any) -> None:
+    """Keep what the surviving spouse of ``person``, who dies, knows of the homes ``person`` had until now. A joint one
+    was the survivor's own and counts against them after the death. One that was only ``person``'s does not: each test
+    asks about the homes of the spouse at its time."""
+    spouse = person.spouse
+    if spouse is None or spouse.is_deceased or "CA" not in spouse.profiles:
+        return
+    now = month_number(person.model.year, person.model.month)
+    homes = from_the_marriage(_homes_of(person, False), married_since(spouse))
+    spouse.profile("CA").late_spouses_homes += tuple(
+        (now, Owned(home.since, now if home.until is None else home.until, home.own)) for home in homes
+    )

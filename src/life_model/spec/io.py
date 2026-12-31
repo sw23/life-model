@@ -18,6 +18,7 @@ import yaml
 
 from .fragments import close_registration
 from .schema import SPEC_VERSION, HouseholdSpec, json_schema
+from .text import DuplicateKeyError, read_text
 
 Format = Literal["yaml", "json"]
 
@@ -49,10 +50,17 @@ def _format_for(path: str | Path, fmt: Format | None) -> Format:
 
 
 def loads(text: str, fmt: Format | None = None) -> HouseholdSpec:
-    """Parse a spec from YAML or JSON text (JSON when ``fmt`` is unset and the text starts with ``{``)."""
+    """Parse a spec from YAML or JSON text (JSON when ``fmt`` is unset and the text starts with ``{``). A key given twice
+    in one place is a :class:`~life_model.spec.builder.SpecValidationError` (``duplicate_key``)."""
+    from .builder import SpecValidationError
+    from .validate import duplicate_key
+
     if fmt is None:
         fmt = "json" if text.lstrip().startswith("{") else "yaml"
-    data = json.loads(text) if fmt == "json" else yaml.safe_load(text)
+    try:
+        data = read_text(text, fmt)
+    except DuplicateKeyError as error:
+        raise SpecValidationError([duplicate_key(error)]) from None
     close_registration()  # the schema a spec is read with no longer changes (tests may still add stubs)
     return HouseholdSpec.model_validate(data)
 

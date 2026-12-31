@@ -76,6 +76,7 @@ class CAFederalYear(StrictModel):
     top_up_rate_pct: float | None = _field(
         "The rate the top-up tax credit keeps for the credits on amounts above the first bracket (None: no credit)."
     )
+    top_up_last_year: int | None = _field("The last tax year with the top-up tax credit.")
     basic_personal_amount: float | None = _field(
         "The basic personal amount at its maximum. It is also the spouse or common-law partner amount before the "
         "partner's net income is taken off."
@@ -91,6 +92,10 @@ class CAFederalYear(StrictModel):
     age_amount_reduction_pct: float | None = _field("The reduction, percent of net income above the threshold.")
     pension_income_amount: float | None = _field("The maximum pension income amount.")
     pension_split_max_pct: float | None = _field("The most eligible pension income a couple may split, percent.")
+    home_buyers_amount: float | None = _field("The home buyers' amount, for a first home bought in the year.")
+    home_buyers_years: int | None = _field(
+        "How many calendar years before the purchase, besides its own, a first-time buyer has not lived in an owned home."
+    )
     canada_employment_amount: float | None = _field("The maximum Canada employment amount.")
     medical_expense_threshold: float | None = _field("The dollar cap of the medical-expense threshold.")
     medical_expense_threshold_pct: float | None = _field("The threshold as a percent of net income.")
@@ -434,6 +439,10 @@ class CAOntarioBenefitsYear(StrictModel):
     sales_tax_credit_senior_family_threshold: float | None = _field("The same with a senior in the couple.")
     sales_tax_credit_reduction_pct: float | None = _field("Its reduction, percent of the income above the threshold.")
     child_age: int | None = _field("The age under which a child counts for the two credits.")
+    sales_tax_credit_adult_age: int | None = _field(
+        "The age, at the start of a month, from which a person without a spouse or a child has the sales tax credit for it,"
+    )
+    property_credit_adult_age: int | None = _field("and the energy and property tax credit.")
     senior_age: int | None = _field("The age, on December 31 of the tax year, of the seniors' amounts.")
     energy_amount: float | None = _field("The most of the energy part of the energy and property tax credit.")
     property_tax_pct: float | None = _field("Its property tax part: this percent of the occupancy cost, to a maximum,")
@@ -705,6 +714,9 @@ class CAConfigModel(CountryConfigModel):
             entry = self._published_ahead(
                 self._projected(last, inflation_factor), last, year - published[-1], inflation_factor
             )
+            federal = entry.federal
+            if federal is not None and federal.top_up_last_year is not None and year > federal.top_up_last_year:
+                entry = entry.model_copy(update={"federal": federal.model_copy(update={"top_up_rate_pct": None})})
         return self.model_copy(update={"year": year, "this_year": entry})
 
     def _projected(self, last: CATaxYear, factor: float) -> CATaxYear:

@@ -19,10 +19,12 @@ from typing import TYPE_CHECKING, ClassVar
 
 from ..ledger import FlowKind
 from ..model import LifeModelAgent
+from ..parts import PartAttribute
 from .employer_pay import EmployerPayment
 
 if TYPE_CHECKING:
     from ..account.brokerage import BrokerageAccount
+    from ..model import LifeModel
     from .job import Job
 
 
@@ -122,11 +124,12 @@ class StockGrant:
 
     #: Dollar value of the award on the day it was granted.
     value_at_grant: float
-    #: Simulated year the award was issued.
+    #: Simulated year the award was issued. One in a later year (a sign-on grant of a job still to start) is made,
+    #: at that January's price, when the year comes.
     grant_year: int
     #: How the award vests over the years following ``grant_year``.
     schedule: VestingSchedule
-    #: Price index at grant, against which later vests are revalued.
+    #: Price index at grant, against which later vests are revalued (1.0: the price in the plan's first month).
     price_index_at_grant: float = 1.0
     #: Fractions already vested, so a partial career leaves the rest unrecognized.
     vested_fraction: float = field(default=0.0)
@@ -146,6 +149,71 @@ class StockGrant:
         return max(0.0, 1.0 - self.vested_fraction)
 
 
+class StockPrice:
+    """The price of an employer's stock, as an index: 1.0 in the month it was made. It grows by each year's rate over that
+    year, evenly from month to month."""
+
+    def __init__(self, model: "LifeModel", growth_pct: float | None):
+        """StockPrice
+
+        Args:
+            model: The model whose months it follows.
+            growth_pct: Annual percentage growth (the economy's equity return when None).
+        """
+        self.model = model
+        self._growth_pct = growth_pct
+        # The index of one month, from which the others follow: the first month, and from the next year on the year's
+        # January. It is brought up to date when the price is read, and before the growth changes.
+        self._index = 1.0
+        self._year = model.year
+        self._month = model.month
+
+    def growth_in(self, year: int) -> float:
+        """The growth of ``year``, percent."""
+        return self.model.economy.equity_return(year) if self.growth_pct is None else self.growth_pct
+
+    @property
+    def growth_pct(self) -> float | None:
+        """Annual percentage growth (None: the economy's equity return). A new rate holds from January of the current
+        year (in the first year, from the first month); the years before it keep the growth they had."""
+        return self._growth_pct
+
+    @growth_pct.setter
+    def growth_pct(self, value: float | None) -> None:
+        self._bring_up_to_date()
+        self._growth_pct = value
+
+    @property
+    def january(self) -> float:
+        """The index in January of the current year (in the first year of a price made after January, what it would have
+        been then). Setting it moves the price this month and later by as much; what was granted or bought before keeps
+        the index it was made at."""
+        return self._in_month(1)
+
+    @january.setter
+    def january(self, value: float) -> None:
+        self._index, self._year, self._month = value, self.model.year, 1
+
+    @property
+    def now(self) -> float:
+        """The index this month."""
+        return self._in_month(self.model.month)
+
+    def _in_month(self, month: int) -> float:
+        """The index in ``month`` of the current year."""
+        self._bring_up_to_date()
+        return self._index * self._growth_factor(month)
+
+    def _bring_up_to_date(self) -> None:
+        while self._year < self.model.year:
+            self._index *= self._growth_factor(13)
+            self._year, self._month = self._year + 1, 1
+
+    def _growth_factor(self, month: int) -> float:
+        """The growth from the index's own month to ``month`` of the same year (13: the next January)."""
+        return (1 + self.growth_in(self._year) / 100) ** ((month - self._month) / 12)
+
+
 #: IRC §423(b)(8): at most $25,000 of stock (valued when the option is granted, the offering date) may
 #: accrue per calendar year under an employee stock purchase plan.
 # vintage: statutory, source: 26 U.S.C. §423(b)(8) (Cornell LII, fetched 2026-10-18)
@@ -159,7 +227,7 @@ ESPP_MAX_DISCOUNT_PCT = 15.0
 class StockOption:
     """A stock option grant the owner exercises in a planned year (in dollars, like grants).
 
-    ``value`` is the market value of the option's shares at the plan's start (price index 1.0); it is
+    ``value`` is the market value of the option's shares in the month the plan is made (price index 1.0); it is
     revalued by the plan's price index to the exercise year. ``exercise_cost`` is the strike price times
     the shares. At exercise:
 
@@ -219,6 +287,11 @@ class StockPlan(LifeModelAgent):
       shares (or cash) delivered are the value net of the withholding. The spread of a nonqualified option
       is withheld on in the same way (:class:`StockOption`).
 
+    Vests, exercises and the grants of a year happen in January, or in the first month of a run that starts later in its
+    first year, at that month's price of the stock. So a job that starts in the middle of a later year makes its sign-on
+    grant at that January's price. What a statement gives (an existing grant's ``unvested_value``, an option's
+    ``value``) is at the price of the month the plan is made in.
+
     Refreshers are a fixed dollar value grown at a constant rate. Real refreshers are re-sized
     against the current share price and a performance rating, which dampens both tails; that
     feedback is not modeled.
@@ -250,7 +323,8 @@ class StockPlan(LifeModelAgent):
 
         Args:
             job: The job this plan is part of.
-            signon_value: Dollar value of a sign-on grant issued in the plan's first year.
+            signon_value: Dollar value of a sign-on grant issued in the plan's first year: this one, or the year the
+                job starts when that is later.
             refresher_value: Dollar value of each annual refresher grant.
             refresher_start_year: Years after the plan starts before the first refresher is issued.
                 Defaults to 1 (the first anniversary).
@@ -283,7 +357,8 @@ class StockPlan(LifeModelAgent):
         self.job = job
         self.owner = job.owner
         self.disposition = disposition
-        self._growth_rate_override = growth_rate
+        #: The stock's price; a vest slice is revalued by how far it has moved since the grant.
+        self.price = StockPrice(self.model, growth_rate)
         self.brokerage_account = brokerage_account
 
         equity_config = self.model.base_config.equity_comp
@@ -296,10 +371,9 @@ class StockPlan(LifeModelAgent):
         self.refresher_start_year = refresher_start_year
         self.refresher_growth_percent = refresher_growth_percent
 
-        self.start_year = self.model.year
-        # Compounds at the stock's return each year; a vest slice is revalued by how far the index
-        # has moved since its grant.
-        self.price_index = 1.0
+        self._made_in = self.model.year
+        #: The plan's first year.
+        self.start_year = self.model.year if job.start is None else max(self.model.year, job.start[0])
         self.grants: list[StockGrant] = []
         self.options: list[StockOption] = list(options or [])
 
@@ -315,7 +389,7 @@ class StockPlan(LifeModelAgent):
                     value_at_grant=signon_value,
                     grant_year=self.start_year,
                     schedule=self.signon_schedule,
-                    price_index_at_grant=self.price_index,
+                    price_index_at_grant=self.price.now,
                 )
             )
 
@@ -337,36 +411,43 @@ class StockPlan(LifeModelAgent):
             unvested = grant.value_at_grant * grant.unvested_fraction
             if grant.unvested_value <= 0 or unvested <= 0:
                 raise ValueError("an existing grant's unvested_value and unvested part must be positive")
-            # Worth unvested_value at the plan's current price index (1.0 at the start).
-            grant.price_index_at_grant = self.price_index * unvested / grant.unvested_value
+            # Worth unvested_value at this month's price.
+            grant.price_index_at_grant = self.price.now * unvested / grant.unvested_value
         self.grants.append(grant)
+
+    #: The growth the plan was given (None: the economy's equity return).
+    _growth_rate_override = PartAttribute("price", "growth_pct")
 
     @property
     def growth_rate(self) -> float:
-        """Annual growth rate (percent) of the company's stock."""
-        if self._growth_rate_override is not None:
-            return self._growth_rate_override
-        return self.model.economy.equity_return(self.model.year)
+        """This year's growth rate (percent) of the company's stock."""
+        return self.price.growth_in(self.model.year)
 
     @growth_rate.setter
     def growth_rate(self, value: float | None) -> None:
-        self._growth_rate_override = value
+        self.price.growth_pct = value
+
+    #: The stock's price index in January of this year (the index is 1.0 in the month the plan was made). Set it to move
+    #: the price: an event that halves it halves what later vests and exercises are worth.
+    price_index = PartAttribute("price", "january")
 
     @property
     def unvested_value(self) -> float:
         """Current market value of everything not yet vested."""
+        price = self.price.now
         return sum(
-            grant.value_at_grant * grant.unvested_fraction * (self.price_index / grant.price_index_at_grant)
+            grant.value_at_grant * grant.unvested_fraction * (price / grant.price_index_at_grant)
             for grant in self.grants
+            if grant.grant_year <= self.model.year
         )
 
     def grant(self, value: float, schedule: VestingSchedule | None = None) -> StockGrant:
-        """Issue a grant of ``value`` dollars at the current price index."""
+        """Issue a grant of ``value`` dollars at this month's price."""
         new_grant = StockGrant(
             value_at_grant=value,
             grant_year=self.model.year,
             schedule=schedule if schedule is not None else self.schedule,
-            price_index_at_grant=self.price_index,
+            price_index_at_grant=self.price.now,
         )
         self.grants.append(new_grant)
         return new_grant
@@ -382,10 +463,10 @@ class StockPlan(LifeModelAgent):
             self.stat_gross_income = 0.0
             return
 
-        # Advance the price index first, so a grant issued this year is recorded at this year's
-        # index and vests nothing until next year.
-        self.price_index *= 1 + self.growth_rate / 100
-
+        # A grant is made at the January price of its year, and vests nothing until the next.
+        for grant in self.grants:
+            if grant.grant_year >= self.model.year > self._made_in:
+                grant.price_index_at_grant = self.price.now
         self._issue_refresher_if_due()
         self._exercise_options()
         vested = self._vest_current_year()
@@ -411,7 +492,7 @@ class StockPlan(LifeModelAgent):
             if option.exercised or option.exercise_year != self.model.year:
                 continue
             option.exercised = True
-            value = option.value * self.price_index
+            value = option.value * self.price.now
             spread = max(0.0, value - option.exercise_cost)
             account = self.brokerage_account
             if account is None and owner.brokerage_accounts:
@@ -473,13 +554,15 @@ class StockPlan(LifeModelAgent):
         """Vest every live grant's slice for this year and return the total market value."""
         total = 0.0
         for grant in self.grants:
+            if grant.grant_year > self.model.year:
+                continue
             if grant.vested_through_year is not None and grant.vested_through_year >= self.model.year:
                 continue
             fraction = grant.fraction_vesting_in(self.model.year)
             grant.vested_through_year = self.model.year
             if fraction <= 0:
                 continue
-            revaluation = self.price_index / grant.price_index_at_grant
+            revaluation = self.price.now / grant.price_index_at_grant
             total += grant.value_at_grant * fraction * revaluation
             grant.vested_fraction += fraction
         return total
@@ -556,8 +639,9 @@ class ESPP(LifeModelAgent):
     The discount is W-2 income in the year of the purchase but not FICA wages (§3121(a)(22)); at most $25,000 of stock,
     valued at the offering date, is bought in a calendar year (§423(b)(8)). Every sale is modeled as a disqualifying
     disposition, and the contributions leave the bank at the purchase rather than out of each paycheck. Held shares have
-    their market value as basis. The stock's price is an index that grows
-    each year, interpolated within the year. Attaches to a :class:`~life_model.work.job.Job` as its ``espp``.
+    their market value as basis. The first offering starts with the first month of the run in which the job pays, each
+    later one with the purchase before it (:class:`StockPrice` is the stock's price). Attaches to a
+    :class:`~life_model.work.job.Job` as its ``espp``.
     """
 
     STATS_OWNED = frozenset({"stat_gross_income"})
@@ -609,29 +693,30 @@ class ESPP(LifeModelAgent):
         self.purchase_months = months
         self.lookback = lookback
         self.disposition = disposition
-        self.growth_pct = growth_pct
+        #: The stock's price.
+        self.price = StockPrice(self.model, growth_pct)
         self.brokerage_account = brokerage_account
-        self.price_index = 1.0
-        # Pay set aside since the last purchase, the offering-start price index, and the year's §423(b)(8) usage
-        # (stock value at the offering date).
+        # Pay set aside since the last purchase, the price index at the offering's start (None before the first), and
+        # the year's §423(b)(8) usage (stock value at the offering date).
         self._set_aside = 0.0
-        self._offering_index = self.price_index
+        self._offering_index: float | None = None
         self._year_usage: tuple[int, float] = (self.model.year, 0.0)
         #: Discount income recognized so far (all years).
         self.discount_total = 0.0
         self.stat_gross_income = 0.0
         job.espp = self
 
-    @property
-    def growth_rate(self) -> float:
-        """Annual growth rate (percent) of the company's stock."""
-        return self.model.economy.equity_return(self.model.year) if self.growth_pct is None else self.growth_pct
+    #: The growth the plan was given (None: the economy's equity return).
+    growth_pct = PartAttribute("price")
+    #: The stock's price index in January of this year.
+    price_index = PartAttribute("price", "january")
+    #: The stock's price index this month.
+    current_price_index = PartAttribute("price", "now")
 
     @property
-    def current_price_index(self) -> float:
-        """The stock's price index this month (the index advances at each year start; within the year it is
-        interpolated at the stock's monthly rate)."""
-        return self.price_index * (1 + self.growth_rate / 100) ** ((self.model.month - 1) / 12)
+    def growth_rate(self) -> float:
+        """This year's growth rate (percent) of the company's stock."""
+        return self.price.growth_in(self.model.year)
 
     def pre_step(self):
         """Set aside this month's contribution and buy at the end of an offering period."""
@@ -640,8 +725,10 @@ class ESPP(LifeModelAgent):
         if self.job.retired:
             self._set_aside = 0.0
             return
-        if self.model.is_year_start:
-            self.price_index *= 1 + self.growth_rate / 100
+        if self._offering_index is None:
+            if not self.job.pays_this_month:
+                return
+            self._offering_index = self.current_price_index
         booked = self.job._booked_this_month()
         if booked is not None:
             self._set_aside += booked.gross * self.contribution_pct / 100
@@ -652,7 +739,7 @@ class ESPP(LifeModelAgent):
         owner = self.owner
         year = self.model.year
         now = self.current_price_index
-        start = self._offering_index
+        start = now if self._offering_index is None else self._offering_index
         price = (min(start, now) if self.lookback else now) * (1 - self.discount_pct / 100)
         contributions = min(self._set_aside, owner.spendable_bank_balance)
         self._set_aside = 0.0

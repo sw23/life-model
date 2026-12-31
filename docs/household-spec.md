@@ -1696,7 +1696,7 @@ Buy a home: the down payment and closing costs are paid from the household's acc
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"buy_home"` |  | **required** |  |  |
 | `home` | [Home](#home) |  | **required** |  | The home bought, with the mortgage that pays for the rest of the price. |
-| `down_payment` | number | money | `0.0` | `HomePurchase.down_payment` | Down payment. |
+| `down_payment` | number (optional) | money | — | `HomePurchase.down_payment` | Down payment, in the home's currency: with the mortgage it adds up to the price. Unset: the price less the mortgage, so all of it without one. State it for a loan that also pays its own upfront fee: the loan is then larger than the rest of the price by the fee. |
 | `closing_cost_pct` | number (optional) | percent | — | `HomePurchase.closing_cost_pct` | Closing costs, percent of the price (configured default when unset). For a buyer taxed by Canada, and not by the U.S. too, they join the home's cost: leave out prepaid property tax and the costs of the mortgage. |
 | `cash_funding` | [HomeCashFunding](#homecashfunding) (optional) |  | — |  | Optional rule that sets the down payment, closing costs and mortgage from bank cash. |
 | `canada` | [CanadaHomePurchase](#canadahomepurchase) (optional) |  | — |  | Canada (CA) fields of this purchase. |
@@ -1716,6 +1716,8 @@ Size a purchase from available bank cash after protecting cash and paying costs.
 | `term_years` | integer | years | **required** |  | Mortgage amortization in years. |
 | `down_payment_fraction` | number |  | `1.0` |  | Share of available cash to put down after costs and retained cash (0 to 1). |
 | `extra_down_payment` | number | money | `0.0` |  | Cash to add to the chosen share, subject to available funds. |
+| `pmi` | boolean |  | `True` | `Mortgage.pmi` | False: the new loan carries no private mortgage insurance (lender-paid). |
+| `pmi_monthly` | number (optional) | money/month | — | `Mortgage.pmi_monthly` | The new loan's PMI premium, in the home's currency (instead of the configured rate times the balance). It ends as a mortgage's pmi_monthly does. |
 
 ## CanadaHomePurchase
 

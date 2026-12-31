@@ -550,7 +550,7 @@ class TestEventActions(unittest.TestCase):
             {"at": 2027, "person": "alex", "action": "move", "state": "TX"},
             {"at": 2027, "person": "alex", "action": "end_rental", "rental": "flat"},
             {"at": 2027, "person": "alex", "action": "sell_home", "home": "old"},
-            {"at": 2028, "person": "alex", "action": "buy_home", "home": new_home, "down_payment": 50000},
+            {"at": 2028, "person": "alex", "action": "buy_home", "home": new_home},
             {
                 "at": 2029,
                 "person": "alex",

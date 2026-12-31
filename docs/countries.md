@@ -560,7 +560,7 @@ A `TaxResult` is one filing unit's return in one system, in that system's `curre
 
 | Field | Meaning |
 |---|---|
-| `income_tax_national`, `income_tax_regional` | Income tax (the U.S.: federal less penalties; state). |
+| `income_tax_national`, `income_tax_regional` | Income tax before the credits below (the U.S.: federal less penalties; state). |
 | `payroll_employee` | Payroll contributions settled on the return rather than withheld. |
 | `credits_nonrefundable_used`, `credits_refundable`, `foreign_tax_credit` | Credits. |
 | `other_taxes` | Penalties and surtaxes that are not income tax. |
@@ -1097,6 +1097,7 @@ Property rules belong to the property's country. `Country.property_rules` is a `
 | `mortgage_insurance_ltv(home)` | The loan-to-value percents at which mortgage insurance is cancelled (by the balance) and terminated (on the original schedule), read by `Home.pmi_active()`; None, the default: it runs while the loan does (the U.S.: 80% and 78%). |
 | `transfer_tax(home, price)` | A transfer tax at closing, a `Charge` or None (in the closing cash checks too, `housing/closing.py`). |
 | `financed_premium(home, price, loan)` | A mortgage default insurance premium charged at a purchase and added to the mortgage's principal (re-amortized over its term), a `Charge` or None. |
+| `financed_fee_pct` | The most that a fee the household's new mortgage lends besides the price can be, in percent of the rest of the loan (the U.S.: 3.3, the highest VA funding fee). The validator takes a loan above the price less the down payment by up to that as such a fee (`financed_fee`), and refuses a larger one. Default: 0. |
 | `probate(estate_in_country)` | A probate fee or estate administration tax on the estate in the country, whether or not somebody inherits (`estate.inheritor` is None when nobody does). |
 | `community_property(region)` | Whether what spouses acquire while living in the region is community property (the U.S.: nine states). `is_community_property(asset)` asks it for the place a joint account or home was acquired in, unless the household says (`community_property`). Default: False. |
 
@@ -1477,7 +1478,10 @@ reaches 18): there is no Canadian figure to fall back on, so the validator refus
 which the model already counts. The care that is deducted goes in `care_expenses_annual`; it stops at the 13th birthday.
 
 On the return a single parent claims the amount for an eligible dependant, the lower income of a couple deducts child care
-expenses (Form T778), and Ontario gives its child care tax credit and a tax reduction for each child.
+expenses (Form T778), and Ontario gives its child care tax credit and a tax reduction for each child. In the year a parent dies
+their last return deducts the care paid through the month of the death, and the surviving spouse's what that return does not
+claim of the year's (or the other way around, when that gives the lower tax). An heir who takes the children deducts the care
+paid after the death.
 
 The Canada Child Benefit with the Ontario Child Benefit, the GST/HST credit (since July 2026 the Canada Groceries and Essentials
 Benefit) and the Ontario Trillium Benefit are paid from July to June on the return of the year before, tested on the net income
@@ -1489,6 +1493,8 @@ of both spouses:
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
   then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
   to the heir, who has their benefits from the next month.
+- Without a spouse or a child, the Ontario sales tax credit is for the months that begin after the 19th birthday, and the energy
+  and property tax credit for those after the 18th.
 - A small benefit is paid at once: less than $240 a year of the Canada Child Benefit, less than $50 a quarter of the credit, or
   at most $500 a year of the Ontario Trillium Benefit ($360 to June 2026). That is in July, or in the first month with an amount when
   the family begins to have it later: a first child is born, or somebody turns 19. The CRA says "or at a later date" for the child
@@ -1521,9 +1527,18 @@ of both spouses:
 - *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
   A net capital loss is carried forward, never back. The Canada caregiver amount, the disability amounts and the Canada
   workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
-  dependant. The 2027 amounts the CRA marks as proposed are used as published.
-- *Payroll.* Income tax is withheld on the basic claim only (no spouse or eligible dependant amount on the TD1, and no
-  child care), and tax withheld on pension income that a couple splits stays with the spouse who received it.
+  dependant, and can split the pension of the months they were married in. Somebody widowed who marries again in the same year
+  files as a couple with the new spouse; the last return of the one who died then has no pension split, and claims the spouse
+  amount and the survivor's unused age and pension amounts only when the new spouse claims neither. The 2027 amounts the CRA marks as proposed are used as published.
+- *Payroll.* Income tax is withheld on the payee's own claim only (no spouse or eligible dependant amount on the TD1, and no
+  child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
+  employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
+  withheld on the two together. Two employers each withhold on their own pay. The personal amounts are claimed at one payer, as
+  Form TD1 asks: the employer or pension plan that pays the most a year, from month to month. The others withhold with a claim
+  of 0, or nothing when all the payers, CPP and OAS together pay no more than the claim (income from elsewhere, such as a RRIF
+  or investments, is not counted). Tax can still be due in April, since each withholds
+  at the rates of its own pay. The claim goes by that payer's own pay: other income does not lower the age amount in it, and an
+  employer's does not have the pension income amount.
   Instalments follow the prior-year option.
 - *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
   monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
@@ -1594,7 +1609,8 @@ of both spouses:
   estate pays the Estate Administration Tax on what passes by the will,
   which includes a registered account unless its `beneficiary` is set from Python, and a home less its mortgage and what is
   owed on its lines of credit. When no one inherits, the estate pays the Estate Administration Tax and then the tax of
-  the last return, at the death.
+  the last return, at the death. In the year one of a couple dies, Ontario's low-income (LIFT) and child care (CARE) credits
+  are figured on each one's own income, and the reduction for the children goes to the return it reduces more.
 
 **Buying a first home.** An `hbp_withdrawal` and an `fhsa_withdrawal` with a `home` name the home of a `buy_home` event, and
 both can pay for the same one.
@@ -1602,7 +1618,9 @@ both can pay for the same one.
 - *Who is a first-time buyer* differs by law, so each test is its own (`countries/ca/first_home.py`). To open an FHSA: no home
   of the person or their spouse lived in during this calendar year or the four before. For an FHSA's qualifying withdrawal: the
   same years, the person's own homes only, and not the last 30 days. For the Home Buyers' Plan: the same years, a spouse's home
-  too, and not the last 30 days. A spouse's homes count from the marriage on. For the land transfer tax refund: never to have owned a home anywhere, which the
+  too, and not the last 30 days. A spouse's homes count from the marriage on. After a spouse's death a home the couple owned
+  together still counts, since it was the survivor's too, also when they marry again; one that only the late spouse owned does
+  not (the CRA asks about the spouse at the time of the withdrawal or the opening). For the land transfer tax refund: never to have owned a home anywhere, which the
   spec cannot tell, so the purchase says it (`first_time_buyer`). The validator warns when it is not said beside a first-home
   withdrawal, or when the spec contradicts it. A home sold before the run is the account's `last_lived_in_own_home`,
   on an account of the person who owned it.
@@ -1634,6 +1652,10 @@ both can pay for the same one.
   since the opening cannot hold (`fhsa_contributed_above_limits`). It refuses an `opening_room` that no FHSA can have
   (`fhsa_room_above_limit`): more than 8,000 in the year of the opening, or 16,000 in a later one, besides `restored_room`, or more
   than `contributed` leaves of the lifetime 40,000.
+- *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
+  whose spouse, owned none that year before the purchase nor in the four years before. The spouse is the one at the purchase, so a
+  home that only a late spouse owned counts for a purchase before the death, not after it. A couple who both qualify divide it so that
+  it saves the most. A home sold before the run counts when it is given as the account's `last_lived_in_own_home`.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to
@@ -1659,7 +1681,7 @@ The features and their status (generated from `features.py` by `scripts/generate
 
 | Feature | Status | What it covers | Needed by |
 |---|---|---|---|
-| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, CPP and EI), the deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
+| `federal_tax` (Federal income tax (T1)) | done | Net and taxable income, the federal brackets, the non-refundable credits at the lowest rate (basic personal amount and its phase-down, age, spouse, eligible dependant, pension income, Canada employment, home buyers, CPP and EI), the deduction for child care expenses, charitable gifts and their carry-forward, the top-up tax credit, the dividend gross-up and credit, the capital-gain inclusion rate, net capital losses carried forward, the household pass (the spouse amount, transfers of the age and pension amounts, pension splitting) and the alternative minimum tax with its carryover. | Every Canadian resident. |
 | `ontario_tax` (Ontario income tax (ON428)) | done | The Ontario brackets and credits on federal taxable income, the surtax, the Ontario dividend credit, the Ontario Health Premium, the Ontario tax reduction, the low-income (LIFT) credit, the child care tax credit (CARE) and Ontario's part of the minimum tax. | Every Ontario resident. |
 | `payroll` (Payroll contributions and withholding) | done | CPP (base and first additional), CPP2 and EI on each paycheque with the employer's share, the refund of over-contributions and of EI premiums on small earnings on the return, self-employed CPP, income tax withholding (the T4127 formulas, with the credits a person claims from their own age and income), the payer's withholding on a pension and a lump sum, and instalments (the prior-year option). | A Canadian resident with a job, self-employment or a pension paid in Canada. |
 | `rrsp` (Registered Retirement Savings Plan) | done | RRSP and spousal RRSP room (earned income, the pension adjustment, carry-forward, the over-contribution allowance and its monthly tax), the deduction in the year of the contribution, withholding on withdrawals, and the attribution of a spousal plan's withdrawals. | An rrsp or spousal_rrsp account; jobs[].canada.pension_adjustment. |

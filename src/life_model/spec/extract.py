@@ -773,11 +773,14 @@ class _Extractor:
         default = VestingSchedule.from_name(equity.default_schedule, equity.default_vesting_years)
         schedule = _none_if(_pcts(plan.schedule), _pcts(default))
         signon_schedule = _pcts(plan.signon_schedule)
+        price = plan.price.now  # the saved household's price index is 1.0 this month
+        # Whether this year's grants are made: in January, or with the plan.
+        given = self.stepped and self.model.month > 1 and self.model.year >= plan.start_year
         signon = 0.0
         signon_grant = None
-        if self.model.year == plan.start_year:
-            # The sign-on grant: issued in the plan's first year and not yet vesting (existing grants were
-            # given their pre-start vests).
+        if self.model.year <= plan.start_year and not given:
+            # The sign-on grant: issued in the plan's first year (still to come for a job that starts later) and not yet
+            # vesting (existing grants were given their pre-start vests).
             signon_grant = next(
                 (g for g in reversed(plan.grants) if g.grant_year == plan.start_year and g.vested_through_year is None),
                 None,
@@ -794,16 +797,15 @@ class _Extractor:
                     value=grant.value_at_grant,
                     vesting_schedule_pct=cast(list[float], _pcts(grant.schedule)),
                     unvested_value=None
-                    if abs(plan.price_index - grant.price_index_at_grant) < 1e-12
+                    if abs(price - grant.price_index_at_grant) < 1e-12
                     else round(
-                        grant.value_at_grant * grant.unvested_fraction * plan.price_index / grant.price_index_at_grant,
+                        grant.value_at_grant * grant.unvested_fraction * price / grant.price_index_at_grant,
                         2,
                     ),
                 )
             )
-        # The refreshers still to come, counted from the start of the saved household. This year's is given in January.
-        elapsed = self.model.year - plan.start_year
-        given = self.stepped and self.model.month > 1
+        # The refreshers still to come, counted from the start of the saved household.
+        elapsed = max(0, self.model.year - plan.start_year)  # none yet for a job still to start
         first = max(plan.refresher_start_year, elapsed + given)
         growth = (1 + plan.refresher_growth_percent / 100) ** (first - plan.refresher_start_year)
         return s.StockPlan(
@@ -820,7 +822,7 @@ class _Extractor:
                     kind=o.kind,
                     exercise_year=o.exercise_year,
                     exercise_cost=o.exercise_cost,
-                    value=o.value * plan.price_index,
+                    value=o.value * price,
                     sell_at_exercise=o.sell_at_exercise,
                 )
                 for o in plan.options
@@ -1563,7 +1565,7 @@ class _Extractor:
         What the deceased were to do themselves is left out (``EventBase.ACTS_ON``), and so is a marriage to them. An
         event on something they had (a home, a loan, a bank account) names whoever has it now. A move of the deceased
         takes the surviving spouse along, so it is theirs."""
-        from .validate import _event_items
+        from .firing import event_items
 
         built = getattr(self.model, "household", None)
         gone = self.deceased()
@@ -1571,7 +1573,7 @@ class _Extractor:
             return sources
         renters = {id(rental): person for person in self.people() for rental in person.apartments}
         # What the living are still to buy, open or rent is theirs; the same event of the deceased makes nothing.
-        makers = {made.id: event.person for event in sources for _, made in _event_items(event) if made.id is not None}
+        makers = {made.id: event.person for event in sources for _, made in event_items(event) if made.id is not None}
 
         def holder(item_id: str | None) -> str | None:
             item = built.items.get(item_id)

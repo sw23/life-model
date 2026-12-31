@@ -80,6 +80,9 @@ earlier_years:
       sales_tax_credit_senior_family_threshold: 36497
       sales_tax_credit_reduction_pct: 4.0
       child_age: 19
+      # CRA, "Ontario tax information for 2025" (5006-PC), the eligibility for the two credits.
+      sales_tax_credit_adult_age: 19
+      property_credit_adult_age: 18
       senior_age: 64
       energy_amount: 285
       property_tax_pct: 10.0
@@ -135,6 +138,9 @@ earlier_years:
       sales_tax_credit_senior_family_threshold: 37273
       sales_tax_credit_reduction_pct: 4.0
       child_age: 19
+      # CRA, "Ontario tax information for 2025" (5006-PC), the eligibility for the two credits.
+      sales_tax_credit_adult_age: 19
+      property_credit_adult_age: 18
       senior_age: 64
       energy_amount: 290
       property_tax_pct: 10.0
@@ -172,6 +178,7 @@ tax_years:
       lowest_rate_pct: 14.0
       # Budget 2025, Tax Measures: Supplementary Information, "Top-Up Tax Credit": tax years 2025 to 2030.
       top_up_rate_pct: 15.0
+      top_up_last_year: 2030
       basic_personal_amount: 16452
       basic_personal_amount_minimum: 14829
       # The phase-down runs over the fourth bracket (T1 line 30000).
@@ -185,6 +192,9 @@ tax_years:
       pension_income_amount: 2000
       pension_split_max_pct: 50.0
       canada_employment_amount: 1501
+      # CRA, "Line 31270 - Home buyers' amount" (page of 2026-07-29); Income Tax Act, s.118.05: not indexed.
+      home_buyers_amount: 10000
+      home_buyers_years: 4
       medical_expense_threshold: 2890
       medical_expense_threshold_pct: 3.0
       # Schedule 9 (5000-S9, 2025); CRA, "Donations and gifts" (deceased persons) for the final return's limit.
@@ -503,6 +513,7 @@ tax_years:
       lowest_rate_pct: 14.0
       # Budget 2025, Tax Measures: Supplementary Information, "Top-Up Tax Credit": tax years 2025 to 2030.
       top_up_rate_pct: 15.0
+      top_up_last_year: 2030
       basic_personal_amount: 16879
       basic_personal_amount_minimum: 15214
       # The phase-down runs over the fourth bracket (T1 line 30000).
@@ -516,6 +527,9 @@ tax_years:
       pension_income_amount: 2000
       pension_split_max_pct: 50.0
       canada_employment_amount: 1540
+      # CRA, "Line 31270 - Home buyers' amount" (page of 2026-07-29); Income Tax Act, s.118.05: not indexed.
+      home_buyers_amount: 10000
+      home_buyers_years: 4
       medical_expense_threshold: 2966
       medical_expense_threshold_pct: 3.0
       # Schedule 9 (5000-S9, 2025); CRA, "Donations and gifts" (deceased persons) for the final return's limit.

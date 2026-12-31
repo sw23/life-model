@@ -131,7 +131,7 @@ class TestIRAPhaseouts(unittest.TestCase):
         model = _model(2024)
         alex = _person(model)
         job = _job(alex, 82000)
-        Job401kAccount(job, pretax_contrib_pct=0)  # eligible to defer: an active participant
+        Job401kAccount(job, after_tax_contrib_pct=1)  # money into the plan: an active participant
         ira = TraditionalIRA(alex, balance=0, growth_pct=0)
         ira.contribute(7000)
         model.step_year()
@@ -161,7 +161,7 @@ class TestIRAPhaseouts(unittest.TestCase):
                 _job(bo, 50000)
             alex = _person(model)
             job = _job(alex, 82000)
-            Job401kAccount(job, pretax_contrib_pct=0)
+            Job401kAccount(job, after_tax_contrib_pct=1)
             ira = TraditionalIRA(alex, balance=0, growth_pct=0)
             ira.contribute(7000)
             if ira_first:

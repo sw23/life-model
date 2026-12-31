@@ -126,7 +126,11 @@ sale of the collateral clears the bridge through the sale date before depositing
 Set `maturity` to the date the lender must be repaid: everything owed is then paid from spendable cash,
 any gap is carried like a `repay_bridge` event's, and the line closes. A bridge that is drawn with no
 `maturity`, `repay_bridge` or sale of the home after the last draw gets a `bridge_without_repayment` warning.
-For same-day events that rely on one another, give them IDs that sort in the intended order.
+A `contribute`, `change_contribution`, `stop_contribution`, `convert_to_roth`, `reserve_cash` or `change_job` event that
+names an account or a job which another event of the same day adds fires after it, and so does the `add_account` event of a
+401(k) or a pension, so one month can open an account and contribute to it. For other same-day events that rely on one
+another, such as the purchase and sale of a home or a country's own events (`convert_rrsp_to_rrif`, `fhsa_transfer`), give
+them IDs that sort in the intended order.
 
 To set cash aside for a later date, such as a deposit held for a closing, schedule `reserve_cash`
 with the funding `bank` (an account the person owns), the `amount` and a `release_on` date in a
@@ -143,8 +147,14 @@ bank's surviving owner funds it. The validator warns (`release_after_run`) when 
 after the run ends.
 
 A home in `housing` is already owned. To buy one, even in the first month, use a `buy_home` event: the `home` with its
-`mortgage`, the `down_payment` and the `closing_cost_pct`. The mortgage's first payment is in the month after the
+`mortgage`, the `down_payment` and the `closing_cost_pct`. The mortgage and the down payment add up to the price; without a
+`down_payment` the household pays the price less the mortgage. The mortgage's first payment is in the month after the
 purchase.
+
+A U.S. loan that also pays its own fee (an FHA upfront premium, a VA funding fee, a USDA guarantee fee) is entered whole,
+with the `down_payment` the buyer makes. What the two are above the price is taken as the fee, up to 3.3% of the rest of the
+loan, with the warning `financed_fee`: accept it when the loan has the fee. The fee is a cost of the purchase and is not
+deducted. For a home in Canada, enter the mortgage without the insurance premium, which the run adds to it.
 
 In the year of a purchase or a sale, the U.S. return deducts the mortgage interest and the property tax of the months the
 home was owned: the seller pays up to the month before the sale, the buyer from the month of the purchase. Points and other
@@ -212,7 +222,8 @@ so in those later years the deduction can be too large on a balance over $750,00
 
 A `buy_home` event can also size the purchase from bank cash with `cash_funding`: the `closing_costs`,
 a `cash_floor` to keep in the bank, the `minimum_down_payment`, the `mortgage_limit`, and the new
-loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote) and `term_years`.
+loan's `rate_pct` (with `rate_compounding: semiannual` for a semiannual quote), `term_years`, and `pmi: false` or
+`pmi_monthly` when the lender's quote says so.
 The required down payment, the larger of the minimum and the price above the mortgage limit, can
 use all bank cash above the costs and floor. `down_payment_fraction` and `extra_down_payment` add
 an optional share from cash left after the year's unpaid tax. The mortgage covers the rest of the

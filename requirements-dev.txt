@@ -7,3 +7,5 @@ ipykernel>=7.4.0
 jupyter_client>=8.10.0
 # Optional parquet export (life-model[parquet]); installed here so CI exercises RunResult/MonteCarloResult.to_parquet.
 pyarrow>=27.0.0
+# Optional MCP server (life-model[mcp]); installed here so CI runs its stdio test.
+mcp>=2.4.1

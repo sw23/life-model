@@ -7,7 +7,8 @@
 :mod:`life_model.invariants` for a model that involves the U.S.
 
 * ``contribution_limits`` (after ``no_draw_above_cash_floor``): 401(k) elective deferrals (402(g) + catch-up),
-  415(c) annual additions per plan, IRA and HSA contributions stay within the year's limits;
+  415(c) annual additions per plan, IRA and HSA contributions stay within the year's limits, and what the IRAs keep
+  within the return's compensation;
 * ``rmd_minimum`` (after ``payroll_maximums``): from the start age, each pre-tax IRA/401(k) paid out at least the
   prior year-end pre-tax balance over the Uniform Lifetime Table (or joint life) divisor (from the year-start snapshot
   of the pre-tax balances, :func:`pretax_balances`);
@@ -54,11 +55,75 @@ def _contributions_by(ctx: YearContext) -> dict[str, dict[int | None, float]]:
     return out
 
 
+def _over_compensation(
+    ctx: YearContext, ira: "dict[int | None, float]", accounts: "dict[int | None, list[Any]]"
+) -> list[Violation]:
+    """The returns whose members put more in IRAs (``ira``, by person), after what was taken out again at the year end, than
+    their compensation (IRC §219(b)(1)(B), (c)): wages, and each business's profit less the deductions for half the
+    self-employment tax and the owner's plan. Left out are:
+
+    * the year a run starts within, whose earlier pay the model does not know;
+    * a return that excludes foreign earned income, which does not show the compensation left;
+    * the contributions of somebody who died (an heir has the account);
+    * those of somebody who has nothing left in the ``accounts`` they went to, nor of the year's conversions from them in a
+      Roth IRA (there was nothing more to take out)."""
+    from .compensation import compensation_known
+    from .cross_border import EXCLUSION_SOURCE
+    from .tax.returned_contributions import RETURNED_IRA_CONTRIBUTIONS
+
+    if not compensation_known(ctx.model, ctx.year):
+        return []
+    people = ctx.people()
+    returned: dict[int | None, float] = {}
+    for entry in ctx.entries:
+        if entry.cause in RETURNED_IRA_CONTRIBUTIONS and entry.from_account is not None:
+            returned[entry.agent_id] = returned.get(entry.agent_id, 0.0) + entry.amount
+    violations = []
+    for r in ctx.returns:
+        holders = [
+            m
+            for m in r.member_ids
+            if m in people and not people[m].is_deceased and _still_holds(ctx, accounts.get(m, []))
+        ]
+        kept = sum(ira.get(member, 0.0) - returned.get(member, 0.0) for member in holders)
+        if kept <= MONEY_TOLERANCE or EXCLUSION_SOURCE in r.other_income_by_source:
+            continue
+        business = sum(max(0.0, line.self_employment_income) for line in r.fica)
+        business -= r.self_employment_tax_deduction + r.adjustments.get("self_employed_plan", 0.0)
+        compensation = r.wages + max(0.0, business)
+        if kept > compensation + MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "contribution_limits",
+                    f"IRA contributions over the year's compensation: {kept:,.2f} contributed, limit {compensation:,.2f}",
+                    amount=kept - compensation,
+                    person_id=r.member_ids[0],
+                )
+            )
+    return violations
+
+
+def _still_holds(ctx: YearContext, accounts: "list[Any]") -> bool:
+    """Whether the IRAs ``accounts`` that took the year's contributions have money left, or a Roth IRA has some of what was
+    converted from them after a contribution."""
+    from ...ledger import account_label
+    from .tax.returned_contributions import conversions_after_contributions
+
+    if any(account.balance > MONEY_TOLERANCE for account in accounts):
+        return True
+    agents = ctx.agents_by_label()
+    converted_to = conversions_after_contributions(ctx.entries, {account_label(a) for a in accounts})
+    conversions = [getattr(agents.get(label), "conversions", None) for label in converted_to]
+    return any(c is not None and c.of_year(ctx.year) > MONEY_TOLERANCE for c in conversions)
+
+
 def contribution_limits(ctx: YearContext) -> list[Violation]:
     """Contributions stay within the year's limits: 402(g) elective deferrals (plus the age-50
     catch-up) across a person's 401(k)s, 415(c) annual additions per employer (the dollar limit, without the
-    catch-up), the shared IRA limit (plus the age-50 catch-up) and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for every
-    month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
+    catch-up), the shared IRA limit (plus the age-50 catch-up) and the return's compensation
+    (:func:`_over_compensation`), and the HSA limit for the coverage (plus the age-55 catch-up), a twelfth of each for
+    every month of HDHP coverage. What somebody who died had contributed is held to their own limits, whoever has the
     account now."""
     from .accounts import job_401k_catch_up_limit, regular_401k_deferrals
     from .agents.hsa import HealthSavingsAccount, HSAType
@@ -72,6 +137,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
     people: dict[int | None, Any] = dict(ctx.people().items())
     deferrals: dict[int | None, float] = {}
     ira: dict[int | None, float] = {}
+    ira_accounts: dict[int | None, list[Any]] = {}
     hsa: dict[int | None, tuple[float, list[tuple[float, int]]]] = {}
     # By employer (a job's employer record, or a plan of its own): the 401(k)s, their deferrals and the other additions,
     # and whose they are.
@@ -92,6 +158,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
                 deferrals[person_id] = deferrals.get(person_id, 0.0) + amount
             elif isinstance(account, (TraditionalIRA, RothIRA)):
                 ira[person_id] = ira.get(person_id, 0.0) + amount
+                ira_accounts.setdefault(person_id, []).append(account)
             elif isinstance(account, HealthSavingsAccount):
                 base = config.accounts.hsa.contribution_limit_family
                 if account.hsa_type != HSAType.FAMILY:
@@ -156,7 +223,7 @@ def contribution_limits(ctx: YearContext) -> list[Violation]:
         catch_up = hsa_config.catch_up_amount if age is not None and age >= hsa_config.catch_up_age else 0
         limit = max((base + catch_up) * (1.0 if months == 12 else months / 12) for base, months in coverages)
         over(person_id, paid, limit, "HSA contributions")
-    return violations
+    return violations + _over_compensation(ctx, ira, ira_accounts)
 
 
 def pretax_balances(model: "LifeModel") -> dict[str, Any]:

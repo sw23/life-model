@@ -371,6 +371,8 @@ class Person(LifeModelAgent):
 
         self.stat_money_spent = 0.0
         self.stat_taxes_paid = 0.0
+        # Their part of the tax on the last year's return, once it is settled (see _part_of_return).
+        self._tax_of_last_year = 0.0
         self.stat_bank_balance = 0.0
         self.stat_housing_costs = 0.0
         self.stat_interest_paid = 0.0
@@ -2306,25 +2308,81 @@ class Person(LifeModelAgent):
         """The estate (:class:`~life_model.death.Estate`) as it stands before anything is transferred, ``inheritor`` None
         when there is nobody."""
         gross_estate = self._gross_estate_value()
-        # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
-        # (deductible, IRC §2053).
-        final_expenses = self._estate_value(self._unpaid_final_expenses, self)
-        marital = self._marital_share(is_spouse)
-        deductions = final_expenses + self._estate_value(self.debt, self)
-        taxable_base = max(0.0, gross_estate - marital - final_expenses - self._estate_value(self.debt, self))
-        return self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, deductions)
+        debts = self._debts_of_estate()
+        to_spouse, residue = self._marital_share(is_spouse)
+        # A surviving spouse who takes the residue takes the debts it has to pay: only its net value is sheltered (IRC
+        # §2056(b)(4)(B)), and only the debts beyond it lower what the others get.
+        beyond = max(0.0, debts - residue)
+        taxable_base = max(0.0, gross_estate - to_spouse - residue - beyond)
+        marital = to_spouse + max(0.0, residue - debts)
+        return self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, debts)
+
+    def _debts_of_estate(self) -> float:
+        """What this person's estate owes (deductible, IRC §2053(a)), in the reporting currency: end-of-life costs still
+        to be paid, unpaid bills, the tax due on returns already filed (:meth:`_filed_tax_balance`), every debt of theirs
+        with the interest accrued on it, and what a mortgage is above its home's value (the rest is taken off the home,
+        :meth:`_gross_estate_value`). A debt has one borrower, so all of it is theirs. One discharged by the death is gone
+        by now (:meth:`StudentLoan.discharge_at_death <life_model.debt.student_loan.StudentLoan.discharge_at_death>`).
+
+        Simplification: the tax on the income of the year of the death is left out, since that return is figured in
+        December."""
+        total = self._estate_value(self._unpaid_final_expenses, self) + self._estate_value(self.debt, self)
+        total += self._filed_tax_balance(refund=False)
+        total += sum(self._estate_value(debt.owed, debt) for debt in self.all_debts)
+        for home in self.homes:
+            if home.mortgage is not None:
+                total += self._estate_value(max(0.0, home.mortgage.owed - home.home_value), home)
+        return total
+
+    def _filed_tax_balance(self, *, refund: bool) -> float:
+        """This person's part of the balances due (or, with ``refund``, of the refunds) on last year's returns that are
+        not settled yet, in every tax system, in the reporting currency.
+
+        A joint return's balance is recorded with one of the couple, but the estate has the decedent's part of it,
+        whichever of them that is (:meth:`_part_of_return`; Treas. Reg. §20.2053-6(f))."""
+        from ..tax_coordinator import registered_tax_systems
+        from .payment_unit import tax_balance
+
+        spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
+        total = 0.0
+        for system in registered_tax_systems():
+            own = tax_balance(self, system.balance_labels(self)[refund])
+            spouses = tax_balance(spouse, system.balance_labels(spouse)[refund]) if spouse is not None else 0.0
+            if own or spouses:
+                part = self._part_of_return(system, spouse)
+                mine = own if part is None else part * (own + spouses)
+                total += self.in_reporting(mine, system.currency)
+        return total
+
+    def _part_of_return(self, system, spouse: Optional["Person"]) -> float | None:
+        """This person's part (0 to 1) of last year's joint return with ``spouse`` in ``system``, None when they filed
+        none: their share of its tax, by each one's income. Simplifications: Treas. Reg. §20.2053-6(f) goes by the tax
+        each would have paid on a separate return, and takes off what each has paid already; here the payments, from
+        money the couple pool, count as made in the same proportion."""
+        if spouse is None:
+            return None
+        year, returns = self.model.year - 1, self.model.tax_returns
+        ids = (self.unique_id, spouse.unique_id)
+        for unit in returns.units_for_year(year):
+            if unit.system == system.country and set(ids) <= set(unit.member_ids):
+                split = returns.result((unit.system, year, unit.unit_id)).by_member
+                # A system that keeps its own records splits the tax in the members' stats.
+                taxes = [split.get(i, 0.0) for i in ids] if split else [p._tax_of_last_year for p in (self, spouse)]
+                mine, theirs = (max(0.0, tax) for tax in taxes)
+                return mine / (mine + theirs) if mine + theirs > 0 else 0.5
+        return None
 
     def _estate_value(self, value: float, holder) -> float:
         """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
         in the currency the estate is valued in: the reporting currency, at this month's rate."""
         return self.in_reporting(value, getattr(holder, "currency", None))
 
-    def _marital_share(self, is_spouse: bool) -> float:
+    def _marital_share(self, is_spouse: bool) -> tuple[float, float]:
         """Value of the estate passing to the surviving spouse (sheltered by the unlimited
-        marital deduction), in the reporting currency.
+        marital deduction), in the reporting currency: what passes by name, and the residue before debts.
 
-        Counts spousal-designated account balances, the spouse's share of revocable-trust payouts,
-        and — when the spouse is the residual inheritor — the residual estate (everything not
+        By name pass spousal-designated account balances and the spouse's share of revocable-trust payouts. When the
+        spouse is the residual inheritor, the residue is the rest of the estate (everything not
         designated away and not passing through a trust to other beneficiaries). A revocable trust
         with no surviving beneficiaries escheats to the residual estate and is counted there.
         """
@@ -2332,9 +2390,9 @@ class Person(LifeModelAgent):
 
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
         if spouse is None:
-            return 0.0
+            return 0.0, 0.0
 
-        share = 0.0
+        share = residue = 0.0
         passing_outside_residual = 0.0
         for contract, value, recipient in self._left_by_contract:
             value = self._estate_value(value, contract)
@@ -2357,9 +2415,8 @@ class Person(LifeModelAgent):
                     share += balance / len(survivors)
             # else: the corpus escheats to the residual estate (counted in the residual below).
         if is_spouse:
-            residual = self._gross_estate_value() - passing_outside_residual
-            share += max(0.0, residual)
-        return share
+            residue = max(0.0, self._gross_estate_value() - passing_outside_residual)
+        return share, residue
 
     @staticmethod
     def _designated_beneficiary(account) -> Optional["Person"]:
@@ -2410,8 +2467,8 @@ class Person(LifeModelAgent):
             )
 
     def _gross_estate_value(self) -> float:
-        """Approximate estate value (account balances, cash held outside a bank, home equity, and what annuities and life
-        insurance pay others after the death), in the reporting currency.
+        """Approximate estate value (account balances, cash held outside a bank, home equity, tax refunds due, and what
+        annuities and life insurance pay others after the death), in the reporting currency.
 
         Revocable-trust balances are included (the grantor keeps control, so they remain in the
         gross estate); irrevocable-trust balances are excluded — that exclusion is the modelable
@@ -2425,6 +2482,7 @@ class Person(LifeModelAgent):
             equity = home.home_value - (home.mortgage.principal if home.mortgage is not None else 0.0)
             total += self._estate_value(max(0.0, equity), home)
         total += sum(self._estate_value(t.balance, t) for t in self.trusts if t.trust_type == TrustType.REVOCABLE)
+        total += self._filed_tax_balance(refund=True)
         return total + self._left_by_contract_value()
 
     def _left_by_contract_value(self) -> float:
@@ -2892,6 +2950,7 @@ class Person(LifeModelAgent):
 
             close_person_rooms(self, self.model.year)
         self.income.clear()
+        self._tax_of_last_year = self.stat_taxes_paid
         for record in self._records():
             record.on_year_end()
 

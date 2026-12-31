@@ -1,8 +1,8 @@
 import type { Engine, Finding, RunOutcome } from "./engine/types";
 import { yearRanges } from "./format";
 import { COUNTRIES, COUNTRY_CODES, householdCountry, isCountry } from "./household/countries";
-import { newHousehold } from "./household/edit";
-import type { Household } from "./household/types";
+import { followPay, newHousehold, type UsualRates } from "./household/edit";
+import type { Household, LifeEvent } from "./household/types";
 import { ruinYear } from "./outlook";
 
 /** What the tools need from the page. */
@@ -10,8 +10,12 @@ export interface AgentHost {
   engine(): Engine;
   /** The household on the page. */
   household(): Household;
-  /** Put another household on the page. */
-  replace(household: Household): void;
+  /** The usual growth rates. */
+  rates(): UsualRates;
+  /** Whether the user is in the middle of a number, which the household on the page has half of. */
+  isTyping(): boolean;
+  /** Show `household` on the page: the one there with a change, or another one. */
+  replace(household: Household, isAnother: boolean): void;
   /** What the household on the page comes to, once that has been simulated. */
   outcome(): Promise<RunOutcome>;
 }
@@ -31,7 +35,15 @@ const READS_HOUSEHOLD = { readOnlyHint: true, untrustedContentHint: true };
 
 const describe = ({ path, message, fix }: Finding) => `${path ? `${path}: ` : ""}${message}${fix ? ` ${fix}` : ""}`;
 
+const CAN_UNDO = "The user can undo it until the page is closed or reloaded.";
+
 const errorsIn = (findings: Finding[]) => findings.filter(({ level }) => level === "error").map(describe);
+
+/** Which events, by their ids in a merge patch, it gives a new salary. */
+function setsPayOf({ events }: { events?: unknown }): (event: LifeEvent) => boolean {
+  const changes = (events ?? {}) as Record<string, { salary_annual?: unknown } | null | undefined>;
+  return ({ id }) => id !== undefined && Object.hasOwn(changes, id) && changes[id]?.salary_annual !== undefined;
+}
 
 /** What an agent needs from a run, in the first year's money. */
 function report({ real, findings, deaths }: RunOutcome): object {
@@ -55,13 +67,18 @@ function report({ real, findings, deaths }: RunOutcome): object {
 /** The tools the page offers to an AI agent in the browser. Changes go through the same checks as the form's. */
 export function agentTools(host: AgentHost): AgentTool[] {
   /** Show a household that the simulator accepts, and say what it comes to. */
-  const show = async (before: Household, next: Household, signal?: AbortSignal): Promise<object> => {
+  const show = async (before: Household, next: Household, isAnother: boolean, signal?: AbortSignal): Promise<object> => {
     const errors = errorsIn(await host.engine().validate(next));
     if (errors.length > 0) return { changed: false, errors };
     if (host.household() !== before)
       return { changed: false, errors: ["The household was edited on the page meanwhile. Read it again first."] };
+    if (host.isTyping())
+      return {
+        changed: false,
+        errors: ["The user is typing a number on the page. Try again once they have left its field."],
+      };
     signal?.throwIfAborted();
-    host.replace(next);
+    host.replace(next, isAnother);
     return { changed: true, ...report(await host.outcome()) };
   };
 
@@ -130,7 +147,8 @@ export function agentTools(host: AgentHost): AgentTool[] {
       description:
         "Change the household on the page with a JSON merge patch, and return the new results. Name list items by id, " +
         'as in {"people": {"person_1": {"retirement_age": 62}}}; add to a list with a key ending in +, as in ' +
-        '{"events+": [...]}; remove with null. An invalid change is refused with the reasons. The user can undo it. ' +
+        '{"events+": [...]}; remove with null. An invalid change is refused with the reasons. ' +
+        `${CAN_UNDO} ` +
         "Use amounts the user has given.",
       inputSchema: {
         type: "object",
@@ -144,7 +162,8 @@ export function agentTools(host: AgentHost): AgentTool[] {
         await host.outcome().catch(() => {});
         const before = host.household();
         const { household, findings } = await host.engine().change(before, patch);
-        return household ? show(before, household, signal) : { changed: false, errors: errorsIn(findings) };
+        if (!household) return { changed: false, errors: errorsIn(findings) };
+        return show(before, followPay(before, household, host.rates(), setsPayOf(patch)), false, signal);
       },
     },
     {
@@ -152,7 +171,7 @@ export function agentTools(host: AgentHost): AgentTool[] {
       title: "Start from another household",
       description:
         "Replace the whole household on the page, and return the new results. Give a new one as YAML, or start from a " +
-        "simple new household or an example. The user can undo it.",
+        `simple new household or an example. ${CAN_UNDO}`,
       inputSchema: {
         type: "object",
         properties: {
@@ -172,14 +191,14 @@ export function agentTools(host: AgentHost): AgentTool[] {
         const before = host.household();
         if (yaml !== undefined) {
           const { household, findings } = await host.engine().parse(String(yaml));
-          return household ? show(before, household, signal) : { changed: false, errors: errorsIn(findings) };
+          return household ? show(before, household, true, signal) : { changed: false, errors: errorsIn(findings) };
         }
         if (country !== undefined && !isCountry(country)) throw new Error(`country must be one of ${COUNTRY_CODES.join(", ")}.`);
         if (start_from === "new")
-          return show(before, newHousehold(new Date().getFullYear(), country ?? householdCountry(before)), signal);
+          return show(before, newHousehold(new Date().getFullYear(), country ?? householdCountry(before)), true, signal);
         const names = (await host.engine().catalog()).examples.map(({ name }) => name);
         if (!names.includes(String(start_from))) throw new Error(`start_from must be new, ${names.join(", ")}.`);
-        return show(before, await host.engine().example(String(start_from)), signal);
+        return show(before, await host.engine().example(String(start_from)), true, signal);
       },
     },
   ];
