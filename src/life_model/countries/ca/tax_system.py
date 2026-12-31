@@ -396,11 +396,19 @@ class CATaxSystem(TaxSystemDefaults):
             law, carried = year_law(member, year), profile.carried_into(year)
             facts = t1_facts(member, year, result.detail.income, law, carried)
             profile.carryforwards[year + 1] = carry_forward(year, facts, federal, carried, law)
+            # The frame's gains are whole, as every country's are: line 12700 has the included part. A citizenship system
+            # settles after the residence's, so a U.S. citizen's column is the U.S. return's.
+            member.stat_capital_gains = facts.capital_gains * self._yearly_rate(member.model, year)
             attributed = spousal_income(member, result.detail.income)
             if attributed:
                 profile.attributed[year] = attributed
         line = BillLine(result.balance_due, FlowKind.TAX, member, f"{year} Canadian income tax", sink=_CRA)
         return YearEndSettlement(self.currency, result.balance_due, [line], result=result)
+
+    @staticmethod
+    def _yearly_rate(model: Any, year: int) -> float:
+        """What a CAD of a year's return is in the reporting currency, at the year's average rate (``frame_columns``)."""
+        return model.fx.annual_average("CAD", model.reporting_currency, year) if model.multi_currency else 1.0
 
     def household_pass(
         self, units: "tuple[FilingUnit, ...]", year: int, inputs: "tuple[TaxInputs, ...]"

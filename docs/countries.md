@@ -1179,6 +1179,11 @@ country the model involves sets `Country.frame_replaces_neutral` (its own column
 the model holds more than one currency. The U.S. sets it, so a U.S. household's outputs are unchanged; a household in
 any other country alone (a Canadian one) gets the neutral columns.
 
+`Capital Gains` is a core column, the net gains a person realized in the year, which the tax system that settles their
+return writes (`Person.stat_capital_gains`, in the reporting currency at the year's average rate). It has the whole gain, also
+where a return taxes a part of it: a Canadian return's line 12700 is half of the column. For a U.S. citizen in another country it
+is the U.S. return's.
+
 **Country columns.** `Country.frame_columns` lists a country's own columns, as `FrameColumn`s. A stat column
 (`FrameColumn.of_stat(stat, after=, default_column=)`) is an agent stat collected like the core ones, placed after the
 column `after` names (in `LifeModel.STATS` when `default_column`, else in `EXTRA_STATS`): the U.S. columns
