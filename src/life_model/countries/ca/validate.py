@@ -364,9 +364,11 @@ def _account_features(account: Any) -> Iterator[tuple[str, str]]:
 
 
 def check_spec(spec, config) -> list:
-    """The Canadian findings for ``spec`` (see the module docstring); none for a spec without a Canadian link."""
+    """The Canadian findings for ``spec`` (see the module docstring); none for a spec without a Canadian link, or whose run
+    has no months."""
     references = list(_event_account_findings(spec))
-    if not _involves_canada(spec):
+    first, last = _run_months(spec)
+    if last < first or not _involves_canada(spec):
         return references
     from ...spec.validate import ERROR, WARNING, Finding
 
