@@ -2339,7 +2339,11 @@ class Person(LifeModelAgent):
 
     def _with_tax_of_death_year(self, estate, *, is_spouse: bool):
         """``estate`` with what it owes of the tax on the year's income, or its refund (:meth:`_tax_of_death_year`), figured
-        once everything has passed, on the return as whoever settles it in December will find it."""
+        once everything has passed, on the return as whoever settles it in December will find it. It changes nothing for an
+        estate that all goes to the surviving spouse, unless another country, which may allow no marital deduction, has a
+        say."""
+        if is_spouse and estate.taxable_base == 0 and not self.model.multi_country:
+            return estate
         owed = self._tax_of_death_year()
         if abs(owed) < 0.005:
             return estate
