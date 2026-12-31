@@ -3384,21 +3384,10 @@ class EstimatedPayments(SpecModel):
     )
     policy: Literal["safe_harbor", "current_year"] | None = spec_field(
         None,
-        description="'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% "
-        "of this year's tax, projected from the income and the deductible costs of the year so far; each less the "
-        "withholding expected, a quarter per installment.",
+        description="'safe_harbor': last year's tax (110% when last year's AGI was over $150,000), in the first year of the run "
+        "that of the return in people[].tax_history.us.returns; 'current_year': 90% of this year's tax, projected from the "
+        "income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment.",
         core="EstimatedPayments.policy",
-    )
-    prior_year_tax: NonNegativeMoney | None = spec_field(
-        None,
-        description="Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when "
-        "the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has "
-        "that of its last return.",
-        unit="money",
-        core="EstimatedPayments.prior_year_tax",
-    )
-    prior_year_agi: NonNegativeMoney | None = spec_field(
-        None, description="Last year's AGI (the 110% test).", unit="money", core="EstimatedPayments.prior_year_agi"
     )
 
     @model_validator(mode="after")

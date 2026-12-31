@@ -59,7 +59,7 @@ from .income_rules import (
     special_distributions,
 )
 from .joint_return import record_separate_taxes
-from .prior_year_tax import last_years_returns, parts_of_joint_tax
+from .prior_year_tax import given_last_years_returns, last_years_returns, parts_of_joint_tax
 from .profile import us_profile, us_record
 from .tax.deductions import (
     additional_standard_deduction,
@@ -1525,29 +1525,15 @@ class USFilingUnit:
 
     def _prior_returns(self) -> "list[tuple[float, float | None]]":
         """The Form 2210 tax and AGI of each of last year's returns that this one goes by: from the run
-        (:func:`~life_model.countries.us.prior_year_tax.last_years_returns`), else the policies' inputs (of both
-        spouses, when each filed their own before a wedding this year). In a part-year first year, the tax for the months
-        simulated. Empty when it is not known."""
+        (:func:`~life_model.countries.us.prior_year_tax.last_years_returns`), else as the household gives them
+        (:func:`~life_model.countries.us.prior_year_tax.given_last_years_returns`). In a part-year first year, the tax for the
+        months simulated. Empty when it is not known."""
         model = self.members[0].model
         prior = last_years_returns(self.members, model.year)
         if prior:
             return list(prior)
-        policies = [getattr(us_record(m), "estimated_payments", None) for m in self.members]
-        given = [
-            (p.prior_year_tax, p.prior_year_agi) for p in policies if p is not None and p.prior_year_tax is not None
-        ]
-        if not self._married_this_year():
-            given = given[:1]
+        given = given_last_years_returns(self.members, model.year)
         return [(tax * model.months_in_year(model.year) / 12, agi) for tax, agi in given]
-
-    def _married_this_year(self) -> bool:
-        """Whether the two members married in this year of the run."""
-        model = self.members[0].model
-        start = (model.start_year, model.start_month)
-        return len(self.members) == 2 and any(
-            spouse is self.members[1] and wedding is not None and wedding >= start and wedding[0] == model.year
-            for spouse, wedding in us_profile(self.members[0]).marriages
-        )
 
     def _withholding_for_estimates(self, year: int) -> float:
         """Withholding that counts as estimated tax so far this year: federal income tax and the Additional

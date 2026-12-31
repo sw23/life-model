@@ -33,7 +33,8 @@ units are in [units-and-conventions.md](units-and-conventions.md).
 | Statement date | `meta.as_of: 2026-01`; `meta.start_year` is the first simulated year |
 | Ages, state, retirement plans | `people[].age` (age during `start_year`), `residency: [{state: CA}]` (a packed state, or `DEFAULT` deliberately), with a planned move as another item (`{from: YYYY-MM, state: NY}`), `retirement_age`, `gender`, `mortality`; `relationships.widowed[]` (`person`, `year`, `month`) for a spouse who died recently; `prior_residence[]` (`country`, `years`) for earlier years in another country |
 | Pay stub / offer letter | `jobs[]`: `company`, `salary_annual`, `bonus_pct`, `raise_pct`; `payroll.withholding` (`w4_default`, or the W-4's entries) when taxes are withheld |
-| Estimated tax vouchers (1040-ES) | `estimated_payments[]`: `person`, then `quarterly` amounts, or `policy: safe_harbor` with last year's tax |
+| Estimated tax vouchers (1040-ES) | `estimated_payments[]`: `person`, then `quarterly` amounts, or `policy: safe_harbor` with last year's return |
+| Last year's Form 1040 | `people[].tax_history.us.returns: [{year: 2025, tax: 8000, agi: 60000}]`, for the year before `meta.start_year`: `agi` is line 11 and `tax` the tax for Form 2210 (line 8 of this year's form), which a `safe_harbor` policy pays in the first year and an underpayment penalty goes by. For a couple on a joint return give the whole return's figures, on either spouse |
 | Schedule C (a business of one's own) | An item of `jobs[]` with `kind: self_employed`: `business`, `gross_receipts_annual` and `expenses_annual` (or `net_profit_annual`); its SEP or solo 401(k) contribution is a `contribution_plans[]` item with `profit_pct` |
 | RSU and ESPP statements | On the job: `stock_plan` (`existing_grants`, `refresher_value`) and `espp` (`contribution_pct`, `discount_pct`) |
 | Form 1095-A (marketplace coverage) | `insurance[]` `kind: health` with `marketplace: {slcsp_monthly, advance_monthly}` |

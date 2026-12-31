@@ -1359,7 +1359,8 @@ lacks.
   dollar-named spellings stay beside the neutral ones: `RunResult.real_dollars()` and `--real-dollars`.
 - **Spec keys.** The U.S. fields of the neutral models (`legacy_fields`, listed in the spec reference's United States
   section): `meta.default_state`, `people[].residency[].state`, `people[].healthcare.medicare`, `people[].healthcare.medicaid`, `people[].roth_conversion`,
-  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`.
+  `people[].jobs[].payroll`, a business's `sstb` and `estimated_payments`. Last year's return, which the estimated tax of the
+  first year goes by, is in the person's `tax_history.us` (`returns`).
 - **Attribute names** (permanent, from the alias table `countries/us/aliases.py`): on `Person` the U.S. record's
   attributes (`filing_status`, `agi_history`, the carryforwards, `estate_exemption_used`, ...), the return helpers
   (`agi()`, `itemized_deductions()`, `federal_deductions()`, ...) and the named draws (`withdraw_from_pretax_401ks()`,

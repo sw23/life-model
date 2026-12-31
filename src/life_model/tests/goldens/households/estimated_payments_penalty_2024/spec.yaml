@@ -33,8 +33,7 @@ people:
     benefit_annual: 90000
     start_age: 55
     cola_pct: 0
+  tax_history: {us: {returns: [{year: 2023, tax: 14000, agi: 95000}]}}
 estimated_payments:
   - person: sam
     quarterly: 2000
-    prior_year_tax: 14000
-    prior_year_agi: 95000

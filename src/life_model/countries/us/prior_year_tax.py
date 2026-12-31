@@ -34,11 +34,19 @@ from .tax.federal import FilingStatus
 from .tax.payments import required_for_last_year
 
 if TYPE_CHECKING:
+    from ...config.financial_config import FinancialConfig
     from ...people.person import Person
     from .filing_unit import USFilingUnit
     from .tax.return_record import TaxReturn
 
-__all__ = ["last_year_for_estimates", "last_years_returns", "parts_of_joint_tax"]
+__all__ = [
+    "given_for_joint_return",
+    "given_last_year",
+    "given_last_years_returns",
+    "last_year_for_estimates",
+    "last_years_returns",
+    "parts_of_joint_tax",
+]
 
 
 def _own_part(person: "Person", last: "TaxReturn", filers: "Sequence[Person]", with_them: "Sequence[Person]") -> float:
@@ -55,6 +63,46 @@ def _own_part(person: "Person", last: "TaxReturn", filers: "Sequence[Person]", w
 
     part = person._part_of_return(US_TAX_SYSTEM, others[0])
     return 1.0 if part is None else part
+
+
+def given_last_year(person: "Person", year: int) -> "tuple[float | None, float | None]":
+    """The tax and the AGI of ``person``'s return of the year before ``year`` as the household gives them, for a run that filed
+    none: of their estimated tax policy (``EstimatedPayments.prior_year_tax`` and ``prior_year_agi``), else of their returns from
+    before the run (``USProfile.returns_before_run``). None: not known."""
+    record = us_profile(person)
+    policy = record.estimated_payments
+    if policy is not None and policy.prior_year_tax is not None:
+        return policy.prior_year_tax, policy.prior_year_agi
+    return record.returns_before_run.get(year - 1, (None, None))
+
+
+def given_last_years_returns(filers: "Sequence[Person]", year: int) -> "list[tuple[float, float | None]]":
+    """The tax and the AGI, as the household gives them (:func:`given_last_year`), of each of last year's returns that the
+    return of ``filers`` for ``year`` goes by: a couple's joint one, which either spouse can have, or both spouses' when each
+    filed their own before a wedding this year."""
+    known = [given_last_year(person, year) for person in filers]
+    given = [(tax, agi) for tax, agi in known if tax is not None]
+    return given if _married_this_year(filers) else given[:1]
+
+
+def _married_this_year(filers: "Sequence[Person]") -> bool:
+    """Whether the two ``filers`` married in this year of the run."""
+    model = filers[0].model
+    start = (model.start_year, model.start_month)
+    return len(filers) == 2 and any(
+        spouse is filers[1] and wedding is not None and wedding >= start and wedding[0] == model.year
+        for spouse, wedding in us_profile(filers[0]).marriages
+    )
+
+
+def given_for_joint_return(person: "Person", year: int) -> "tuple[float, float | None] | None":
+    """The tax and the AGI that the joint return of ``person`` and their spouse for ``year`` goes by, as one return
+    (:func:`given_last_years_returns`). None when they file none, or neither has a tax."""
+    spouse = person.spouse
+    if spouse is None or us_profile(person).filing_status is not FilingStatus.MARRIED_FILING_JOINTLY:
+        return None
+    couple = sorted((person, spouse), key=lambda one: one.unique_id)  # (as on the return: in construction order)
+    return _as_one(given_last_years_returns(couple, year), person.model.config)
 
 
 def last_years_returns(filers: "Sequence[Person]", year: int) -> list[tuple[float, float]]:
@@ -80,11 +128,16 @@ def last_year_for_estimates(filers: "Sequence[Person]", year: int) -> tuple[floa
     (``EstimatedPayments.prior_year_tax`` and ``prior_year_agi``). For two returns it is the one with the higher AGI of the
     two that asks for the same payment: their taxes added, but when only one of them is over the $150,000 of the 110% rule,
     the other's tax counts for less (1/1.1). None when nobody filed for the year before."""
-    returns = last_years_returns(filers, year)
+    return _as_one(last_years_returns(filers, year), filers[0].model.config)
+
+
+def _as_one(
+    returns: "Sequence[tuple[float, float | None]]", config: "FinancialConfig"
+) -> "tuple[float, float | None] | None":
+    """The one return that asks for the same payment as ``returns``. None without any."""
     if len(returns) < 2:
         return returns[0] if returns else None
-    config = filers[0].model.config
-    tax, agi = sum(tax for tax, _ in returns), max(agi for _, agi in returns)
+    tax, agi = sum(tax for tax, _ in returns), max((agi for _, agi in returns if agi is not None), default=None)
     required = required_for_last_year(returns, separate=False, config=config)
     as_one = required_for_last_year([(tax, agi)], separate=False, config=config)
     return (tax * required / as_one if required < as_one else tax), agi

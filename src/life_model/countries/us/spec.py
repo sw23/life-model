@@ -25,6 +25,8 @@ The schema imports this lazily (``Country.spec_fragment``), after its models are
 from functools import cache
 from typing import Any, Literal
 
+from pydantic import model_validator
+
 #: Why an expatriation is refused.
 EXPATRIATION_NOT_MODELED = (
     "giving up U.S. citizenship or long-term residence (expatriation) is not modeled: the IRC §877A exit tax on a "
@@ -151,10 +153,48 @@ def tax_history_block() -> Any:
     """The U.S. block of a person's ``tax_history`` (built once, after the schema's models)."""
     from ...spec import schema as s
 
+    class PastReturn(s.SpecModel):
+        """What later years read of a U.S. return a person filed before the start. A couple's joint return is a return of each:
+        its figures are the whole return's, on either of the two or the same on both."""
+
+        _OMIT_WHEN_NONE = ("tax", "agi")
+
+        year: s.Year = s.spec_field(description="The tax year.", unit="year")
+        tax: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The year's tax for the next year's estimated tax (Form 2210 line 8), a joint return's for both spouses: "
+            "the whole year's, also when the run starts mid-year. That of the year before the run is what a safe_harbor policy "
+            "pays in the first year, and what the underpayment penalty of anybody who pays during the year goes by. Unset: a "
+            "safe_harbor policy pays nothing in the first year, and no penalty is charged for it.",
+            unit="money",
+            core="EstimatedPayments.prior_year_tax",
+        )
+        agi: float | None = s.spec_field(
+            None,
+            description="Adjusted gross income (Form 1040 line 11) of the return the person was on, with a spouse's on a joint "
+            "one: over $150,000 ($75,000 when this year's return is separate), a safe harbor is 110% of the tax. Unset: 100%.",
+            unit="money",
+            core="EstimatedPayments.prior_year_agi",
+        )
+
+        @model_validator(mode="after")
+        def _has_a_figure(self) -> "PastReturn":
+            if self.tax is None and self.agi is None:
+                raise ValueError(f"the return of {self.year} has no figure: give its tax, its agi or both")
+            return self
+
     class USTaxHistory(s.SpecModel):
         """What a person's earlier U.S. returns leave for later ones (people[].tax_history.us)."""
 
-        _OMIT_WHEN_NONE = ("ira_deducted_after_70_half",)
+        _OMIT_WHEN_NONE = ("returns", "ira_deducted_after_70_half")
+
+        returns: list[PastReturn] | None = s.spec_field(
+            None,
+            description="The person's returns from before the run. The one of the year before it sets the estimated tax of the first "
+            "year; no rule reads an older one. Two people who marry in the first year each give their own, and so do spouses who "
+            "file separately in it. Two who filed separately last year and file jointly in the first give one, with both taxes "
+            "added up and the higher AGI. A household saved during a run has its last return.",
+        )
 
         ira_deducted_after_70_half: s.NonNegativeMoney | None = s.spec_field(
             None,

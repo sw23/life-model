@@ -203,7 +203,14 @@ def build_estimated_payments(context: Any) -> None:
 
     paid = next((e for e in context.builder.spec.estimated_payments or () if e.person == context.spec.id), None)
     if paid is not None:
-        us_profile(context.person).estimated_payments = estimated_payments(paid)
+        last = next((r for r in past_returns(context.spec) if r.year == context.model.start_year - 1), None)
+        us_profile(context.person).estimated_payments = estimated_payments(paid, last)
+
+
+def past_returns(person: Any) -> list:
+    """The spec person's U.S. returns from before the run (``tax_history.us.returns``)."""
+    history = None if person.tax_history is None else person.tax_history.us
+    return [] if history is None else history.returns or []
 
 
 def build_tax_history(context: Any) -> None:
@@ -214,7 +221,9 @@ def build_tax_history(context: Any) -> None:
         return
     from .profile import us_profile
 
-    us_profile(context.person).deducted_after_70_half = history.ira_deducted_after_70_half or 0.0
+    record = us_profile(context.person)
+    record.deducted_after_70_half = history.ira_deducted_after_70_half or 0.0
+    record.returns_before_run = {filed.year: (filed.tax, filed.agi) for filed in history.returns or ()}
 
 
 def job_arguments(context: Any) -> dict[str, Any]:
@@ -446,8 +455,9 @@ def withholding(value: Any) -> Any:
     return FlatWithholding(pct=value.wages_pct, amount_monthly=value.amount_monthly)
 
 
-def estimated_payments(value: Any) -> Any:
-    """The estimated tax payments of a spec ``estimated_payments`` entry, or None."""
+def estimated_payments(value: Any, last: Any = None) -> Any:
+    """The estimated tax payments of a spec ``estimated_payments`` entry, or None. ``last``: the payer's return of the year before
+    the run (an item of ``tax_history.us.returns``)."""
     from .tax.payments import EstimatedPayments
 
     if value is None:
@@ -456,8 +466,8 @@ def estimated_payments(value: Any) -> Any:
     return EstimatedPayments(
         quarterly=quarterly,
         policy=value.policy,
-        prior_year_tax=value.prior_year_tax,
-        prior_year_agi=value.prior_year_agi,
+        prior_year_tax=None if last is None else last.tax,
+        prior_year_agi=None if last is None else last.agi,
     )
 
 

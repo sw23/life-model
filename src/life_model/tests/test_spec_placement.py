@@ -151,8 +151,9 @@ class TestTheHouseholdsRecords(unittest.TestCase):
         data = couple()
         data["estimated_payments"] = [
             {"person": "bo", "quarterly": 500},
-            {"person": "alex", "policy": "safe_harbor", "prior_year_tax": 9000},
+            {"person": "alex", "policy": "safe_harbor"},
         ]
+        data["people"][0]["tax_history"] = {"us": {"returns": [{"year": 2025, "tax": 9000}]}}
         built = build(data)
         self.assertEqual(built.people["alex"].estimated_payments.policy, "safe_harbor")
         self.assertEqual(dumps(spec_from_model(built.model)), dumps(canonical(spec_of(data))))

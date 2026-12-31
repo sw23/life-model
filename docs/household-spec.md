@@ -178,7 +178,7 @@ Builds: `LifeModel`.
 **Codes of the warnings** (`accepted_warnings`; any other is an error):
 
 - `allocation_ignored`, `birth_assumed`, `bonds_as_bank`, `bridge_without_repayment`, `cash_not_invested`, `child_birth_month_assumed`, `citizenship_unspecified`, `contribution_plan_never_runs`, `default_child_costs`, `default_rent_growth`, `event_after_end`, `event_home_purchase_year`, `financed_fee`, `fixed_growth`, `foreign_account_default_treatment`, `fraction_percent`, `health_coverage_gap`, `inherited_basis_over_balance`, `ltc_policy_without_care`, `marriage_after_death`, `marriage_while_married`, `missing_cash_yield`, `missing_fixed_income_series`, `mortgage_inconsistent`, `no_disability_policy`, `no_end_of_life_costs`, `no_mortality_table`, `no_primary_bank`, `no_property_rules`, `no_public_health_model`, `opening_room_not_used`, `prior_residence_too_long`, `release_after_run`, `spending_converted_on_move`, `unmarried_adults`, `unmatched_accepted_warning`, `unused_economy`, `unused_field`, `unused_withdrawal_floor`, `zero_growth`.
-- United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `lot_figures_unused`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `ss_fra_by_birth_year`, `withholding_suggested`.
+- United States: `actuals_line_table`, `actuals_outside_run`, `child_files_own_return`, `deprecated_match`, `election_after_revocation`, `election_without_marriage`, `estimated_payments_suggested`, `fbar_fatca_reporting`, `fsa_over_limit`, `fsa_without_care`, `ira_without_compensation`, `lot_figures_unused`, `medicare_part_b_gap`, `no_health_coverage`, `no_spousal_benefit`, `pfic_simplified`, `safe_harbor_without_return`, `ss_earnings_over_wage_base`, `ss_estimate_assumes_work`, `ss_fra_by_birth_year`, `withholding_suggested`.
 - Canada: `country_data_partial`, `cpp_child_credit_not_modeled`, `cpp_record_counted_twice`, `cpp_record_not_given`, `cpp_statement_above_maximum`, `down_payment_below_minimum`, `earlier_returns_not_given`, `fhsa_contributed_above_limits`, `first_home_money_after_closing`, `first_time_buyer_contradicted`, `first_time_buyer_not_given`, `hbp_limit_exceeded`, `oas_residence_not_given`, `oas_residence_too_short`, `opening_room_not_given`, `public_pension_not_claimed`, `spousal_contributor_not_modeled`, `us_tax_without_credit`.
 
 ## Economy
@@ -1537,7 +1537,18 @@ What a person's earlier U.S. returns leave for later ones (people[].tax_history.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
+| `returns` | list[[PastReturn](#pastreturn)] (optional) |  | — |  | The person's returns from before the run. The one of the year before it sets the estimated tax of the first year; no rule reads an older one. Two people who marry in the first year each give their own, and so do spouses who file separately in it. Two who filed separately last year and file jointly in the first give one, with both taxes added up and the higher AGI. A household saved during a run has its last return. |
 | `ira_deducted_after_70_half` | number (optional) | USD | — | `USProfile.deducted_after_70_half` | Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed. |
+
+## PastReturn
+
+What later years read of a U.S. return a person filed before the start. A couple's joint return is a return of each: its figures are the whole return's, on either of the two or the same on both.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `year` | integer | year | **required** |  | The tax year. |
+| `tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | The year's tax for the next year's estimated tax (Form 2210 line 8), a joint return's for both spouses: the whole year's, also when the run starts mid-year. That of the year before the run is what a safe_harbor policy pays in the first year, and what the underpayment penalty of anybody who pays during the year goes by. Unset: a safe_harbor policy pays nothing in the first year, and no penalty is charged for it. |
+| `agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Adjusted gross income (Form 1040 line 11) of the return the person was on, with a spouse's on a joint one: over $150,000 ($75,000 when this year's return is separate), a safe harbor is 110% of the tax. Unset: 100%. |
 
 ## CanadaTaxHistory
 
@@ -1690,9 +1701,7 @@ Builds: `EstimatedPayments`.
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | Who pays them. |
 | `quarterly` | list[number] \\| number (optional) | USD | — | `EstimatedPayments.quarterly` | The four installments (April, June, September, January of the next year), or one amount each. |
-| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000); 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
-| `prior_year_tax` | number (optional) | USD | — | `EstimatedPayments.prior_year_tax` | Last year's tax (Form 2210 line 8 base) for the first simulated year: the whole year's, also when the run starts mid-year; for two people who marry in that year, each one's own. A household saved during a run has that of its last return. |
-| `prior_year_agi` | number (optional) | USD | — | `EstimatedPayments.prior_year_agi` | Last year's AGI (the 110% test). |
+| `policy` | `"safe_harbor"` \\| `"current_year"` (optional) |  | — | `EstimatedPayments.policy` | 'safe_harbor': last year's tax (110% when last year's AGI was over $150,000), in the first year of the run that of the return in people[].tax_history.us.returns; 'current_year': 90% of this year's tax, projected from the income and the deductible costs of the year so far; each less the withholding expected, a quarter per installment. |
 
 ## MarryEvent
 
