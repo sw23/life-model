@@ -111,10 +111,9 @@ class _CountryFields:
         if type(holder).__name__ in SITUS_MODELS:
             return replace(place, item=holder)
         if place.person is None and isinstance(getattr(holder, "person", None), str):
+            # An event on a home: a purchase has the home itself, a refinance its id.
             home = getattr(holder, "home", None) or getattr(holder, "debt", None)
-            home = (
-                self.homes.get(home) if isinstance(home, str) else home
-            )  # (a purchase has the home itself, a refinance its id)
+            home = self.homes.get(home) if isinstance(home, str) else home
             return replace(place, person=self.checker.people.get(holder.person), item=home)
         return place
 
