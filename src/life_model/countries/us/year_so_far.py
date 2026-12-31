@@ -43,6 +43,14 @@ class YearSoFar:
     memos: dict[str, float] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class PaidLoan:
+    """What the last return of somebody who died before the run reads of their student loans."""
+
+    borrower: Any
+    interest_paid_this_year: float
+
+
 def follows(person: Any) -> YearSoFar:
     """What the year so far of ``person``'s jobs, IRAs and HSAs says of their U.S. year."""
     from .tax.returned_contributions import moved_so_far
@@ -131,6 +139,8 @@ def resume(context: Any) -> None:
     for child in person.children:
         if child.name in figures.get("education_kept_for_credit", {}):
             student_record(child).aotc_reserve = (model.year, figures["education_kept_for_credit"][child.name])
+    if interest := figures.get("student_loan_interest"):
+        person.paid_in_last_year.student_loans.append(PaidLoan(person, interest))
     if not any(name in figures for name in ("withheld", "estimated_payments")):
         return
     paid = payments_for(person, model.year)
@@ -199,6 +209,9 @@ def _figures(context: Any, record: Any, known: YearSoFar) -> dict[str, Any]:
         figures["elective_deferrals"] = 0.0
     if active_participant(person) and not active_participant(person, by_ended_jobs=False):
         figures["workplace_plan"] = True
+    if person.is_deceased:
+        paid_off = (loan for loan in person.paid_in_last_year.student_loans if loan.borrower is person)
+        figures["student_loan_interest"] = sum(loan.interest_paid_this_year for loan in paid_off) or None
     estimate = record.agi_estimate
     if estimate is not None and estimate[0] == start:
         figures["estimated_agi"] = estimate[1]

@@ -1493,9 +1493,9 @@ class USFilingUnit:
         return [(tax * model.months_in_year(model.year) / 12, agi) for tax, agi in given]
 
     def _married_this_year(self) -> bool:
-        """Whether the two members married in this year of the run."""
+        """Whether the two members married in this year, as far as the run knows it."""
         model = self.members[0].model
-        start = (model.start_year, model.start_month)
+        start = (model.start_year, model.first_month_in(model.start_year))
         return len(self.members) == 2 and any(
             spouse is self.members[1] and wedding is not None and wedding >= start and wedding[0] == model.year
             for spouse, wedding in us_profile(self.members[0]).marriages

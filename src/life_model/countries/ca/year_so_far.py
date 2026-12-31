@@ -26,6 +26,7 @@ from ...tax.income import IncomeType
 from ...tax_system import ScheduledPayment, TaxResult
 from ...work.employer_pay import EmployerPay, EmployerPayment
 from .benefits import HousingPaid, housing_paid
+from .children import resume_children_left
 from .facts import Carryforwards, year_law
 from .first_home import HALF_CENT
 from .payroll import CPP, CPP2, EI, pensionable_months
@@ -73,6 +74,9 @@ def year_to_date(extract: Any) -> dict[str, Any]:
     housing = housing_paid((person,), year)
     found |= {"rent_paid": housing.rent, "property_tax_paid": housing.property_tax}
     found |= _plans(profile, year)
+    if person.is_deceased:
+        found["child_care_paid"] = {child.name: paid for child, paid in profile.care_paid}
+        found["children_left"] = [child.name for child in profile.children_left]
     said = {name: value for name, value in found.items() if value}
     earned = CA_CPP.record_for(person).entry(year)
     if abs((0.0 if earned is None else earned.amount) - _pensionable_so_far(person)) > HALF_CENT:
@@ -398,6 +402,8 @@ def _resume_year(build: Any, given: Any) -> None:
         plan.lost_from[year] = given.hbp_not_deductible_from or 1
         if given.hbp_not_deductible_in_spouses:
             plan.lost_in_spouses[year] = given.hbp_not_deductible_in_spouses
+    if given.child_care_paid or given.children_left:
+        resume_children_left(person, given.child_care_paid or {}, given.children_left or ())
     if given.hbp_taken_over:
         plan.taken_over[year] = given.hbp_taken_over
 

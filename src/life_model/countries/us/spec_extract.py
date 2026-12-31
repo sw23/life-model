@@ -154,6 +154,19 @@ def paid_during_year(context: Any) -> "str | None":
 LOOKBACK_YEARS = 3
 
 
+def _last_year(person: Any, record: Any, start: int) -> "tuple[float, float] | None":
+    """The tax and AGI of last year's return for the estimated tax of ``start``: the person's own for one of a couple who each
+    filed their own, whose first joint return goes by both."""
+    from .prior_year_tax import last_year_for_estimates
+    from .profile import us_record
+
+    theirs = None if person.spouse is None else us_record(person.spouse)
+    own, other = record.tax_returns.get(start - 1), None if theirs is None else theirs.tax_returns.get(start - 1)
+    if own is not None and other is not None and own is not other:
+        return last_year_for_estimates([person], start)
+    return record.last_year_for_estimates(start)
+
+
 def earlier_returns(person: Any, record: Any, start: int) -> "list | None":
     """The person's returns of the last years, as far as later rules read them."""
     from ...spec import schema as s
@@ -166,7 +179,7 @@ def earlier_returns(person: Any, record: Any, start: int) -> "list | None":
         filed, household = record.tax_returns.get(year), record.return_households.get(year)
         known = record.earlier_filing_status.get(year)
         status = filed.filing_status if filed is not None else None if known is None else known.name
-        last = record.last_year_for_estimates(start) if year == start - 1 else None
+        last = _last_year(person, record, start) if year == start - 1 else None
         returns.append(
             s.PastReturn(
                 year=year,

@@ -1682,7 +1682,8 @@ both can pay for the same one.
   two returns owed (`earlier_returns[].net_tax_owing`), for the instalments. Saved part-way through a year, each person's
   `year_to_date.canada` has what the year's return needs of the months before: the tax and the contributions withheld, the
   gains, and what went into the plans; the accounts have the room it used (`accounts[].year_to_date`). A marriage of the run
-  is taken as one from before it. The history of a plan whose account is gone has nowhere to be kept, and the save warns.
+  keeps its date (`relationships.marriages[].canada.apart_before`), for the homes each had before it and the months of a year's
+  pension split. The history of a plan whose account is gone has nowhere to be kept, and the save warns.
   An event still to come on an RRSP or an FHSA that is something else by its date (a survivor's conversion of an RRSP they
   hold as a RRIF, a withdrawal from an FHSA that has closed) does nothing, and is left out.
   An RRSP contribution above the room of an earlier year that is still to be deducted is not in the saved household, and is not

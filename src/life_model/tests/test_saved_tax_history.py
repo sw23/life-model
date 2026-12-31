@@ -46,6 +46,23 @@ class TestTheTaxHistory(SavedHouseholdCase):
         spec["events"] = [event("die", "john", 2028, 3)]
         self.assert_goes_on(spec, 26, 27, 30)
 
+    def test_a_wedding_earlier_in_the_year(self):
+        """What the couple's first joint return needs paid goes by the last returns of both (Pub. 505, "2025 separate returns
+        and 2026 joint return"), whichever month the household is saved in."""
+        john = person("John", "1980-06", jobs=[job(90_000, payroll=W4)])
+        jane = person(
+            "Jane", "1981-06", jobs=[job(80_000, id="other", company="Bargain Ben", payroll=W4)], spend=20_000
+        )
+        ira = {"kind": "traditional_ira", "id": "ira", "balance": 500_000, "growth_pct": 5}
+        jane["accounts"] += [ira, {"kind": "roth_ira", "id": "roth", "balance": 0, "growth_pct": 5}]
+        events = [
+            event("marry", "john", 2027, 6, spouse="jane"),
+            event("convert_to_roth", "jane", 2027, 10, amount=90_000),
+        ]
+        saved = self.assert_goes_on(household(john, jane, end=2029, state="CA", events=events), 13, 17, 18, 20, 23)
+        (couple,) = saved[20].relationships.marriages
+        self.assertEqual((couple.year, couple.month), (2027, 6))
+
     def test_losses_and_gifts_carried_forward(self):
         fund = {
             "kind": "brokerage",

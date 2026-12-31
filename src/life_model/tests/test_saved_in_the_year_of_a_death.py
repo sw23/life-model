@@ -49,6 +49,30 @@ class TestALastReturn(SavedHouseholdCase):
             [one.filing_status for one in model.tax_returns.values() if one.year == 2027], ["MARRIED_FILING_JOINTLY"]
         )
 
+    def test_a_home_and_loans_that_passed_to_an_heir(self):
+        """The interest and property tax John had paid by the death are on his last return, what is paid after it on that of
+        Jane, his heir, and nobody deducts the interest she pays on a student loan that he took out (26 CFR 1.221-1(b)(1))."""
+        home = {
+            "kind": "home",
+            "id": "house",
+            "purchase_price": 900_000,
+            "purchase_year": 2020,
+            "current_value": 950_000,
+        }
+        home |= {"expenses": {"property_tax_pct": 1.2}}
+        home |= {"mortgage": {"original_amount": 700_000, "rate_pct": 6, "term_years": 30, "origination": "2020-03"}}
+        loan = {"kind": "student", "original_amount": 40_000, "rate_pct": 5, "term_years": 10, "origination": "2024-01"}
+        debts = [loan | {"loan_type": "private"}]
+        john = person("John", "1950-06", [bank(500_000)], jobs=[job(80_000)], retire=80, housing=[home], debts=debts)
+        jane = person("Jane", "1985-06", [bank(200_000)], jobs=[job(75_000, id="other", company="Bargain Ben")])
+        spec = household(john, jane, end=2028, state="CA", events=[event("die", "john", 2026, 5)])
+        saved = self.assert_goes_on(spec, 4, 5, 8, 11, 18)
+        late = saved[8].relationships.final_returns[0].person.year_to_date
+        self.assertEqual([(one.month, len(one.mortgage.balances)) for one in late.homes_sold], [(5, 4)])
+        self.assertGreater(late.us.student_loan_interest, 500)
+        self.assertTrue(saved[18].people[0].debts[0].inherited)
+        self.assert_goes_on(spec | {"relationships": {"marriages": [{"spouses": ["john", "jane"]}]}}, 5, 8, 18)
+
     def test_somebody_with_standing_policies(self):
         """A plan, a yearly sweep and a Roth conversion are on accounts that the heir has now."""
         accounts = [

@@ -14,6 +14,16 @@ from ..spec import HouseholdSpec, build_model
 from .saved_household_helpers import SavedHouseholdCase, bank, event, household, job, person
 
 
+class TestALifePolicy(SavedHouseholdCase):
+    def test_one_that_is_over_is_not_written(self):
+        """A 20-year term from 2009 ends in 2029, and a policy nobody could pay for has lapsed."""
+        ending = {"kind": "life", "id": "ending", "policy": "term", "death_benefit": 500_000, "premium_monthly": 90}
+        ending |= {"term_years": 20, "issue_year": 2009, "issue_month": 3}
+        john = person("John", "1970-06", jobs=[job(90_000)], insurance=[ending])
+        saved = self.assert_goes_on(household(john, end=2032), 24, 48, 60)
+        self.assertEqual([len(saved[k].people[0].insurance) for k in (24, 60)], [1, 0])
+
+
 class TestAJob(SavedHouseholdCase):
     def test_the_vesting_of_an_employers_match(self):
         plan = {"kind": "401k", "id": "plan", "job": "job", "pretax_balance": 50_000, "pretax_contrib_pct": 6}

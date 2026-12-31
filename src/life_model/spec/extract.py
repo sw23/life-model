@@ -33,7 +33,7 @@ a run"); :meth:`_Extractor.warn_of_what_is_lost` warns of what a household has o
 
 import re
 import warnings
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from typing import Any, Literal, cast
 
@@ -283,10 +283,19 @@ class _Extractor:
     def year_to_date(self, agent) -> dict[str, Any]:
         """The ``year_to_date`` field of the item ``agent`` was built from: its year so far, when there is anything to say of
         it."""
-        figures = agent.year_so_far() if self.year_under_way else {}
+        figures = self.paid_by_its_owner(agent).year_so_far() if self.year_under_way else {}
         if "ended_insurance" in figures:
             figures["ended_insurance"] = [self._ended_insurance(premium) for premium in figures["ended_insurance"]]
         return {"year_to_date": figures} if figures else {}
+
+    @staticmethod
+    def paid_by_its_owner(agent) -> Any:
+        """A home or a debt with only what its owner has paid this year, for one that came to them from somebody who died in it
+        and has a last return of their own (a couple's joint return has all of it)."""
+        owner = getattr(agent, "person", None)
+        partner = None if owner is None or owner.spouse is not None else owner.deceased_spouse_this_year
+        paid = [one for one in getattr(agent, "paid_through", ()) if one.owner not in (partner, owner)]
+        return agent.paid_since(paid[-1]) if paid else agent
 
     def situs(self, agent) -> dict[str, Any]:
         """The fields every kind of item can have: its ``year_to_date`` (:meth:`year_to_date`), and its ``country`` /
@@ -441,14 +450,6 @@ class _Extractor:
             for profile in person.profiles.values():
                 if any(profile.foreign_tax_carryovers.values()):
                     lost.append(f"{person.name}'s foreign tax credit carried to later years")
-            if any(loan.borrower is not person for loan in person.student_loans):
-                lost.append(f"that {person.name} inherited a student loan, whose interest they do not deduct")
-            for late in person.final_returns if self.year_under_way else ():
-                kept = late.paid_in_last_year
-                if person.deceased_spouse_this_year is not late and (kept.homes or kept.student_loans):
-                    lost.append(
-                        f"what {late.name} had paid this year on the home and the loans that {person.name} inherited"
-                    )
             for what in lost:
                 warnings.warn(f"The saved household does not say {what}.", SpecWarning, stacklevel=4)
 
@@ -1508,6 +1509,7 @@ class _Extractor:
                     if loan.deferment_until is not None and loan.deferment_until >= self.start
                     else None,
                     qualifying_payments=loan.qualifying_payments,
+                    inherited=None if loan.borrower is person else True,
                     **self.loan_terms(
                         loan,
                         on_schedule=not loan.in_deferment and loan.repayment_plan is StudentLoanRepaymentPlan.STANDARD,
@@ -1634,11 +1636,22 @@ class _Extractor:
         return None if found is None else self.item_id(found)
 
     def homes_sold(self, person) -> "list[dict[str, Any]]":
-        """The homes the person sold this year, with what was paid on them until then."""
+        """The homes the person sold this year, with what was paid on them until then, and those that somebody who died in it
+        left to an heir, or to a spouse who has married again."""
         kept, out = person.paid_on_sold_homes, []
+        survivor = person.spouse
+        if person.is_deceased and (survivor is None or survivor.spouse is not None):
+            left = person.paid_in_last_year
+            kept = replace(
+                kept,
+                homes=[*kept.homes, *left.homes],
+                home_equity_lines=[*kept.home_equity_lines, *left.home_equity_lines],
+            )
         ranks = [home.rank for home in (*person.homes, *kept.homes)]
         for number, home in enumerate(kept.homes, start=1):
-            home_id = self.item_id(home, self.sold_home_id(person, home) or f"{self.pid(person)}_sold_{number}")
+            sold = home in person.paid_on_sold_homes.homes  # (else it is the heir's, with its id)
+            named = self.sold_home_id(person, home) or f"{self.pid(person)}_sold_{number}"
+            home_id = self.item_id(home, named) if sold else None
             lines = [line for line in kept.home_equity_lines if line.home.unique_id == home.unique_id]
             bought = home.purchase_period
             out.append(
@@ -1757,6 +1770,8 @@ class _Extractor:
         out: list = []
         life_cfg = self.base.insurance.life
         for policy in person.life_insurance_policies:
+            if not policy.is_active:
+                continue  # (it has lapsed or was cancelled)
             whole = policy.policy_type == LifeInsuranceType.WHOLE
             if policy.premium_increase_type == PremiumIncreaseType.YEARLY:
                 schedule, increase = "yearly_increase", policy.yearly_increase_rate

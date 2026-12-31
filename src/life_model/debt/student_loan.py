@@ -4,8 +4,10 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from enum import Enum
+from typing import ClassVar
 
 from ..base_classes import Loan
 from ..jurisdiction import Jurisdiction
@@ -266,6 +268,8 @@ class StudentLoan(Loan):
         # Unsubsidized interest accrued during deferment this year (capitalized at year end).
         self.deferred_interest = 0.0
         self.model.registries.student_loans.register(owner, self)
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {**Loan.YEAR_FIGURES, "deferred_interest": "deferred_interest"}
 
     @property
     def repayment_plan(self) -> StudentLoanRepaymentPlan:

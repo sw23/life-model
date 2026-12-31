@@ -1162,6 +1162,8 @@ class _Builder:
                 **self._loan_terms(debt),
                 **_situs(debt),
             )
+            if debt.inherited:
+                loan.borrower = None  # (somebody who has died)
             return self._remember_loan(loan, debt)
         if debt.kind == "credit_card":
             from ..debt.credit_card import CreditCard, CreditCardType, PaymentStrategy

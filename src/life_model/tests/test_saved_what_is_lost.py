@@ -9,7 +9,7 @@ import unittest
 import warnings
 
 from ..spec import HouseholdSpec, SpecWarning, build_model, spec_from_model
-from .saved_household_helpers import bank, event, household, job, person
+from .saved_household_helpers import bank, household, job, person
 
 
 class TestTheWarnings(unittest.TestCase):
@@ -47,14 +47,6 @@ class TestTheWarnings(unittest.TestCase):
         (john,) = model.household.people.values()
         john.profile("US").foreign_tax_carryovers["general"] = {2025: 1_000.0}
         self.assertIn("foreign tax credit", self.said(model)[0])
-
-    def test_loans_that_passed_to_an_heir(self):
-        loan = {"kind": "student", "original_amount": 40_000, "rate_pct": 5, "term_years": 10, "origination": "2024-01"}
-        john = person("John", "1950-06", debts=[{**loan, "loan_type": "private"}])
-        spec = household(john, person("Jane", "1985-06"), events=[event("die", "john", 2026, 5)])
-        said = self.said(self.after(spec, 6))
-        self.assertTrue(any("inherited a student loan" in one for one in said), said)
-        self.assertTrue(any("what John had paid this year" in one for one in said), said)
 
 
 if __name__ == "__main__":

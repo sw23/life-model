@@ -657,6 +657,12 @@ class Home(LifeModelAgent):
         self.paid_through.append(PaidThrough(self.person, self.property_tax_paid_this_year))
         return as_it_stood
 
+    def paid_since(self, start: PaidThrough) -> "Home":
+        """The home with only the property tax paid this year after ``start``, to read."""
+        part = copy.copy(self)
+        part.property_tax_paid_this_year -= start.amount
+        return part
+
     def make_monthly_payment(self) -> float:
         """Pay this month's housing costs: a twelfth of the year's home expenses and PMI, and one
         mortgage payment (PMI and the mortgage from the month after the loan is made). Improvement spending accrues to the cost basis. ``year_payment`` holds the

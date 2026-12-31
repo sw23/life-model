@@ -71,6 +71,45 @@ class TestTheYearsReturn(SavedHouseholdCase):
         spec = in_canada(pat, robin, married=True, end=2028, events=[event("die", "pat", 2026, 8)])
         self.assert_goes_on(spec, 7, 8, 11)
 
+    def test_the_child_care_of_somebody_who_died_in_the_year(self):
+        """The last return, and a couple's, count what the household had paid by the death, and an heir's what it paid since."""
+        kit = KIT | {"care_expenses_annual": 9_000}
+        pat = resident("Pat", "1988-06", jobs=[job(60_000)], children=[kit])
+        robin = resident("Robin", "1989-03", jobs=[job(30_000, id="other", company="Bargain Ben")], spend=10_000)
+        for married, dies in ((True, "robin"), (True, "pat"), (False, "pat")):
+            spec = in_canada(pat, robin, married=married, end=2028, events=[event("die", dies, 2026, 7)])
+            with self.subTest(married=married, dies=dies):
+                saved = self.assert_goes_on(spec, 6, 7, 9, 11)
+                late = saved[9].relationships.final_returns[0].person.year_to_date.canada
+                self.assertEqual(late.child_care_paid, {"Kit": 5_250})  # January to July
+                self.assertEqual(late.children_left, None if married else ["Kit"])
+
+    def test_a_wedding_in_the_year(self):
+        """A pension is split for the months of the marriage only (Income Tax Act, s. 60.03), and each spouse's own home of
+        the years before the wedding keeps its exemption."""
+        fund = [bank(50_000), plan("rrif", 400_000)]
+        cabin = {
+            "kind": "home",
+            "id": "cabin",
+            "purchase_price": 200_000,
+            "purchase_year": 2010,
+            "current_value": 500_000,
+        }
+        house = {
+            "kind": "home",
+            "id": "house",
+            "purchase_price": 300_000,
+            "purchase_year": 2010,
+            "current_value": 700_000,
+        }
+        pat = resident("Pat", "1955-06", fund, housing=[cabin | {"expenses": {}, "joint": False}])
+        robin = resident("Robin", "1956-03", spend=20_000, housing=[house | {"expenses": {}, "joint": False}])
+        wedding = event("marry", "pat", 2026, 8, spouse="robin")
+        sales = [event("sell_home", "pat", 2028, 5, home="cabin"), event("sell_home", "robin", 2029, 5, home="house")]
+        saved = self.assert_goes_on(in_canada(pat, robin, end=2030, events=[wedding, *sales]), 7, 8, 11, 12, 24, 30)
+        (couple,) = saved[24].relationships.marriages
+        self.assertEqual((couple.year, couple.month, couple.canada.apart_before), (2026, 8, True))
+
     def test_a_job_that_ended_earlier_in_the_year(self):
         """Its CPP contributions are still on the year's return, with those of the next one."""
         pat = resident("Pat", "1980-06", jobs=[job(80_000)])

@@ -2273,6 +2273,7 @@ class StudentLoan(_LoanTerms):
     __doc__ = f"A student loan. {_LOAN_STATEMENT}"
 
     CORE_CLASS = "StudentLoan"
+    _OMIT_WHEN_NONE = ("inherited",)
 
     kind: Literal["student"]
     id: Identifier | None = _id_field("debt")
@@ -2306,6 +2307,12 @@ class StudentLoan(_LoanTerms):
         description="Forgiveness-qualifying payments already made under an income-driven plan.",
         core="StudentLoan.qualifying_payments",
         ge=0,
+    )
+    inherited: bool | None = spec_field(
+        None,
+        description="It was taken out by somebody who has died, whose heir the person is: they go on paying it, and cannot deduct "
+        "its interest, since the debt is not their own.",
+        core="StudentLoan.borrower",
     )
 
 

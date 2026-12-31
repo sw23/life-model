@@ -91,6 +91,31 @@ def _build_policies(build: Any) -> None:
     build_home_history(build)
 
 
+def _build_marriage(build: Any) -> None:
+    """Keep the date of a marriage from before the run whose time before counts apart (``relationships.marriages[].canada``)."""
+    from .profile import ca_profile
+
+    block, year = getattr(build.item, "canada", None), getattr(build.item, "year", None)
+    if block is None or not block.apart_before or year is None:
+        return
+    for person in (build.person, build.spouse):
+        if "CA" in person.profiles:
+            profile = ca_profile(person)
+            profile.married_on, profile.married_in = (year, build.item.month or 1), year
+
+
+def marriage_fields(extract: Any) -> dict[str, Any]:
+    """The date of a marriage of the run, or of one whose time before counts apart, and that it does."""
+    from .spec_models import models
+
+    couple = (extract.person, extract.item)
+    dates = [person.profile("CA").married_on for person in couple if "CA" in person.profiles]
+    known = next((date for date in dates if date is not None), None)
+    if known is None:
+        return {}
+    return {"year": known[0], "month": known[1], "canada": models().CanadaMarriage(apart_before=True)}
+
+
 def household_block(extract: Any) -> dict[str, Any]:
     """The household's ``canada`` block: what a run from this month needs from before it."""
     from .spec_extract import warn_of_what_is_lost
@@ -188,17 +213,19 @@ def fragment() -> Any:
         block_field="canada",
         item_blocks={
             "HouseholdSpec": m.CanadaHousehold,
+            "Marriage": m.CanadaMarriage,
             "BuyHomeEvent": m.CanadaHomePurchase,
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
             "BrokerageAccount": m.CanadaBrokerage,
             "PersonYearToDate": m.CanadaYearToDate,
         },
-        person_builders={**PERSON_BUILDERS, "policies": _build_policies},
+        person_builders={**PERSON_BUILDERS, "policies": _build_policies, "marriage": _build_marriage},
         extractors={
             "account": account_fields,
             "public_pensions": public_pensions,
             "household": household_block,
+            "marriage": marriage_fields,
             "events": spent_events,
             "year_to_date": year_to_date,
         },

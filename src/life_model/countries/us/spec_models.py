@@ -100,6 +100,13 @@ def year_to_date_block() -> Any:
             unit="money",
             core="StudentRecord.aotc_reserve",
         )
+        student_loan_interest: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="For somebody who died this year (relationships.final_returns): the interest they had paid on student "
+            "loans of their own (Form 1098-E). A living person's is on the loan.",
+            unit="money",
+            core="Person.paid_in_last_year",
+        )
         main_homes_sold: list[s.Identifier] | None = s.spec_field(
             None,
             description="The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain "

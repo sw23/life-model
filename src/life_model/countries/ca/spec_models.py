@@ -40,6 +40,7 @@ class CASpecModels(NamedTuple):
     DesignatedYears: Any
     LastOwnHome: Any
     CanadaHousehold: Any
+    CanadaMarriage: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
@@ -339,6 +340,16 @@ def models() -> CASpecModels:
             None, description="Capital losses, gifts and minimum tax carried to the run's first year. Unset: none."
         )
 
+    class CanadaMarriage(s.SpecModel):
+        """What Canada reads of the date of a marriage from before the run (relationships.marriages[].canada)."""
+
+        apart_before: bool = s.spec_field(
+            False,
+            description="The two count apart in the time before the wedding (year and month): each has a principal residence of "
+            "their own for the years before, and a marriage in the first year gives a pension the spouse's income splitting for "
+            "its months only. Otherwise they are taken to have been a couple all along.",
+        )
+
     class CanadaHomePurchase(s.SpecModel):
         """Canadian fields of a home purchase (a buy_home event's canada)."""
 
@@ -551,6 +562,8 @@ def models() -> CASpecModels:
             "hbp_not_deductible_from",
             "hbp_not_deductible_in_spouses",
             "hbp_taken_over",
+            "child_care_paid",
+            "children_left",
         )
 
         income_tax_withheld: s.NonNegativeMoney | None = s.spec_field(
@@ -623,6 +636,17 @@ def models() -> CASpecModels:
             "is due until the next.",
             unit="money",
         )
+        child_care_paid: dict[str, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="For somebody who died this year (relationships.final_returns): what the household had paid by then for the "
+            "care of each child, by the child's name, in the currency of the child's parent.",
+            unit="money",
+        )
+        children_left: list[str] | None = s.spec_field(
+            None,
+            description="For somebody who died this year without a spouse: the names of their children, who are on their last "
+            "return, not on the heir's.",
+        )
 
     class ConvertRrspToRrifEvent(s.EventBase):
         """Convert an RRSP to a RRIF in the event's month (feature rrif)."""
@@ -684,6 +708,7 @@ def models() -> CASpecModels:
         DesignatedYears,
         LastOwnHome,
         CanadaHousehold,
+        CanadaMarriage,
         CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,

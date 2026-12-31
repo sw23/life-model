@@ -55,14 +55,10 @@ but for the following. A save warns of those marked with a star when the househo
 - the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\*. Those of
   life insurance, trusts and 529 plans are written;
 - the foreign tax credit carried to other years\*, and a second country's own record of what an investment cost;
-- a student loan somebody inherited counts as their own\*;
-- after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor; and in the year of
-  the death, what the person had paid on a home or a loan that passed to somebody other than their spouse is on the heir's
-  return\*. A death between January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
+- after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor. A death between
+  January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
 - in Canada: an RRSP contribution above the room of an earlier year that is still to be deducted; the parts of a CPP pension that
-  is paid with a survivor's pension, which are figured again from what is paid; that a marriage was made in the run (a couple's
-  homes then share the years before it too); the children and the child care of somebody who died earlier in the year without a
-  spouse; and the history of an FHSA or of the Home Buyers' Plan of somebody with no registered account left\*.
+  is paid with a survivor's pension, which are figured again from what is paid; and the history of an FHSA or of the Home Buyers' Plan of somebody with no registered account left\*.
 
 In Python a beneficiary can be set again on the loaded model.
 
@@ -94,7 +90,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount), `canada` of [PersonYearToDate](#personyeartodate).
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [Marriage](#marriage), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount), `canada` of [PersonYearToDate](#personyeartodate).
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -1128,9 +1124,20 @@ Builds: `StudentLoan`.
 | `repayment_plan` | `"standard"` \\| `"repayment_assistance_plan"` |  | `"standard"` | `StudentLoan.repayment_plan` | Standard amortization or the income-driven RAP (federal only). The RAP has one payment for all of a person's loans on it; spouses on a joint return share it by their federal student debt. Extra principal is paid with it, to the interest due first. |
 | `deferment_until` | integer (optional) | year | — | `StudentLoan.deferment_until` | Last deferment year (inclusive): no payments through that December (unsubsidized interest capitalizes), then repayment over the months left. |
 | `qualifying_payments` | integer |  | `0` | `StudentLoan.qualifying_payments` | Forgiveness-qualifying payments already made under an income-driven plan. |
+| `inherited` | boolean (optional) |  | — | `StudentLoan.borrower` | It was taken out by somebody who has died, whose heir the person is: they go on paying it, and cannot deduct its interest, since the debt is not their own. |
 | `country` | string (optional) |  | — |  | Country (ISO 3166-1 alpha-2) whose rules govern this loan; default: the owner's country of residence when it is created. Fixed after. |
 | `currency` | string (optional) |  | — |  | Currency (ISO 4217) of the loan's amounts; default: the country's currency. It must be the country's currency (only bank, brokerage and fixed-income accounts may hold another). |
-| `year_to_date` | [LoanYearToDate](#loanyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid on a debt this year before the start (the lender's Form 1098, so far). |
+| `year_to_date` | [StudentLoanYearToDate](#studentloanyeartodate) (optional) |  | — |  | For a start part-way through a year (meta.start): what has been paid on a student loan this year before the start (the lender's Form 1098-E, so far). |
+
+## StudentLoanYearToDate
+
+What has been paid on a student loan this year before the start (the lender's Form 1098-E, so far).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `interest_paid` | number (optional) | money | — | `Debt.interest_paid_this_year` | Interest. Unset: a loan has been paid as its schedule goes, and its interest is figured back from today's balance; nothing for a card, a line of credit, or a student loan whose payment goes by the income. |
+| `insurance_paid` | number (optional) | money | — | `Debt.insurance_paid_this_year` | Mortgage insurance paid by the month (Form 1098 box 5, so far). |
+| `deferred_interest` | number (optional) | money | — | `StudentLoan.deferred_interest` | Interest that a deferment has left unpaid this year: it is added to the balance at the year's end. |
 
 ## CreditCard
 
@@ -1935,6 +1942,7 @@ What the U.S. return and limits of a year under way have of its months before th
 | `roth_conversions` | number (optional) | USD | — | `USProfile.roth_conversions_ytd` | Converted to a Roth IRA so far. |
 | `hsa_reimbursed` | number (optional) | USD | — | `USProfile.hsa_medical_reimbursed` | Medical costs an HSA has reimbursed so far. |
 | `education_kept_for_credit` | map[string → number] (optional) | USD | — | `StudentRecord.aotc_reserve` | College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the child's name. |
+| `student_loan_interest` | number (optional) | USD | — | `Person.paid_in_last_year` | For somebody who died this year (relationships.final_returns): the interest they had paid on student loans of their own (Form 1098-E). A living person's is on the loan. |
 | `main_homes_sold` | list[string] (optional) |  | — | `USProfile.main_homes_sold` | The ids of the homes_sold whose sale met the tests of a main home (IRC §121): a state can tax their gain apart. |
 | `qualified_charitable_distributions` | number (optional) | USD | — | `USProfile.charitable_distributions_ytd` | Given straight from the person's IRAs so far. |
 
@@ -1974,6 +1982,8 @@ What the Canadian return and benefits of a year under way have of its months bef
 | `hbp_not_deductible_from` | integer (optional) | month | — |  | The month of the first of them. |
 | `hbp_not_deductible_in_spouses` | number (optional) | CAD | — |  | The part of them made to a spouse's plan. |
 | `hbp_taken_over` | number (optional) | CAD | — |  | The part of the Home Buyers' Plan balance taken over from a spouse who died this year: no share of it is due until the next. |
+| `child_care_paid` | map[string → number] (optional) | CAD | — |  | For somebody who died this year (relationships.final_returns): what the household had paid by then for the care of each child, by the child's name, in the currency of the child's parent. |
+| `children_left` | list[string] (optional) |  | — |  | For somebody who died this year without a spouse: the names of their children, who are on their last return, not on the heir's. |
 
 ## CanadaPay
 
@@ -2019,6 +2029,15 @@ A marriage. The first spouse listed is the head of the joint tax unit.
 | `spouses` | list[string, string] |  | **required** |  | The two person ids; the first is the head. |
 | `year` | integer (optional) | year | — |  | Year married. Unset or <= start_year: married from the start. Later years become a 'marry' event. In the U.S. a Social Security spousal_benefit starts no sooner than a year after the wedding. |
 | `month` | integer (optional) | month | — |  | The month of the wedding in year (1-12), for one from before the run or in its first month; a later wedding with a month is a 'marry' event. Unset: January. |
+| `canada` | [CanadaMarriage](#canadamarriage) (optional) |  | — |  | Canada (CA) fields of this marriage. |
+
+## CanadaMarriage
+
+What Canada reads of the date of a marriage from before the run (relationships.marriages[].canada).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `apart_before` | boolean |  | `False` |  | The two count apart in the time before the wedding (year and month): each has a principal residence of their own for the years before, and a marriage in the first year gives a pension the spouse's income splitting for its months only. Otherwise they are taken to have been a couple all along. |
 
 ## Widowed
 

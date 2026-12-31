@@ -363,6 +363,17 @@ class LoanYearToDate(YearToDate):
     )
 
 
+class StudentLoanYearToDate(LoanYearToDate):
+    """What has been paid on a student loan this year before the start (the lender's Form 1098-E, so far)."""
+
+    deferred_interest: NonNegativeMoney | None = spec_field(
+        None,
+        description="Interest that a deferment has left unpaid this year: it is added to the balance at the year's end.",
+        unit="money",
+        core="StudentLoan.deferred_interest",
+    )
+
+
 class HomeLoanYearToDate(LoanYearToDate):
     """What has been paid this year before the start on a debt that a home secures, and the balances that its interest
     deduction goes by."""
@@ -706,7 +717,7 @@ BLOCKS: dict[str, type[YearToDate]] = {
     "Plan529": ContributedYearToDate,
     "RegisteredAccount": RegisteredYearToDate,
     "CarLoan": LoanYearToDate,
-    "StudentLoan": LoanYearToDate,
+    "StudentLoan": StudentLoanYearToDate,
     "CreditCard": LoanYearToDate,
     "HomeEquityLine": HomeLoanYearToDate,
     "BridgeLine": HomeLoanYearToDate,
