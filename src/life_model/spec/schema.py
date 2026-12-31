@@ -1374,7 +1374,6 @@ class TraditionalIRA(SpecModel):
     """A traditional IRA (pre-tax; RMDs apply)."""
 
     CORE_CLASS = "TraditionalIRA"
-    _OMIT_WHEN_NONE = ("deducted_after_70_half",)
 
     kind: Literal["traditional_ira"]
     id: Identifier | None = _id_field("account")
@@ -1398,14 +1397,6 @@ class TraditionalIRA(SpecModel):
         "rata across the person's traditional IRAs.",
         unit="money",
         core="TraditionalIRA.nondeductible_basis",
-    )
-    deducted_after_70_half: NonNegativeMoney | None = spec_field(
-        None,
-        description="The person's IRA contributions deducted for years in which they were 70½ or older that have not reduced "
-        "the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, IRS Pub. "
-        "590-B): as much of their next ones is taxed. Give it on one of their traditional IRAs.",
-        unit="money",
-        core="TraditionalIRA.deducted_after_70_half",
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
@@ -3645,11 +3636,26 @@ class Citizenship(SpecModel):
     )
 
 
+class TaxHistory(SpecModel):
+    """What a person's earlier U.S. returns leave for later ones."""
+
+    _OMIT_WHEN_NONE = ("ira_deducted_after_70_half",)
+
+    ira_deducted_after_70_half: NonNegativeMoney | None = spec_field(
+        None,
+        description="Contributions to the person's traditional IRAs deducted for years in which they were 70½ or older that "
+        "have not reduced the exclusion of a qualified charitable distribution yet (line 1 of the QCD Adjustment Worksheet, "
+        "IRS Pub. 590-B), for all their IRAs together: as much of their next ones is taxed.",
+        unit="money",
+        core="USProfile.deducted_after_70_half",
+    )
+
+
 class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence")
+    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_history")
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3755,6 +3761,9 @@ class Person(SpecModel):
         None,
         description="A standing yearly Roth conversion (person.roth_conversion_policy).",
         core="RothConversionPolicy",
+    )
+    tax_history: TaxHistory | None = spec_field(
+        None, description="What the person's earlier U.S. returns leave for later ones.", core="USProfile"
     )
 
     @model_validator(mode="before")

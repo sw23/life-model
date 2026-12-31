@@ -79,7 +79,6 @@ class TraditionalIRA(TaxAdvantagedAccount):
         growth_pct: float | None = None,
         contribution_limit_annual: float | None = None,
         nondeductible_basis: float = 0.0,
-        deducted_after_70_half: float = 0.0,
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
         jurisdiction: "Jurisdiction | str | None" = None,
@@ -104,10 +103,6 @@ class TraditionalIRA(TaxAdvantagedAccount):
             nondeductible_basis: Form 8606 basis (nondeductible contributions not yet recovered, line
                 14 of the last filed 8606). The year's nondeductible contributions (the deduction
                 phase-out) are added at settlement; distributions recover it pro rata.
-            deducted_after_70_half: The owner's IRA contributions deducted for years in which they were 70½ or older, less
-                what has offset qualified charitable distributions already (IRC §408(d)(8)(A); line 1 of the QCD Adjustment
-                Worksheet, Pub. 590-B): as much of their next such distributions is taxed. It is the owner's, whichever
-                of their IRAs says it.
             allocation: Target allocation in percent by asset class, rebalanced yearly.
             expense_ratio_pct: Fund expense ratio (percent a year).
         """
@@ -125,10 +120,6 @@ class TraditionalIRA(TaxAdvantagedAccount):
             currency=currency,
         )
         self._contribution_limit_override = contribution_limit
-        if deducted_after_70_half < 0:
-            raise ValueError("deducted_after_70_half must be non-negative")
-        if deducted_after_70_half:
-            us_profile(person).deducted_after_70_half += deducted_after_70_half
         #: The owner's nondeductible contributions to this IRA (Form 8606).
         self.form_8606 = Form8606Basis(nondeductible_basis)
         self.stat_required_min_distrib = 0

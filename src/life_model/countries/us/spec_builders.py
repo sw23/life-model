@@ -18,7 +18,7 @@
   * ``healthcare``: Medicare (``healthcare.medicare``);
   * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
-  * ``policies``: the standing Roth conversion (``roth_conversion``);
+  * ``policies``: the standing Roth conversion (``roth_conversion``) and the person's ``tax_history``;
   * ``marriage``: the date of a marriage from before the run, for Social Security and the HSA limit.
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
@@ -84,7 +84,6 @@ def build_traditional_ira(context: Any) -> Any:
         growth_pct=context.growth(account.growth_pct),
         contribution_limit_annual=account.contribution_limit_annual,
         nondeductible_basis=account.nondeductible_basis or 0.0,
-        deducted_after_70_half=account.deducted_after_70_half or 0.0,
         **context.investment,
         **context.situs(account),
     )
@@ -205,6 +204,16 @@ def build_estimated_payments(context: Any) -> None:
     paid = next((e for e in context.builder.spec.estimated_payments or () if e.person == context.spec.id), None)
     if paid is not None:
         us_profile(context.person).estimated_payments = estimated_payments(paid)
+
+
+def build_tax_history(context: Any) -> None:
+    """What the person's earlier returns left (``tax_history``)."""
+    history = context.spec.tax_history
+    if history is None:
+        return
+    from .profile import us_profile
+
+    us_profile(context.person).deducted_after_70_half = history.ira_deducted_after_70_half or 0.0
 
 
 def job_arguments(context: Any) -> dict[str, Any]:
@@ -363,6 +372,12 @@ def attach_roth_conversion(context: Any) -> None:
     )
 
 
+def attach_policies(context: Any) -> None:
+    """The person's standing Roth conversion and their tax history."""
+    attach_roth_conversion(context)
+    build_tax_history(context)
+
+
 #: The U.S. person builders by build stage (``SpecFragment.person_builders``).
 PERSON_BUILDERS = {
     "person": build_estimated_payments,
@@ -372,7 +387,7 @@ PERSON_BUILDERS = {
     "plans": attach_business_plan,
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
-    "policies": attach_roth_conversion,
+    "policies": attach_policies,
     "marriage": note_marriage_date,
 }
 

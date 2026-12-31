@@ -157,7 +157,8 @@ class TestContributionsDeductedSince70(_Case):
         # have left, 2,000, is taxed in it: 84,000 + 2,000 = 86,000, half of the range from 81,000 to 91,000, and 4,300 of 8,600
         # deducted. In all 6,300 of the 7,000 given is then taxed.
         self.start(2026, age=71, wages=84_000, covered=True)
-        self.ira(balance=100_000, deducted_after_70_half=2_000).contribute(8_600)
+        self.ira(balance=100_000).contribute(8_600)
+        us_profile(self.amy).deducted_after_70_half = 2_000
         self.give(7_000, 2026)
         self.finish()
         filed = self.filed(2026)
@@ -167,9 +168,8 @@ class TestContributionsDeductedSince70(_Case):
 
     def test_a_conversion_to_the_top_of_a_bracket_counts_it(self):
         self.start(2026, age=71, wages=84_000, covered=True)
-        self.ira(balance=900_000, nondeductible_basis=90_000, deducted_after_70_half=2_000, growth_pct=6).contribute(
-            8_600
-        )
+        self.ira(balance=900_000, nondeductible_basis=90_000, growth_pct=6).contribute(8_600)
+        us_profile(self.amy).deducted_after_70_half = 2_000
         RothIRA(self.amy)
         self.give(9_000, 2026)
         self.amy.roth_conversion_policy = RothConversionPolicy(fill_bracket_pct=24)
@@ -178,7 +178,7 @@ class TestContributionsDeductedSince70(_Case):
 
 
 class TestTheSpec(unittest.TestCase):
-    def spec(self, *, age=73, **ira):
+    def spec(self, *, age=73, iras=1, **history):
         data = {
             "spec_version": 2,
             "meta": {"name": "A gift", "start_year": 2026, "end_year": 2028, "default_state": "TX"},
@@ -191,8 +191,12 @@ class TestTheSpec(unittest.TestCase):
                     "spending": {"amount_annual": 0},
                     "accounts": [
                         {"kind": "bank", "id": "bank", "balance": 50_000, "interest_pct": 0},
-                        {"kind": "traditional_ira", "id": "ira", "balance": 100_000, "growth_pct": 0, **ira},
+                        *(
+                            {"kind": "traditional_ira", "id": f"ira{i}", "balance": 100_000, "growth_pct": 0}
+                            for i in range(iras)
+                        ),
                     ],
+                    **({"tax_history": history} if history else {}),
                     "giving": [
                         {"kind": "donation", "charity": "Food Bank", "amount_annual": 6_000, "donation_type": "qcd"}
                     ],
@@ -208,23 +212,36 @@ class TestTheSpec(unittest.TestCase):
 
     def test_what_earlier_years_deducted(self):
         self.assertEqual(self.excluded(build_model(self.spec())), {2026: 6_000, 2027: 6_000, 2028: 6_000})
-        model = build_model(self.spec(deducted_after_70_half=9_000))
+        model = build_model(self.spec(ira_deducted_after_70_half=9_000))
         self.assertEqual(self.excluded(model), {2026: 0, 2027: 3_000, 2028: 6_000})
 
+    def test_it_is_the_person_s(self):
+        # The offset is the taxpayer's (IRC §408(d)(8)(A)), however many IRAs they have, and none of them takes it.
+        model = build_model(self.spec(iras=2, ira_deducted_after_70_half=9_000))
+        self.assertEqual(self.excluded(model), {2026: 0, 2027: 3_000, 2028: 6_000})
+        data = self.spec().model_dump(mode="json")
+        data["people"][0]["accounts"][1]["deducted_after_70_half"] = 9_000
+        with self.assertRaisesRegex(ValueError, "deducted_after_70_half"):
+            HouseholdSpec.model_validate(data)
+
+    def test_saved_without_an_ira(self):
+        model = build_model(self.spec(iras=0, ira_deducted_after_70_half=9_000))
+        self.assertIn("ira_deducted_after_70_half: 9000", dumps(spec_from_model(model)))
+
     def test_saved(self):
-        model = build_model(self.spec(deducted_after_70_half=9_000))
-        self.assertIn("deducted_after_70_half: 9000", dumps(spec_from_model(model)))
+        model = build_model(self.spec(ira_deducted_after_70_half=9_000))
+        self.assertIn("ira_deducted_after_70_half: 9000", dumps(spec_from_model(model)))
         model.step_year()
         text = dumps(spec_from_model(model))
-        self.assertIn("deducted_after_70_half: 3000", text)
+        self.assertIn("ira_deducted_after_70_half: 3000", text)
         self.assertEqual(self.excluded(build_model(loads(text))), {2027: 3_000, 2028: 6_000})
         model.step_year()
-        self.assertNotIn("deducted_after_70_half", dumps(spec_from_model(model)))
+        self.assertNotIn("tax_history", dumps(spec_from_model(model)))
 
     def test_somebody_who_is_too_young(self):
-        spec = self.spec(age=65, deducted_after_70_half=9_000)
+        spec = self.spec(age=65, ira_deducted_after_70_half=9_000)
         found = [f.path for f in validate_spec(spec) if f.code == "deducted_before_70_half"]
-        self.assertEqual(found, ["people[0].accounts[1].deducted_after_70_half"])
+        self.assertEqual(found, ["people[0].tax_history.ira_deducted_after_70_half"])
 
 
 if __name__ == "__main__":

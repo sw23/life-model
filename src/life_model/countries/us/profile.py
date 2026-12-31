@@ -154,7 +154,8 @@ class USProfile(CountryProfile):
         #: This year's qualified charitable distributions, over all of the person's IRAs.
         self.charitable_distributions_ytd: float = 0.0
         #: The IRA contributions deducted for earlier years in which the person was 70½ or older, less what has offset
-        #: qualified charitable distributions (IRC §408(d)(8)(A)), in dollars.
+        #: qualified charitable distributions (IRC §408(d)(8)(A)), in dollars: line 1 of the QCD Adjustment Worksheet of Pub.
+        #: 590-B. As much of their next ones is taxed.
         self.deducted_after_70_half: float = 0.0
 
     def last_year_for_estimates(self, year: int) -> tuple[float, float] | None:

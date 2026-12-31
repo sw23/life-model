@@ -15,7 +15,7 @@
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
-* ``person``: the standing Roth conversion (``roth_conversion``);
+* ``person``: the standing Roth conversion (``roth_conversion``), and what earlier returns leave (``tax_history``);
 * ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
 * ``household``: the ``estimated_payments`` entries.
 """
@@ -64,21 +64,35 @@ def roth_conversion_accounts(context: Any) -> list:
 
 
 def person_fields(context: Any) -> dict[str, Any]:
-    """The person's standing Roth conversion (``roth_conversion``)."""
+    """The person's standing Roth conversion (``roth_conversion``), and what their earlier returns leave
+    (``tax_history``)."""
     from ...spec import schema as s
 
+    history = tax_history(context)
+    fields = {} if history is None else {"tax_history": history}
     rc = context.person.roth_conversion_policy
     if rc is None:
-        return {}
+        return fields
     return {
+        **fields,
         "roth_conversion": s.RothConversion(
             fill_bracket_pct=rc.fill_bracket_pct,
             amount_annual=rc.amount_annual,
             source=context.item_id(rc.source) if rc.source is not None else None,
             target=context.item_id(rc.target) if rc.target is not None else None,
             until_age=rc.until_age,
-        )
+        ),
     }
+
+
+def tax_history(context: Any) -> Any:
+    """What the person's earlier U.S. returns leave for later ones, None when they leave nothing."""
+    from ...spec import schema as s
+    from .profile import us_record
+
+    record = us_record(context.person)
+    offset = 0.0 if record is None else record.deducted_after_70_half_now()
+    return s.TaxHistory(ira_deducted_after_70_half=offset) if offset > 0.005 else None
 
 
 def public_pensions(context: Any) -> list[Any]:
@@ -198,7 +212,6 @@ def accounts(context: Any) -> list:
     """The person's U.S. accounts: 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529
     plans (an HSA's and a 529's limits and employer contribution omitted at the U.S. config's defaults)."""
     from ...spec import schema as s
-    from .profile import us_record
 
     extractor, person, job_ids = context.extractor, context.person, context.job_ids
     cfg = extractor.model.config
@@ -230,9 +243,6 @@ def accounts(context: Any) -> list:
                 **situs(account),
             )
         )
-    # The person's, on the first of their traditional IRAs.
-    record = us_record(person)
-    offset = 0.0 if record is None else record.deducted_after_70_half_now()
     for account in person.traditional_iras:
         out.append(
             s.TraditionalIRA(
@@ -242,12 +252,10 @@ def accounts(context: Any) -> list:
                 growth_pct=growth(account._growth_rate_override),
                 contribution_limit_annual=account._contribution_limit_override,
                 nondeductible_basis=account.nondeductible_basis or None,
-                deducted_after_70_half=offset if offset > 0.005 else None,
                 **invest(account),
                 **situs(account),
             )
         )
-        offset = 0.0
     for account in person.roth_iras:
         out.append(
             s.RothIRA(
