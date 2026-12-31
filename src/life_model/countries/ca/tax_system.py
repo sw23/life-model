@@ -66,6 +66,7 @@ from .benefits import (
     gst_payments,
     housing_paid,
     pay_the_estate,
+    repay_what_was_ahead,
     trillium_payments,
 )
 from .calendar import CA_TAX_CALENDAR, INSTALMENT_DAY, INSTALMENT_MONTHS
@@ -909,7 +910,8 @@ class CATaxSystem(TaxSystemDefaults):
     def on_death(self, person: Any, month: tuple[int, int]) -> None:
         """Pay the estate the month's benefits when there is no spouse to have them
         (:func:`~life_model.countries.ca.benefits.pay_the_estate`), value what
-        passes by the will, before anything passes (for the Estate Administration Tax), settle the
+        passes by the will, before anything passes (for the Estate Administration Tax), repay the benefits paid ahead
+        (:func:`~life_model.countries.ca.benefits.repay_what_was_ahead`), settle the
         years of the principal residence exemption for all the homes at once and who reports the year's withdrawals from
         spousal plans (:func:`~life_model.countries.ca.spousal.settle_at_death`), and note the RRIFs a spouse takes over
         and the homes the two had.
@@ -921,6 +923,7 @@ class CATaxSystem(TaxSystemDefaults):
         figured again for who is left."""
         pay_the_estate(person)
         ca_profile(person).probate_value = probate_value(person)
+        repay_what_was_ahead(person)
         designate_homes(person)
         settle_at_death(person, month[0])
         pass_funds(person)

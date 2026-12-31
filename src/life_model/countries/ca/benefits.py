@@ -29,7 +29,8 @@ a marriage on both incomes, and at a death on the survivor's own. The payment of
 spouse, and without one to the estate (:func:`pay_the_estate`): Booklet RC4210, "If the recipient has died", and question 23 of
 the CRA's questions and answers on the Trillium Benefit. For the child benefits the CRA's page "Keep getting your payments" says
 that the entitlement stops "the month after the child is no longer in your care". The children of a person who leaves no spouse
-go to the heir, whose family has their benefits from the next month, whole: what the parent was paid ahead was the parent's.
+go to the heir, whose family has their benefits from the next month, whole. What a small benefit had paid ahead for those months
+is repaid from the estate of a person who leaves no spouse (:func:`repay_what_was_ahead`).
 The one-time payment of June 2026 is by law a payment for January 2026 (ITA s.122.5(3.004) and (4.4)), so a later change does
 not touch its amount: each recipient keeps theirs after a marriage, and a surviving spouse has the one of the person who died.
 Without a spouse it is the estate's when the death is in June, else nobody's. A run that starts from February to June 2026 takes its family for January's.
@@ -77,6 +78,7 @@ __all__ = [
     "pay_the_estate",
     "property_credit",
     "refigure",
+    "repay_what_was_ahead",
     "sales_tax_credit",
     "trillium_amount",
     "trillium_payments",
@@ -527,11 +529,34 @@ def pay_the_estate(person: Any) -> None:
         model.scheduled_benefits[when] = stay
 
 
+def repay_what_was_ahead(person: Any) -> None:
+    """Repay from the estate of ``person``, who died and leaves no spouse, what a small benefit paid at once had for the months
+    after this one: questions 23 and 24 of the CRA's questions and answers on the Trillium Benefit ("they must return the
+    payment"), Booklet RC4210, example 2 ("not eligible ... for periods after Pat's death"), and Booklet T4114, "If you were
+    overpaid". What the money in the bank does not cover is written off."""
+    from ...model import snap_money
+
+    if person.spouse is not None and not person.spouse.is_deceased:
+        return
+    now = (person.model.year, person.model.month)
+    for (kind, _), payments in person.profile(CA).paid_at_once.items():
+        made = [months for months in payments if min(months) <= now]
+        ahead = snap_money(sum(paid for months in made for when, paid in months.items() if when > now))
+        if ahead > 0:
+            person.deduct_from_bank_accounts(
+                ahead,
+                kind=FlowKind.BENEFIT_REPAID,
+                sink=f"{CA}: {kind}",
+                cause=f"{CA} {kind} paid ahead",
+                currency="CAD",
+            )
+
+
 def after_death(person: Any, heir: Any) -> None:
     """Refigure the benefits at ``person``'s death, before anything has passed: for their spouse and the children, else for
     the ``heir`` who takes the children, else nobody's."""
     if person.spouse is None or person.spouse.is_deceased:
-        person.profile(CA).paid_at_once.clear()  # what they were paid ahead does not come off an heir's own benefit
+        person.profile(CA).paid_at_once.clear()  # the estate repaid it: it does not come off an heir's own benefit
     children = tuple(person.children)
     spouse = person.spouse if person.spouse is not None and not person.spouse.is_deceased else None
     keeper = spouse if spouse is not None else heir if children else None

@@ -13,6 +13,9 @@
 * Canada Child Benefit, "Keep getting your payments": "Your entitlement to benefit payments stops the month after the child is no
   longer in your care"; Booklet T4114: "You are eligible to receive the CCB in the month following the month you become an eligible
   individual", and an overpayment is kept from the future payments of the person who had it ("If you were overpaid").
+* A small benefit is paid for the year at once. The Trillium questions and answers, 24: "If an estate receives an OTB payment for
+  a month after the date of death, they must return the payment"; RC4210, example 2: "The estate is not eligible for the CGEB for
+  periods after Pat's death".
 """
 
 import unittest
@@ -125,8 +128,41 @@ class TestTheMonthOfADeath(unittest.TestCase):
             return model.household.people["robin"].bank_account_balance
 
         # With 62,000 in 2025 there is no Trillium Benefit, and the credit is 679 - 5% x 15,568 < 0: nothing from July. The Estate
-        # Administration Tax is 15 for each 1,000 of the estate begun, and this begins one more.
-        self.assertAlmostEqual(worth(20000) - worth(62000), 378 + 2 * 153.43 - 15, places=1)
+        # Administration Tax is 15 for each 1,000 of the estate begun, and this begins one more. Of the 378 of July, 8 months of
+        # 31.50 are repaid.
+        self.assertAlmostEqual(worth(20000) - worth(62000), 378 - 252 + 2 * 153.43 - 15, places=1)
+
+    def repaid(self, model) -> dict:
+        found = [entry for entry in model.ledger.entries if entry.kind == "benefit_repaid"]
+        return {(entry.sink, (entry.year, entry.month)): round(entry.amount, 2) for entry in found}
+
+    def test_what_was_paid_ahead_is_repaid(self):
+        """The year's 378 of Trillium Benefit was paid in July, 31.50 for each month: the estate of somebody who dies in July
+        keeps one month of it, and in June the whole year."""
+        for year, month, left in ((2026, 7, 11), (2026, 10, 8), (2027, 5, 1), (2027, 6, 0)):
+            with self.subTest(year=year, month=month):
+                spec = parent(end=2027, canada=returns(y2024=20000, y2025=20000))
+                model = ran(dies(spec, "pat", year, month))
+                self.assertEqual(from_july(model, "trillium"), {JULY: 378.0})
+                due = {("CA: trillium", (year, month)): round(31.5 * left, 2)} if left else {}
+                self.assertEqual(self.repaid(model), due)
+
+    def test_a_childs_benefit_and_the_credit_paid_ahead(self):
+        """At 195,000 the child benefit is 171.10 a year, paid in July. In September 9 of its 12 months are left; the heir's family
+        has its own for them. A credit of 679 - 5% x (57,900 - 46,432) = 105.60 a year is 26.40 a quarter: in October 2 are left."""
+        spec = parent(kit(2020), end=2027, canada=returns(y2024=195000, y2025=195000))
+        spec = with_robin(spec, married=False, canada=returns(y2024=165000, y2025=165000))
+        self.assertEqual(self.repaid(ran(dies(spec, "pat", 2026, 9)))[("CA: ccb", (2026, 9))], 128.33)
+        spec = parent(end=2027, canada=returns(y2024=57900, y2025=57900))
+        model = ran(dies(spec, "pat", 2026, 10))
+        whole = from_july(model, "gst_credit")[JULY]
+        self.assertLess(whole, 200)
+        self.assertAlmostEqual(self.repaid(model)[("CA: gst_credit", (2026, 10))], whole / 2, places=1)
+
+    def test_a_surviving_spouse_repays_nothing(self):
+        """What the couple was paid ahead comes off the survivor's own benefit."""
+        spec = with_robin(parent(end=2027, canada=returns(y2024=0, y2025=20000)), canada=returns(y2024=0, y2025=0))
+        self.assertEqual(self.repaid(ran(dies(spec, "pat", 2026, 10))), {})
 
     def test_the_one_time_payment_of_june(self):
         """Made in June 2026: to the estate of somebody who dies in June, not of one who died in May."""

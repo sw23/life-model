@@ -1512,7 +1512,9 @@ of both spouses:
   the family begins to have it later: a first child is born, or somebody turns 19. The CRA says "or at a later date" for the child
   benefit and does not name the month; the model takes the first one that is due. A later birth does not change that payment: what
   the child adds is paid in its own months. When the family changes after the payment, what it had for the months left comes off
-  what the family is due for them. An heir who is not the spouse has the children's benefits whole: what the parent was paid was theirs.
+  what the family is due for them. Without a spouse, the estate repays what it had for the months after the death (ledger kind
+  `benefit_repaid`), as far as the money in the bank goes: the CRA's Trillium Benefit questions and answers, 24, and Booklet RC4210
+  say that the estate has no payment for them. An heir who is not the spouse then has the children's benefits whole.
 - The one-time payment of June 2026 is twice January 2026's credit, for January's family. After a marriage each of the two has their
   own, and after a death the surviving spouse has it. The estate of a person who leaves no spouse has it when they die in June, and
   not when they die before: the CRA pays no credit to the
