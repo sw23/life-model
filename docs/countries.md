@@ -291,7 +291,10 @@ residence, a citizenship, or something of theirs situated there (income sourced 
 countries of `person.profiles`: every residence on their timeline, every citizenship and every agent given an
 explicit jurisdiction connects its country (an agent without one sits in its owner's residence), and so do the
 person's public pension entries and tax elections in the spec and a record the country's own code keeps for them (a public pension record).
-Every country a person is tied to is one the model involves (`model.countries`).
+Every country a person is tied to is one the model involves (`model.countries`). All of these but one that somebody is only a
+citizen of, and that does not tax its citizens abroad (`TaxSystem.taxes_citizens_abroad`), may tax or hold money
+(`model.money_countries`): with two of them the model holds money in the currency of each (`model.multi_currency`). A U.S.
+resident who is also a Canadian citizen, with nothing in Canada, has the output of any U.S. household.
 
 **Who is asked.**
 
@@ -370,6 +373,8 @@ Flags a system may set: `payroll_on_return` (False: the contributions withheld f
 `Payroll Contributions` column), `keeps_basis` (False), `home_costs_in_basis` (False: a home's cost is its price; True
 adds the closing costs and the transfer tax of a purchase, when the system is the first one taxing the buyer),
 `credits_foreign_tax` (True), `taxes_citizens_abroad` (False),
+`return_sources` (none: the `source` of each entry the system's return posts on the income ledger for itself, such as a loss it nets
+against gains; no other system's return has them, `life_model.cross_border.entries_for`),
 `last_return_at_death` (True: it can figure a last return at the death; see [Death and estate](#health-mortality-death-and-property))
 and `taxes_nonresident_estates` (read with a False default). The other protocols have defaults too:
 `HealthSystemDefaults` (no coverage, premium, curve, care program or subsidy, `reimburse_medical` 0, no waiting
@@ -806,7 +811,8 @@ Every system then sizes its own tax and penalty on these entries: ZZ's penalty o
 - **The coordinator** gives each system the entries as it would book them
   (`cross_border.accounts.prospective_entries_for`). A withdrawal of another country's kind that the system taxes
   differently from that country is booked by its own treatment, `withdrawal_entries`' rule, through the entries'
-  `ProspectiveWithdrawal` origin.
+  `ProspectiveWithdrawal` origin. When a sale is from an account held jointly by people on two returns, each return has its
+  owner's share of the gain (`prospective_entries_of`), whoever the account is titled to.
 - **A source-only system** that is connected joins the question when an entry is sourced in its country, so its
   non-resident tax is sized before anything is booked there.
 - **Withholding.** Tax withheld from the prospective withdrawal at payment is subtracted: the withdrawal pays it
@@ -1056,7 +1062,10 @@ order:
    its value by `basis_at_death(asset, share=)` (the fraction, or None to carry it over). It is asked for each account
    of the decedent and each home the decedent owned or shared (`Home.share_of`), with the decedent's `share`: 0.5 of
    what the spouses own jointly, whoever it is titled to. The U.S. rule is §1014: the share, or all of it for
-   community property. An account or a home has one basis, so the first system with a rule for it moves it for all;
+   community property. An account or a home has one basis, so the first system with a rule for it moves it for all. When
+   none has a rule for a brokerage account and each keeps a basis of its own (`keeps_basis`, as Canada does), the other systems that
+   tax whoever takes the account are asked: a U.S. citizen has the §1014 basis of what a Canadian spouse leaves them, while Canada
+   goes on from the cost. A home and a bond fund, whose one basis Canada reads too, keep the cost for both countries;
 2. the transfers: an account passing to someone other than the spouse goes first through its kind's country's
    `inherit_deferred(decedent, beneficiary, accounts)` (each country's accounts together);
 3. **estate taxes**: each death tax system's `estate_tax(estate)`, then that of each other system that taxes a
@@ -1181,9 +1190,17 @@ Balance` and `Tax-Free Balance` in the reporting currency (`life_model.frame_col
 the tax columns from every system's `TaxResult` (at the year's average rate), the payroll contributions withheld for
 a system that does not settle them on its return (`TaxSystemDefaults.payroll_on_return`), and the year-end balances
 of kinded accounts by the classification rule (at December's rate). The model frame carries them unless every
-country the model involves sets `Country.frame_replaces_neutral` (its own columns stand in for them), and always when
+country in `model.money_countries` sets `Country.frame_replaces_neutral` (its own columns stand in for them), and always when
 the model holds more than one currency. The U.S. sets it, so a U.S. household's outputs are unchanged; a household in
 any other country alone (a Canadian one) gets the neutral columns.
+
+`Capital Gains` is a core column, the net gains a person realized in the year, which the tax system that settles their
+return writes (`Person.stat_capital_gains`, in the reporting currency at the year's average rate). It has the whole gain, also
+where a return taxes a part of it: a Canadian return's line 12700 is half of the column. The gains of somebody who died in the
+year, with those of their last return, are in the column of the heir or spouse who settles it, and so in the model's. Each gain is
+counted once, on the residence country's return: a U.S. citizen in Canada has the Canadian return's gains, though the U.S. return
+has them too (a foreign fund's as ordinary income, so they are not in its own capital gains). When the residence country's return
+reports none, the column is the U.S. return's.
 
 **Country columns.** `Country.frame_columns` lists a country's own columns, as `FrameColumn`s. A stat column
 (`FrameColumn.of_stat(stat, after=, default_column=)`) is an agent stat collected like the core ones, placed after the
@@ -1497,13 +1514,15 @@ of both spouses:
 
 - Each month counts the children of that month: a child is paid for from the month after the birth, changes age band the
   month after the 6th birthday, and is last paid for in the month of the 18th.
-- The child benefits go to the mother, when exactly one of the couple is a woman, else to the first of the couple; the others go
-  to the first of the couple. Of spouses who pay separately (`Family(shared_waterfall=False)`) all of them go to the one whose
-  return is figured last, when both incomes are known. One who settles the tax in December comes before one who has paid during
-  the year, then whoever holds the title of a joint brokerage account comes first, then it goes by name.
+- The child benefits go to the person named in the household's `canada.child_benefit_recipients` (`[{person: kim}]`), the one
+  primarily responsible for the children. Without one they go to the mother, when exactly one of the couple is a woman
+  (`people[].gender`), as the CRA presumes, else to the first of the couple. The other benefits go to the first of the couple: the CRA pays
+  the one whose return it assesses first (Booklet RC4210), which the model does not know. The first of the couple is the first spouse of
+  the marriage in a household spec, and in Python code goes by name. It is the same for spouses who pay separately
+  (`Family(shared_waterfall=False)`).
 - When people marry or one dies, the payments left are figured again from the next month, on the incomes of who is there
-  then. In the month of a death the surviving spouse has the payment. The children of a parent without a spouse go
-  to the heir, who has their benefits from the next month.
+  then. In the month of a death the surviving spouse has the payment, and without a spouse the estate has it. The children of a
+  parent without a spouse go to the heir, who has their benefits from the next month.
 - Without a spouse or a child, the Ontario sales tax credit is for the months that begin after the 19th birthday, and the energy
   and property tax credit for those after the 18th.
 - A small benefit is paid at once: less than $240 a year of the Canada Child Benefit, less than $50 a quarter of the credit, or
@@ -1511,9 +1530,12 @@ of both spouses:
   the family begins to have it later: a first child is born, or somebody turns 19. The CRA says "or at a later date" for the child
   benefit and does not name the month; the model takes the first one that is due. A later birth does not change that payment: what
   the child adds is paid in its own months. When the family changes after the payment, what it had for the months left comes off
-  what the family is due for them.
+  what the family is due for them. Without a spouse, the estate repays what it had for the months after the death (ledger kind
+  `benefit_repaid`), as far as the money in the bank goes: the CRA's Trillium Benefit questions and answers, 24, and Booklet RC4210
+  say that the estate has no payment for them. An heir who is not the spouse then has the children's benefits whole.
 - The one-time payment of June 2026 is twice January 2026's credit, for January's family. After a marriage each of the two has their
-  own, and after a death the surviving spouse has it. That of a person who leaves no spouse is not paid: the CRA pays no credit to the
+  own, and after a death the surviving spouse has it. The estate of a person who leaves no spouse has it when they die in June, and
+  not when they die before: the CRA pays no credit to the
   estate of somebody who died before the month of a payment. Its pages do not say whether this one, which the law dates to January,
   is an exception.
 - The run's first months are paid on returns from before it. Enter them, from the notices of assessment:
@@ -1536,28 +1558,35 @@ of both spouses:
 **What the returns leave out.** These hold for the features marked done:
 
 - *Income tax.* Every dividend from Canada is an eligible one. Medical expenses, tuition and moving expenses are not claimed.
-  A net capital loss is carried forward, never back. The Canada caregiver amount, the disability amounts and the Canada
+  A net capital loss is carried forward, never back. Gifts are claimed on the giver's own return, as much as lowers the
+  year's tax, and the rest in the next five years. A last return claims them up to the whole net income, and what it leaves is
+  claimed on the return of the year before, up to that year's whole net income (Pamphlet P113, "Gifts in the year of death"): the
+  refund comes with the last return's balance. For a death in the first year of a run there is no such return, and the rest is lost. The Canada caregiver amount, the disability amounts and the Canada
   workers benefit are not claimed. A couple who marry in a year have the spouse amount for it, not an eligible
   dependant, and can split the pension of the months they were married in. Somebody widowed who marries again in the same year
-  files as a couple with the new spouse; the last return of the one who died then has no pension split, and claims the spouse
-  amount and the survivor's unused age and pension amounts only when the new spouse claims neither. The 2027 amounts the CRA marks as proposed are used as published.
+  files as a couple with the new spouse, and claims the late spouse's unused age and pension amounts where they are worth more than
+  the new one's; the last return of the one who died then has no pension split. It claims the spouse amount for the survivor, as the
+  new spouse may too, and the survivor's unused age and pension amounts only when the new spouse does not. That both may claim the
+  survivor follows a CRA letter of 2004 (document 2003-0050255, read in a published summary), which says that it may not be the
+  CRA's current position; the CRA's current guide does not address the case. That the survivor may choose the better of the two
+  spouses' unused amounts is an inference: the guide lets a survivor have the late spouse's and does not mention a remarriage. The 2027 amounts the CRA marks as proposed are used as published.
 - *Payroll.* Income tax is withheld on the payee's own claim only (no spouse or eligible dependant amount on the TD1, and no
   child care), and tax withheld on pension income that a couple splits stays with the spouse who received it. Two jobs at one
   employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
   withheld on the two together. Two employers each withhold on their own pay. The personal amounts are claimed at one payer, as
   Form TD1 asks: the employer or pension plan that pays the most a year, from month to month. The others withhold with a claim
-  of 0, or nothing when all the payers, CPP and OAS together pay no more than the claim (income from elsewhere, such as a RRIF
-  or investments, is not counted). Tax can still be due in April, since each withholds
+  of 0, or nothing when the year's total income is no more than the claim: what the payers, CPP and OAS pay a year, the RRIFs'
+  minimum, a year's interest, dividends and business profit at the month's amounts, and any other income from the month after
+  it. Tax can still be due in April, since each withholds
   at the rates of its own pay. The claim goes by that payer's own pay: other income does not lower the age amount in it, and an
   employer's does not have the pension income amount.
-  Instalments follow the prior-year option.
+  Instalments follow the prior-year option, and end at a death: those due in the month of the death or later are not paid.
 - *Tax withheld from RRSPs, RRIFs and FHSAs.* Each withdrawal is a request of its own, with the rate for its own amount: ten
   monthly withdrawals of 5,000 have 10% withheld. A payer who is asked once for 50,000 and pays it in ten parts
   withholds the rate of the whole, 30%, from each, and so does a RRIF with a standing order above its minimum. The
   return is the same either way: only the month the tax is paid differs.
 - *Benefits.* The child disability benefit, shared custody, the Northern Ontario energy credit and the seniors' homeowners'
-  property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit. A
-  payment due in the month a person without a spouse dies is not paid to the estate.
+  property tax grant are left out. Every home and rental the family pays for counts for the energy and property tax credit.
 - *Registered accounts.* A contribution in the first 60 days of a year is deducted in that year, not the one before.
   The monthly tax on an over-contribution goes on until it is withdrawn or new room covers it, and nothing is waived. For
   an RRSP it is on what is over at the month's end, so not in the month of a death, and a withdrawal lowers it whether it
@@ -1565,8 +1594,8 @@ of both spouses:
   excess is the contribution of a spouse who takes the account over. In a run that starts part-way through a year the tax is
   for the months from its start, like a RRIF's minimum.
   An RRSP becomes a RRIF at the end of the year its owner turns 71, and the plans that paid into it end. The validator refuses an
-  RRSP held after that year, a plan into a RRIF, an event on an RRSP that is a RRIF by then
-  (`event_after_rrsp_became_rrif`), and money in a TFSA before the year its owner turns 18.
+  RRSP held after that year, a plan or an event that contributes to a RRIF (`rrif_takes_no_contributions`), an event on an RRSP
+  that is a RRIF by then (`event_after_rrsp_became_rrif`), and money in a TFSA before the year its owner turns 18.
   A contribution that was never deducted is income when it is withdrawn, and can still be deducted later: the deduction for
   withdrawing it instead (Form T746) is not claimed.
   Who reports a withdrawal from a spousal RRSP or RRIF is figured again at the year end, when all of the year's contributions

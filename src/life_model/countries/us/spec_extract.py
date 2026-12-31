@@ -12,6 +12,7 @@
 * ``job``: a W-2 job's payroll deductions and withholding (``jobs[].payroll``);
 * ``work``: the person's business (``jobs[]``, ``kind: self_employed``);
 * ``accounts``: the 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529 plans;
+* ``account``: the U.S. basis of the tax lots of a U.S. person's fund outside the U.S. (``accounts[].lots[].us``);
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
@@ -195,6 +196,17 @@ def insurance_fields(context: Any) -> dict[str, Any]:
 
 
 # --- accounts --------------------------------------------------------------------------------------
+
+
+def account_fields(context: Any) -> dict[str, Any]:
+    """The ``lots`` of the brokerage account ``context.item`` with their ``us`` blocks, for a U.S. person's fund outside the U.S.
+    Before the first month the account keeps the blocks it was built with."""
+    from .foreign_funds import lots_to_save
+
+    if not context.extractor.stepped:
+        return {}
+    lots = lots_to_save(context.item, context.extractor.tax_lots)
+    return {} if lots is None else {"balance": None, "lots": lots}
 
 
 def match_tiers(account: Any) -> Any:
@@ -411,6 +423,7 @@ EXTRACTORS = {
     "job": job_fields,
     "work": self_employment,
     "accounts": accounts,
+    "account": account_fields,
     "insurance": insurance_fields,
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,

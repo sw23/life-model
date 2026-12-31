@@ -289,7 +289,7 @@ class Person(LifeModelAgent):
             self.model.register_country(place.country)
         for citizenship in held:
             self.connect_country(citizenship.country)
-            self.model.register_country(citizenship.country)
+            self.model.register_country(citizenship.country, citizenship=True)
         #: Years lived in each country after age 18 and before the run, by country code (a residence-based pension
         #: counts them, :class:`~life_model.public_pension.ResidenceRecord`'s ``prior_years``).
         self.prior_residence: dict[str, float] = dict(prior_residence or {})
@@ -2281,15 +2281,40 @@ class Person(LifeModelAgent):
 
     def _step_up_basis(self, account, share: float, systems: "list | None", **details) -> list:
         """Move the basis of ``account`` (or a home) toward its value by the first death tax system with a rule for it
-        (:meth:`~life_model.tax_system.TaxSystem.basis_at_death`; the decedent's ``share``); the systems, for reuse."""
+        (:meth:`~life_model.tax_system.TaxSystem.basis_at_death`; the decedent's ``share``); the systems, for reuse.
+
+        When none has one, and each keeps a basis of its own (``keeps_basis``), the engine's lots are the basis of the other
+        systems that tax whoever takes the account, which are asked for their rule."""
         if systems is None:
             systems = self._death_tax_systems()
-        for system in systems:
+        asked = list(systems)
+        if (
+            self.model.multi_country
+            and hasattr(account, "lots")
+            and all(getattr(system, "keeps_basis", False) for system in systems)
+        ):
+            taker = self._taker_of(account)
+            if taker is not None:
+                asked += [system for system in taker._death_tax_systems() if system not in systems]
+        for system in asked:
             fraction = system.basis_at_death(account, share=share)
             if fraction is not None:
                 account.step_up_basis_at_death(fraction, **details)
                 break
         return systems
+
+    def _taker_of(self, account) -> Optional["Person"]:
+        """Who has ``account`` after this person's death: the other joint owner, the designated beneficiary, a surviving spouse, else
+        the heir."""
+        joint = getattr(account, "joint_owner", None)
+        if joint is not None:
+            return account.person if joint is self else joint
+        named = self._designated_beneficiary(account)
+        if named is not None and named is not self and not named.is_deceased:
+            return named
+        if self.spouse is not None and not self.spouse.is_deceased:
+            return self.spouse
+        return self._find_beneficiary()
 
     def _step_up_taxable_basis(self):
         """Each death tax system's death rules (:mod:`life_model.death`, step 1): its

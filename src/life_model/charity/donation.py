@@ -11,6 +11,7 @@ from ..ledger import FlowKind
 from ..model import Event, LifeModel, LifeModelAgent
 
 if TYPE_CHECKING:
+    from ..account.brokerage import LotSale, TaxLot
     from ..people.person import Person
 
 
@@ -85,6 +86,9 @@ class Donation(LifeModelAgent):
         #: currency of the account each share came from, in it, for a tax system that deducts them in its own currency.
         self.cash_currency: str | None = None
         self.property_by_currency: dict[str, float] = {}
+        #: The shares given this year with each owner whose they were (one entry per owner of a joint account, with their share of
+        #: it): what a tax system needs that does not deduct their whole value. Only a model with more than one country has it.
+        self.shares_given: tuple[tuple[Person, LotSale], ...] = ()
         #: ``(year, amount)`` last given straight from an account (:meth:`give_from`), in the donor's currency.
         self.given_from_accounts: tuple[int, float] = (0, 0.0)
 
@@ -107,6 +111,7 @@ class Donation(LifeModelAgent):
         self.cash_given_this_year = 0.0
         self.property_given_this_year = 0.0
         self.property_by_currency = {}
+        self.shares_given = ()
         donations.register(spouse, self)
 
     def should_donate_this_year(self) -> bool:
@@ -134,6 +139,7 @@ class Donation(LifeModelAgent):
         wanted = self.annual_amount
         given_in_kind = 0.0
         self.property_by_currency = {}
+        self.shares_given = ()
         if self.donation_type == DonationType.STOCK:
             given_in_kind = self._give_shares(wanted)
             self.property_given_this_year = given_in_kind
@@ -164,6 +170,8 @@ class Donation(LifeModelAgent):
     def _give_shares(self, amount: float) -> float:
         """Transfer up to ``amount`` (in the donor's currency) of long-term appreciated lots from the donor's brokerage
         accounts to the charity (no sale, so no gain). Returns the fair market value given, in the donor's currency."""
+        from ..account.brokerage import LotSale
+
         own = self.person.currency
         given = 0.0
         for account in self.person.brokerage_accounts:
@@ -172,8 +180,15 @@ class Donation(LifeModelAgent):
             currency = account.currency
             left = amount - given
             wanted = self._converted(left, own, currency)
-            value = account.transfer_long_term_in_kind(wanted)
+            lots: list[TaxLot] = []
+            value = account.transfer_long_term_in_kind(wanted, taken=lots)
             if value > 0:
+                model = cast(LifeModel, self.person.model)
+                if model.multi_country:
+                    parts, now = tuple((lot, True) for lot in lots), (model.year, model.month)
+                    self.shares_given += tuple(
+                        (owner, LotSale(account, now, share, parts)) for owner, share in account.income_owners()
+                    )
                 self.person.model.ledger.post(
                     value,
                     FlowKind.GIFT,
@@ -254,6 +269,7 @@ class Donation(LifeModelAgent):
         self.cash_given_this_year = 0.0
         self.property_given_this_year = 0.0
         self.property_by_currency = {}
+        self.shares_given = ()
         if self.given_from_accounts[0] != year:
             self.stat_charitable_donations = 0
         if self.person.is_deceased:

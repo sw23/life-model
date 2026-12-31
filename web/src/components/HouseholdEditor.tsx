@@ -233,6 +233,7 @@ function describeMove(from: Country | undefined, to: Country, moved: Household, 
     ...lost.records,
     ...(lost.randomDeaths ? ["random ages at death"] : []),
     ...(lost.lumpSums ? ["what a pension works out from a life table, such as a lump sum"] : []),
+    ...(lost.lotFigures ? ["tax figures of investment lots"] : []),
   ]);
   const hasChildren = moved.people.some(({ children = [] }) => children.length > 0);
   return [

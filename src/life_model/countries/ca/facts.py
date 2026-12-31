@@ -84,17 +84,17 @@ def year_law(member: Any, year: int) -> CATaxYear:
 
 
 def _given(member: Any, year: int) -> float:
-    """The gifts to charities ``member`` made this year, in CAD (a gift of shares at its value)."""
+    """The gifts to charities ``member`` made this year, in CAD at the rate of the year's first month, which gifts are made in (the
+    donation has a gift of shares at its value then, in the donor's currency)."""
     model = member.model
     if year != model.year:
         return 0.0
     total = 0.0
     for donation in member.donations:
-        cash = donation.get_tax_deduction_amount()
-        if cash:
-            total += model.fx.convert(cash, donation.cash_currency or member.currency, "CAD")
-        if donation.get_property_deduction_amount():
-            total += sum(model.fx.convert(v, code, "CAD") for code, v in donation.property_by_currency.items())
+        given = donation.get_tax_deduction_amount() + donation.get_property_deduction_amount()
+        if given:
+            when = (year, model.first_month_of_year)
+            total += model.fx.convert(given, donation.cash_currency or member.currency, "CAD", when=when)
     return total
 
 
@@ -194,8 +194,8 @@ def _home_buyers_amount(member: Any, year: int, law: CATaxYear) -> float:
 
 def _part_married(member: Any, year: int) -> float:
     """The part of ``member``'s ``year`` (which a death ends) that they were married in: the months from the one of a marriage
-    in it, through the one their spouse died in (Form T1032, line 18; Income Tax Act, s.60.03(1): the months "at any time
-    during which" the two were married). 1.0 for a marriage that lasted the year, and for somebody who is not married."""
+    in it, through the one their spouse died in (Form T1032, line 18, "Number of months married", and its note 1: for a death,
+    out of the months "up to and including the month of death"). 1.0 for a marriage that lasted the year, and for somebody who is not married."""
     in_year = _last_month(member, year)
     last = member.spouse_death_month if member.spouse_death_year == year else in_year
     married = member.profile("CA").married_on

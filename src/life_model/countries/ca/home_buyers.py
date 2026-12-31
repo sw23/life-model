@@ -3,14 +3,15 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The home buyers' amount (T1 line 31270; Income Tax Act, s.118.05): who can claim it for a home bought in the year.
+"""The home buyers' amount (T1 line 31270, whose page names s.118.05 of the Income Tax Act): who can claim it for a home bought in
+the year.
 
 The home must be in Canada, and the person or their spouse buys it. The person must be a first-time buyer: in no month from
 the start of the fourth calendar year before to the one before the purchase did they live in a home that they, or their spouse
 during the marriage, owned: the spouse at the purchase, so a home that only a late spouse owned counts for one bought
-before the death and not after it. The test is by the homes of :mod:`~life_model.countries.ca.first_home`, where one
-that is owned is taken to be lived in, and one sold before the run is known only from
-``canada.last_lived_in_own_home``.
+before the death and not after it (CRA document 2019-0811881C6: a widow who had lived in the home of her late husband). The
+test is by the homes of :mod:`~life_model.countries.ca.first_home`, where one that is owned is taken to be lived in, and one
+sold before the run is known only from ``canada.last_lived_in_own_home``.
 
 The amount is for the home, so a couple who both qualify share one (s.118.05(4)): :func:`share` divides it so that it reduces
 the most tax.

@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any
 
 from ...cross_border import PoolBasis
 from ...people.country_profile import CountryProfile
-from ...tax_system import ACQUIRED, DISPOSED
+from ...tax_system import ACQUIRED, DISPOSED, STEPPED_UP
 from .benefits import EarlierReturn, HousingPaid, family_of, refigure
 from .facts import NO_CARRYFORWARDS, Carryforwards
 from .first_home import has_started
@@ -55,6 +55,7 @@ from .payroll import MONTHS
 
 if TYPE_CHECKING:
     from ...people.person import Person
+    from .t1 import CoupleTerms, T1Facts
 
 __all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "OASStanding", "Withheld", "ca_profile"]
 
@@ -103,10 +104,14 @@ class ACBPools(PoolBasis):
     def record(self, change: Any) -> float | None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
-        rule), a gift to a charity (no gain: listed securities) and a step-up."""
+        rule) and a gift to a charity (no gain: listed securities). Not a step-up: what a death does is :meth:`pass_on`'s."""
         account = change.account
         if id(account) in self._passed:
-            return None  # the step-up at the death: the heir's pools have the new cost
+            return None  # the heir's pools have the new cost
+        if change.kind == STEPPED_UP:
+            # Another country's step-up at a death. The pool keeps its cost, which it has from the lots before they change.
+            self._pool(account, change.basis_before, change.month)
+            return None
         year, m = change.month
         month = year * 12 + m
         cad = _convert(account, 1.0, "CAD", change.month)
@@ -321,6 +326,9 @@ class CAProfile(CountryProfile):
         self.designated_before: frozenset[int] = frozenset()
         #: The last year the person lived in a home of theirs that was sold before the run (None: none is given).
         self.last_lived_in_own_home: int | None = None
+        #: Whether the household names the person as the one of a couple who is primarily responsible for the children, and so is
+        #: paid the child benefits (without one, :func:`~life_model.countries.ca.benefits.child_benefits_payee`).
+        self.receives_child_benefits = False
         #: The year the person married their spouse, None for a marriage from before the run.
         self.married_in: int | None = None
         #: The year and month of that marriage, None for one from before the run.
@@ -335,6 +343,8 @@ class CAProfile(CountryProfile):
         self._hbp = HomeBuyersPlan(person)
         #: FHSA balances left to an estate that nobody inherits: the estate's income, in CAD.
         self.estate_income = 0.0
+        #: The facts and terms of the last settled return, ``(year, facts, terms)``: gifts left at a death are claimed on it.
+        self.settled_on: tuple[int, T1Facts, CoupleTerms] | None = None
         #: The value of the estate that passes by the will, set at the person's death.
         self.probate_value: float | None = None
         #: The children the person left to an heir, for their last return (``children.leave_children``).

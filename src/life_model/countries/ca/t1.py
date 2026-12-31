@@ -112,6 +112,8 @@ class T1Facts:
     home_buyers_amount: float = 0.0
     #: Gifts to registered charities that may be claimed this year, unclaimed earlier ones included.
     gifts: float = 0.0
+    #: Whether they may be claimed up to the whole net income on a return that is not the last: the one before it.
+    gifts_to_whole_income: bool = False
     #: Net capital losses of earlier years, before the inclusion rate.
     capital_losses_carried: float = 0.0
     #: Minimum tax of earlier years still available (Form T691, Part 8).
@@ -126,8 +128,7 @@ class T1Facts:
     child_care_limit: float = 0.0
     #: Whether this is the return of the year of death.
     final: bool = False
-    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18;
-    #: Income Tax Act, s.60.03(1), "split-pension amount").
+    #: The part of the year's eligible pension income that can be split: the months of marriage in it (Form T1032, line 18).
     split_share: float = 1.0
     #: Whether the person's spouse died in the year.
     widowed: bool = False
@@ -415,7 +416,8 @@ def _gifts(facts: T1Facts, net_income: float, taxable_income: float, law: CAFede
 
     The claim is limited to a share of net income. Above the first tier the higher rate applies to the extent of
     taxable income in the top bracket."""
-    limit = law.charitable_final_income_limit_pct if facts.final else law.charitable_income_limit_pct
+    whole = facts.final or facts.gifts_to_whole_income
+    limit = law.charitable_final_income_limit_pct if whole else law.charitable_income_limit_pct
     claimed = min(facts.gifts, pct(limit) * net_income)
     first_tier = min(claimed, law.charitable_first_tier)
     above = claimed - first_tier

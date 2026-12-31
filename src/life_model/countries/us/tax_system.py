@@ -44,6 +44,7 @@ from ...tax_system import (
 )
 from . import payroll, regions
 from .calendar import US_TAX_CALENDAR
+from .income_rules import RETURN_SOURCES
 from .profile import us_profile, us_record
 from .tax.federal import FilingStatus
 from .tax.return_record import TaxReturn, build_tax_return
@@ -118,6 +119,8 @@ class USTaxSystem(TaxSystemDefaults):
     taxes_citizens_abroad = True
     #: The U.S. taxes a non-resident alien's estate situated in the U.S. (``estate_tax``).
     taxes_nonresident_estates = True
+    #: The netting and the deduction of capital losses, and the deductions and inclusions the return figures itself.
+    return_sources = RETURN_SOURCES
 
     # ----------------------------------------------------------------------------------------------
     # Who the U.S. taxes, and their returns
@@ -291,13 +294,17 @@ class USTaxSystem(TaxSystemDefaults):
     def preview(self, unit: FilingUnit, year: int, inputs: TaxInputs) -> float:
         """The year's total U.S. tax with ``inputs.hypothetical`` added, the float the waterfall sizes against: the
         year's gains and losses, a previewed sale's included, are netted as settlement will net them
-        (``USFilingUnit.taxes_with_sale``); other additions map onto the keywords as in :meth:`us_return`."""
+        (``USFilingUnit.taxes_with_sale``), and a sale of a foreign fund, which the U.S. taxes on its change in value, is
+        previewed as settlement will find it (``USReturnAbroad.with_foreign_sale``); other additions map onto the keywords as in :meth:`us_return`."""
         tax_unit = self._tax_unit(unit, year)
         inputs = self._in_dollars(inputs)
         self._check_inputs(inputs, tax_unit)
         sale = [(member, entry) for member, entry in inputs.hypothetical if entry.income_type in _SALE_TYPES]
-        additions = self._additions(tax_unit, inputs)
-        return tax_unit.taxes_with_sale(sale, additional_income=additions.get("additional_income", 0.0))
+        additional_income = self._additions(tax_unit, inputs).get("additional_income", 0.0)
+        if tax_unit.abroad is None or not sale:
+            return tax_unit.taxes_with_sale(sale, additional_income=additional_income)
+        with tax_unit.abroad.with_foreign_sale(sale) as rest:
+            return tax_unit.taxes_with_sale(rest, additional_income=additional_income)
 
     def prepare_year_end(self, unit: FilingUnit, year: int) -> None:
         """The year-end adjustments posted once before the waterfall (``USFilingUnit.prepare_year_end``)."""
@@ -309,12 +316,15 @@ class USTaxSystem(TaxSystemDefaults):
 
     def settle(self, unit: FilingUnit, year: int, inputs: TaxInputs, *, paid_as_you_go: bool) -> YearEndSettlement:
         """The year's return, recorded, and its tax lines (``USFilingUnit.settle``); a return abroad records its
-        foreign tax credit carryovers."""
+        foreign tax credit carryovers, and leaves the gains the residence country's return reported
+        (``USReturnAbroad.recorded_once``)."""
         tax_unit = self._tax_unit(unit, year)
         self._check_inputs(inputs, tax_unit)
         settlement = tax_unit.settle(paid_as_you_go=paid_as_you_go)
         if tax_unit.abroad is not None:
             tax_unit.abroad.record(year)
+            if settlement.finish is not None:
+                settlement.finish = tax_unit.abroad.recorded_once(settlement.finish)
         return settlement
 
     def expected_unpaid(self, unit: FilingUnit, year: int, inputs: "TaxInputs | None" = None) -> float:
@@ -598,12 +608,20 @@ class USTaxSystem(TaxSystemDefaults):
         the person's Social Security, and the repayment of what it finds overpaid
         (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`); the end of the interest
         in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`); the basis
-        in their IRAs divided before any passes on (:func:`~life_model.countries.us.person_rules.divide_ira_basis`)."""
+        in their IRAs divided before any passes on (:func:`~life_model.countries.us.person_rules.divide_ira_basis`); the
+        U.S. basis that the takers of their foreign funds go on from
+        (:func:`~life_model.countries.us.foreign_funds.leave`; of joint ones, which have passed by now, in
+        :meth:`basis_at_death`)."""
         from .person_rules import divide_ira_basis
         from .tax.payments import end_penalty_at_death
 
         us_profile(person).note_death()
         divide_ira_basis(person)
+        if person.model.multi_country:
+            from .foreign_funds import leave
+
+            for account in person.brokerage_accounts:
+                leave(person, account, 1.0)
         end_penalty_at_death(person, datetime.date(*month, 1))
         claim = person.public_pension("social_security")
         if claim is not None:
@@ -630,9 +648,16 @@ class USTaxSystem(TaxSystemDefaults):
     def basis_at_death(self, asset: Any, *, share: float = 1.0) -> float | None:
         """IRC §1014: the basis of a taxable brokerage account, a bond fund and a home moves to its value at the death:
         half way for what spouses own jointly (§2040(b)), all the way for their community property (§1014(b)(6)). Other assets carry
-        nothing to step up."""
+        nothing to step up, and nor does a joint account abroad of a non-resident alien (§1014(b)(9), §2103;
+        :mod:`~life_model.countries.us.foreign_funds`, which has the U.S. basis of a U.S. person's foreign fund)."""
         from .estate import us_basis_at_death
 
+        if asset.model.multi_country and hasattr(asset, "lots"):
+            from .foreign_funds import leave
+
+            decedent = asset.person if asset.person.is_deceased else asset.joint_owner
+            if not leave(decedent, asset, share):
+                return None
         return us_basis_at_death(asset, share=share)
 
     def estate_tax(self, estate: Any) -> Any:

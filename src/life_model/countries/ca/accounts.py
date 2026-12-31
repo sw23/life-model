@@ -434,8 +434,8 @@ def taken_over_birth_year(kind: AccountKind) -> int | None:
 
 def taken_over(kind: AccountKind, person: Any, spouse: Any) -> AccountKind:
     """``kind``, a RRIF's, for one that ``spouse`` takes over from ``person``, who died: the fund goes on, so its minimum stays
-    on the first annuitant's age, or on that of the spouse they elected (Income Tax Act, s.146.3(1) "minimum amount", B;
-    Income Tax Regulations, s.7308(4)). One that was taken over before keeps its first annuitant."""
+    on the first annuitant's age, or on that of the spouse they elected (Information Circular IC78-18, paragraph 11;
+    Income Tax Act, s.146.3(1) "minimum amount", B; Income Tax Regulations, s.7308(4)). One that was taken over before keeps its first annuitant."""
     if taken_over_birth_year(kind) is not None:
         return kind
     elected = person.profile("CA").election("rrif_spouse_age", person.model.year, False)

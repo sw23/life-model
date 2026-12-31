@@ -36,7 +36,7 @@ export const US: CountryForm = {
   pensions: [PENSION],
   events: ["claim_social_security", "convert_to_roth", "expatriate"],
   insurance: ["health", "ltc"],
-  fields: ["healthcare", "roth_conversion", "payroll", "sstb", "estimated_payments"],
+  fields: ["healthcare", "roth_conversion", "payroll", "sstb", "estimated_payments", "us"],
   follow(before, after) {
     const insured = withoutPayForNoHsa(before, withInsuranceDates(before, after));
     // Full retirement age is 67 only for those born since 1960.

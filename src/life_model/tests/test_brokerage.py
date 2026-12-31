@@ -15,7 +15,7 @@ class TestBrokerage(unittest.TestCase):
         """Set up test fixtures before each test method."""
         # Create a mock person with required attributes
         self.mock_person = Mock(spec=Person)
-        self.mock_person.model = Mock()
+        self.mock_person.model = Mock(multi_country=False)
         # A brokerage with no explicit growth_rate defers to the economy's equity return.
         self.mock_person.model.economy.rate.return_value = 7.0
         # Lots record the acquisition year, and growth splits out a dividend slice — both need

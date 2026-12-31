@@ -112,10 +112,6 @@ class USProfile(CountryProfile):
         #: The last return's underpayment penalty as a function of the date of death, ``(tax year, function)``: a death
         #: before the return is due ends its interest (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`).
         self.penalty_by_death: tuple[int, Callable[..., Form2210]] | None = None
-        #: A U.S. person's foreign fund accounts under mark-to-market (IRC §1296), by the account's ``unique_id``: the
-        #: unrealized gain already taxed and the net inclusions not yet reversed by a loss (dollars).
-        self.pfic_unrealized: dict[int, float] = {}
-        self.pfic_inclusions: dict[int, float] = {}
         #: The U.S. basis of each treaty-deferred foreign pension, by the account's ``unique_id`` (the account's
         #: currency).
         self.foreign_pension_basis: dict[int, float] = {}

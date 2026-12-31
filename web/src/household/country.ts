@@ -15,6 +15,8 @@ export interface Lost {
   randomDeaths: boolean;
   /** Whether a pension that was to be paid at once, or reduced for a spouse by a life table, is now paid each month as it is. */
   lumpSums: boolean;
+  /** Whether lots that it keeps had tax figures of the old country. */
+  lotFigures: boolean;
 }
 
 type Owned = "pensions" | "events" | "insurance" | "fields";
@@ -68,7 +70,13 @@ export function setCountry(household: Household, country: Country): { household:
   const events = (household.events ?? []).filter((event) => goes(event) || (event.id !== undefined && !kept.has(event.id)));
   const randomDeaths = !COUNTRIES[country].lifeTable && household.people.some(({ mortality }) => mortality === "stochastic");
   const lumpSums = !COUNTRIES[country].lifeTable && household.people.some(({ accounts = [] }) => accounts.some(needsLifeTable));
-  return { household: next, lost: { accounts, insurance, events, records: recordsLost(household, next), randomDeaths, lumpSums } };
+  const lotFigures = household.people.some(({ accounts: held = [] }) =>
+    held.some((item) => !foreign.isAccount(item) && Array.isArray(item.lots) && item.lots.some((lot: object) => foreign.fields.some((field) => field in lot))),
+  );
+  return {
+    household: next,
+    lost: { accounts, insurance, events, records: recordsLost(household, next), randomDeaths, lumpSums, lotFigures },
+  };
 }
 
 const without = <T extends object>(item: T, fields: string[]): T =>
@@ -103,6 +111,8 @@ const PAID_MONTHLY: Partial<Account> = {
 function inCountry(person: Person, country: Country, foreign: Foreign): Person {
   const { childCosts, lifeTable }: CountryForm = COUNTRIES[country];
   const here = <T extends object>(item: T) => without(item, [...foreign.fields, ...PLACE]);
+  const account = (item: Account) =>
+    Array.isArray(item.lots) ? { ...here(item), lots: item.lots.map((lot: object) => without(lot, foreign.fields)) } : here(item);
   const insurance = person.insurance?.filter(({ kind }) => !foreign.insurance.includes(kind)).map(here);
   return merge(without(person, foreign.fields), {
     residency: undefined,
@@ -110,8 +120,8 @@ function inCountry(person: Person, country: Country, foreign: Foreign): Person {
     public_pensions: undefined,
     ...(!lifeTable && person.mortality === "stochastic" && { mortality: undefined }),
     accounts: person.accounts
-      ?.filter((account) => !foreign.isAccount(account))
-      .map((account) => here(!lifeTable && needsLifeTable(account) ? merge(account, PAID_MONTHLY) : account)),
+      ?.filter((item) => !foreign.isAccount(item))
+      .map((item) => account(!lifeTable && needsLifeTable(item) ? merge(item, PAID_MONTHLY) : item)),
     insurance: insurance?.length ? insurance : undefined,
     jobs: person.jobs?.map(here),
     debts: person.debts?.map(here),

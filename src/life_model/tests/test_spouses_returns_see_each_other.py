@@ -77,8 +77,7 @@ class TestSpousesReturnsSeeEachOther(unittest.TestCase):
             self.assertEqual(list(dict.fromkeys(paid)), [first, second])
 
     def test_who_gets_a_canadian_familys_benefits(self):
-        """The spouse whose return is figured last, when both incomes are known, is paid the GST credit: by name Lee, whoever is
-        built first."""
+        """One of the two is paid the GST credit, the first by name, whoever is built first and whichever return is figured last."""
         paid = []
         for names in (("Kim", "Lee"), ("Lee", "Kim")):
             model = LifeModel(start_year=2026, end_year=2027, seed=1, checks="strict", default_country="CA")
@@ -94,7 +93,7 @@ class TestSpousesReturnsSeeEachOther(unittest.TestCase):
             ids = {person.unique_id: person.name for person in people}
             entries = [e for e in model.ledger.entries if e.source == "CA: gst_credit"]
             paid.append([(e.year, e.month, ids[e.agent_id], round(e.amount, 2)) for e in entries])
-        self.assertEqual({name for _, _, name, _ in paid[0]}, {"Lee"})
+        self.assertEqual({name for _, _, name, _ in paid[0]}, {"Kim"})
         self.assertEqual(paid[0], paid[1])
 
 

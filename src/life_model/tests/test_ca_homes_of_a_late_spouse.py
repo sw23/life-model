@@ -16,7 +16,8 @@ or that their spouse owned:
   acquired by the person or that spouse.
 
 So a home the couple owned together was the survivor's own and still counts. One that only the late spouse owned does
-not count after the death: the survivor has no spouse then. For the home buyers' amount it still does for a home bought
+not count after the death: the survivor has no spouse then. CRA document 2019-0811881C6 says so of a widow who had lived in
+the home of her late husband, for the Home Buyers' Plan and for the home buyers' amount. For the home buyers' amount it still does for a home bought
 before the death.
 """
 

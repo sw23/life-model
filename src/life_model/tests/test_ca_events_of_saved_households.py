@@ -6,8 +6,8 @@
 """A Canadian household saved during a run loads again: an event still to come on an account that is no longer of the kind the event
 takes, or will not be by its date, does nothing, and is left out of what is saved.
 
-An RRSP ends by December 31 of the year its owner turns 71 (Income Tax Act, s.146(2)(b.4)), and one left to a spouse past that year
-goes on as their RRIF (s.60(l)). An FHSA ends by December 31 of the year with the 15th anniversary of its opening (s.146.6(1),
+An RRSP ends by December 31 of the year its owner turns 71 (Information Circular IC72-22, paragraph 11), and one left to a spouse
+past that year goes on as their RRIF (Interpretation Bulletin IT-500R, paragraph 27). An FHSA ends by December 31 of the year with the 15th anniversary of its opening (Income Tax Act, s.146.6(1),
 "maximum participation period").
 """
 
