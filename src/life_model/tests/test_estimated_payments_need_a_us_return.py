@@ -70,6 +70,25 @@ class TestWhoPaysEstimatedTax(unittest.TestCase):
         couple["relationships"] = {"marriages": [{"spouses": ["alex", "sam"]}]}
         self.assertNotIn(REFUSED[0], _errors(couple))
 
+    def test_an_account_of_a_us_kind(self):
+        """It is a U.S. account without ``country: US`` too, one that an event opens as well; a Canadian kind is not."""
+        bank = _household()["people"][0]["accounts"]
+        for kind, refused in (
+            ({"kind": "traditional_ira", "balance": 0}, False),
+            ({"kind": "roth_ira", "balance": 0}, False),
+            ({"kind": "401k", "job": "job", "pretax_balance": 0}, False),
+            ({"kind": "rrsp", "country": "CA", "balance": 0}, True),
+            ({"kind": "brokerage", "balance": 0}, True),
+        ):
+            account = {"id": "plan", **kind}
+            opened = _household()
+            opened["events"] = [{"action": "add_account", "person": "alex", "at": "2026-06", "account": account}]
+            for name, data in (("held", _household(accounts=[*bank, account])), ("opened", opened)):
+                with self.subTest(kind=kind["kind"], account=name):
+                    codes = [code for code, _ in _errors(data)]
+                    self.assertEqual("no_us_return" in codes, refused)
+                    self.assertFalse([code for code in codes if code.startswith("schema.")])
+
     def test_a_move_to_the_us(self):
         data = _household()
         move = {"action": "move", "person": "alex", "at": "2027-03", "country": "US", "state": "TX"}

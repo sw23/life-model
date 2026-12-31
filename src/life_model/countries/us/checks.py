@@ -588,6 +588,8 @@ def check_records(checker: Any) -> None:
 def check_estimated_payers(checker: Any) -> None:
     """Somebody who pays estimates (Form 1040-ES) has a U.S. return to pay them toward: they or a spouse live in the U.S. at
     some time in the run, are its citizens or have a job, an account or another item there (``no_us_return``)."""
+    from ...account.rules import account_kinds
+
     payers = checker.spec.estimated_payments or ()
     if not payers:
         return
@@ -595,7 +597,12 @@ def check_estimated_payers(checker: Any) -> None:
     owners = {f"people[{i}]": p.id for i, p in enumerate(people)}
     owners |= {f"events[{i}]": event.person for i, event in enumerate(checker.spec.events)}
     tied = {p.id for p in people if us_connected(checker, p)}
-    tied |= {owners[path.split(".")[0]] for path, item, _ in checker._situs_items() if item.country == US}
+    codes = {kind.code for kind in account_kinds(US)}  # (an IRA is a U.S. account without ``country: US`` too)
+    tied |= {
+        owners[path.split(".")[0]]
+        for path, item, _ in checker._situs_items()
+        if item.country == US or (item.country is None and getattr(item, "kind", None) in codes)
+    }
     for i, entry in enumerate(payers):
         p = checker.people.get(entry.person)
         if p is None or not tied.isdisjoint({p.id, *_spouse_ids(checker, p)}):
