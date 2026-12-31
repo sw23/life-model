@@ -1,4 +1,6 @@
-import { createContext, type ReactNode, useContext, useId, useState } from "react";
+import { createContext, type ReactNode, type RefObject, useContext, useId, useRef, useState } from "react";
+import { hasLeftWindow } from "../focus";
+import type { Household } from "../household/types";
 import { readNumber, showNumber } from "../numbers";
 
 /**
@@ -25,6 +27,15 @@ export function useMoney(): (value: number) => string {
   return (value) => symbol + Math.round(value).toLocaleString("en-US");
 }
 
+/** The household that the fields are about, for a field to go back to what it was when its typing began. */
+export interface Editing {
+  household: Household;
+  /** The household that the last edit made: `household`, unless something other than a field has changed it since. */
+  edited: RefObject<Household>;
+  onChange(household: Household): void;
+}
+export const EditingContext = createContext<Editing | null>(null);
+
 interface NumberFieldProps {
   label: string;
   value: number | undefined;
@@ -50,22 +61,47 @@ function describeProblem(text: string, { money, whole, min = 0, max = Infinity }
   return min >= 0 && min < 1 ? `Enter ${number}, ${min === 0 ? "0 or more" : "more than 0"}.` : `Enter ${number}, ${min} or more.`;
 }
 
+const isEmptied = (text: string, { onClear }: NumberFieldProps) => onClear !== undefined && text.trim() === "";
+
+/** The number in `text`, if the field takes it. */
+function numberFor(text: string, { money, whole, min = 0, max = Infinity }: NumberFieldProps): number | null {
+  const number = readNumber(text, money);
+  return number !== null && number >= min && number <= max && (!whole || Number.isInteger(number)) ? number : null;
+}
+
 /**
  * A number typed as text, so it can show separators. Text that is not a number the field takes is not passed on; it
  * stays when the field is left, with what is wrong with it and the number still in use.
+ *
+ * Every text is an edit of the household as it was before the first one, because an edit can depend on what it changes: to
+ * type an age of 46 is to go from 45 to 46, not to 4 and then to 46. While the text is no number, the household is that
+ * earlier one.
  */
 export function NumberField(props: NumberFieldProps) {
-  const { label, value, onChange, money, suffix, whole, min = 0, max = Infinity, placeholder, onClear } = props;
+  const { label, value, money, suffix, whole, placeholder } = props;
   const [draft, setDraft] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ text: string; value: number | undefined } | null>(null);
+  /** The field and the household before the first text typed since the field was entered. */
+  const start = useRef<{ field: NumberFieldProps; household: Household | undefined } | null>(null);
+  const editing = useContext(EditingContext);
   const symbol = useContext(CurrencySymbol);
   const id = useId();
-  const accepts = (number: number | null) =>
-    number !== null && number >= min && number <= max && (!whole || Number.isInteger(number));
-  const isInvalid = (text: string) => !(onClear !== undefined && text.trim() === "") && !accepts(readNumber(text, money));
+  const isInvalid = (text: string) => !isEmptied(text, props) && numberFor(text, props) === null;
   const shown = showNumber(value, money);
   // A change from elsewhere, such as opening another household, takes the refused text away.
   const left = draft === null && refused !== null && refused.value === value ? refused.text : null;
+
+  const type = (text: string) => {
+    setDraft(text);
+    setRefused(null);
+    const changedElsewhere = editing?.household !== editing?.edited.current;
+    if (start.current === null || changedElsewhere) start.current = { field: props, household: editing?.household };
+    const { field, household } = start.current;
+    if (isEmptied(text, field)) return field.onClear?.();
+    const number = numberFor(text, field);
+    if (number !== null && number !== field.value) field.onChange(number);
+    else if (household && household !== editing?.household) editing?.onChange(household);
+  };
   return (
     <Labeled label={label} id={id}>
       <span className="affixed">
@@ -78,16 +114,12 @@ export function NumberField(props: NumberFieldProps) {
           value={draft ?? left ?? shown}
           aria-invalid={left !== null || (draft !== null && isInvalid(draft))}
           aria-describedby={left !== null ? `${id}-problem` : undefined}
-          onChange={({ target }) => {
-            setDraft(target.value);
-            setRefused(null);
-            if (onClear !== undefined && target.value.trim() === "") return onClear();
-            const number = readNumber(target.value, money);
-            if (number !== null && accepts(number) && number !== value) onChange(number);
-          }}
-          onBlur={() => {
+          onChange={({ target }) => type(target.value)}
+          onBlur={({ target }) => {
+            if (hasLeftWindow(target)) return;
             if (draft !== null && isInvalid(draft)) setRefused({ text: draft, value });
             setDraft(null);
+            start.current = null;
           }}
         />
         {suffix && <span aria-hidden="true">{suffix}</span>}

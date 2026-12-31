@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   addAccount,
   addItem,
@@ -50,7 +51,7 @@ import { EventsCard } from "./EventsCard";
 import { GrowthFields } from "./GrowthFields";
 import { RetirementAccount } from "./RetirementAccount";
 import { OwnedHomeFields, RentalFields } from "./HousingFields";
-import { CurrencySymbol, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
+import { CurrencySymbol, EditingContext, NumberField, SelectField, TextField, useMoney, YearField } from "./fields";
 
 /** The oldest the simulator takes. */
 const MAX_AGE = 119;
@@ -97,6 +98,20 @@ export interface EditorProps extends Props {
 }
 
 export function HouseholdEditor(props: Props) {
+  const { household } = props;
+  const edited = useRef(household);
+  const onChange = (next: Household) => {
+    edited.current = next;
+    props.onChange(next);
+  };
+  return (
+    <EditingContext value={{ household, edited, onChange }}>
+      <Cards {...props} onChange={onChange} />
+    </EditingContext>
+  );
+}
+
+function Cards(props: Props) {
   const { household, onChange } = props;
   const onRemove: EditorProps["onRemove"] = (what, next, expected = 0) => {
     const lost = (household.events?.length ?? 0) - (next.events?.length ?? 0) - expected;

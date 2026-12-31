@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { merge } from "../household/edit";
 import type { HomeExpenses, Housing, LifeEvent, Mortgage } from "../household/types";
 import { NumberField, TextField } from "./fields";
@@ -105,9 +106,13 @@ export function PurchaseFields({ event, home, fees, onChange: onChangeEvent }: P
   const { mortgage, purchase_price: price = 0 } = home;
   const { down_payment: down = 0 } = event;
   const onChange = (change: Partial<Housing>) => onChangeEvent({ home: merge(home, change) });
+  /** The terms of the loan that a price and a down payment have left no need for, in case another price needs one. */
+  const [unused, setUnused] = useState<{ price: number; down: number; terms: Mortgage } | null>(null);
+  const kept = unused?.price === price && unused.down === down ? unused.terms : { rate_pct: 6, term_years: 30 };
   const finance = (purchase_price: number, down_payment: number) => {
     const loan = Math.max(0, purchase_price - down_payment);
-    const terms = mortgage ?? { rate_pct: 6, term_years: 30 };
+    const terms = mortgage ?? kept;
+    if (loan === 0) setUnused({ price: purchase_price, down: down_payment, terms });
     const financed = { purchase_price, mortgage: loan > 0 ? { ...terms, original_amount: loan } : undefined };
     onChangeEvent({ down_payment, home: merge(home, financed) });
   };
