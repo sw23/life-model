@@ -16,7 +16,8 @@ dollars and the inclusions not yet reversed (§1296(d)), which :class:`Mark` kee
 * somebody who becomes a U.S. person starts from the value on the first day of that year if it is greater than the basis (§1296(l), 26 CFR
   §1.1296-1(d)(5)(i)), at the exchange rate of the year's first month in the run. It is so "solely for purposes of this section": a sale is
   figured on the basis without it, and the rise from before is a capital gain then (its (d)(5)(ii) Example), :attr:`Mark.before`;
-* a gift takes its part of both along, with no deduction: §1296 allows one at a year's end and on a sale or other disposition with a loss;
+* a gift takes its part of both along, with no loss: §1296 allows one at a year's end and on a sale or other disposition with a loss. Given to
+  a charity, it is deducted at its value less the gain that a sale would have as ordinary income (§170(e)(1)(A); :func:`deductible`);
 * at a death (:func:`leave`) nothing is included (a reading of the statute: §1296(a) asks who owns the stock at the close of the
   taxable year, the decedent's ends with the death, and §1296(i) passes the rest of the gain on). The taker of a
   U.S. person's fund has the decedent's adjusted basis, or the value if that is less (§1296(i), 26 CFR §1.1296-1(d)(4)), and no unreversed inclusions,
@@ -40,7 +41,7 @@ from typing import Any
 from ...tax.income import IncomeEntry, IncomeType
 from .income_rules import FUND_SALE_SOURCE, US_TAX_CURRENCY
 
-__all__ = ["Mark", "inclusion", "is_foreign_fund", "leave", "lots_to_save", "marks", "record", "sold"]
+__all__ = ["Mark", "deductible", "inclusion", "is_foreign_fund", "leave", "lots_to_save", "marks", "record", "sold"]
 
 US = "US"
 _HALF_CENT = 0.005
@@ -241,6 +242,21 @@ def leave(decedent: Any, account: Any, share: float) -> bool:
             _keep(lot, taker, own + left)
             _done_with_spec(lot)
     return marked or not joint
+
+
+def deductible(owner: Any, gift: Any) -> float:
+    """What a U.S. return may deduct, in dollars, of ``owner``'s part of the shares of a foreign fund given to a charity (a
+    :class:`~life_model.account.brokerage.LotSale`): the value less "the amount of gain which would not have been long-term capital gain" on a
+    sale (§170(e)(1)(A)), so at most the adjusted basis. Nothing of the part of somebody who is no U.S. person, which is their gift."""
+    from .cross_border import is_us_person
+
+    if not is_us_person(owner, *gift.month):
+        return 0.0
+    return sum(
+        min(_dollars(gift.account, lot.value, gift.month) * mark.share, mark.basis)
+        for lot, _ in gift.lots
+        for mark in marks(gift.account, lot, owner, gift.share)
+    )
 
 
 def _left(mark: Mark, value: float, year: int) -> Mark:

@@ -503,11 +503,11 @@ class BrokerageAccount(Investment):
 
         return actual_withdrawal, long_term_gain, short_term_gain
 
-    def transfer_long_term_in_kind(self, amount: float) -> float:
+    def transfer_long_term_in_kind(self, amount: float, *, taken: "list[TaxLot] | None" = None) -> float:
         """Give up to ``amount`` of long-term lots away in kind (a charitable gift of appreciated shares):
         the lots leave the account without a sale, so no gain is realized. The most appreciated lots (by
         gain per dollar) go first. Returns the market value transferred; nothing is posted (the caller
-        posts the gift)."""
+        posts the gift). What is given of each lot is added to ``taken`` (:meth:`TaxLot.part`)."""
         if amount <= 0:
             return 0.0
         candidates = sorted(
@@ -525,6 +525,8 @@ class BrokerageAccount(Investment):
             if remaining <= 0:
                 break
             take = min(remaining, lot.value)
+            if taken is not None:
+                taken.append(lot.part(take))
             lot.cost_basis -= lot.cost_basis * (take / lot.value)
             lot.kept *= 1 - take / lot.value
             lot.value -= take
