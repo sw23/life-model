@@ -1184,6 +1184,8 @@ class _Builder:
                 start_year=self.model.year,
                 pmi=m.pmi,
                 pmi_monthly=m.pmi_monthly,
+                upfront_insurance=m.upfront_insurance,
+                upfront_insurance_kind=m.upfront_insurance_kind,
                 appraised_value=m.appraised_value,
                 escrow_monthly=m.escrow_monthly,
                 rate_compounding=m.rate_compounding,

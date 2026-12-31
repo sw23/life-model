@@ -16,6 +16,8 @@ class Child(LifeModelAgent):
     drawn from the child's 529 plans first). Bands follow the child's exact age (``birth_month``)."""
 
     STATS_OWNED = frozenset({"stat_dependent_costs"})
+    #: Each month's cost is converted as it is charged: a move changes the currency it is charged in.
+    STATS_IN_REPORTING_CURRENCY = True
 
     def __init__(
         self,
@@ -202,7 +204,7 @@ class Child(LifeModelAgent):
             extra = self.care_expenses_annual * self.model.economy.cumulative_inflation(self.model.year) / 12
             self.person.spending.add_expense(extra, category="dependent_care")
             self.care_expenses_this_year += extra
-            self.stat_dependent_costs = snap_money(self.stat_dependent_costs + extra)
+            self._count(extra)
         if 0 <= age < self.CHILDCARE_END_AGE and self.cost_annual is None:
             # The childcare band is the cost of care while the parents work (Form 2441 expenses). An
             # entered cost_annual is the child's whole cost: its care part goes in care_expenses_annual.
@@ -224,6 +226,11 @@ class Child(LifeModelAgent):
             self.education_expenses_this_year += cost
             self.education_paid_by_529 += cost - reserve - shortfall
         self.person.spending.add_expense(cost, category="dependents")
+        self._count(cost)
+
+    def _count(self, cost: float) -> None:
+        """Add a cost charged to the parent's spending this month to the year's stat, in the reporting currency."""
+        cost = self.person.in_reporting(cost, self.person.spending.currency)
         self.stat_dependent_costs = snap_money(self.stat_dependent_costs + cost)
 
     #: Dependent care qualifies for the child and dependent care credit until the child turns 13 (care paid

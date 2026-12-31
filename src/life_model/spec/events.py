@@ -851,6 +851,8 @@ def _refinance(builder: "_Builder", event: s.RefinanceEvent) -> None:
         kwargs["cash_out_for_improvements"] = event.cash_out_for_improvements
         kwargs["rate_compounding"] = event.rate_compounding
         kwargs["pmi"] = event.pmi
+        kwargs["upfront_insurance"] = event.upfront_insurance
+        kwargs["upfront_insurance_kind"] = event.upfront_insurance_kind
     rate_pct = event.rate_pct
     if rate_pct is None:
         # The validator allows no rate only for a mortgage: the market rate in force this month, as quoted.

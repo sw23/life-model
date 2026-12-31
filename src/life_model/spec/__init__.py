@@ -34,6 +34,7 @@ from .builder import (
 from .extract import spec_from_model
 from .io import dump, dumps, load, loads, to_data
 from .schema import EVENT_ACTIONS, SPEC_VERSION, HouseholdSpec, json_schema
+from .sections import UnknownSectionError, schema_index, schema_section
 from .validate import ERROR, WARNING, Finding, validate_model, validate_spec
 
 #: Names of the synthetic example specs shipped in ``life_model/spec/examples``.
@@ -63,6 +64,7 @@ __all__ = [
     "HouseholdSpec",
     "SpecValidationError",
     "SpecWarning",
+    "UnknownSectionError",
     "build_household",
     "build_model",
     "canonical",
@@ -75,6 +77,8 @@ __all__ = [
     "load_example",
     "loads",
     "populate_model",
+    "schema_index",
+    "schema_section",
     "spec_from_model",
     "to_data",
     "validate_model",

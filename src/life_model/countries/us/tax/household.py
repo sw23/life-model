@@ -1180,14 +1180,18 @@ def post_projected_deductions(unit: "USFilingUnit") -> None:
     _student_loan_deduction(unit)
 
 
-def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -> None:
+def refigure_income_limited_deductions(
+    unit: "USFilingUnit", *, settled: bool, ira_to_come: "dict[int, float] | None" = None
+) -> None:
     """Figure again, on the members' ledgers as they stand, the deductions the return's income limits: the IRA deduction
     and, on ledgers with the year-end adjustments (``settled``), half the self-employment tax, the net operating loss and
     student loan interest.
 
     For ledgers that stand for another income than the return's (a full year's, :meth:`USFilingUnit.annual_agi
     <life_model.countries.us.filing_unit.USFilingUnit.annual_agi>`) and are put back afterwards. Only the ledgers change:
-    no contribution is returned and no basis recorded, as :func:`post_year_end_adjustments` did on the return."""
+    no contribution is returned and no basis recorded, as :func:`post_year_end_adjustments` did on the return.
+    ``ira_to_come`` is what the ledgers deduct for traditional IRA contributions that the rest of the year will bring, by
+    ``unique_id``: the limits apply to them with those made."""
     if settled:
         _post_self_employment_deductions(unit)
         for member in unit.members:
@@ -1205,7 +1209,7 @@ def refigure_income_limited_deductions(unit: "USFilingUnit", *, settled: bool) -
         if abroad is not None:
             magi += abroad.excluded
         for member in unit.members:
-            contributed = _ira_contributions(member, "traditional")
+            contributed = _ira_contributions(member, "traditional") + (ira_to_come or {}).get(member.unique_id, 0.0)
             if contributed <= 0:
                 continue
             limit = ira_contribution_limit(member, member.model.year)

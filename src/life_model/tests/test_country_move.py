@@ -364,10 +364,11 @@ class TestMoveMechanics(unittest.TestCase):
         BankAccount(person, company="ZZ Bank", balance=10_000.0, interest_pct=0.0)
         coverage = PublicHealthCoverage(person)
         self._step_to(2026, 4)
-        self.assertAlmostEqual(coverage.stat_medical_costs, 3 * ZZ_HEALTH_PREMIUM / 12, places=6)
+        in_dollars = 3 * ZZ_HEALTH_PREMIUM / 12 / 4
+        self.assertAlmostEqual(coverage.stat_medical_costs, in_dollars, places=6)
         person.move(Jurisdiction("ZY"))
         self._step_to(2026, 8)
-        self.assertAlmostEqual(coverage.stat_medical_costs, 3 * ZZ_HEALTH_PREMIUM / 12, places=6)
+        self.assertAlmostEqual(coverage.stat_medical_costs, in_dollars, places=6)
         (switched,) = self.model.event_log.of_kind(EventKind.HEALTH_SYSTEM_SWITCHED)
         self.assertEqual((switched.details["from_country"], switched.details["to_country"]), ("ZZ", "ZY"))
 
