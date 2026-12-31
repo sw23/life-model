@@ -963,7 +963,7 @@ class ZYPropertyRules(PropertyRulesDefaults):
         premium = loan * ZY_MORTGAGE_INSURANCE_PCT / 100
         return Charge(premium, self.currency, "ZY: mortgage insurer", "ZY mortgage insurance premium")
 
-    def upfront_insurance_months(self, fee, loan):
+    def upfront_insurance_months(self, fee, loan, made):
         """A lender's fee of 1% or more insures the loan for two years."""
         return 24 if fee >= loan * 0.01 else None
 

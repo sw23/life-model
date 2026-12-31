@@ -105,9 +105,10 @@ class PropertyRules(Protocol):
         the mortgage's principal at closing (in the home's currency); None for none."""
         ...
 
-    def upfront_insurance_months(self, fee: float, loan: float) -> "int | None":
-        """The months that a ``fee`` which a new mortgage lends besides ``loan`` insures it for, as a tax return counts it
-        (``Mortgage.upfront_insurance``): 1 for one that counts at once; None for a fee that is not for insurance."""
+    def upfront_insurance_months(self, fee: float, loan: float, made: "tuple[int, int]") -> "int | None":
+        """The months that a ``fee`` which a new mortgage lends besides ``loan``, in the month ``made`` (``(year, month)``),
+        insures it for, as a tax return counts it (``Mortgage.upfront_insurance``): 1 for one that counts at once; None for
+        a fee that is not for insurance."""
         ...
 
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":
@@ -137,7 +138,7 @@ class PropertyRulesDefaults:
     def financed_premium(self, home: Any, price: float, loan: float) -> "Charge | None":
         return None
 
-    def upfront_insurance_months(self, fee: float, loan: float) -> "int | None":
+    def upfront_insurance_months(self, fee: float, loan: float, made: "tuple[int, int]") -> "int | None":
         return None
 
     def probate(self, estate_in_country: "EstateInCountry") -> "Charge | None":

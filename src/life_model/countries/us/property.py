@@ -32,6 +32,7 @@ from .profile import us_filing_status, us_profile, us_record
 from .tax.federal import FilingStatus
 
 if TYPE_CHECKING:
+    from ...housing.home import UpfrontInsurance
     from ...people.person import Person
 
 __all__ = [
@@ -60,17 +61,23 @@ COMMUNITY_PROPERTY_STATES = frozenset({"AZ", "CA", "ID", "LA", "NV", "NM", "TX",
 
 
 #: The highest upfront fee that a mortgage program charges on a purchase and lets the loan pay, in percent of the loan
-#: before it: the VA funding fee on a veteran's later loans with less than 5% down (2.15% on the first). The FHA's upfront
-#: mortgage insurance premium is 1.75%, the USDA's guarantee fee 1%.
+#: before it: the VA funding fee on a veteran's later loans with less than 5% down until June 8, 2034 (2.15% on the first).
+#: The FHA's upfront mortgage insurance premium is 1.75%, the USDA's guarantee fee 1%.
 # vintage: 2026, source: 38 U.S.C. 3729(b)(2) (April 7, 2023 to June 8, 2034); HUD Mortgagee Letter 2023-05 and Handbook
 # 4000.1, Appendix 1.0; 7 CFR 3555.107 and USDA HB-1-3555, chapter 16 (fiscal year 2026)
 FINANCED_FEE_PCT = 3.3
 
-#: The FHA's upfront premium, in percent of the loan before it, and the fees that are deducted in the year they are paid: the
-#: USDA's, and the VA's by down payment and by whether the veteran had a loan before.
-# vintage: 2026, source: HUD Handbook 4000.1, Appendix 1.0; 7 CFR 3555.107 (1% for fiscal year 2026); 38 U.S.C. 3729(b)(2)
+#: The FHA's upfront premium, in percent of the loan before it, and the USDA's guarantee fee.
+# vintage: 2026, source: HUD Handbook 4000.1, Appendix 1.0; 7 CFR 3555.107 (1% for fiscal year 2026)
 FHA_PREMIUM_PCT = 1.75
-FEES_DEDUCTED_AT_ONCE_PCT = (1.0, 1.25, 1.5, 2.15, 3.3)
+USDA_FEE_PCT = 1.0
+
+#: The VA's funding fees on a purchase by the first month they are charged from, in percent of the loan before them: the
+#: first loan and later ones with less than 5% down, 5% down and 10% down. The second set is for loans closed on or after June
+#: 9, 2034: the model closes a loan on the first of its month. The 0.5% of an interest rate reduction refinancing loan (row
+#: (E)) is not charged on a purchase: a refinance states what it pays (``Mortgage.refinance``).
+# vintage: 2026, source: 38 U.S.C. 3729(b)(2), rows (A) to (D) (law.cornell.edu/uscode/text/38/3729)
+VA_FEES_PCT = {(2023, 4): (2.15, 3.3, 1.5, 1.25), (2034, 7): (1.4, 1.25, 0.75, 0.5)}
 
 #: The most months a prepaid premium is deducted over (Treas. Reg. §1.163-11(a)(1)(ii)).
 PREPAID_INSURANCE_MONTHS = 84
@@ -97,12 +104,13 @@ class USPropertyRules(PropertyRulesDefaults):
         housing = home.model.config.housing
         return housing.pmi_ltv_threshold, housing.pmi_termination_ltv
 
-    def upfront_insurance_months(self, fee: float, loan: float) -> int | None:
+    def upfront_insurance_months(self, fee: float, loan: float, made: "tuple[int, int]") -> int | None:
         """84 for the FHA's upfront premium, 1 for the fees of the VA and the USDA, which are deducted when paid (IRC
         §163(h)(4)(F)), told apart by their rates. A fee at none of these rates is a charge of the lender and not insurance
         (§163(h)(4)(E))."""
         rate = fee / loan * 100 if loan > 0 else 0.0
-        if any(abs(rate - known) < 0.05 for known in FEES_DEDUCTED_AT_ONCE_PCT):
+        va_fees = VA_FEES_PCT[max((since for since in VA_FEES_PCT if since <= made), default=min(VA_FEES_PCT))]
+        if any(abs(rate - known) < 0.05 for known in (USDA_FEE_PCT, *va_fees)):
             return 1
         return PREPAID_INSURANCE_MONTHS if abs(rate - FHA_PREMIUM_PCT) < 0.05 else None
 
@@ -311,11 +319,20 @@ def upfront_insurance_premium(debt: Any, *, year_over_months: float = 1.0, looks
     owed, over at most 84 months or the loan's term (IRC §163(h)(4)(F); Treas. Reg. §1.163-11). What is left when the loan
     is repaid is never deducted. With ``looks_ahead``, the year's months to come count
     too; ``year_over_months`` is that of a year the run began within (``USFilingUnit.year_over_months``)."""
-    premium = getattr(debt, "upfront_insurance", None)
-    paid = None if premium is None else premium.paid or debt.borrowed
+    total, premium = 0.0, getattr(debt, "upfront_insurance", None)
+    while premium is not None:
+        total += _premium_of_this_year(debt, premium, year_over_months, looks_ahead)
+        premium = premium.replaced
+    return total
+
+
+def _premium_of_this_year(debt: Any, premium: "UpfrontInsurance", year_over_months: float, looks_ahead: bool) -> float:
+    """:func:`upfront_insurance_premium` for one ``premium``: the loan's own, or that of a loan it replaced."""
+    paid = premium.paid or debt.borrowed
     if paid is None:
         return 0.0
-    spread = min(premium.months or PREPAID_INSURANCE_MONTHS, debt.term_months or PREPAID_INSURANCE_MONTHS)
+    term = premium.term_months or debt.term_months or PREPAID_INSURANCE_MONTHS
+    spread = min(premium.months or PREPAID_INSURANCE_MONTHS, term)
     year = debt.model.year
     owed = [start.month for start in debt.lien.month_starts]
     if paid[0] == year and (not owed or min(owed) == paid[1] + 1):

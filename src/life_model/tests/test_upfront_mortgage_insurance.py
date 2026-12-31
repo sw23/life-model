@@ -19,10 +19,10 @@ from ..countries.us.profile import us_profile
 from ..countries.us.property import US_PROPERTY_RULES
 from ..countries.us.tax.payments import EstimatedPayments, payments_of
 from ..housing.home import Home, HomeExpenses, HomePurchase, Mortgage
-from ..spec import build_household, spec_from_model
+from ..spec import SpecValidationError, build_household, spec_from_model, validate_spec
 from ..work.job import Job, Salary
 from ..work.pay import BusinessProfit
-from .spec_helpers import spec_of
+from .spec_helpers import fixture_config, spec_of
 from .stub_countries.zy import register_zy
 from .test_home_interest_and_insurance import _Homes
 from .test_home_purchase_price import LOAN, _household
@@ -89,6 +89,13 @@ class TestAFeeTheLoanPays(_Insured):
         self.buy(self.people(income=103_500), 2.15)
         self.assertEqual(self.by_year(2026), [5_160])
 
+    def test_a_charge_of_the_lender_at_a_programs_rate(self):
+        # 1% is the USDA's rate and also an ordinary origination charge, which is not insurance (§163(h)(4)(E)).
+        for rate in (1.0, 1.5, 1.75):
+            with self.subTest(rate=rate):
+                self.buy(self.people(years=2), rate, upfront_insurance=0)
+                self.assertEqual(self.by_year(2026, 2027), [0, 0])
+
 
 class TestWhatIsLeft(_Insured):
     def test_a_sale(self):
@@ -101,6 +108,23 @@ class TestWhatIsLeft(_Insured):
         self.buy(self.people(years=2), 1.75, month=2)
         self.at(9, lambda: self.house.mortgage.refinance(5, term_years=30))
         self.assertEqual(self.by_year(2026, 2027), [round(7_000 / 84 * 7, 2), 0])
+
+    def test_a_refinance_of_a_loan_from_before_the_run(self):
+        # January to August of the old loan's 84 months, also when the new loan is for five years.
+        kim = self.people(years=2)
+        house = self.home(kim, 300_000, origination="2024-10", pmi=False, upfront_insurance=8_400)
+        self.at(9, lambda: house.mortgage.refinance(5, term_years=5))
+        self.assertEqual(self.by_year(2026, 2027), [800, 0])
+
+    def test_a_refinance_with_a_premium_of_its_own(self):
+        # 100 a month for the old loan to August; from September 50 a month for the new one, or its fee at once.
+        for kind, expected in ((None, [800 + 200, 600]), ("guarantee_fee", [800 + 4_200, 0])):
+            with self.subTest(kind=kind):
+                kim = self.people(years=2)
+                house = self.home(kim, 300_000, origination="2024-10", pmi=False, upfront_insurance=8_400)
+                terms = {"costs": 4_200, "upfront_insurance": 4_200, "upfront_insurance_kind": kind}
+                self.at(9, lambda house=house, terms=terms: house.mortgage.refinance(5, term_years=30, **terms))
+                self.assertEqual(self.by_year(2026, 2027), expected)
 
     def test_an_heir_did_not_pay_it(self):
         kim, _ = self.people(names=("Kim", "Lee"), years=2, married=False)
@@ -134,6 +158,19 @@ class TestAStatedPremium(_Insured):
         kim = self.people(years=5)
         self.home(kim, 300_000, origination="2022-10", pmi=False, upfront_insurance=8_400)
         self.assertEqual(self.by_year(2026, 2027, 2028, 2029, 2030), [1_200, 1_200, 1_200, 900, 0])
+
+    def test_a_fee_of_the_va_in_its_year(self):
+        # 2.15% of 500,000 is 10,750, all in the year it is paid (§163(h)(4)(F)), in cash as when it is lent.
+        self.buy(
+            self.people(years=2), 0, loan=500_000, upfront_insurance=10_750, upfront_insurance_kind="guarantee_fee"
+        )
+        self.assertEqual(self.by_year(2026, 2027), [10_750, 0])
+
+    def test_a_fee_of_the_va_from_before_the_run(self):
+        kim = self.people()
+        fee = {"upfront_insurance": 10_750, "upfront_insurance_kind": "guarantee_fee"}
+        self.home(kim, 500_000, origination="2025-10", pmi=False, **fee)
+        self.assertEqual(self.by_year(2026), [0])
 
     def test_none_before_2026(self):
         kim = self.people(year=2025, years=2)
@@ -194,7 +231,19 @@ class TestTheRules(unittest.TestCase):
             with self.subTest(rate=rate):
                 # A lender rounds the fee to the dollar.
                 fee = round(289_500 * rate / 100)
-                self.assertEqual(US_PROPERTY_RULES.upfront_insurance_months(fee, 289_500), expected)
+                self.assertEqual(US_PROPERTY_RULES.upfront_insurance_months(fee, 289_500, (2026, 5)), expected)
+
+    def test_the_vas_rates_from_june_9_2034(self):
+        """38 U.S.C. 3729(b)(2), rows (A) to (D): 1.40, 1.25, 0.75 and 0.50% for loans closed on or after June 9, 2034, in
+        place of 2.15, 3.30, 1.50 and 1.25%. An event is on the first of its month."""
+        for made, rates in (((2034, 6), (2.15, 3.3, 1.5, 1.25)), ((2034, 7), (1.4, 1.25, 0.75, 0.5))):
+            found = [r for r in (0.5, 0.75, 1.25, 1.4, 1.5, 2.15, 3.3) if self._months(r, made) == 1]
+            with self.subTest(made=made):
+                self.assertEqual(found, sorted(rates))
+                self.assertEqual((self._months(1.0, made), self._months(1.75, made)), (1, 84))
+
+    def _months(self, rate, made):
+        return US_PROPERTY_RULES.upfront_insurance_months(round(289_500 * rate / 100), 289_500, made)
 
     def test_each_country_says_what_its_fees_are(self):
         register_zy(self, fragment=True)
@@ -246,6 +295,18 @@ class TestASavedHousehold(unittest.TestCase):
             self.assertIn('"mortgage"', text)
             self.assertNotIn("upfront_insurance", text)
 
+    def test_what_a_loan_from_before_the_run_states_is_kept(self):
+        for fields in (
+            {"upfront_insurance": 0.0},
+            {"upfront_insurance": 4_375.0},
+            {"upfront_insurance": 5_375.0, "upfront_insurance_kind": "guarantee_fee"},
+        ):
+            data = _with_home(origination="2026-01", **fields)
+            with self.subTest(fields=fields):
+                (home,) = spec_from_model(build_household(spec_of(data)).model).people[0].housing
+                stated = home.mortgage.model_dump()
+                self.assertEqual({name: stated[name] for name in stated if name.startswith("upfront")}, fields)
+
 
 def _with_home(start="2026-03", **mortgage) -> dict:
     """A household that has a home of 300,000 when the run starts."""
@@ -253,6 +314,58 @@ def _with_home(start="2026-03", **mortgage) -> dict:
     data["people"][0]["housing"] = [data["events"].pop()["home"]]
     data["meta"]["start"] = start
     return data
+
+
+class TestTheSpec(unittest.TestCase):
+    def _codes(self, data: dict) -> list:
+        return [f.path for f in validate_spec(data, config=fixture_config()) if f.level == "error"]
+
+    def _refinance(self, **fields) -> dict:
+        data = _with_home(origination="2025-06")
+        event = {
+            "action": "refinance",
+            "person": "alex",
+            "debt": "house",
+            "at": "2026-09",
+            "rate_pct": 5,
+            "term_years": 30,
+        }
+        data["events"].append({**event, **fields})
+        return data
+
+    def test_the_warning_says_how_to_state_a_lenders_charge(self):
+        def fix(amount: float, **mortgage) -> str:
+            data = _household({**LOAN, "original_amount": amount, "pmi": False, **mortgage}, down_payment=50_000)
+            (found,) = [f for f in validate_spec(data, config=fixture_config()) if f.code == "financed_fee"]
+            return found.fix
+
+        self.assertIn("upfront_insurance: 0", fix(252_500))  # 1%, the USDA's rate
+        self.assertNotIn("upfront_insurance: 0", fix(252_000))  # no program's rate: not deducted
+        self.assertNotIn("upfront_insurance: 0", fix(252_500, upfront_insurance=0))
+
+    def test_a_refinance_event_can_state_it(self):
+        data = self._refinance(costs=1_250, upfront_insurance=1_250, upfront_insurance_kind="guarantee_fee")
+        self.assertEqual(self._codes(data), [])
+        built = build_household(spec_of(data))
+        for _ in range(8):
+            built.model.step()
+        premium = built.items["house"].mortgage.upfront_insurance
+        self.assertEqual((premium.amount, premium.paid, premium.months), (1_250, (2026, 9), 1))
+
+    def test_a_kind_needs_an_amount(self):
+        for data in (
+            self._refinance(upfront_insurance_kind="premium"),
+            _with_home(origination="2025-06", upfront_insurance_kind="premium"),
+        ):
+            with self.assertRaisesRegex((ValueError, SpecValidationError), "upfront_insurance_kind needs"):
+                spec_of(data)
+
+    def test_only_a_mortgage_has_it(self):
+        data = self._refinance(costs=1_000, upfront_insurance=1_000)
+        car = {"kind": "car", "id": "car", "original_amount": 20_000, "rate_pct": 6, "term_years": 5}
+        data["people"][0]["debts"] = [{**car, "origination": "2025-06"}]
+        data["events"][-1]["debt"] = "car"
+        self.assertEqual(self._codes(data), [f"events[{len(data['events']) - 1}].upfront_insurance"])
 
 
 if __name__ == "__main__":
