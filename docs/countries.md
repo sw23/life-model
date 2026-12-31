@@ -817,8 +817,9 @@ home's (rent in the apartment's), a loan payment in the loan's, carried debt in 
 balance, instalments and year-end lines in that system's currency. In a model with more than one currency the payment
 unit pays its lines currency by currency. The banks in the bill's currency pay first, then the others, each group in
 its usual order (lowest yield first); a bank in another currency pays what converts into the amount still due at this
-month's rate, net of the FX spread (`ledger.source_amount_for`), and the line is posted from it in its own currency (a transfer's destination,
-such as a tax balance or a loan, receives the line's amount after conversion). The waterfall's later steps raise the
+month's rate, net of the FX spread (`ledger.source_amount_for`), and the line is posted from it in its own currency, with
+the spread as an `fx_cost` entry beside it (a transfer's destination, such as a tax balance or a loan, receives the
+line's amount after conversion). The waterfall's later steps raise the
 remaining gap, in the payment currency, into each member's bank; within a step a member's accounts in the bank's
 currency are drawn first, the others through `post_transfer`, and the bank is credited with what arrives. Income
 lands converted too (`Person.receive_cash(..., currency=)`, `ledger.post_inflow`). The unit's cash
