@@ -12,12 +12,14 @@
 * ``rmd_minimum`` (after ``payroll_maximums``): from the start age, each pre-tax IRA/401(k) paid out at least the
   prior year-end pre-tax balance over the Uniform Lifetime Table (or joint life) divisor (from the year-start snapshot
   of the pre-tax balances, :func:`pretax_balances`);
+* ``ira_basis``: the nondeductible contributions left in the IRAs are last year's with the year's, less what the year's
+  Forms 8606 left untaxed;
 * ``taxes_non_negative``: no tax line is negative, and federal tax is negative only by refundable credits;
 * ``deduction_choice``: every return deducts the larger of the standard and the itemized deductions, or the smaller
   one where that lowers the total tax (plus the deductions taken on top of either);
 * ``return_identities``: the Form 1040 identities of each :class:`~life_model.countries.us.tax.return_record.TaxReturn`.
 
-The last three run in that order after ``rmd_minimum``.
+The last four run in that order after ``rmd_minimum``.
 """
 
 from typing import TYPE_CHECKING, Any
@@ -402,6 +404,105 @@ def rmd_minimum(ctx: YearContext) -> list[Violation]:
     return violations
 
 
+def ira_bases(model: "LifeModel") -> dict[str, Any]:
+    """The year-start snapshot ``ira_basis`` reads: ``{"ira_basis": [(account, basis)], "ira_years": [(note, added)]}`` of
+    the traditional IRAs and the inherited pre-tax accounts, and of what the year has added to their basis by then (what is
+    done before the year's first month)."""
+    from ...people.person import Person
+    from .profile import us_record
+
+    registries = model.registries
+    accounts = [*registries.traditional_iras.get_all_items(), *registries.inherited_pretax_accounts.get_all_items()]
+    records = [us_record(agent) for agent in model.agents if isinstance(agent, Person)]
+    years = [(form, added) for record in records if record for _, form, added in _basis_added(record.ira_year) if added]
+    return {"ira_basis": [(account, account.form_8606.amount) for account in accounts], "ira_years": years}
+
+
+def _basis_added(year: Any) -> "list[tuple[list[Any] | None, Any, float]]":
+    """For each Form 8606 of a person's ``year`` in the IRAs: its accounts (None for their own IRAs), the note of it, and
+    what the year has added to the basis."""
+    own = [(None, year, year.nondeductible - year.recovered)]
+    return [*own, *((form.accounts, form, -form.recovered) for form in year.inherited.values())]
+
+
+@snapshots_at_year_start(ira_bases)
+def ira_basis(ctx: YearContext) -> list[Violation]:
+    """What the year's Forms 8606 left untaxed is off the basis in the IRAs they are for, and nothing else is (line 14 =
+    line 3 - line 13): the basis at the year's end is that at its start, with what accounts were opened with and the year's
+    nondeductible contributions, less what the distributions recovered. Each person's own IRAs, and what they inherited from
+    each other person, are held to it apart; a form of somebody who died this year with those of whoever has the money now.
+
+    It needs the year-start snapshots and what the year noted of the IRAs, which is kept for the last year that ended. Left
+    out are a model with more than one currency (the basis is in each account's) and a lump sum paid to an heir, whose basis
+    is in the income."""
+    from .agents.traditional_ira import TraditionalIRA
+    from .ira_year import Form8606, money_of
+    from .profile import us_record
+
+    if "ira_basis" not in (ctx.snapshot or {}) or ctx.model.multi_currency:
+        return []
+    assert ctx.snapshot is not None
+    closing = ctx.model._invariant_snapshots.get(ctx.year + 1) or ira_bases(ctx.model)
+    if closing["ira_years"]:
+        return []  # the next year has already changed what this one left
+    early = dict(ctx.snapshot["ira_years"])
+    forms: list[tuple[int, list[Any], float]] = []  # whose, the accounts, and what the year adds to their basis
+    for person_id, person in ctx.people().items():
+        record = us_record(person)
+        if record is None:
+            continue
+        year, noted = (ctx.year, record.ira_year) if person.is_deceased else (record.last_ira_year or (None, None))
+        if person.is_deceased and person.death_period[0] != ctx.year:
+            continue
+        if noted is None or year != ctx.year:
+            return []
+        for held, form, added in _basis_added(noted):
+            forms.append(
+                (person_id, Form8606(person, noted).iras if held is None else held, added - early.get(form, 0.0))
+            )
+
+    start = {id(account): basis for account, basis in ctx.snapshot["ira_basis"]}
+    end = {id(account): basis for account, basis in closing["ira_basis"]}
+    known = [account for account, _ in [*ctx.snapshot["ira_basis"], *closing["ira_basis"]]]
+    accounts = {id(account): account for account in [*known, *(account for _, held, _ in forms for account in held)]}
+    passed = {}
+    for account in accounts.values():
+        heirs = money_of(account) if isinstance(account, TraditionalIRA) else account
+        if heirs is not account and heirs.left_by[0].death_period[0] == ctx.year:
+            passed[id(account)] = heirs
+    accounts |= {id(heirs): heirs for heirs in passed.values()}
+    received = {id(heirs) for heirs in passed.values()}
+
+    def change(account: Any) -> float:
+        opened = 0.0 if id(account) in received else account.form_8606.opened_with
+        return end.get(id(account), account.form_8606.amount) - start.get(id(account), opened)
+
+    # The accounts that share their basis: those of one form, and those that one's money passed to.
+    groups: dict[int, list[Any]] = {key: [account] for key, account in accounts.items()}
+    for held in [*(held for _, held, _ in forms), *([accounts[key], heirs] for key, heirs in passed.items())]:
+        found = {id(groups[id(account)]): groups[id(account)] for account in held}
+        merged = [account for group in found.values() for account in group]
+        groups |= {id(account): merged for account in merged}
+    violations = []
+    for group in {id(group): group for group in groups.values()}.values():
+        keys = {id(account) for account in group}
+        if any(getattr(account, "paid_out", None) is not None for account in group):
+            continue
+        ours = [(who, added) for who, held, added in forms if any(id(account) in keys for account in held)]
+        off = sum(change(account) for account in group) - sum(added for _, added in ours)
+        if abs(off) > MONEY_TOLERANCE:
+            violations.append(
+                Violation(
+                    ctx.year,
+                    "ira_basis",
+                    f"the basis in the IRAs is {off:+,.2f} off what the year's Forms 8606 leave",
+                    amount=off,
+                    person_id=ours[0][0] if ours else None,
+                )
+            )
+    return violations
+
+
 def taxes_non_negative(ctx: YearContext) -> list[Violation]:
     """No tax line is negative; federal tax is negative only by refundable credits; nonrefundable
     credits never exceed the income tax they offset."""
@@ -533,7 +634,8 @@ def return_identities(ctx: YearContext) -> list[Violation]:
 US_INVARIANTS = (
     ("contribution_limits", contribution_limits, "no_draw_above_cash_floor"),
     ("rmd_minimum", rmd_minimum, "payroll_maximums"),
-    ("taxes_non_negative", taxes_non_negative, "rmd_minimum"),
+    ("ira_basis", ira_basis, "rmd_minimum"),
+    ("taxes_non_negative", taxes_non_negative, "ira_basis"),
     ("deduction_choice", deduction_choice, "taxes_non_negative"),
     ("return_identities", return_identities, "deduction_choice"),
 )

@@ -1220,7 +1220,7 @@ summaries name the reporting currency's unit: `Currency.unit_name` (`"dollars"` 
 `(name, check, after)` triples, `check(ctx) -> list[Violation]` on the year's `YearContext`, run at each year end of a
 model that involves the country, right after the invariant `after` names (None: last; `invariants_for(model)` is the
 year's list). A check that needs the state at the year's start is marked with `snapshots_at_year_start(take)`;
-`take(model)` adds its items to `ctx.snapshot`. The U.S. pack's are `contribution_limits`, `rmd_minimum`,
+`take(model)` adds its items to `ctx.snapshot`. The U.S. pack's are `contribution_limits`, `rmd_minimum`, `ira_basis`,
 `taxes_non_negative`, `deduction_choice` and `return_identities` (`countries/us/invariants.py`); the stub ZZ adds
 `zz_taxes_non_negative`. `payroll_maximums` asks only the involved countries' tax systems.
 
