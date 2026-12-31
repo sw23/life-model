@@ -14,11 +14,11 @@ import unittest
 from pathlib import Path
 
 from ..account.bank import BankAccount
+from ..account.pension import Pension
 from ..model import LifeModel
 from ..people.family import Family
 from ..people.person import Person, Spending
 from ..results import RunResult
-from ..tax.income import IncomeType
 from .spec_helpers import fixture_config
 
 #: The lines of a return that 0.6.0 did not have.
@@ -30,7 +30,7 @@ class TestSavedResult(unittest.TestCase):
         model = LifeModel(start_year=2026, end_year=2026, seed=1, config=fixture_config())
         person = Person(Family(model), "Alex", 70, 71, Spending(model, 30_000), state="DEFAULT")
         BankAccount(person, company="Bank", balance=50_000, interest_pct=0)
-        person.income.add(IncomeType.PENSION, 40_000)
+        Pension(person, company="Co", vesting_years=0, benefit_annual=40_000, start_age=65)
         self.saved = model.run()
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
