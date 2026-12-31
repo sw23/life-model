@@ -116,7 +116,10 @@ class Insurance(LifeModelAgent):
         self.premium_paid_year: tuple[int | None, float] = (None, 0.0)
         # The last premium charged, as ``(period, amount)``.
         self._month_charge: tuple[int | None, float] = (None, 0.0)
+        #: The year the policy began: its premium rises after the first whole one.
         self.policy_start_year = self.model.year
+        #: The year the coverage amount and the coverage's own amounts were stated in.
+        self.terms_year = self.model.year
         self.claims_history: list[InsuranceClaim] = []
         self.claims_this_year = 0
 
@@ -128,6 +131,17 @@ class Insurance(LifeModelAgent):
 
         # Register with model
         self.model.registries.general_insurance_policies.register(person, self)
+
+    def year_so_far(self) -> dict:
+        """The premium paid for the year, and what its coverage counts over it."""
+        year, premium = self.premium_paid_year
+        paid = {"premium_paid": premium} if year == self.model.year and premium else {}
+        return {**paid, **self.coverage.year_so_far()}
+
+    def resume_year(self, figures) -> None:
+        if figures.get("premium_paid"):
+            self.premium_paid_year = (self.model.year, figures["premium_paid"])
+        self.coverage.resume_year(figures)
 
     @property
     def insurance_type(self) -> InsuranceType:

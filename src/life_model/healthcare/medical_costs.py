@@ -17,12 +17,13 @@ The curve is the health system's of the country the person lives in that month
 ``annual_cost``.
 """
 
-from typing import cast
+from collections.abc import Mapping
+from typing import ClassVar, cast
 
 from ..health_system import active_health_system
 from ..model import LifeModel, LifeModelAgent, snap_money
 from ..people.person import Person
-from .inflation import medical_inflation_factor
+from .inflation import medical_inflation_factor, medical_table_factor
 
 
 class MedicalCosts(LifeModelAgent):
@@ -63,8 +64,37 @@ class MedicalCosts(LifeModelAgent):
         self.final_cost: tuple[float, str | None] = (0.0, None)
         self.model.registries.medical_costs.register(person, self)
 
+    #: ``costs`` are this year's charges by currency, ``gross_costs`` what they were before a health policy's cost sharing, and
+    #: ``under_policy`` the person's share of them under it.
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "costs": "costs_by_currency",
+        "gross_costs": "gross_costs_ytd",
+        "under_policy": "oop_ytd",
+    }
+
+    def year_so_far(self) -> dict:
+        """The year's costs, and at a death the final ones that the estate pays (``final_costs``, by currency)."""
+        amount, currency = self.final_cost
+        figures = super().year_so_far()
+        if abs(figures.get("gross_costs", 0.0) - self._charged()) < 1e-6:
+            figures.pop("gross_costs", None)  # (nothing was shared with a policy)
+        return {**figures, **({"final_costs": {currency: amount}} if amount and currency else {})}
+
+    def _charged(self) -> float:
+        """The year's charges, in the currency of the last."""
+        return next(reversed(self.costs_by_currency.values()), 0.0)
+
+    def resume_year(self, figures) -> None:
+        figures = dict(figures)
+        for currency, amount in figures.pop("final_costs", {}).items():
+            self.final_cost = (amount, currency)
+        self.costs_by_currency = dict(figures.get("costs", {}))
+        super().resume_year({"gross_costs": self._charged(), **figures, "costs": self.costs_by_currency})
+        self.stat_medical_costs = sum(self.person.in_reporting(v, code) for code, v in self.costs_by_currency.items())
+
     def _band_cost(self, age: int) -> float:
-        """Real (start-year-dollar) annual cost for a person of the given age."""
+        """The annual cost for a person of the given age: their own, in start-year money, else the health system's band, in the
+        money of the year the cost tables are in."""
         if self.annual_cost_override is not None:
             return self.annual_cost_override
         bands = active_health_system(self.person).out_of_pocket_bands(self.model)
@@ -91,7 +121,9 @@ class MedicalCosts(LifeModelAgent):
         Computed (not charged): the age-band base cost indexed by cumulative medical inflation.
         """
         year = self.model.year if year is None else year
-        return self._band_cost(self.person.age) * self._medical_inflation_factor(year)
+        own = self.annual_cost_override is not None
+        factor = self._medical_inflation_factor(year) if own else medical_table_factor(self.model, year)
+        return self._band_cost(self.person.age) * factor
 
     def health_coverage(self):
         """The coverage of the person's active health policy with cost sharing, if any."""

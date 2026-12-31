@@ -27,6 +27,7 @@ import type {
   Person,
   PersonLists,
 } from "./types";
+import { diedIn, withoutTaxesOf, withoutYearOf } from "./yearToDate.ts";
 
 export { addItem, freeId, idsIn, merge, updateItem, updatePerson };
 
@@ -167,7 +168,8 @@ export function setYears(household: Household, change: { start_year?: number; en
   if (meta.start_year === household.meta.start_year) return { ...household, meta };
   const month = monthOf(meta.start);
   if (month !== undefined) meta.start = `${meta.start_year}-${String(month).padStart(2, "0")}`;
-  return { ...household, meta, people: household.people.map((person) => followed(person, withBirth(person, meta))) };
+  const moved = diedIn(household, meta.start_year);
+  return { ...moved, meta, people: household.people.map((person) => followed(person, withBirth(person, meta))) };
 }
 
 /** Add a person, who lives where the first does. */
@@ -513,14 +515,16 @@ export function setSavings(
 export function removeItem(household: Household, index: number, list: keyof PersonLists, position: number): Household {
   const items = (household.people[index][list] ?? []) as PersonLists[typeof list][];
   const next = updatePerson(household, index, { [list]: removeAt(items, position) } as Partial<Person>);
-  const person = followed(household.people[index], next.people[index]);
+  const followedPay = followed(household.people[index], next.people[index]);
+  const person = list === "jobs" ? withoutTaxesOf(followedPay, items[position] as Job) : followedPay;
   return withoutUsesOf(updatePerson(next, index, person), idsIn(items[position]));
 }
 
 /** Without the events, contributions and links to accounts that depend on any of `ids`, which are gone. */
 export function withoutUsesOf(household: Household, ids: Set<string>): Household {
   const next = withoutEventsNaming(household, ids);
-  return { ...next, people: next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, ids), ids)) };
+  const people = next.people.map((person) => withoutSavingsUsing(withoutLinksTo(person, ids), ids));
+  return withoutYearOf({ ...next, people }, ids);
 }
 
 function withoutLinksTo(person: Person, ids: Set<string>): Person {

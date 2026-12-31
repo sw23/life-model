@@ -504,15 +504,18 @@ def set_net_operating_loss(ledger: "IncomeLedger", amount: float) -> None:
         entry.amount = -amount if index == 0 and amount else 0.0
 
 
-def add_deduction(ledger: "IncomeLedger", amount: float, *, source: str = "adjustment") -> None:
+def add_deduction(
+    ledger: "IncomeLedger", amount: float, *, source: str = "adjustment", month: "int | None" = None
+) -> None:
     """Record an above-the-line deduction (e.g. a deductible IRA or HSA contribution).
 
     Modeled as negative ordinary income, the same way the student-loan interest deduction is,
     so it reduces the income-tax base (and AGI) without touching FICA wages. ``source`` names
-    the adjustment on the tax return (``"ira_deduction"``, ``"hsa_deduction"``, ...).
+    the adjustment on the tax return (``"ira_deduction"``, ``"hsa_deduction"``, ...), and ``month`` when it was made, for
+    one from before the run (default: now).
     """
     if amount > 0:
-        ledger.add(IncomeType.ORDINARY, -amount, source=source, currency=US_TAX_CURRENCY)
+        ledger.add(IncomeType.ORDINARY, -amount, source=source, currency=US_TAX_CURRENCY, month=month)
 
 
 def totals_by_type_and_month(ledger: "IncomeLedger") -> "dict[int | None, dict[IncomeType, float]]":

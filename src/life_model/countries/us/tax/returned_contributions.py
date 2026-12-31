@@ -21,7 +21,8 @@ Each return is two ledger entries: the contribution, with one of the :data:`RETU
 income (negative after a loss), with :data:`RETURNED_INCOME`.
 """
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from ....ledger import FlowKind, account_label
 from ....tax.income import IncomeType
@@ -39,6 +40,7 @@ __all__ = [
     "RETURNED_INCOME_SOURCE",
     "RETURNED_IRA_CONTRIBUTIONS",
     "conversions_after_contributions",
+    "moved_so_far",
     "return_excess_roth",
     "return_excess_traditional",
 ]
@@ -71,7 +73,7 @@ class _IRAYear:
                 break
             if self.label in (entry.from_account, entry.to_account) and entry.kind != FlowKind.FX_REVALUATION.value:
                 entries.append(entry)
-        self.entries = entries[::-1]
+        self.entries = [*_before_the_run(ira, self.label), *entries[::-1]]
 
     def held_since(self, amount: float) -> int:
         """The position in the ledger of the first of the last contributions that make up ``amount``, without what was
@@ -126,6 +128,77 @@ class _IRAYear:
             for entry in reversed(self.entries)
             if entry.seq > since and entry.from_account == self.label and entry.to_account in roths
         ]
+
+
+class _Movement(NamedTuple):
+    """What went into or out of an IRA in a month before the run, as far as a ledger entry says it."""
+
+    seq: int
+    kind: str
+    from_account: "str | None"
+    to_account: "str | None"
+    amount: float
+    cause: "str | None" = None
+
+
+def _before_the_run(ira: Any, label: "str | None") -> "list[_Movement]":
+    """The year's movements of ``ira`` in the months before a run that goes on with the year (``TaxAdvantagedAccount.moved_before``),
+    in the order of a month: what was taken out, what it earned, what was contributed."""
+    if ira.model.year != ira.model.start_year:
+        return []
+    kinds = (
+        ("withdrawn", FlowKind.WITHDRAWAL.value, True),
+        ("earned", FlowKind.GROWTH.value, False),
+        ("contributed", FlowKind.CONTRIBUTION.value, False),
+    )
+    found = [
+        (month, order, kind, out, amount)
+        for order, (name, kind, out) in enumerate(kinds)
+        for month, amount in ira.moved_before.get(name, {}).items()
+    ]
+    return [
+        _Movement(seq - len(found), kind, label if out else None, None if out else label, amount)
+        for seq, (_, _, kind, out, amount) in enumerate(sorted(found))
+    ]
+
+
+def moved_so_far(ira: Any) -> "dict[str, dict[int, float]]":
+    """The year's movements of ``ira`` by month, for a household saved during the year: ``contributed``, ``earned`` and
+    ``withdrawn``. Empty without a contribution, which alone can be returned."""
+    year, model = _IRAYear(ira), ira.model
+    names = {FlowKind.CONTRIBUTION.value: "contributed", **dict.fromkeys(_EARNINGS, "earned")}
+    found = {name: dict(months) for name, months in ira.moved_before.items()} if model.year == model.start_year else {}
+    for entry in year.entries:
+        if isinstance(entry, _Movement):
+            continue
+        name = "withdrawn" if entry.from_account == year.label else names.get(entry.kind)
+        if name is not None:
+            months = found.setdefault(name, {})
+            months[entry.month] = months.get(entry.month, 0.0) + entry.amount
+    return found if found.get("contributed") else {}
+
+
+def ira_year_so_far(ira: Any, figures: "dict[str, Any]") -> "dict[str, Any]":
+    """``figures`` of the year with the months of its contributions (``contributed``, unless they came evenly) and what the
+    IRA has earned and paid out in each (``by_month``)."""
+    from ..agents.base import contributions_to_say
+
+    moved = moved_so_far(ira)
+    if not moved or "contributed" not in figures:
+        return figures
+    contributed = contributions_to_say(ira.model, figures["contributed"], moved.pop("contributed"))
+    return {**figures, "contributed": contributed, **({"by_month": moved} if moved else {})}
+
+
+def resume_ira_months(ira: Any, figures: "Mapping[str, Any]") -> "dict[str, Any]":
+    """Take over the months of :func:`ira_year_so_far`'s ``figures`` and return the others, with the year's total."""
+    from ..agents.base import contributions_by_month
+
+    contributed = contributions_by_month(ira.model, figures.get("contributed", 0.0))
+    by_month = figures.get("by_month")
+    ira.moved_before = {"contributed": contributed, **({} if by_month is None else by_month.figures())}
+    kept = {name: value for name, value in figures.items() if name not in ("by_month", "contributed")}
+    return {**kept, "contributed": sum(contributed.values())} if contributed else kept
 
 
 def conversions_after_contributions(entries: "list[Any]", labels: "set[str | None]") -> "set[str | None]":

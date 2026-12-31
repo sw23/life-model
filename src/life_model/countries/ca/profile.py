@@ -41,7 +41,7 @@ one before or the one after counts. The part is by value, where the CRA counts u
 January cannot deny a loss of the December before, whose year is settled.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from ...cross_border import PoolBasis
@@ -136,6 +136,12 @@ class ACBPools(PoolBasis):
                     purchase[1] -= matched
                     self._deny(open_loss, matched, pools, key)
         self._losses.setdefault(self._key(account), []).append(open_loss)
+
+    def keep_loss(self, account: Any, month: int, sold: float, loss: float) -> None:
+        """Keep a sale of ``account``'s from before the run open for a purchase that makes it a superficial loss: ``loss`` on what
+        was ``sold`` in ``month``."""
+        kept = _Loss(month, sold, loss / sold, account, account.income_owners())
+        self._losses.setdefault(self._key(account), []).append(kept)
 
     def _deny_earlier_losses(self, account: Any, bought: float, month: int) -> None:
         """Deny the open losses of the person, and of their spouse, that a purchase of ``bought`` follows."""
@@ -350,6 +356,8 @@ class CAProfile(CountryProfile):
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
         self.housing: dict[int, HousingPaid] = {}
+        #: What the person had paid for homes by the start of a run that goes on with a year, ``(year, paid)``.
+        self.housing_so_far: tuple[int, HousingPaid] = (0, HousingPaid())
         #: The small benefits paid as one amount, ``(kind, tax year) -> [{month: what the payment had for it}, ...]``. Each was paid
         #: in its first month.
         self.paid_at_once: dict[tuple[str, int], list[dict[tuple[int, int], float]]] = {}
@@ -387,6 +395,13 @@ class CAProfile(CountryProfile):
         found = self.earlier_returns[year] = EarlierReturn(net_income, HousingPaid(rent, property_tax))
         refigure(family_of(self.person))
         return found
+
+    def share_earlier_housing(self, year: int, spouse: "Person") -> None:
+        """Take the rent and property tax of ``year``, from before the run, from the return of ``spouse``: they are the
+        couple's, one record that both hold, and still count for whichever of the two survives."""
+        given = ca_profile(spouse).earlier_returns.get(year)
+        if given is not None:
+            self.earlier_returns[year] = replace(self.earlier_returns[year], housing=given.housing)
 
     def net_income(self, year: int) -> float | None:
         """Line 23600 of the person's return for ``year``: the one entered, else the run's when it has the whole year; None when

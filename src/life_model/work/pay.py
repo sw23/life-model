@@ -24,6 +24,8 @@ from ..ledger import FlowKind
 from ..tax.income import IncomeType
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from .job import Job, Payroll
 
 __all__ = ["BusinessProfit", "PayArrangement", "Wages"]
@@ -60,6 +62,34 @@ class PayArrangement:
         """Add ``delta`` to the owner's income ledger."""
         raise NotImplementedError
 
+    #: The ``source`` of the pay's income entries.
+    source: ClassVar[str]
+
+    def income_of(self, paid: "Payroll") -> dict[str, Any]:
+        """The income entry of ``paid`` (:meth:`IncomeLedger.add <life_model.tax.income.IncomeLedger.add>`'s arguments), for a
+        run that goes on with a year."""
+        raise NotImplementedError
+
+    def by_month(self, paid: "Payroll", months: "Sequence[int]") -> "dict[int, Payroll]":
+        """``paid`` in the ``months`` of a year under way as a job pays: evenly, but a bonus in its month (else the last)
+        with what the plans took of it."""
+        from .job import Payroll
+
+        bonus_month = self.job.salary.bonus_month if self.job.salary.bonus_month in months else months[-1]
+        plans = [part for part in paid.parts if part.by_pay]
+        of_pay = {name for plan in plans for name in plan.ITEMS}
+        whole = self.job.plan_pay_of(paid)
+        found = {}
+        for month in months:
+            bonus = paid.bonus if month == bonus_month else 0.0
+            paycheck = Payroll((paid.gross - paid.bonus) / len(months) + bonus, bonus, parts=paid.parts)
+            share = self.job.plan_pay_of(paycheck) / whole if whole else 0.0
+            items = {
+                name: amount * share if name in of_pay else amount / len(months) for name, amount in paid.items.items()
+            }
+            found[month] = Payroll(paycheck.gross, bonus, items, parts=paid.parts)
+        return found
+
     def one_time(self) -> float:
         """The part of this month's gross pay that is not a twelfth of the year's: the salary's bonus, in its
         ``bonus_month``."""
@@ -78,6 +108,7 @@ class Wages(PayArrangement):
 
     default_role = "Employee"
     payment = "payroll"
+    source = "wages"
 
     def this_month(self) -> "Payroll":
         from .job import Payroll
@@ -108,10 +139,18 @@ class Wages(PayArrangement):
             IncomeType.WAGES,
             delta.taxable_wages,
             delta.payroll_wages,
-            source="wages",
+            source=self.source,
             origin=self.job,
             attributes=delta.breakdown(),
         )
+
+    def income_of(self, paid: "Payroll") -> dict[str, Any]:
+        return {
+            "income_type": IncomeType.WAGES,
+            "amount": paid.taxable_wages,
+            "fica_wages": paid.payroll_wages,
+            "attributes": {name: amount for name, amount in paid.breakdown().items() if amount},
+        }
 
     def record_coverage(self, delta: "Payroll") -> None:
         self.job.record_coverage(delta.payroll_wages, items=delta.withheld_items)
@@ -130,6 +169,7 @@ class BusinessProfit(PayArrangement):
     self_employed = True
     default_role = "Owner"
     payment = "business profit"
+    source = "schedule_c"
     has_withholding = False
 
     def __init__(
@@ -213,10 +253,13 @@ class BusinessProfit(PayArrangement):
         self.job.owner.income.add(
             IncomeType.SELF_EMPLOYMENT,
             delta.gross,
-            source="schedule_c",
+            source=self.source,
             origin=self.job,
             attributes={"bonus": bonus} if bonus else None,
         )
+
+    def income_of(self, paid: "Payroll") -> dict[str, Any]:
+        return {"income_type": IncomeType.SELF_EMPLOYMENT, "amount": paid.gross}
 
     def record_coverage(self, delta: "Payroll") -> None:
         self.job.record_coverage(delta.gross, kind="self_employment")

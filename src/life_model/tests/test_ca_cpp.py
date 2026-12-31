@@ -563,7 +563,11 @@ class TestTheSpec(unittest.TestCase):
             with self.subTest(entry=entry):
                 model, _ = run(household({"birth": birth, "cpp": entry}, end=2026))
                 (written,) = spec_from_model(model).people[0].public_pensions
-                self.assertEqual(written.model_dump(exclude_none=True), {"program": "ca_cpp", **then})
+                dumped = {
+                    name: round(value, 6) if isinstance(value, float) else value
+                    for name, value in written.model_dump(exclude_none=True).items()
+                }
+                self.assertEqual(dumped, {"program": "ca_cpp", **then})
 
 
 if __name__ == "__main__":

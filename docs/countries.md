@@ -137,7 +137,7 @@ household in any simulated country already runs there, edited as text.
    event at once. Each account kind a fragment registers with a model needs a builder too
    (`SpecFragment.account_builders`, by kind: given an `AccountBuild`, it returns the account agent). The parts of a
    person the country owns are built by `person_builders`, by build stage (`spec.fragments.BUILD_STAGES`: `job` and
-   `insurance` return extra keyword arguments of the `Job` or `Insurance` being made; `person`, `work`, `plans`, `healthcare`, `public_pensions`, `policies` and `marriage` build or attach the rest), each given a
+   `insurance` return extra keyword arguments of the `Job` or `Insurance` being made; `person`, `work`, `plans`, `healthcare`, `public_pensions`, `policies`, `year_to_date`, `marriage` and `household` build or attach the rest), each given a
    `PersonBuild` for every person at that point of the builder's fixed order. A stage's `PersonBuild.item` is its
    spec item: the job (`job`), the policy (`insurance`) or the spec's marriage (`marriage`: its
    `relationships.marriages` entry or its `marry` event); None at the other stages. The U.S. pack builds its account
@@ -146,7 +146,7 @@ household in any simulated country already runs there, edited as text.
    this way (`countries/ca/spec.py`).
    The inverse are the fragment's `extractors`, by extraction stage (`spec.fragments.EXTRACT_STAGES`: `meta`,
    `policy_accounts`, `job`, `work`, `accounts`, `account`, `insurance`, `healthcare`, `public_pensions`, `person`,
-   `marriage`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
+   `marriage`, `widowed`, `household`, `events`), each given a `PersonExtract` when `spec_from_model` reads a model back into a spec; they return the fields of the country's
    parts (or its account entries, or the events to leave out), so the neutral extractor writes none of them. The U.S. pack writes its
    fields and account kinds this way (`countries/us/spec_extract.py`).
    Fragment `checks` add the country's validator checks, run after the neutral ones; `check_points`
@@ -274,8 +274,9 @@ is empty by default.
 | `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
-| `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
-| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
+| `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `year_to_date` (only for a first year under way: what the person's `year_to_date` says for the country), `marriage` (whose `item` is the spec's marriage entry or `marry` event), `household` (last, once the couples are married). |
+| `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `person`, `year_to_date` (fields of the person's `year_to_date`, for a household saved during a year), `marriage`, `widowed` (the `relationships.widowed` entries of the late spouses whose records the country's programs pay a survivor on), `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
+| `pay_items`, `employer_pay_items` | The names of the items the country's pay parts give a paycheck (`PayPart.ITEMS`), which a pay stub's `jobs[].year_to_date.items` can have, and those of them that the employer adds. |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
 | `check_points` | `{point: fn}`, by `CHECK_POINTS`: `run:countries`, `person:retirement_age`, `person:policies`, `person:pensions`, `event`, `run:growth`, `run:children`, and for a built model `model_person:start`, `model_person:retirement_age`, `model_job:salary`. |
 | `warning_codes` | The codes of the warnings that `checks` and `check_points` give. `meta.accepted_warnings` can name these beside the validator's own; a code nobody has is the error `unknown_warning_code`. |
@@ -1310,6 +1311,7 @@ no U.S. config, makes no U.S. record for anyone, writes no U.S. column and shows
 | `profile.py`, `person_rules.py`, `ages.py`, `tax_unit.py` | A person's U.S. record (`USProfile`, `us_profile`, `us_record`), the return helpers and named draws as functions of a person, when a person attains an age, and `TaxUnit`. |
 | `config.py`, `data/financial_defaults.yaml`, `tree.py` | The U.S. config models (`USConfigModel`) and data, and the config tree's legacy accessors. |
 | `spec.py`, `spec_builders.py`, `spec_extract.py`, `checks.py` | The spec fragment, its builders, its extractors and its validator checks. |
+| `spec_models.py`, `year_so_far.py`, `validate_year.py` | The `us` blocks: a year under way (`people[].year_to_date.us`), saved and taken over with what follows from the person's jobs and accounts, a widow(er)'s earnings test, and their checks. |
 | `frame.py`, `invariants.py`, `reconcile/` | The U.S. model-frame columns, invariants and reconciler. |
 | `policies.py`, `services/` | The Roth conversion policy and the single-person payment and tax services. |
 | `aliases.py` | The alias table: the U.S. spellings on neutral classes. |
@@ -1458,8 +1460,9 @@ What is real today:
   `fhsa_deduction` and `hbp_repayment`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and the household's `canada`
-  block with the people's returns from before the run (`canada.earlier_returns`) and what the rules on homes need of those sold
-  before it (`canada.designated_years`, `canada.last_lived_in_own_home`). What an owner did with a first-home plan
+  block with the people's returns from before the run (`canada.earlier_returns`, `canada.carryovers`), the benefits still to come
+  (`canada.benefits`) and what the rules on homes need of those sold before it (`canada.designated_years`,
+  `canada.last_lived_in_own_home`). What an owner did with a first-home plan
   before the run is in the account's `canada` block, which a household saved during a run has too. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1529,8 +1532,8 @@ of both spouses:
   (`earlier_returns_not_given`); a household without one gets no warning, and may miss the credits. A run that starts after
   January also needs its first year's whole net income.
   A run takes the family it starts with to have been the same since the July before. A small benefit due before the start is taken as paid,
-  and the payment of June 2026 goes by the family at the start. So a household saved between a marriage or a death and June 2026,
-  and loaded again, has that payment once, but for the family as it is then.
+  and the payment of June 2026 goes by the family at the start. A household that lists the payments still to come
+  (`canada.benefits`, as one saved during a run does) has those instead, until its family changes.
 - The federal amounts of July 2027 are the CRA's. Ontario's are not published yet, and are the last ones grown with prices.
 
 **What the returns leave out.** These hold for the features marked done:
@@ -1676,15 +1679,18 @@ both can pay for the same one.
 - *Saving.* A household saved during a run (`spec_from_model`) has each person's history in the `canada` block of an account:
   the FHSA's on an FHSA (on the RRSP or RRIF once the FHSAs had to close), the Home Buyers' Plan's on an RRSP or a RRIF, and for a
   RRIF taken over from a spouse who died the birth year its minimum goes by (`taken_over_birth_year`). A brokerage account has its
-  adjusted cost base in CAD (`adjusted_cost_base`) where that is not the cost of its lots. Saved at a
-  year's end and run on, it has the returns of the uninterrupted run. Saved part-way through a year, it starts that
-  year again, and a taxable FHSA withdrawal made in it gives no room back the next January. A marriage of the run is
-  taken as one from before it. The history of a plan whose account is gone has
-  nowhere to be kept, and the save warns.
+  adjusted cost base in CAD (`adjusted_cost_base`) where that is not the cost of its lots, and the trades of the month before
+  the save, which a trade of the next month can make a superficial loss. The household's `canada` block has the benefits still
+  to come as they were figured (`benefits`, `paid_at_once`), what the returns carry forward (`carryovers`) and what the last
+  two returns owed (`earlier_returns[].net_tax_owing`), for the instalments. Saved part-way through a year, each person's
+  `year_to_date.canada` has what the year's return needs of the months before: the tax and the contributions withheld, the
+  gains, and what went into the plans; the accounts have the room it used (`accounts[].year_to_date`). A marriage of the run
+  keeps its date (`relationships.marriages[].canada.apart_before`), for the homes each had before it and the months of a year's
+  pension split. The history of a plan whose account is gone has nowhere to be kept, and the save warns.
   An event still to come on an RRSP or an FHSA that is something else by its date (a survivor's conversion of an RRSP they
   hold as a RRIF, a withdrawal from an FHSA that has closed) does nothing, and is left out.
-  An RRSP's own contributions are not in the saved household: one above the room that is still to be deducted, and, part-way
-  through a year, what went in that year, are not deducted after it.
+  An RRSP contribution above the room of an earlier year that is still to be deducted is not in the saved household, and is not
+  deducted after it.
 - *Not modeled:* canceling a Home Buyers' Plan withdrawal when the purchase falls through, and taking an FHSA's
   excess out as a designated amount.
 

@@ -34,8 +34,17 @@ describe("changing the country", () => {
     const foreign = ["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => there.isAccount({ kind }));
     expect(foreign).toEqual(["401k", "rrsp"]);
     const inCanada = foreignTo(COUNTRIES.CA, [COUNTRIES.US, third]);
-    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "third"]);
+    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "tax_history", "us", "third"]);
     expect(["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => inCanada.isAccount({ kind }))).toEqual(["401k", "isa", "annuity"]);
+  });
+
+  it("leaves behind the returns and the taxes of a household saved during a year", () => {
+    const [person] = american.people;
+    const year_to_date = { homes_sold: [{ month: 2 }], us: { withheld: [{ employer: "Example Analytics", federal: 4000 }] } };
+    const saved = { ...american, people: [{ ...person, year_to_date, tax_history: { returns: [{ year: 2025, agi: 90000 }] } }] };
+    const [moved] = setCountry(saved, "CA").household.people;
+    expect(moved.year_to_date).toEqual({ homes_sold: [{ month: 2 }] });
+    expect(moved.tax_history).toBeUndefined();
   });
 
   it("moves everyone, from whatever state", () => {

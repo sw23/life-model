@@ -57,7 +57,7 @@ instead (a marriage in ``relationships``, a balance, an owned home).
 
 import json
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from typing import TYPE_CHECKING, Any, cast
@@ -66,12 +66,13 @@ from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country, parse_jurisdiction, require_supported
 from ..currency import get_currency
 from ..jurisdiction import Citizenship, Jurisdiction
-from ..model import LifeModel, LifeModelAgent
+from ..model import LifeModel, LifeModelAgent, month_index
 from ..people.family import Family
 from . import fragments
 from . import schema as s
 from .accepted import with_ids
-from .residence import default_region_country, residence_country, residences
+from .residence import default_region_country, residence_country, residences, residences_since
+from .year_to_date import blocks_of, contributed_by_plan
 
 if TYPE_CHECKING:
     from ..housing.home import HomePurchase
@@ -351,6 +352,8 @@ def economy_overrides(economy: s.Economy | None) -> dict[str, Any]:
     if economy is None:
         return {}
     out = _series_overrides(economy)
+    if economy.cost_tables_year is not None:
+        out["cost_tables_year"] = economy.cost_tables_year
     if economy.currencies:
         out["currencies"] = {code: _series_overrides(block) for code, block in economy.currencies.items()}
     if economy.fx is not None:
@@ -389,6 +392,8 @@ def _series_overrides(economy: "s.Economy | s.CurrencyEconomy") -> dict[str, Any
             out[config_name] = value
     if economy.paths is not None:
         out["paths"] = {_ECONOMY_FIELDS[name]: dict(years) for name, years in economy.paths.items()}
+    if economy.earlier_years is not None:
+        out["earlier_years"] = {_ECONOMY_FIELDS[name]: dict(years) for name, years in economy.earlier_years.items()}
     if economy.stochastic is not None:
         stochastic = {}
         for name, value in economy.stochastic.model_dump(exclude_none=True).items():
@@ -453,6 +458,8 @@ def create_model(
     )
     if collect_positions:
         model.collect_positions = True
+    if start_month not in (None, 1) and blocks_of(spec):
+        model.resume_year(meta.year_to_date_from or 1)
     return model
 
 
@@ -570,6 +577,20 @@ def _situs(item: Any) -> dict[str, Any]:
     if getattr(item, "currency", None) is not None:
         out["currency"] = item.currency
     return out
+
+
+def _shared(details: Mapping[str, Any], share: float) -> dict[str, Any]:
+    """An income entry's ``details`` with ``share`` of each amount."""
+    if share == 1.0:
+        return dict(details)
+    return {
+        name: _shared(value, share)
+        if isinstance(value, Mapping)
+        else value
+        if isinstance(value, str | bool)
+        else value * share
+        for name, value in details.items()
+    }
 
 
 def _growth(value: float | str) -> float | None:
@@ -712,14 +733,27 @@ class _Builder:
         )
         person.spec_id = p.id
         self.built.people[p.id] = person
-        for widowed in self.spec.relationships.widowed or ():
-            if widowed.person == p.id:
-                person.spouse_death_year, person.spouse_death_month = widowed.year, widowed.month
-                break
+        widowed = [entry for entry in self.spec.relationships.widowed or () if entry.person == p.id]
+        if widowed:
+            last = max(widowed, key=lambda entry: (entry.year, entry.month or 1))
+            person.spouse_death_year, person.spouse_death_month = last.year, last.month
         self.build_stage("person", p, person)
         self.deliver_pension_entries(person, p)
         self.make_elections(person, p)
+        self.open_tax_balances(person, p)
         return person
+
+    @staticmethod
+    def open_tax_balances(person, p: s.Person) -> None:
+        """Put the balance due or the refund of the person's last return on their balances for its country, to be settled
+        in the month that system settles in."""
+        from ..people.payment_unit import name_balance_labels, set_tax_balance
+
+        for balance in p.tax_balances or ():
+            system = get_country(balance.country).tax_system
+            for label, amount in zip(name_balance_labels(system, person), (balance.due, balance.refund), strict=True):
+                if amount:
+                    set_tax_balance(person, label, amount)
 
     @staticmethod
     def deliver_pension_entries(person, p: s.Person) -> None:
@@ -814,7 +848,7 @@ class _Builder:
             else None,
             raises=job.raises,
         )
-        return Job(
+        built = Job(
             person,
             company=job.company,
             role=job.role,
@@ -827,6 +861,10 @@ class _Builder:
             covered_by_agreement=job.covered_by_agreement,
             **_situs(job),
         )
+        built.years_of_service = job.years_of_service or 0
+        if job.last_year_payroll_wages:
+            built.note_payroll_wages(self.model.start_year - 1, job.last_year_payroll_wages)
+        return built
 
     def build_stock_compensation(self, job_agent, job: s.Job) -> None:
         """The job's stock compensation: its ``stock_plan`` and its ``espp``, whose stock grows alike."""
@@ -844,6 +882,10 @@ class _Builder:
                 lookback=espp.lookback,
                 disposition=espp.disposition,
                 growth_pct=None if job.stock_plan is None else _growth(job.stock_plan.growth_pct),
+            ).resume_offering(
+                set_aside=espp.set_aside or 0.0,
+                offering_price_pct=espp.offering_price_pct,
+                bought_this_year=espp.bought_this_year or 0.0,
             )
 
     def build_stock_plan(self, job_agent, plan: s.StockPlan):
@@ -1127,6 +1169,8 @@ class _Builder:
                 **self._loan_terms(debt),
                 **_situs(debt),
             )
+            if debt.inherited:
+                loan.borrower = None  # (somebody who has died)
             return self._remember_loan(loan, debt)
         if debt.kind == "credit_card":
             from ..debt.credit_card import CreditCard, CreditCardType, PaymentStrategy
@@ -1297,7 +1341,7 @@ class _Builder:
         terms = {name: getattr(policy, name) for name in COVERAGE_TERMS if name in type(policy).model_fields}
         terms |= self.build_stage("insurance", self.spec.person(person.spec_id), person, item=policy)
         insurance_type = InsuranceType["LONG_TERM_CARE" if policy.kind == "ltc" else policy.kind.upper()]
-        return Insurance(
+        built = Insurance(
             owner=person,
             coverage=coverage_for(insurance_type, **terms),
             company=policy.company,
@@ -1310,6 +1354,13 @@ class _Builder:
             max_claims_per_year=policy.max_claims_per_year,
             **_situs(policy),
         )
+        if policy.began_in is not None:
+            built.policy_start_year = policy.began_in
+        built.stat_claims_paid_out = getattr(policy, "lifetime_benefit_paid", None) or 0.0
+        claim = getattr(policy, "claim", None)
+        if claim is not None:
+            built.coverage.claim = (month_index(*_year_month(claim.paid_from)), claim.benefit_monthly)
+        return built
 
     # --- SS, healthcare, giving ---
 
@@ -1378,6 +1429,190 @@ class _Builder:
             )
         self.build_stage("policies", p, person)
 
+    def arrange_accounts(self, p: s.Person) -> None:
+        """Put the person's like accounts in the order ``account_order`` gives them."""
+        wanted = [self.built.items[one] for one in p.account_order or ()]
+        for alike in self.model.registries.like_accounts(self.person(p.id)) if wanted else ():
+            named = [one for one in wanted if any(one is other for other in alike)]
+            if len(named) == len(alike):
+                self.model.registries.arrange(named)
+
+    # --- a year under way ---
+
+    def resume_year(self) -> None:
+        """Give everyone and everything the first year's figures from before the run (the ``year_to_date`` blocks): the
+        people's income first, which other figures go by."""
+
+        def figures(item: Any) -> dict[str, Any]:
+            block = getattr(item, "year_to_date", None)
+            found = {} if block is None else block.figures()
+            if "ended_insurance" in found:
+                found["ended_insurance"] = [_ended_insurance(one) for one in found["ended_insurance"]]
+            return found
+
+        since = month_index(self.model.year, self.model.first_month_of_year)
+        for p in self.spec.people:
+            person = self.person(p.id)
+            lived = [one for one in residences_since(p, self.spec.meta, since) if one.month < self.model.month_index]
+            person.lived_before({one.month: self.jurisdiction(one.country, one.regions) for one in lived})
+            for number, sold in enumerate(figures(p).get("homes_sold", ())):
+                self._register(p, "sold", number, sold, self.build_sold_home(person, sold))
+            self.resume_income(person, figures(p))
+        for p in self.spec.people:
+            for item, agent in self.agents_of(p, "jobs"):
+                agent.resume_year(figures(item))
+        for p in self.spec.people:
+            person = self.person(p.id)
+            for collection in ("accounts", "debts", "housing", "insurance", "children", "giving", "public_pensions"):
+                for item, agent in self.agents_of(p, collection):
+                    agent.resume_year(figures(item))
+                    mortgage = getattr(agent, "mortgage", None)
+                    if mortgage is not None:
+                        mortgage.resume_year(figures(item.mortgage))
+            self.resume_rooms(p, person)
+            self.resume_healthcare(person, figures(p.healthcare))
+            written = (plan for plan in p.contribution_plans or () if plan.profit_pct is None)
+            for spec_plan, plan in zip(written, person.contribution_plans, strict=True):
+                plan.resume_year(self.model.year, contributed_by_plan(p, spec_plan))
+        self.build_stage_for_all("year_to_date")
+
+    @staticmethod
+    def resume_rooms(p: s.Person, person) -> None:
+        """Count what the person's registered accounts took in this year against the room they share, where no block says what
+        counts against it."""
+        from ..account.rules import contributed_to_room
+
+        said = set()
+        accounts = [one for one in p.accounts if isinstance(one, s.RegisteredAccount) and one.year_to_date is not None]
+        held = person.model.registries.registered_accounts.get_items(person)
+        kinds = {one.kind.code: one.kind for one in held}
+        for account in accounts:
+            if account.year_to_date.room_contributed is not None:
+                kind = kinds[account.kind]
+                said.add((kind.country, kind.room_key()))
+        for account in held:
+            key, state = (account.kind.country, account.kind.room_key()), account.room_state()
+            if state is not None and key not in said:
+                said.add(key)
+                state.contributed = contributed_to_room(person, account.kind)
+                state.lifetime += state.contributed
+
+    def build_sold_home(self, person, sold: Any):
+        """A home sold in an earlier month of a year under way, for what the year's return reads of it: what was paid on it,
+        its mortgage and its lines of credit until the sale."""
+        from ..debt.heloc import HomeEquityLine
+
+        def owed(loan: Any) -> float:
+            return max((1.0, *(loan.balances or {}).values()))
+
+        mortgage = None
+        if (loan := sold.mortgage) is not None:
+            terms = {"original_amount": owed(loan), "balance": owed(loan), "rate_pct": 0, "schedule": "statement"}
+            terms |= {"term_months": loan.term_months or 360, "remaining_months": loan.term_months or 360}
+            insurance = {name: getattr(loan, name) for name in ("upfront_insurance", "upfront_insurance_kind")}
+            mortgage = s.Mortgage(
+                **terms, origination=loan.taken_out, grandfathered_debt=loan.grandfathered_debt, **insurance
+            )
+        home = self.build_home(
+            person,
+            s.Home(
+                kind="home",
+                name=sold.id or "home sold",
+                purchase_price=1,
+                purchase_year=sold.bought,
+                joint=sold.joint,
+                mortgage=mortgage,
+                expenses=s.HomeExpenses(),
+                country=sold.country,
+                currency=sold.currency,
+            ),
+        )
+        home.spec_id = sold.id
+        if sold.main:
+            home.rank = min(one.rank for one in person.homes) - 1
+        home.resume_year({"property_tax_paid": sold.property_tax_paid or 0.0})
+        lines = []
+        for line in sold.lines or ():
+            all_of_it = {"credit_limit": owed(line), "balance": owed(line), "improvement_balance": owed(line)}
+            lines.append(HomeEquityLine(owner=person, home=home, rate_pct=0, **all_of_it))
+        for loan, agent in [(sold.mortgage, home.mortgage), *zip(sold.lines or (), lines, strict=True)]:
+            if agent is not None:
+                paid = {"interest_paid": 0.0, "insurance_paid": 0.0, "balances": {}, **loan.figures()}
+                ended = [_ended_insurance(one) for one in paid.get("ended_insurance", ())]
+                names = ("interest_paid", "insurance_paid", "balances", "home_debt")
+                figures = {name: paid[name] for name in names if name in paid}
+                agent.resume_year({**figures, **({"ended_insurance": ended} if ended else {})})
+        home.sold_before_the_run(sold.month, lines)
+        return home
+
+    def agents_of(self, p: s.Person, collection: str) -> "Iterator[tuple[Any, Any]]":
+        """The items of a person's ``collection`` that have an agent, each with its."""
+        for index, item in enumerate(getattr(p, collection)):
+            agent = self.built.items.get(getattr(item, "id", None) or f"{p.id}.{collection}[{index}]")
+            if agent is not None:
+                yield item, agent
+
+    def resume_income(self, person, figures: dict[str, Any]) -> None:
+        """The person's income of the year before the run, with what else its return reads from their ledger. One without a
+        month was paid evenly over all of them."""
+        from ..tax.income import IncomeEntry, IncomeType
+        from .year_to_date import DEFAULT_SOURCES
+
+        income, year = person.income, self.model.year
+        months = range(self.model.first_month_of_year, self.model.month)
+        payments = [
+            (paid, month)
+            for paid in figures.get("income", ())
+            for month in (months if paid.month is None else (paid.month,))
+        ]
+        for one, month in payments:
+            share = 1.0 / len(months) if one.month is None else 1.0
+            payer = None if one.item is None else self.built.items.get(one.item)  # (earmarked cash is built last)
+            currency = one.currency or getattr(payer, "currency", None) or person.currency
+            place = getattr(payer, "jurisdiction", None) or person.residence_at(year, month)
+            kind = IncomeType(one.type)
+            source = one.source or DEFAULT_SOURCES.get(kind)
+            details = _shared(one.details or {}, share)
+            if source == DEFAULT_SOURCES[IncomeType.WAGES] and payer is not None:
+                details.setdefault("gross", (one.payroll_wages or one.amount or 0.0) * share)
+            entry = IncomeEntry(
+                kind,
+                (one.amount or 0.0) * share,
+                (one.payroll_wages or 0.0) * share,
+                (one.received or 0.0) * share,
+                source=source,
+                month=month,
+                currency=currency,
+                source_country=one.country or place.country,
+                year=None if currency == income.legacy_currency else year,
+                attributes=details or None,
+                origin=payer,
+            )
+            income.append(entry)
+        income.penalties_by_source.update(figures.get("penalties", {}))
+        income.memos.update(figures.get("other_amounts", {}))
+        income.touch()
+
+    def resume_healthcare(self, person, figures: dict[str, Any]) -> None:
+        """What the person has paid for their health this year before the run."""
+        from ..healthcare.public_coverage import PublicHealthCoverage
+
+        names = {"medical_costs": "costs", "gross_medical_costs": "gross_costs", "costs_under_policy": "under_policy"}
+        names["final_medical_costs"] = "final_costs"
+        for care in person.medical_costs:
+            care.resume_year({names[name]: value for name, value in figures.items() if name in names})
+        for need in person.long_term_care:
+            need.resume_year(
+                {
+                    "charged": figures.get("care_months", {}),
+                    "costs": figures.get("care_costs", {}),
+                    "program_paid": figures.get("care_paid_by_program", 0.0),
+                }
+            )
+        for coverage in list(self.model.agents):
+            if isinstance(coverage, PublicHealthCoverage) and coverage.person is person:
+                coverage.resume_year({"costs": figures.get("public_premiums", {})})
+
     # --- marriages ---
 
     def marry(self, head, spouse, marriage: Any, *, log_event: bool = True) -> None:
@@ -1385,6 +1620,35 @@ class _Builder:
         the spec's marriage: its ``relationships.marriages`` entry or its ``marry`` event)."""
         head.get_married(spouse, log_event=log_event)
         self.build_stage("marriage", self.spec.person(head.spec_id), head, item=marriage, spouse=spouse)
+
+    def set_main_homes(self) -> None:
+        """Note since when a couple's or a person's main home is that, and when the one before it was sold."""
+        for p in self.spec.people:
+            person = self.person(p.id)
+            if p.main_home_sold_in is not None:
+                person.main_home_sold_in = _year_month(p.main_home_sold_in)
+            for index, item in enumerate(p.housing):
+                since = getattr(item, "main_since", None)
+                home = self.built.items[getattr(item, "id", None) or f"{p.id}.housing[{index}]"]
+                if since is not None and home is person.main_home:
+                    for member in (person, person.spouse):
+                        if member is not None:
+                            member.main_homes = [(None, None), (_year_month(since), home)]
+
+    def build_final_returns(self, finals: "list[s.FinalReturn]") -> None:
+        """The people who died earlier in a first year under way: they are built like those of the household, with the year's
+        figures, and leave it at once, in the order they died."""
+        late = {}
+        for final in finals:
+            alone = {"people": [final.person], "relationships": s.Relationships(), "events": []}
+            spec = self.spec.model_copy(update=alone)
+            built = BuiltHousehold(model=self.model, family=self.family, spec=spec, items=self.built.items)
+            person = late[final.person.id] = _Builder.resume(built, spec).run().people[final.person.id]
+            person.settled_by = self.person(final.settled_by)
+            person.settled_by.final_returns.append(person)
+        for final in sorted(finals, key=lambda one: one.died):
+            spouse = None if final.spouse is None else late.get(final.spouse) or self.person(final.spouse)
+            late[final.person.id].died_before_the_run(_year_month(final.died), spouse)
 
     # --- driver ---
 
@@ -1473,11 +1737,18 @@ class _Builder:
                 MedicalCosts(person, annual_cost=care.medical_costs_annual)
             self.build_stage("healthcare", p, person)
             if care is not None and care.long_term_care:
-                LongTermCare(
+                need = LongTermCare(
                     person,
                     medicaid=care.medicaid,
                     facility_spending_offset_pct=care.facility_spending_offset_pct,
                 )
+                if care.care is not None:
+                    need.resume_care(
+                        care.care.setting,
+                        months_left=care.care.months_left,
+                        months_so_far=care.care.months_so_far,
+                        program_records=care.care.program_records,
+                    )
 
         # Build-time events (claiming age, fixed death age) adjust constructor inputs; resolve
         # them now that every Person exists (their ages anchor get_year_at_age).
@@ -1491,6 +1762,9 @@ class _Builder:
             self._register(p, "giving", i, item, self.build_donation(self.person(p.id), item))
         for p in people:
             self.attach_policies(self.person(p.id), p)
+            self.arrange_accounts(p)
+        if self.model.year_in_progress:
+            self.resume_year()
 
         for marriage in spec.relationships.marriages:
             if marriage.year is None or marriage.year <= self.model.start_year:
@@ -1499,6 +1773,13 @@ class _Builder:
                 # state, not an event of the run; another one of the start year is logged as that year's event.
                 now = marriage.year == self.model.start_year and marriage.month in (None, self.model.start_month)
                 self.marry(head, spouse, marriage, log_event=now)
+        if self.model.year_in_progress:
+            for account in self.model.registries.accounts_by_kind.get_all_items():
+                if getattr(account, "minimum", None) is not None:
+                    account.minimum.complete()  # (it can go by the spouse)
+        self.set_main_homes()
+        self.build_final_returns(spec.relationships.final_returns or [])
+        self.build_stage_for_all("household")
 
         life_events = ev.compile_events(self, timing)
         if life_events:
@@ -1508,6 +1789,25 @@ class _Builder:
         for p, i, item in each("accounts", lambda a: a.kind == "cash_reserve"):
             self._register(p, "accounts", i, item, self.build_account(self.person(p.id), p, item))
         return self.built
+
+
+def _ended_insurance(given: Any) -> Any:
+    """The core record of a mortgage's insurance that ended this year."""
+    from ..housing.home import UpfrontInsurance
+
+    return UpfrontInsurance(
+        given.amount,
+        None if given.paid is None else _year_month(given.paid),
+        1 if given.kind == "guarantee_fee" else None,
+        _year_month(given.ended),
+        given.term_months,
+    )
+
+
+def _year_month(text: str) -> tuple[int, int]:
+    """``(year, month)`` of ``YYYY-MM``."""
+    year, month = text.split("-")
+    return int(year), int(month)
 
 
 def _spending_lines(categories: "dict[str, s.SpendingCategory] | None"):

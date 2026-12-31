@@ -69,6 +69,7 @@ from .residence import (
 )
 from .text import DuplicateKeyError, read_text
 from .unused import unused_fields
+from .validate_year import check_before_the_start, check_final_returns, check_year_to_date
 
 if TYPE_CHECKING:
     from ..debt.terms import LoanTerms
@@ -138,6 +139,7 @@ WARNING_CODES = frozenset(
         "no_property_rules",
         "no_public_health_model",
         "opening_room_not_used",
+        "plan_year_to_date_missing",
         "prior_residence_too_long",
         "release_after_run",
         "spending_converted_on_move",
@@ -146,6 +148,8 @@ WARNING_CODES = frozenset(
         "unused_economy",
         "unused_field",
         "unused_withdrawal_floor",
+        "wages_without_pay_stub",
+        "year_to_date_missing",
         "zero_growth",
     }
 )
@@ -580,6 +584,8 @@ class _SpecChecker:
         self.check_opening_rooms()
         self.check_foreign_accounts()
         self.check_economy_blocks()
+        check_year_to_date(self)
+        check_before_the_start(self)
         self.check_correlations()
         self.check_fx_series()
         self.check_markets()
@@ -1713,6 +1719,9 @@ class _SpecChecker:
                 add(destination, f"events[{i}]")
         for path, item, owner_country in self._situs_items():
             add(item.country or owner_country, path, item.currency)
+        for i, p in enumerate(self.spec.people):
+            for k, balance in enumerate(p.tax_balances or ()):
+                add(balance.country, f"people[{i}].tax_balances[{k}].country")
         return currencies, countries
 
     def _projected_past(self, country: str) -> int | None:
@@ -2307,6 +2316,7 @@ class _SpecChecker:
             for where, account, entered in self.accounts_of(p):
                 self.check_account_refs(account, where, job_ids, child_ids)
                 self.check_account_rules(account, where, entered)
+                self.check_basis(account, where, self.item_currency(account, p))
             self.check_policies(p, path)
             self.at("person:policies", i, p, path)
             for j, item in enumerate(p.housing):
@@ -2643,6 +2653,21 @@ class _SpecChecker:
                     "grant_without_value",
                 )
 
+    def check_basis(self, account, path: str, currency: str | None) -> None:
+        """The recent conversions of a Roth IRA are a part of its ``conversion_basis``."""
+        if not isinstance(account, s.RothIRA):
+            return
+        converted = account.conversion_basis or 0.0
+        recent = sum(lot.amount for lot in account.recent_conversions or ())
+        if recent > converted + 0.005:
+            self.error(
+                f"{path}.recent_conversions",
+                f"the recent conversions, {format_money(recent, currency, cents=True)}, are more than conversion_basis, "
+                f"{format_money(converted, currency, cents=True)}, which they are a part of.",
+                "enter in conversion_basis all that was converted and was not withdrawn.",
+                "recent_conversions_over_basis",
+            )
+
     def check_account_rules(self, account, path: str, entered: tuple[int, int]) -> None:
         """Account rules: a standalone 401k takes no contributions or match; an allocation sums to 100 and
         needs growth to follow the economy; earmarked cash is released after it is there, in the month ``entered``."""
@@ -2689,6 +2714,11 @@ class _SpecChecker:
                     "set growth_pct: economy to grow at the allocation's blend of the economy's returns.",
                     "allocation_ignored",
                 )
+
+    def _works_for_an_employer(self, p: s.Person) -> bool:
+        """Whether the person has a job with an employer, now or by a later ``change_job`` event."""
+        later = (e for e in self.spec.events if isinstance(e, s.ChangeJobEvent) and e.person == p.id)
+        return bool(p.wage_jobs) or any(event.new_job is not None for event in later)
 
     def _person_accounts(self, p: s.Person) -> dict:
         accounts = {a.id: a for a in p.accounts if a.id is not None}
@@ -2743,7 +2773,7 @@ class _SpecChecker:
                 self.error(f"{ppath}.bucket", "bucket is for 401k plans.")
             if plan.source == "payroll" and kind not in ("401k", "hsa"):
                 self.error(f"{ppath}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
-            if plan.source == "payroll" and kind == "hsa" and not p.wage_jobs:
+            if plan.source == "payroll" and kind == "hsa" and not self._works_for_an_employer(p):
                 self.error(f"{ppath}.source", f"{p.name} has no W-2 job to deduct the HSA contribution from.")
             rules_kind = find_kind(kind)
             if plan.max_out and (rules_kind is None or not has_room(rules_kind)):
@@ -3078,7 +3108,8 @@ class _SpecChecker:
                     "marriage_while_married",
                 )
             spouses[a], spouses[b] = (b, path), (a, path)
-        for i, widowed in enumerate(self.spec.relationships.widowed or ()):
+        entries = self.spec.relationships.widowed or []
+        for i, widowed in enumerate(entries):
             path = f"relationships.widowed[{i}]"
             self.check_person_ref(widowed.person, f"{path}.person")
             # (One in the first year, whatever its month, is a statement of the household as the run starts.)
@@ -3090,8 +3121,21 @@ class _SpecChecker:
                     "correct the year; for a death to come list the spouse in people, with a die event.",
                     "widowed_after_start",
                 )
-            if any(other.person == widowed.person for other in (self.spec.relationships.widowed or ())[:i]):
-                self.error(path, f"{widowed.person!r} has two widowed entries", "keep the latest.", "duplicate_entry")
+            same = (widowed.person, widowed.year, widowed.month)
+            if any((other.person, other.year, other.month) == same for other in entries[:i]):
+                self.error(
+                    path, f"{widowed.person!r} has two widowed entries of one date", "keep one.", "duplicate_entry"
+                )
+            for k, entry in enumerate(widowed.public_pensions or ()):
+                if "widowed" not in fragments.owner_of(type(entry), "public_pensions").extractors:
+                    self.error(
+                        f"{path}.public_pensions[{k}]",
+                        f"no survivor's benefit is figured on a late spouse's {entry.program} record.",
+                        "give what the survivor is paid on their own public_pensions entry.",
+                        "late_spouse_program",
+                    )
+
+        check_final_returns(self)
 
     def weddings(self) -> list[tuple[tuple, str, tuple[str, str]]]:
         """Every wedding with a date that resolves, in the order they take place: when, as a :meth:`firing_order` (``()`` for
@@ -3566,11 +3610,11 @@ class _SpecChecker:
                         self.error(f"{path}.source", "401k contributions come from payroll (source: payroll).")
                     if source == "payroll" and kind not in ("401k", "hsa"):
                         self.error(f"{path}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
-                    if source == "payroll" and kind == "hsa" and not self.spec.person(event.person).wage_jobs:
+                    person = self.spec.person(event.person)
+                    if source == "payroll" and kind == "hsa" and not self._works_for_an_employer(person):
                         self.error(
                             f"{path}.source",
-                            f"{self.spec.person(event.person).name} has no W-2 job to deduct the HSA contribution "
-                            "from.",
+                            f"{person.name} has no W-2 job to deduct the HSA contribution from.",
                         )
             if isinstance(event, s.RecurringExpenseEvent):
                 last: int | None = self.end

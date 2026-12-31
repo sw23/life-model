@@ -20,6 +20,7 @@ type needs an :class:`InsuranceType`, and a coverage when it has terms; the poli
 """
 
 import math
+from collections.abc import Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
@@ -95,6 +96,14 @@ class InsuranceCoverage:
     def pay_benefits(self) -> None:
         """Pay the month's benefits of a claim in progress (none by default: claims are filed for a loss)."""
 
+    def year_so_far(self) -> dict[str, Any]:
+        """What the coverage counts over a year, by figure (none by default; :meth:`Insurance.year_so_far
+        <life_model.insurance.general_insurance.Insurance.year_so_far>`)."""
+        return {}
+
+    def resume_year(self, figures: "Mapping[str, Any]") -> None:
+        """Take over the year from :meth:`year_so_far`'s figures."""
+
     def passes_to(self, heir: "Person", *, is_spouse: bool) -> bool:
         """Whether the policy goes on for ``heir`` when its owner dies. It does when it covers what the heir takes over
         (a car, a home, the household's liability); a coverage of the owner's own life or health ends."""
@@ -136,6 +145,17 @@ class HealthCoverage(InsuranceCoverage):
         self.ptc_months: list[tuple[float, float, float]] = []
         #: The subsidy's yearly estimate ``(year, monthly amount)``, kept by its health system.
         self._advance_estimate: tuple[int, float] | None = None
+
+    def year_so_far(self) -> dict[str, Any]:
+        """The months of subsidized coverage and the year's advance subsidy."""
+        year, advance = self._advance_estimate or (None, 0.0)
+        figures = {"covered_months": list(self.ptc_months)} if self.ptc_months else {}
+        return {**figures, "advance_monthly": advance} if year == self.policy.model.year else figures
+
+    def resume_year(self, figures: "Mapping[str, Any]") -> None:
+        self.ptc_months = [tuple(month) for month in figures.get("covered_months", ())]
+        if figures.get("advance_monthly") is not None:
+            self._advance_estimate = (self.policy.model.year, figures["advance_monthly"])
 
     @property
     def caps_medical_costs(self) -> bool:
@@ -297,8 +317,8 @@ class LongTermCareCoverage(InsuranceCoverage):
 
     @property
     def benefit_growth_factor(self) -> float:
-        """The inflation rider's growth of the benefit since the policy's first year (1 without a rider)."""
-        return (1 + self.benefit_growth_pct / 100) ** max(0, self.policy.years_active)
+        """The inflation rider's growth of the benefit since the year its amounts are in (1 without a rider)."""
+        return (1 + self.benefit_growth_pct / 100) ** max(0, self.policy.model.year - self.policy.terms_year)
 
     @property
     def claim_limit(self) -> float:

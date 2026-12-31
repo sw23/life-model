@@ -27,11 +27,13 @@ from .first_home import married_since, month_number
 
 __all__ = [
     "attributable",
+    "contributed_by",
     "is_spousal",
     "settle_at_death",
     "settle_attribution",
     "spousal_attribution",
     "spousal_transfer",
+    "unreported",
 ]
 
 _SPOUSAL, _FUND = "spousal_rrsp", "rrif"
@@ -64,6 +66,12 @@ def attributable(contributed: Mapping[int, float], attributed: Mapping[int, floa
     """What the contributor still has to report of withdrawals in ``year`` (Form T2205, line 6 less line 7): the
     contributions ``contributed`` (by year) of ``year`` and the two years before, less the part of those that
     withdrawals of earlier years (``attributed``, by year) were already applied to, oldest contribution first."""
+    return sum(unreported(contributed, attributed, year).values())
+
+
+def unreported(contributed: Mapping[int, float], attributed: Mapping[int, float], year: int) -> dict[int, float]:
+    """The contributions of ``year`` and of the two years before (``contributed``, by year) that the withdrawals of earlier years
+    (:func:`attributable`) have not been applied to."""
     left = dict(contributed)
     for when in sorted(y for y in attributed if y < year):
         used = attributed[when]
@@ -72,15 +80,21 @@ def attributable(contributed: Mapping[int, float], attributed: Mapping[int, floa
             if taken > 0:
                 left[vintage] -= taken
                 used -= taken
-    return sum(left.get(vintage, 0.0) for vintage in range(year - 2, year + 1))
+    return {vintage: left.get(vintage, 0.0) for vintage in range(year - 2, year + 1)}
 
 
-def _pool(owner: Any, contributor: Any, year: int) -> float:
-    """What withdrawals of ``owner`` in ``year`` can make ``contributor`` report, in CAD."""
+def contributed_by(contributor: Any, owner: Any) -> dict[int, float]:
+    """What ``contributor`` has put into the plans of ``owner``, by year."""
     contributed: dict[int, float] = {}
     for plan in owner.model.registries.registered_accounts.get_items(owner):
         for when, given in plan.contributions_by.get(contributor, {}).items():
             contributed[when] = contributed.get(when, 0.0) + given
+    return contributed
+
+
+def _pool(owner: Any, contributor: Any, year: int) -> float:
+    """What withdrawals of ``owner`` in ``year`` can make ``contributor`` report, in CAD."""
+    contributed = contributed_by(contributor, owner)
     return attributable(contributed, contributor.profile("CA").attributed, year) if contributed else 0.0
 
 

@@ -534,10 +534,9 @@ class TestTheOneTimePayment(unittest.TestCase):
         self.assertEqual(self.june(spec), ())
 
     def test_a_household_saved_and_loaded_has_it_once(self):
-        """Saved after each month from January to June, and after a marriage in March: the couple's 329 of the family at the start."""
+        """Saved after each month from January to June, also after a marriage in March, which leaves each their own."""
         cases = [(months, {}, 329) for months in range(1, 7)]
-        cases += [(months, {"year": 2026, "month": 3}, 329) for months in (3, 5)]
-        cases += [(6, {"year": 2026, "month": 3}, 441 + 266.5)]
+        cases += [(months, {"year": 2026, "month": 3}, 441 + 266.5) for months in (3, 5, 6)]
         for months, married, due in cases:
             with self.subTest(months=months, married=married):
                 spec = self.couple(**married)

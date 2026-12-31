@@ -752,6 +752,14 @@ In stochastic mode set `stochastic.cash_yield_mean` (also 3%) instead.
   typically grows by less than the mean it sets: see
   [Average return and growth](#average-return-and-growth).
 
+**Years before the run.** What is indexed from an earlier year than the run's first (tax brackets after the last published
+year, Social Security) takes a year before the run at its long-run assumption, unless `earlier_years` says what prices and
+wages did: `earlier_years: {inflation: {2027: 2.9}, wage_growth: {2027: 3.4}}`. The model's own cost tables (a child's cost
+bands, medical costs by age, long-term care, funerals, and Medicare and Medicaid amounts after the last published ones) are in
+the money of the run's first year; `cost_tables_year: 2026` says they are in that of an earlier one, and they have grown with
+prices since. A household spec has both (`economy.earlier_years`, with `inflation_pct` and `wage_growth_pct`, and
+`economy.cost_tables_year`), and one saved during a run writes them.
+
 **The market mortgage rate** (`mortgage_rate`, `model.economy.mortgage_rate(year, month)`) is
 derived from the bond series in every mode and draws nothing of its own, so the other series and
 the model's random stream are what they would be without it. The long rate is the yield the

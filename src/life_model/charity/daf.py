@@ -98,6 +98,17 @@ class DonorAdvisedFund(Investment):
         self.balance -= actual_withdrawal
         return actual_withdrawal
 
+    def year_so_far(self) -> dict:
+        """What was contributed this year, in the donor's currency."""
+        given = self.contributions_by_currency.items()
+        contributed = sum(self._converted(amount, currency, self.person.currency) for currency, amount in given)
+        return {"contributed": contributed} if contributed else {}
+
+    def resume_year(self, figures) -> None:
+        contributed = figures.get("contributed", 0.0)
+        self.stat_contributions_this_year = contributed
+        self.contributions_by_currency = {self.person.currency: contributed} if contributed else {}
+
     #: The fund's money has been given to the sponsoring charity: it is not the household's.
     IN_NET_WORTH = False
 

@@ -179,8 +179,12 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   off), if the spouse who died had a `social_security` entry; the survivor needs none.
 - Years are inclusive: a run covers `start_year` (from `meta.start`'s month, default January)
   through `end_year`'s December, `end_year - start_year + 1` reporting years. Output rows describe
-  the year's flows and its year-end balances.
-- Money is never negative in a spec: a debt is a positive `balance`. In outputs, `Debt` and
+  the year's flows and its year-end balances. A run that starts after January has a part first year: its return is that
+  of the months simulated. With `year_to_date` blocks, which say what happened in the months before (on the people, and on
+  their jobs, accounts, loans, homes and policies), the first year is a whole one: its return, its limits and what is paid
+  once a year count those months.
+- Money is not negative in a spec, a debt being a positive `balance`, but for a loss or a deduction of the months before a
+  start (`net_profit` and `income` in a `year_to_date`). In outputs, `Debt` and
   `Mortgage Principal` are positive amounts owed and `Net Worth` is assets minus liabilities.
 
 ## Filing and residence

@@ -60,6 +60,8 @@ KNOWN_CYCLES = frozenset(
         ("life_model.countries.us.reconcile.actuals", "life_model.spec.schema"),
         ("life_model.countries.us.spec", "life_model.spec"),
         ("life_model.countries.us.spec", "life_model.spec.schema"),
+        ("life_model.countries.us.spec_models", "life_model.spec"),
+        ("life_model.countries.us.spec_models", "life_model.spec.schema"),
         ("life_model.countries.us.tax_system", "life_model.countries.us"),
         ("life_model.people.country_profile", "life_model.countries"),
         ("life_model.spec.actuals", "life_model.spec.schema"),
@@ -70,6 +72,8 @@ KNOWN_CYCLES = frozenset(
         ("life_model.spec.residence", "life_model.spec"),
         ("life_model.spec.schema", "life_model.spec"),
         ("life_model.spec.validate", "life_model.spec"),
+        ("life_model.spec.validate_year", "life_model.spec"),
+        ("life_model.spec.year_to_date", "life_model.spec.schema"),
     }
 )
 

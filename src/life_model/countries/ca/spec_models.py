@@ -40,10 +40,18 @@ class CASpecModels(NamedTuple):
     DesignatedYears: Any
     LastOwnHome: Any
     CanadaHousehold: Any
+    CanadaMarriage: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
     CanadaBrokerage: Any
+    CanadaBenefits: Any
+    CanadaPaidAtOnce: Any
+    CanadaCarryover: Any
+    CanadaLoss: Any
+    CanadaPay: Any
+    CanadaGain: Any
+    CanadaYearToDate: Any
     ConvertRrspToRrifEvent: Any
     HbpWithdrawalEvent: Any
     FhsaWithdrawalEvent: Any
@@ -198,7 +206,9 @@ def models() -> CASpecModels:
 
     class EarlierReturn(s.SpecModel):
         """What the benefits of the run's first months are figured on, of a person's return from before it (features ccb,
-        gst_credit and trillium), in CAD."""
+        gst_credit and trillium), in CAD. The last three fields are for the taxes paid during a year."""
+
+        _OMIT_WHEN_NONE = ("housing_with", "net_income_before_repayment", "net_tax_owing", "cpp_payable")
 
         person: s.Identifier = s.spec_field(description="Whose return it is.")
         year: int = s.spec_field(
@@ -216,6 +226,68 @@ def models() -> CASpecModels:
         )
         property_tax_annual: s.NonNegativeMoney = s.spec_field(
             0, description="Property tax paid in the year for the home in Ontario, the same way.", unit="money/year"
+        )
+        housing_with: s.Identifier | None = s.spec_field(
+            None,
+            description="The spouse whose entry of the year has the rent and property tax, when they were the couple's: they then "
+            "also count for this person if they are the one who survives.",
+        )
+        net_income_before_repayment: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Net income before adjustments, line 23400, for somebody paid Old Age Security: the recovery tax "
+            "withheld from its payments goes by it. Unset: nothing is withheld for it.",
+            unit="money",
+        )
+        net_tax_owing: float | None = s.spec_field(
+            None,
+            description="Net tax owing: the federal and Ontario tax less the tax withheld (the CRA's instalment calculation). "
+            "Instalments are due when it is above the threshold in either of the last two years. Unset: none are.",
+            unit="money",
+        )
+        cpp_payable: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="CPP contributions payable on business income, line 42100, which the instalments have besides.",
+            unit="money",
+        )
+
+    class CanadaBenefits(s.SpecModel):
+        """The payments of one benefit still to come to one person, in CAD, as its notice lists them."""
+
+        person: s.Identifier = s.spec_field(description="Who is paid.")
+        benefit: Literal["ccb", "ontario_child_benefit", "gst_credit", "trillium"] = s.spec_field(
+            description="The Canada Child Benefit, the Ontario Child Benefit, the GST/HST credit or the Ontario Trillium Benefit."
+        )
+        payments: dict[s.YearMonth, s.NonNegativeMoney] = s.spec_field(
+            description="Each payment, by its month.", unit="money"
+        )
+
+    class CanadaPaidAtOnce(s.SpecModel):
+        """A small benefit that is one payment for the rest of a benefit year, in CAD. When the family changes, what it had for the
+        months to come is taken off the new amounts."""
+
+        person: s.Identifier = s.spec_field(description="Who is paid.")
+        benefit: Literal["ccb", "ontario_child_benefit", "gst_credit", "trillium"] = s.spec_field(
+            description="The benefit, as in benefits."
+        )
+        tax_year: s.Year = s.spec_field(description="The year of the return that set it.", unit="year")
+        months: dict[s.YearMonth, s.NonNegativeMoney] = s.spec_field(
+            description="What the payment, made in the first of the months, has for each of them.", unit="money"
+        )
+
+    class CanadaCarryover(s.SpecModel):
+        """What a person's returns from before the run leave for later ones, in CAD (feature federal_tax)."""
+
+        _OMIT_WHEN_NONE = ("capital_losses", "gifts", "minimum_tax")
+
+        person: s.Identifier = s.spec_field(description="Whose returns they are.")
+        capital_losses: s.NonNegativeMoney | None = s.spec_field(
+            None, description="Capital losses not used yet, in full (before the inclusion rate).", unit="money"
+        )
+        gifts: dict[s.Year, s.NonNegativeMoney] | None = s.spec_field(
+            None, description="Charitable gifts not claimed yet, by the year given.", unit="money"
+        )
+        minimum_tax: dict[s.Year, s.NonNegativeMoney] | None = s.spec_field(
+            None, description="Minimum tax not recovered yet, by the year paid.", unit="money"
         )
 
     class DesignatedYears(s.SpecModel):
@@ -238,7 +310,7 @@ def models() -> CASpecModels:
     class CanadaHousehold(s.SpecModel):
         """Canadian fields of the household (canada, at the top level)."""
 
-        _OMIT_WHEN_NONE = ("designated_years", "last_lived_in_own_home")
+        _OMIT_WHEN_NONE = ("designated_years", "last_lived_in_own_home", "benefits", "paid_at_once", "carryovers")
 
         earlier_returns: list[EarlierReturn] = s.spec_field(
             default_factory=list,
@@ -256,6 +328,28 @@ def models() -> CASpecModels:
             description="The last year each person lived in a home they owned that was sold before the run. Read by the tests of a "
             "first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the "
             "person's and their spouse's. Unset: none.",
+        )
+        benefits: list[CanadaBenefits] | None = s.spec_field(
+            None,
+            description="The benefit payments still to come on returns from before the run, in place of those figured from "
+            "earlier_returns (which a later change of the family still reads). Unset: they are figured.",
+        )
+        paid_at_once: list[CanadaPaidAtOnce] | None = s.spec_field(
+            None,
+            description="Beside benefits: the small ones that are one payment for several months, made or to come.",
+        )
+        carryovers: list[CanadaCarryover] | None = s.spec_field(
+            None, description="Capital losses, gifts and minimum tax carried to the run's first year. Unset: none."
+        )
+
+    class CanadaMarriage(s.SpecModel):
+        """What Canada reads of the date of a marriage from before the run (relationships.marriages[].canada)."""
+
+        apart_before: bool = s.spec_field(
+            False,
+            description="The two count apart in the time before the wedding (year and month): each has a principal residence of "
+            "their own for the years before, and a marriage in the first year gives a pension the spouse's income splitting for "
+            "its months only. Otherwise they are taken to have been a couple all along.",
         )
 
     class CanadaHomePurchase(s.SpecModel):
@@ -287,6 +381,8 @@ def models() -> CASpecModels:
         each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the
         FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and taken_over_birth_year on the rrif it
         is about. The account is one held at the start of the run, not one an add_account event opens. A household saved during a run has them."""
+
+        _OMIT_WHEN_NONE = ("spouse_contributions", "recent_contributions")
 
         opened: s.Year | None = s.spec_field(
             None,
@@ -366,9 +462,34 @@ def models() -> CASpecModels:
             "own. Read by the rrif feature.",
             unit="year",
         )
+        spouse_contributions: dict[s.Year, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="What the owner's spouse put into this spousal plan (or the plans it was made of) in the run's first year "
+            "so far and in each of the two before, less what a withdrawal has made the spouse report since: a withdrawal within "
+            "two years of it is the spouse's income (Form T2205). Read by the rrsp feature.",
+            unit="money",
+        )
+        recent_contributions: dict[s.YearMonth, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="For an RRSP, in a year under way at the start: the contributions of the last three months, by the month "
+            "that began next. A withdrawal under the Home Buyers' Plan within 89 days keeps them from being deducted. Read by the "
+            "hbp feature.",
+            unit="money",
+        )
+
+    class CanadaLoss(s.SpecModel):
+        """A sale at a loss in the month before the start: buying the same security again denies it (a superficial loss)."""
+
+        month: s.YearMonth = s.spec_field(description="The month of the sale.")
+        sold: s.NonNegativeMoney = s.spec_field(
+            description="What was sold and not bought again yet, at its price, in CAD.", unit="money"
+        )
+        loss: s.NonNegativeMoney = s.spec_field(description="The loss on that, in CAD.", unit="money")
 
     class CanadaBrokerage(s.SpecModel):
         """Canadian fields of a brokerage account (accounts[].canada). A household saved during a run has them."""
+
+        _OMIT_WHEN_NONE = ("recent_purchases", "recent_losses")
 
         adjusted_cost_base: s.NonNegativeMoney | None = s.spec_field(
             None,
@@ -378,6 +499,171 @@ def models() -> CASpecModels:
             "exchange rate of the month it was acquired, or of the run's first month for one from before it. Read by the "
             "non_registered_acb feature.",
             unit="money",
+        )
+        recent_purchases: dict[s.YearMonth, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="What was bought of the security in the month before the start, in CAD: a sale at a loss in the first "
+            "month is a superficial loss for that part.",
+            unit="money",
+        )
+        recent_losses: list[CanadaLoss] | None = s.spec_field(
+            None, description="The sales at a loss in the month before the start, for a purchase in the first month."
+        )
+
+    class CanadaPay(s.SpecModel):
+        """What an employer in Canada has paid a person this year and withheld for CPP and EI, in CAD (the year-to-date column
+        of the last pay stub)."""
+
+        _OMIT_WHEN_NONE = ("wages", "cpp", "cpp_wages", "cpp2", "cpp2_wages", "ei", "ei_wages")
+
+        employer: str = s.spec_field(description="The employer (jobs[].company).")
+        wages: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="The pay that contributions are figured on, by month. Unset: that of the person's jobs there "
+            "(jobs[].year_to_date); needed for a job that has ended.",
+            unit="money",
+        )
+        cpp: s.NonNegativeMoney | None = s.spec_field(None, description="CPP contributions withheld.", unit="money")
+        cpp_wages: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The pay they are the rate of: above the exemption, up to the maximum. Unset: what was withheld, over the year's rate.",
+            unit="money",
+        )
+        cpp2: s.NonNegativeMoney | None = s.spec_field(None, description="CPP2 contributions withheld.", unit="money")
+        cpp2_wages: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The pay above the first maximum that they are the rate of. Unset: what was withheld, over the year's rate.",
+            unit="money",
+        )
+        ei: s.NonNegativeMoney | None = s.spec_field(None, description="EI premiums withheld.", unit="money")
+        ei_wages: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The pay they are the rate of, up to the maximum. Unset: what was withheld, over the year's rate.",
+            unit="money",
+        )
+
+    class CanadaGain(s.SpecModel):
+        """A capital gain or loss of the year so far on holdings outside registered plans."""
+
+        _OMIT_WHEN_NONE = ("country",)
+
+        month: Annotated[int, Field(ge=1, le=12)] = s.spec_field(description="The month of the sale.", unit="month")
+        amount: float = s.spec_field(description="The gain, or a loss below zero, in CAD.", unit="money")
+        country: str | None = s.spec_field(None, description="The country it arises in, when it has one.")
+
+    class CanadaYearToDate(s.SpecModel):
+        """What the Canadian return and benefits of a year under way have of its months before the start, in CAD
+        (people[].year_to_date.canada)."""
+
+        _OMIT_WHEN_NONE = (
+            "income_tax_withheld",
+            "instalments",
+            "pay",
+            "pensionable_earnings",
+            "lump_sums",
+            "capital_gains",
+            "rent_paid",
+            "property_tax_paid",
+            "rrsp_contributed",
+            "rrsp_contributed_own",
+            "rrsp_deduction_limit",
+            "fhsa_contributed",
+            "fhsa_transferred",
+            "hbp_not_deductible",
+            "hbp_not_deductible_from",
+            "hbp_not_deductible_in_spouses",
+            "hbp_taken_over",
+            "child_care_paid",
+            "children_left",
+        )
+
+        income_tax_withheld: s.NonNegativeMoney | None = s.spec_field(
+            None, description="Income tax withheld from pay, pensions and withdrawals so far.", unit="money"
+        )
+        instalments: s.NonNegativeMoney | None = s.spec_field(
+            None, description="Tax paid in instalments for the year so far.", unit="money"
+        )
+        pay: list[CanadaPay] | None = s.spec_field(None, description="Pay and contributions, by employer.")
+        pensionable_earnings: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Earnings of the year so far for the Canada Pension Plan, where a year of earnings_history does not say "
+            "it: somebody who works while the pension is paid gets a post-retirement benefit for them next January. Unset: the "
+            "person's wages and business profit of the year so far.",
+            unit="money",
+        )
+        lump_sums: dict[s.Identifier, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="Lump sums paid by a pension so far, by the id of its account: the rate withheld from the next one goes "
+            "by them together.",
+            unit="money",
+        )
+        capital_gains: list[CanadaGain] | None = s.spec_field(
+            None, description="Capital gains and losses on holdings outside registered plans."
+        )
+        rent_paid: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Rent paid so far, for the Ontario Trillium Benefit. Unset: that of the rentals the person has, for each "
+            "month.",
+            unit="money",
+        )
+        property_tax_paid: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Property tax paid so far, for the same benefit. Unset: that of the homes the person has "
+            "(housing[].year_to_date).",
+            unit="money",
+        )
+        rrsp_contributed: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="RRSP contributions of the year by the end of each month that had one: the person's, a spouse's plan "
+            "included.",
+            unit="money",
+        )
+        rrsp_contributed_own: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] | None = s.spec_field(
+            None, description="The part of them in the person's own plans. Unset: all of it.", unit="money"
+        )
+        rrsp_deduction_limit: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="For somebody who died this year (relationships.final_returns): their RRSP deduction limit of the year, "
+            "from the notice of assessment. A living person's is the opening_room of an RRSP.",
+            unit="money",
+        )
+        fhsa_contributed: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="Deductible FHSA contributions so far. Unset: what the person's FHSAs took in (accounts[].year_to_date), "
+            "less fhsa_transferred.",
+            unit="money",
+        )
+        fhsa_transferred: s.NonNegativeMoney | None = s.spec_field(
+            None, description="Transferred from an RRSP to an FHSA so far.", unit="money"
+        )
+        hbp_not_deductible: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="RRSP contributions of the year that a withdrawal under the Home Buyers' Plan within 89 days keeps from "
+            "being deducted.",
+            unit="money",
+        )
+        hbp_not_deductible_from: Annotated[int, Field(ge=1, le=12)] | None = s.spec_field(
+            None, description="The month of the first of them.", unit="month"
+        )
+        hbp_not_deductible_in_spouses: s.NonNegativeMoney | None = s.spec_field(
+            None, description="The part of them made to a spouse's plan.", unit="money"
+        )
+        hbp_taken_over: s.NonNegativeMoney | None = s.spec_field(
+            None,
+            description="The part of the Home Buyers' Plan balance taken over from a spouse who died this year: no share of it "
+            "is due until the next.",
+            unit="money",
+        )
+        child_care_paid: dict[str, s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="For somebody who died this year (relationships.final_returns): what the household had paid by then for the "
+            "care of each child, by the child's name, in the currency of the child's parent.",
+            unit="money",
+        )
+        children_left: list[str] | None = s.spec_field(
+            None,
+            description="For somebody who died this year without a spouse: the names of their children, who are on their last "
+            "return, not on the heir's.",
         )
 
     class ConvertRrspToRrifEvent(s.EventBase):
@@ -440,10 +726,18 @@ def models() -> CASpecModels:
         DesignatedYears,
         LastOwnHome,
         CanadaHousehold,
+        CanadaMarriage,
         CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,
         CanadaBrokerage,
+        CanadaBenefits,
+        CanadaPaidAtOnce,
+        CanadaCarryover,
+        CanadaLoss,
+        CanadaPay,
+        CanadaGain,
+        CanadaYearToDate,
         ConvertRrspToRrifEvent,
         HbpWithdrawalEvent,
         FhsaWithdrawalEvent,

@@ -43,10 +43,11 @@ class TestBridgeFundedPayoff(unittest.TestCase):
         for run in (built, reloaded):
             run.model.step()
             self.assertEqual(run.items["line"].balance, 0)
-            # A resumed run opens with January's interest as a liability and charges only February's.
+            # A resumed run knows January's interest, opens with it as a liability and charges only February's.
             line = run.items["line"]
-            self.assertAlmostEqual(line.interest_paid_this_year, 60.98 if run is built else 30.49, places=2)
-            self.assertEqual(line.interest_paid_this_year, booked_bridge_interest(run.model, 2026))
+            self.assertAlmostEqual(line.interest_paid_this_year, 60.98, places=2)
+            booked = booked_bridge_interest(run.model, 2026)
+            self.assertAlmostEqual(booked, 60.98 if run is built else 30.49, places=2)
             self.assertAlmostEqual(run.items["cash"].balance, 16439.02, places=2)
             assert_conservation(run.model, monthly=True)
         self.assertEqual(qualified_residence_interest(built.items["line"].person), 500)

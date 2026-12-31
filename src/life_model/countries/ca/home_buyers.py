@@ -47,30 +47,37 @@ def _owned(member: Any, month: int) -> list[Owned]:
 
 
 def bought_first_home(member: Any, year: int, years: int) -> bool:
-    """Whether ``member`` can claim the amount for a home bought in ``year`` of the run. ``years`` is how many calendar years
-    before it the test of a first-time buyer goes back."""
+    """Whether ``member`` can claim the amount for a home bought in ``year`` of the run, or in the months before the run of a year
+    it goes on with. ``years`` is how many calendar years before it the test of a first-time buyer goes back."""
     from ...ledger import account_label
     from ...model import EventKind
 
     couple = _couple(member)
     buyers = {who.unique_id for who in couple}
     last = 12 if member.death_period is None or member.death_period[0] != year else member.death_period[1]
-    purchases = []
+    homes = {account_label(home): home for who in couple for home in _homes(who)}
+    model = member.model
+    purchases = [
+        (label, home.purchase_period[1])
+        for label, home in homes.items()
+        if model.year_in_progress and home.purchase_period is not None and home.purchase_period[0] == year
+        if year == model.start_year and home.purchase_period[1] < model.start_month
+    ]
     for event in reversed(member.model.event_log.list):
         if event.year < year:
             break
         in_time = event.year == year and event.month <= last
         if event.kind == EventKind.HOME_BOUGHT and in_time and event.person_id in buyers:
-            purchases.append(event)
+            purchases.append((event.account, event.month))
     if not purchases:
         return False
-    in_canada = {account_label(home) for who in couple for home in _homes(who) if home.jurisdiction.country == "CA"}
+    in_canada = {label for label, home in homes.items() if home.jurisdiction.country == "CA"}
     first = month_number(year - years, 1)
 
     def is_first(month: int) -> bool:
         return not any(home.overlaps(first, month - 1) for home in _owned(member, month))
 
-    return any(event.account in in_canada and is_first(month_number(year, event.month)) for event in purchases)
+    return any(label in in_canada and is_first(month_number(year, month)) for label, month in purchases)
 
 
 def share(amounts: "tuple[float, float]", useful: "tuple[float, float]", first: int) -> tuple[float, float]:

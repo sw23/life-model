@@ -24,6 +24,8 @@ __all__ = ["ZZGroupPlan"]
 class ZZGroupPlan(EmployerPlan):
     """A ZZ group plan on a ``zz_rsp`` (see the module docstring): items ``zz_employee`` and ``zz_employer``."""
 
+    ITEMS = ("zz_employee", "zz_employer")
+
     def __init__(self, account: Any, *, employee_pct: float, employer_pct: float = 0.0):
         if account.kind.code != "zz_rsp":
             raise ValueError(f"a ZZ group plan contributes to a zz_rsp, not a {account.kind.code}")

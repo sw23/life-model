@@ -244,7 +244,8 @@ class TestTheBlock(unittest.TestCase):
         )
 
     def test_saved_part_way_through_a_year(self):
-        # 5,000 of 8,000 went in by June: 3,000 of room is left, and the 5,000 is still to be deducted.
+        # 5,000 of 8,000 went in by June: 3,000 of room is left, and the 5,000 is still to be deducted. The block is as the
+        # year began, and the 5,000 is in the year so far.
         model = build(yaml.safe_dump(saver(FHSA, end=2027)), seed=1)
         give(5000)(model)
         for _ in range(6):
@@ -253,7 +254,8 @@ class TestTheBlock(unittest.TestCase):
         self.assertEqual(errors, [])
         (fhsa,) = [one for one in spec.people[0].accounts if one.id == "fhsa"]
         said = (fhsa.opening_room, fhsa.canada.opened, fhsa.canada.contributed, fhsa.canada.undeducted)
-        self.assertEqual(said, (3000, 2026, 5000, 5000))
+        self.assertEqual(said, (8000, 2026, 0, 0))
+        self.assertEqual(fhsa.year_to_date.contributed, 5000)
         found = run_on(build(spec, seed=1), 2026, 2027, {})
         self.assertEqual([one["pat"]["T1:20805"] for one in found.values()], [5000, 0])
 

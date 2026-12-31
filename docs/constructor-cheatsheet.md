@@ -68,6 +68,7 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | Job401k (`kind: 401k`) | `Job401kAccount` | — | `pretax_balance=0.0`, `roth_balance=0.0`, `pretax_contrib_pct=0.0`, `roth_contrib_pct=0.0`, `growth_pct='economy'`, `bonus_is_plan_pay=False`, `match_vesting_years=0`, `after_tax_contrib_pct=0.0`, `in_plan_roth_conversion=False` |
 | TraditionalIRA (`kind: traditional_ira`) | `TraditionalIRA` | — | `balance=0.0`, `growth_pct='economy'` |
 | RothIRA (`kind: roth_ira`) | `RothIRA` | — | `balance=0.0`, `growth_pct='economy'` |
+| RothConversionLot | `ConversionLot` | `year`, `amount` | — |
 | HealthSavingsAccount (`kind: hsa`) | `HealthSavingsAccount` | — | `coverage='individual'`, `balance=0.0`, `growth_pct='economy'` |
 | Plan529 (`kind: 529`) | `Plan529` | — | `balance=0.0`, `plan_state='NY'`, `growth_pct='economy'` |
 | InheritedPretaxAccount (`kind: inherited_pretax`) | `InheritedPretaxAccount` | `balance`, `decedent_name` | `years=10`, `growth_pct='economy'` |
@@ -91,9 +92,11 @@ Each spec entry, the core class the builder constructs, the fields you must give
 | HealthInsurance (`kind: health`) | `Insurance + HealthCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | Marketplace | `MarketplaceCoverage` | `slcsp_monthly` | — |
 | DisabilityInsurance (`kind: disability`) | `Insurance + DisabilityCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `premiums_pretax=False` |
+| DisabilityClaim | `DisabilityCoverage.claim` | `benefit_monthly`, `paid_from` | — |
 | LongTermCareInsurance (`kind: ltc`) | `Insurance + LongTermCareCoverage` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0`, `elimination_months=3`, `benefit_growth_pct=0.0`, `waive_premium_in_claim=True` |
 | GeneralInsurance (`kind: umbrella`) | `Insurance` | `premium_annual`, `coverage_amount` | `company='Insurer'`, `deductible=0.0` |
 | SocialSecurity | `SocialSecurity` | `program` | `spousal_benefit=False`, `fra_from_birth_year=False`, `earnings_test=True` |
+| CareNeed | `LongTermCare` | — | `months_left=0`, `months_so_far=0` |
 | Donation (`kind: donation`) | `Donation` | `charity`, `amount_annual` | `donation_type='cash'`, `qualified_charity=True`, `frequency_years=1` |
 | Child | `Child` | `name`, `birth_year` | `care_expenses_annual=0.0`, `interest_annual=0.0`, `dividends_annual=0.0` |
 | Dependent | `Dependent` | `name` | `relationship='parent'`, `gross_income_annual=0.0`, `support_annual=0.0`, `lives_with=False` |
@@ -124,7 +127,7 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `Job401kAccount` (life_model.countries.us.agents.job401k) | `job` | — | `job=None`, `*owner=None`, `*pretax_balance=0`, `*roth_balance=0`, `*after_tax_balance=0`, `*pretax_contrib_pct=0`, `*roth_contrib_pct=0`, `*after_tax_contrib_pct=0`, `*growth_pct=None`, `*company_match_percent=0`, `*match_tiers=None`, `*bonus_is_plan_pay=False`, `*match_vesting_years=0`, `*match_true_up=True`, `*roth_basis=None`, `*after_tax_basis=None`, `*in_plan_roth_conversion=False`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `BrokerageAccount` (life_model.account.brokerage) | `owner` | `owner` | `*company='Brokerage'`, `*balance=0`, `*lots=None`, `*growth_pct=None`, `*dividend_yield_pct=None`, `*reinvest_dividends=True`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*joint_owner=None`, `*jurisdiction=None`, `*currency=None`, `*security=None`, `*community_property=None` |
 | `TraditionalIRA` (life_model.countries.us.agents.traditional_ira) | `owner` | `owner` | `*balance=0`, `*growth_pct=None`, `*contribution_limit_annual=None`, `*nondeductible_basis=0.0`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
-| `RothIRA` (life_model.countries.us.agents.roth_ira) | `owner` | `owner` | `*balance=0`, `*growth_pct=None`, `*contribution_limit_annual=None`, `*contribution_basis=None`, `*conversion_basis=0.0`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
+| `RothIRA` (life_model.countries.us.agents.roth_ira) | `owner` | `owner` | `*balance=0`, `*growth_pct=None`, `*contribution_limit_annual=None`, `*contribution_basis=None`, `*conversion_basis=0.0`, `*recent_conversions=()`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `HealthSavingsAccount` (life_model.countries.us.agents.hsa) | `owner` | `owner` | `*hsa_type=HSAType.INDIVIDUAL`, `*balance=0`, `*contribution_limit_annual=None`, `*employer_contribution_annual=None`, `*growth_pct=None`, `*basis=None`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None`, `*hdhp_start=None`, `*hdhp_end=None` |
 | `Plan529` (life_model.countries.us.agents.plan529) | `owner` | `owner` | `*beneficiary=None`, `*balance=0`, `*state='NY'`, `*growth_pct=None`, `*contribution_limit_annual=None`, `*lifetime_contribution_limit=None`, `*basis=None`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
 | `InheritedPretaxAccount` (life_model.countries.us.agents.inherited) | `beneficiary` | `beneficiary`, `balance`, `decedent_name` | `years=10`, `*basis=0.0`, `*first_year=None`, `*growth_pct=None`, `*allocation=None`, `*expense_ratio_pct=0.0`, `*jurisdiction=None`, `*currency=None` |
@@ -146,7 +149,7 @@ The owner argument links the object to its owner (a `Person`, a `Job`, or the `m
 | `HealthCoverage` (life_model.insurance.coverage) |  | — | `*oop_max_annual=None`, `*coinsurance_pct=None`, `*marketplace=None` |
 | `DisabilityCoverage` (life_model.insurance.coverage) |  | — | `*benefit_pct=None`, `*benefit_max_monthly=None`, `*elimination_months=3`, `*benefit_end_age=None`, `*premiums_pretax=False` |
 | `LongTermCareCoverage` (life_model.insurance.coverage) |  | — | `*elimination_months=3`, `*benefit_growth_pct=0.0`, `*lifetime_benefit_max=None`, `*waive_premium_in_claim=True` |
-| `SocialSecurity` (life_model.countries.us.agents.social_security) | `owner` | `owner` | `claim_age=None`, `earnings_history=None`, `*pia_override_monthly=None`, `*fra_from_birth_year=False`, `*spousal_benefit=False`, `*earnings_test=False`, `*survivor_claim_age=None` |
+| `SocialSecurity` (life_model.countries.us.agents.social_security) | `owner` | `owner` | `claim_age=None`, `earnings_history=None`, `*pia_override_monthly=None`, `*fra_from_birth_year=False`, `*spousal_benefit=False`, `*earnings_test=False`, `*survivor_claim_age=None`, `*statement_year=None` |
 | `Donation` (life_model.charity.donation) | `person` | `person`, `charity_name`, `annual_amount` | `donation_type=DonationType.CASH`, `qualified_charity=True`, `frequency_years=1`, `start_year=None`, `end_year=None` |
 | `ContributionPlan` (life_model.policies) |  | `account` | `*amount_annual=None`, `*pct_of_pay=None`, `*source='bank'`, `*months=12`, `*bucket=None`, `*start=None`, `*end=None` |
 | `SavingsPolicy` (life_model.policies) |  | `*cash_floor` | `*sweep_to=None`, `*source_bank=None`, `*start_year=None`, `*end_year=None` |

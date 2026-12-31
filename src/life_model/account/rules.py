@@ -38,9 +38,9 @@ their rules (:mod:`life_model.countries.us.accounts`).
 This module is neutral: it reaches a country only through the registry (:func:`account_kinds`).
 """
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, ClassVar, Protocol, runtime_checkable
 
 __all__ = [
     "ELIGIBLE",
@@ -196,6 +196,32 @@ class RoomState:
             if earlier in self.excess_after:
                 return self.excess_after[earlier]
         return self.excess_carried
+
+    #: The figures of :meth:`so_far` and :meth:`resume`.
+    FIGURES: ClassVar[frozenset[str]] = frozenset({"room_contributed", "room_withdrawn", "room_excess"})
+
+    def so_far(self, month: int) -> dict[str, Any]:
+        """What the year has used of the room before ``month``, those figures that are not empty."""
+        excess = {earlier: self.highest_excess(earlier) for earlier in range(1, month)}
+        figures = {
+            "room_contributed": self.contributed,
+            "room_withdrawn": self.withdrawn,
+            "room_excess": {when: amount for when, amount in excess.items() if amount > 0},
+        }
+        return {name: value for name, value in figures.items() if value}
+
+    def resume(
+        self,
+        *,
+        room_contributed: float = 0.0,
+        room_withdrawn: float = 0.0,
+        room_excess: "Mapping[int, float] | None" = None,
+    ) -> None:
+        """Go on with the year from :meth:`so_far`'s figures."""
+        self.contributed, self.withdrawn = room_contributed, room_withdrawn
+        self.lifetime += room_contributed
+        self.excess_by_month = dict(room_excess or {})
+        self.excess_after = dict(self.excess_by_month)
 
 
 @runtime_checkable
@@ -646,6 +672,18 @@ class KindedAccount:
         if self.kind is not None:
             self.model.registries.accounts_by_kind.register(self)  # type: ignore[attr-defined]
 
+    def minimum_base(self) -> float:
+        """What the kind's required minimum withdrawal applies to, now."""
+        return self.balance  # type: ignore[attr-defined]
+
+    def withdrawn_so_far(self) -> float:
+        """What was withdrawn from the account this year as far as counts toward its minimum."""
+        return 0.0
+
+    def contributed_so_far(self) -> float:
+        """What went into the account this year."""
+        return getattr(self, "contributions_ytd", 0.0)
+
     def shares_room_with(self, other: Any) -> bool:
         """Whether what ``other`` takes uses this account's contribution room: the owner's accounts under one room key do."""
         kind, theirs = self.kind, getattr(other, "kind", None)
@@ -754,6 +792,13 @@ def find_kind(code: str) -> AccountKind | None:
             if kind.code == code:
                 return kind
     return None
+
+
+def contributed_to_room(person: Any, kind: AccountKind) -> float:
+    """What the accounts of ``person`` that share the room of ``kind`` took in this year."""
+    held = person.model.registries.registered_accounts.get_items(person)
+    key = (kind.country, kind.room_key())
+    return sum(one.contributions_ytd for one in held if (one.kind.country, one.kind.room_key()) == key)
 
 
 def track_excess(room: Any, state: RoomState, person: Any, year: int, month: int) -> None:

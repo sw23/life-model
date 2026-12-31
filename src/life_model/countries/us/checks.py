@@ -43,6 +43,7 @@ WARNING_CODES = (
     "actuals_line_table",
     "actuals_outside_run",
     "child_files_own_return",
+    "contributed_over_limit",
     "deprecated_match",
     "election_after_revocation",
     "election_without_marriage",
@@ -51,6 +52,7 @@ WARNING_CODES = (
     "fsa_over_limit",
     "fsa_without_care",
     "ira_without_compensation",
+    "january_estimate_after_january",
     "medicare_part_b_gap",
     "no_health_coverage",
     "no_spousal_benefit",
@@ -58,6 +60,7 @@ WARNING_CODES = (
     "ss_earnings_over_wage_base",
     "ss_estimate_assumes_work",
     "ss_fra_by_birth_year",
+    "withdrawal_without_income",
     "withholding_suggested",
 )
 
@@ -111,6 +114,14 @@ def check_states(checker: Any) -> None:
     for i, event in enumerate(checker.spec.events):
         if isinstance(event, s.MoveEvent) and event.country in (None, US):
             check(event.state, f"events[{i}].state")
+
+
+def check_run(checker: Any) -> None:
+    """The states named, and what the household says of the time before the start."""
+    from .validate_year import check_before_the_start
+
+    check_states(checker)
+    check_before_the_start(checker)
 
 
 # --- person:retirement_age -----------------------------------------------------------------------
@@ -473,6 +484,13 @@ def check_benefits(checker: Any, index: int, p: Any, path: str) -> None:
             f"remove the years before {FIRST_EARNINGS_YEAR}; with an SSA statement, also give "
             "pia_override_monthly (the statement's benefit), which counts the earlier earnings.",
             "ss_earnings_before_1978",
+        )
+    if ss.statement_year is not None and ss.statement_year > checker.start:
+        checker.error(
+            f"{ss_path}.statement_year",
+            f"the statement of {ss.statement_year} is from after the start of the run ({checker.start}).",
+            "give the year the statement was made, or leave it out for one of the start year.",
+            "statement_after_start",
         )
     over = []
     for year, amount in (ss.earnings_history or {}).items():
@@ -867,7 +885,7 @@ def check_model_job(model: Any, job: Any, path: str, add: Any) -> None:
 
 #: The U.S. checks by check point (``SpecFragment.check_points``).
 CHECK_POINTS = {
-    "run:countries": check_states,
+    "run:countries": check_run,
     "person:retirement_age": check_claim_age,
     "person:policies": check_policies,
     "person:pensions": check_pensions_and_benefits,

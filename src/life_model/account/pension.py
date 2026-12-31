@@ -284,20 +284,22 @@ class Pension(Benefit):
                 return job
         return None
 
+    def final_salary_with(self, history: "dict[int, float]", latest: float) -> float:
+        """The formula's salary for the covered pay ``history`` with ``latest`` as the last year's: the final average, or
+        the latest salary without ``final_average_years``."""
+        return self._final_average(history, self.final_average_years) if self.final_average_years else latest
+
     def accrue_service(self) -> None:
         """Credit this year's service if the sponsoring job paid the participant this year."""
         if not self.accrues_service:
             return
         job = self.sponsoring_job()
-        if job is None or getattr(job, "_booked_year", None) != self.model.year:
+        if job is None or job.last_paid_year != self.model.year:
             return
         self.years_of_service += 1
         self.salary_history[self.model.year] = job.salary.base
         if self.benefit_multiplier is not None:
-            if self.final_average_years:
-                self.final_salary = self._final_average(self.salary_history, self.final_average_years)
-            else:
-                self.final_salary = job.salary.base
+            self.final_salary = self.final_salary_with(self.salary_history, job.salary.base)
             self.benefit_amount = self.years_of_service * (self.benefit_multiplier / 100) * self.final_salary
 
     # --- commencement: reductions, the Simplified Method, a lump sum ---

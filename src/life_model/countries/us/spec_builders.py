@@ -18,12 +18,16 @@
   * ``healthcare``: Medicare (``healthcare.medicare``);
   * ``public_pensions``: Social Security (its ``public_pensions`` entry), claimed at the age a ``claim_social_security`` event
     (or ``claim_public_pension`` of ``social_security``) gives, else at its ``claim_age``;
-  * ``policies``: the standing Roth conversion (``roth_conversion``);
+  * ``policies``: the standing Roth conversion (``roth_conversion``) and the person's ``tax_history``;
+  * ``year_to_date``: the taxes paid so far in a first year under way, and what counts toward its limits
+    (:mod:`~life_model.countries.us.year_so_far`);
   * ``marriage``: the date of a marriage from before the run, for Social Security and the HSA limit.
 * **Events** (:data:`EVENT_BUILDERS`): ``convert_to_roth``, a Roth conversion in the event's year.
 """
 
 from typing import Any
+
+from .year_so_far import resume
 
 __all__ = [
     "ACCOUNT_BUILDERS",
@@ -50,7 +54,7 @@ def build_401k(context: Any) -> Any:
 
     account = context.account
     job = context.builder.job_agent(context.spec, account.job)
-    return Job401kAccount(
+    built = Job401kAccount(
         job,
         owner=context.person,
         pretax_balance=account.pretax_balance,
@@ -71,6 +75,8 @@ def build_401k(context: Any) -> Any:
         **context.investment,
         **context.situs(account),
     )
+    built.unvested_match = account.unvested_match or 0.0
+    return built
 
 
 def build_traditional_ira(context: Any) -> Any:
@@ -91,9 +97,13 @@ def build_traditional_ira(context: Any) -> Any:
 
 def build_roth_ira(context: Any) -> Any:
     """A Roth IRA (``kind: roth_ira``)."""
-    from .agents.roth_ira import RothIRA
+    from .agents.roth_ira import ConversionLot, RothIRA
 
     account = context.account
+    recent = [
+        ConversionLot(lot.amount, lot.year, lot.amount if lot.taxable is None else lot.taxable)
+        for lot in account.recent_conversions or ()
+    ]
     return RothIRA(
         context.person,
         balance=account.balance,
@@ -101,6 +111,7 @@ def build_roth_ira(context: Any) -> Any:
         contribution_limit_annual=account.contribution_limit_annual,
         contribution_basis=account.contribution_basis,
         conversion_basis=account.conversion_basis or 0.0,
+        recent_conversions=recent,
         **context.investment,
         **context.situs(account),
     )
@@ -206,6 +217,48 @@ def build_estimated_payments(context: Any) -> None:
         us_profile(context.person).estimated_payments = estimated_payments(paid)
 
 
+def build_tax_history(context: Any) -> None:
+    """What the person's earlier returns left (``tax_history``)."""
+    history = context.spec.tax_history
+    if history is None:
+        return
+    from ...tax_system import ReturnHousehold
+    from .profile import student_record, us_profile
+    from .tax.federal import FilingStatus
+
+    person, record = context.person, us_profile(context.person)
+    for filed in history.returns or ():
+        record.agi_history[filed.year] = filed.agi
+        if filed.tax is not None:
+            record.full_year_tax[filed.year] = filed.tax
+        if filed.filing_status is not None:
+            record.earlier_filing_status[filed.year] = FilingStatus[filed.filing_status.upper()]
+        if filed.retirement_distributions:
+            record.retirement_distribution_history[filed.year] = filed.retirement_distributions
+        if filed.filing_status == "married_filing_jointly":
+            # Filed with today's spouse, or with somebody who is no longer theirs.
+            filers = (person, context.builder.start_spouse(context.spec) or object())
+        else:
+            filers = (person,)
+        record.return_households[filed.year] = ReturnHousehold(filers, filed.dependents or 0)
+    record.paid_before_the_run = history.paid_during_year
+    record.capital_loss_carryforward = history.capital_loss or 0.0
+    record.net_operating_loss_carryforward = history.net_operating_loss or 0.0
+    record.qbi_loss_carryforward = history.qualified_business_loss or 0.0
+    record.amt_credit_carryforward = history.minimum_tax_credit or 0.0
+    gifts = history.charitable_gifts or ()
+    record.charitable_carryforwards = [(gift.year, gift.cash) for gift in gifts if gift.cash]
+    record.charitable_property_carryforwards = [(gift.year, gift.property) for gift in gifts if gift.property]
+    record.unrecovered_annuity_basis = dict(history.unrecovered_annuity_basis or {})
+    record.estate_exemption_used = history.estate_exemption_used or 0.0
+    record.last_excluded_home_sale = _period(history.last_excluded_home_sale)
+    if history.january_estimate:
+        record.estimated_q4 = (context.model.start_year - 1, history.january_estimate)
+    for child in person.children:
+        if child.name in (history.american_opportunity_years or {}):
+            student_record(child).aotc_years_claimed = history.american_opportunity_years[child.name]
+
+
 def job_arguments(context: Any) -> dict[str, Any]:
     """A W-2 job's payroll deductions and withholding (``jobs[].payroll``), when any is set."""
     from .payroll_deductions import PayrollDeductions
@@ -295,25 +348,78 @@ def build_social_security(builder: Any, person: Any, person_spec: Any, ss: Any, 
         history = synthetic_earnings(builder, person_spec, ss.assumed_career_start_age)
     else:
         history = sorted((ss.earnings_history or {}).items())
-    agent = SocialSecurity(
-        person,
-        claim_age=claim_age,
-        earnings_history=history,
-        pia_override_monthly=ss.pia_override_monthly,
-        fra_from_birth_year=ss.fra_from_birth_year,
-        spousal_benefit=ss.spousal_benefit,
-        earnings_test=ss.earnings_test,
-        survivor_claim_age=ss.survivor_claim_age,
-    )
+    agent = SocialSecurity(person, claim_age=claim_age, earnings_history=history, **benefit_terms(ss))
+    set_benefit_state(agent, ss)
     if ss.assumed_career_start_age is not None:
         # Provenance for the extractor: the record was synthesized, not entered.
         agent.spec_synthesized_history = (ss.assumed_career_start_age, len(history))
     return agent
 
 
+def benefit_terms(ss: Any) -> dict[str, Any]:
+    """The terms of the Social Security entry ``ss``, as the claim takes them."""
+    return {
+        "pia_override_monthly": ss.pia_override_monthly,
+        "fra_from_birth_year": ss.fra_from_birth_year,
+        "spousal_benefit": ss.spousal_benefit,
+        "earnings_test": ss.earnings_test,
+        "survivor_claim_age": ss.survivor_claim_age,
+        "statement_year": ss.statement_year,
+    }
+
+
+def set_benefit_state(claim: Any, ss: Any) -> None:
+    """What has happened to the benefit of ``claim`` by the start, from its entry ``ss``: a late start, and the earnings
+    test's months and withholding."""
+    claim.benefit_start = _period(ss.benefit_start)
+    claim.months_charged = _periods(ss.months_charged)
+    claim.spousal_months_charged = _periods(ss.spousal_months_charged)
+    claim.withholding_due = ss.withholding_due or 0.0
+    claim.grace_year = ss.grace_year
+
+
+def _period(month: "str | None") -> "tuple[int, int] | None":
+    """``YYYY-MM`` as ``(year, month)``."""
+    return None if month is None else (int(month[:4]), int(month[5:]))
+
+
+def _periods(months: "dict[int, list[int]] | None") -> "list[tuple[int, int]]":
+    """``{year: [month, ...]}`` as ``(year, month)`` pairs."""
+    return [(year, month) for year, listed in (months or {}).items() for month in listed]
+
+
+def build_survivor_benefits(context: Any) -> None:
+    """The widow(er)'s benefits of the person on the records of spouses who died before the run
+    (``relationships.widowed[].public_pensions``), with a claim to them alone for somebody without an entry of their own."""
+    from .agents.social_security import LateSpouse, LateSpouseClaim
+    from .social_security import US_SOCIAL_SECURITY
+
+    person = context.person
+    for late in context.builder.spec.relationships.widowed or ():
+        ss = next((entry for entry in late.public_pensions or () if entry.program == SOCIAL_SECURITY), None)
+        if late.person != context.spec.id or ss is None:
+            continue
+        spouse = LateSpouse(person, _period(late.birth), late.birth_day, (late.year, late.month or 1))
+        history = sorted((ss.earnings_history or {}).items())
+        deceased = LateSpouseClaim(spouse, ss.claim_age, earnings_history=history, **benefit_terms(ss))
+        set_benefit_state(deceased, ss)
+        claim = person.social_security or US_SOCIAL_SECURITY.survivor_claim(person, deceased)
+        claim.add_earlier_survivor_benefit(deceased, _period(late.remarried_until))
+        if late.us is not None:
+            claim.months_charged = _periods(late.us.months_charged)
+            claim.withholding_due = late.us.withholding_due or 0.0
+            claim.grace_year = late.us.grace_year
+
+
 def build_public_pensions(context: Any) -> None:
     """Social Security (the program's ``public_pensions`` entry), claimed at the build-time claim's age when there is one (which it
-    takes from ``context.claims``), else at the entry's ``claim_age``."""
+    takes from ``context.claims``), else at the entry's ``claim_age``; and the person's widow(er)'s benefits."""
+    build_own_social_security(context)
+    build_survivor_benefits(context)
+
+
+def build_own_social_security(context: Any) -> None:
+    """The claim of the person's own entry (:func:`build_public_pensions`)."""
     p = context.spec
     missing = object()
     claimed = context.claims.pop((p.id, SOCIAL_SECURITY), missing)
@@ -362,6 +468,12 @@ def attach_roth_conversion(context: Any) -> None:
     )
 
 
+def attach_policies(context: Any) -> None:
+    """The person's standing Roth conversion and their tax history."""
+    attach_roth_conversion(context)
+    build_tax_history(context)
+
+
 #: The U.S. person builders by build stage (``SpecFragment.person_builders``).
 PERSON_BUILDERS = {
     "person": build_estimated_payments,
@@ -371,7 +483,8 @@ PERSON_BUILDERS = {
     "plans": attach_business_plan,
     "healthcare": build_medicare,
     "public_pensions": build_public_pensions,
-    "policies": attach_roth_conversion,
+    "policies": attach_policies,
+    "year_to_date": resume,
     "marriage": note_marriage_date,
 }
 

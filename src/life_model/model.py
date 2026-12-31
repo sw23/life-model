@@ -6,10 +6,11 @@
 import functools
 import hashlib
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from enum import Enum
 from math import e as const_e
+from operator import attrgetter
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import mesa
@@ -748,6 +749,9 @@ class LifeModel(mesa.Model):
         self.end_year = end_year
         #: First simulated month (1-12) of ``start_year``.
         self.start_month = int(start_month)
+        #: For a run that goes on with a year already under way (:meth:`resume_year`): the first month of the start year whose
+        #: figures it is given, January (1) for a whole year. None: the start year begins with the run.
+        self.year_known_from: int | None = None
         #: The calendar year being (or about to be) simulated.
         self.year = start_year
         #: The calendar month (1-12) being (or about to be) simulated.
@@ -915,9 +919,9 @@ class LifeModel(mesa.Model):
 
     @property
     def is_year_start(self) -> bool:
-        """Whether the current month is the first simulated month of its year (January, or the
-        start month of a part-year first year)."""
-        return self.month == 1 or self.period == 0
+        """Whether the current month is the one the year's business starts in: January, or the start month of a
+        part-year first year (but not of a :attr:`year_in_progress`)."""
+        return self.month == 1 or (self.period == 0 and not self.year_in_progress)
 
     @property
     def month_index(self) -> int:
@@ -925,17 +929,40 @@ class LifeModel(mesa.Model):
         return month_index(self.year, self.month)
 
     def months_in_year(self, year: int | None = None) -> int:
-        """How many months of ``year`` (default: the current year) the model simulates: 12, or fewer
+        """How many months of ``year`` (default: the current year) the model knows: 12, or fewer
         for a part-year first year."""
         year = self.year if year is None else year
-        if year == self.start_year:
-            return 13 - self.start_month
-        return 12
+        return 13 - self.first_month_in(year)
+
+    def simulated_months_in(self, year: int) -> int:
+        """How many months of ``year`` the model simulates: 12, or fewer in a first year that starts later."""
+        return 13 - self.start_month if year == self.start_year else 12
+
+    def first_month_in(self, year: int) -> int:
+        """The first month of ``year`` that the model knows: ``start_month`` in the first year (January when what happened
+        before it is given, :attr:`year_in_progress`), else 1."""
+        if year != self.start_year:
+            return 1
+        return self.start_month if self.year_known_from is None else self.year_known_from
 
     @property
     def first_month_of_year(self) -> int:
-        """The first simulated month of the current year (``start_month`` in the first year, else 1)."""
-        return self.start_month if self.year == self.start_year else 1
+        """The first month of the current year that the model knows (:meth:`first_month_in`)."""
+        return self.first_month_in(self.year)
+
+    @property
+    def year_in_progress(self) -> bool:
+        """Whether the start year was under way before the run, and is known (:meth:`resume_year`)."""
+        return self.year_known_from is not None
+
+    def resume_year(self, known_from: int = 1) -> None:
+        """Go on with the start year as one under way: what each agent did in its months before ``start_month`` is given to
+        the agents (:meth:`LifeModelAgent.resume_year`), before the first :meth:`step`. The year is then a whole one (from
+        the month ``known_from`` on): its January business (a yearly premium, a gift) is done, its return covers all of it,
+        and so do its limits."""
+        if self.period or not 1 <= known_from < self.start_month:
+            raise ValueError("resume_year is for months of the start year before the run, before its first step")
+        self.year_known_from = known_from
 
     @property
     def is_finished(self) -> bool:
@@ -977,7 +1004,7 @@ class LifeModel(mesa.Model):
             # before the month opens, so it falls between months (and between years in January).
             self.ledger.post_revaluation(self._fx_marks)
             self._fx_marks = {}
-        if self.is_year_start:
+        if self.month == 1 or self.period == 0:
             if self.period > 0:
                 self._reset_flow_stats()
             self.simulated_years.append(self.year)
@@ -990,7 +1017,8 @@ class LifeModel(mesa.Model):
                 from .invariants import year_start
 
                 year_start(self)
-            self._run_stages(self.YEAR_START_STAGES)
+            if self.is_year_start:
+                self._run_stages(self.YEAR_START_STAGES)
         if track:
             from .ledger import household_balance_sheet
 
@@ -1606,6 +1634,21 @@ class LifeModelAgent(mesa.Agent):
 
     def post_step(self):
         """Post-step phase. Called for all agents after the step phase."""
+
+    #: What the agent counts over a year: the name of each figure, and the path of the attribute that holds it. A household
+    #: loaded part-way through a year sets them (:meth:`resume_year`).
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {}
+
+    def year_so_far(self) -> dict[str, Any]:
+        """The year's figures so far, by name (:attr:`YEAR_FIGURES`), those that are not empty."""
+        figures = {name: attrgetter(path)(self) for name, path in self.YEAR_FIGURES.items()}
+        return {name: value for name, value in figures.items() if value}
+
+    def resume_year(self, figures: "Mapping[str, Any]") -> None:
+        """Take over the year from the ``figures`` of the months before the run (:meth:`year_so_far`'s names)."""
+        for name, value in figures.items():
+            *owner, attribute = self.YEAR_FIGURES[name].split(".")
+            setattr(attrgetter(".".join(owner))(self) if owner else self, attribute, value)
 
     #: True when the agent's stats are already in the reporting currency (a person's), so model sums do not convert
     #: them from the agent's currency.

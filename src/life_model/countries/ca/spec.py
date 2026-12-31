@@ -91,13 +91,40 @@ def _build_policies(build: Any) -> None:
     build_home_history(build)
 
 
+def _build_marriage(build: Any) -> None:
+    """Keep the date of a marriage from before the run whose time before counts apart (``relationships.marriages[].canada``)."""
+    from .profile import ca_profile
+
+    block, year = getattr(build.item, "canada", None), getattr(build.item, "year", None)
+    if block is None or not block.apart_before or year is None:
+        return
+    for person in (build.person, build.spouse):
+        if "CA" in person.profiles:
+            profile = ca_profile(person)
+            profile.married_on, profile.married_in = (year, build.item.month or 1), year
+
+
+def marriage_fields(extract: Any) -> dict[str, Any]:
+    """The date of a marriage of the run, or of one whose time before counts apart, and that it does."""
+    from .spec_models import models
+
+    couple = (extract.person, extract.item)
+    dates = [person.profile("CA").married_on for person in couple if "CA" in person.profiles]
+    known = next((date for date in dates if date is not None), None)
+    if known is None:
+        return {}
+    return {"year": known[0], "month": known[1], "canada": models().CanadaMarriage(apart_before=True)}
+
+
 def household_block(extract: Any) -> dict[str, Any]:
     """The household's ``canada`` block: what a run from this month needs from before it."""
     from .spec_extract import warn_of_what_is_lost
     from .spec_models import models
+    from .year_so_far import benefits_to_come, carryovers
 
     warn_of_what_is_lost(extract)
     fields = {**earlier_returns(extract), **home_history(extract)}
+    fields |= {**benefits_to_come(extract), **carryovers(extract)}
     return {"canada": models().CanadaHousehold(**fields)} if fields else {}
 
 
@@ -136,31 +163,36 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
     it, as entered or as settled so far."""
     from .benefits import earlier_years
     from .spec_models import models
+    from .year_so_far import owed
 
     m = models()
     model = extract.extractor.model
     found = []
-    written: set[int] = set()
+    written: dict[int, Any] = {}
     for person in extract.people:
         profile = person.profiles.get("CA")
-        for year in earlier_years(model.year, model.month) if profile is not None else ():
-            income = profile.net_income(year)
-            if income is None:
+        of_benefits = earlier_years(model.year, model.month) if profile is not None else []
+        for year in sorted({model.year - 2, model.year - 1, *of_benefits}) if profile is not None else ():
+            income, taxes = profile.net_income(year), owed(profile, year)
+            if income is None or (year not in of_benefits and "net_tax_owing" not in taxes):
                 continue
-            # A couple's record of its homes is one that both hold: it is written once.
+            # A couple's record of its homes is one that both hold: it is written once, and the other's names it.
             paid = profile.housing_paid(year)
             housing = {}
-            if paid is not None and id(paid) not in written:
-                written.add(id(paid))
+            if paid is not None and id(paid) in written:
+                housing = {"housing_with": extract.extractor.pid(written[id(paid)])}
+            elif paid is not None:
+                written[id(paid)] = person
                 housing = {"rent_annual": paid.rent, "property_tax_annual": paid.property_tax}
             whose = extract.extractor.pid(person)
-            found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing))
+            found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing, **taxes))
     return {"earlier_returns": found} if found else {}
 
 
 def fragment() -> Any:
     """The Canadian :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec.fragments import SpecFragment
+    from .employer_plans import CAGroupPlan
     from .events import EVENT_BUILDERS
     from .spec_builders import PERSON_BUILDERS
     from .spec_extract import account_fields, public_pensions
@@ -168,6 +200,7 @@ def fragment() -> Any:
     from .validate import EVENT_ACCOUNTS, WARNING_CODES, check_spec
     from .validate_accounts import check_accounts, spent_events
     from .validate_first_home import check_first_home
+    from .year_so_far import year_to_date
 
     def check_run(checker: Any) -> None:
         check_first_home(checker)
@@ -180,17 +213,21 @@ def fragment() -> Any:
         block_field="canada",
         item_blocks={
             "HouseholdSpec": m.CanadaHousehold,
+            "Marriage": m.CanadaMarriage,
             "BuyHomeEvent": m.CanadaHomePurchase,
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
             "BrokerageAccount": m.CanadaBrokerage,
+            "PersonYearToDate": m.CanadaYearToDate,
         },
-        person_builders={**PERSON_BUILDERS, "policies": _build_policies},
+        person_builders={**PERSON_BUILDERS, "policies": _build_policies, "marriage": _build_marriage},
         extractors={
             "account": account_fields,
             "public_pensions": public_pensions,
             "household": household_block,
+            "marriage": marriage_fields,
             "events": spent_events,
+            "year_to_date": year_to_date,
         },
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),
@@ -198,6 +235,8 @@ def fragment() -> Any:
         event_accounts={action: tuple(fields) for action, fields in EVENT_ACCOUNTS.items()},
         elections=(m.PensionSplitElection, m.RrifSpouseAgeElection, m.HbpRepaymentElection, m.FhsaDeductionElection),
         public_pensions=(m.CanadaCPP, m.CanadaOAS),
+        pay_items=CAGroupPlan.ITEMS,
+        employer_pay_items=("ca_employer",),
         checks=(check_spec,),
         check_points={"run:countries": check_run},
         warning_codes=WARNING_CODES,

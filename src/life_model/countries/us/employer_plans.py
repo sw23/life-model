@@ -118,6 +118,8 @@ class US401kPlan(EmployerPlan):
     """A W-2 job's 401(k) on :attr:`account` (a ``Job401kAccount``): its items are ``pretax``, ``roth`` (the elective
     deferrals), ``match`` (the employer's) and ``after_tax`` (see the module docstring)."""
 
+    ITEMS = ("pretax", "roth", "match", "after_tax")
+
     def elective_room(self, person: Any, year: int) -> float:
         """The person's 402(g) room left this year, shared by all of their plans."""
         return remaining_401k_elective_room(person)
@@ -125,6 +127,9 @@ class US401kPlan(EmployerPlan):
     def plan_pay(self, job: Any, paycheck: Any) -> float:
         """Plan pay: the base salary, plus the bonus when the plan counts it (``bonus_is_plan_pay``)."""
         return self.account.plan_compensation(job.salary.base / 12, paycheck.bonus)
+
+    def plan_pay_so_far(self, paid: Any) -> float:
+        return self.account.plan_compensation(paid.gross - paid.bonus, paid.bonus)
 
     def on_paycheck(self, job: Any, paycheck: Any, booked: Any) -> Any:
         account = self.account
@@ -350,6 +355,8 @@ class USSelfEmployedPlan(EmployerPlan):
     """A self-employed owner's own plan on :attr:`account`: a SEP IRA (a ``TraditionalIRA``, the business's
     ``sep_account``) or a solo 401(k) (the job's ``retirement_account``). Its items are ``pretax`` and ``roth`` (a
     solo 401(k)'s elective deferrals) and ``match`` (the employer, SEP or profit-sharing, part), in December only."""
+
+    ITEMS = ("pretax", "roth", "match")
 
     def __init__(self, account: Any, job: Any):
         super().__init__(account)

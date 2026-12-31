@@ -4,6 +4,7 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import copy
 import html
+from collections.abc import Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, ClassVar, cast
 
@@ -90,6 +91,23 @@ class Donation(LifeModelAgent):
 
         # Register with the model registry
         model.registries.donations.register(person, self)
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "cash_given": "cash_given_this_year",
+        "property_given": "property_given_this_year",
+    }
+
+    def year_so_far(self) -> dict:
+        """The year's gift, the property of it by its currency."""
+        figures = super().year_so_far()
+        return (
+            {**figures, "property_given": dict(self.property_by_currency)} if "property_given" in figures else figures
+        )
+
+    def resume_year(self, figures) -> None:
+        self.cash_currency = self.person.currency
+        self.property_by_currency = dict(figures.get("property_given", {}))
+        super().resume_year({**figures, "property_given": sum(self.property_by_currency.values())})
 
     def settle_donor_death(self, spouse: "Person | None") -> None:
         """Pass the giving to a surviving ``spouse``, who goes on with it as the couple's, or end it: another heir takes

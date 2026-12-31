@@ -18,7 +18,7 @@ from ..accounts import IRA_CATCH_UP_AGE, US_TRADITIONAL_IRA, ira_contribution_li
 from ..income_rules import UNTAXED_DISTRIBUTIONS, add_deduction
 from ..person_rules import withdraw_from_traditional_iras
 from ..profile import us_profile
-from .base import TaxAdvantagedAccount
+from .base import TaxAdvantagedAccount, distributed_so_far
 
 # The IRA limit is a U.S. account rule (``countries.us.accounts.US_IRA_LIMIT``); re-exported here under the legacy names.
 __all__ = ["IRA_CATCH_UP_AGE", "TraditionalIRA", "ira_basis_ratio", "ira_contribution_limit", "ira_taxable_capacity"]
@@ -38,6 +38,18 @@ class Form8606Basis:
     def start_year(self, year: int) -> None:
         """Keep the basis ``year`` starts with."""
         self.at_year_start[year] = self.amount
+
+    def so_far(self, year: int) -> dict[str, float]:
+        """What Form 8606 needs of ``year`` so far, when it is not what the basis says now."""
+        start, recovered = self.at_year_start.get(year, self.amount), self.recovered.get(year, 0.0)
+        figures = {"basis_at_year_start": start} if start != self.amount else {}
+        return {**figures, "basis_recovered": recovered} if recovered else figures
+
+    def resume(self, year: int, *, basis_at_year_start: float | None = None, basis_recovered: float = 0.0) -> None:
+        """Go on with ``year`` from :meth:`so_far`'s figures."""
+        self.at_year_start[year] = self.amount if basis_at_year_start is None else basis_at_year_start
+        if basis_recovered:
+            self.recovered[year] = basis_recovered
 
     def contribute(self, amount: float) -> None:
         """Add a contribution the return did not let the owner deduct."""
@@ -125,6 +137,27 @@ class TraditionalIRA(TaxAdvantagedAccount):
         iras = self.model.registries.traditional_iras
         self.minimum = YearlyMinimum(self, combined_with=lambda: [ira.minimum for ira in iras.get_all_items()])
         iras.register(person, self)
+
+    def year_so_far(self) -> dict:
+        """The year's contributions, required minimum and nondeductible basis (Form 8606)."""
+        figures = {**super().year_so_far(), **self.minimum.so_far(), **self.form_8606.so_far(self.model.year)}
+        from ..tax.returned_contributions import ira_year_so_far
+
+        return ira_year_so_far(self, figures)
+
+    def resume_year(self, figures) -> None:
+        from ..tax.returned_contributions import resume_ira_months
+
+        own, basis, minimum = {}, {}, {}
+        for name, value in resume_ira_months(self, figures).items():
+            into = own if name in self.YEAR_FIGURES else basis if name.startswith("basis_") else minimum
+            into[name] = value
+        super().resume_year(own)
+        self.form_8606.resume(self.model.year, **basis)
+        self.minimum.resume(**minimum)
+
+    def withdrawn_so_far(self) -> float:
+        return distributed_so_far(self)
 
     def employer_plan(self, job):
         """The plan through which a self-employed ``job`` contributes to this IRA: a SEP

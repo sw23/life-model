@@ -135,12 +135,29 @@ class CurrencyEconomy:
         """The annual rates of ``year``, resolving (and caching) its twelve months on first use."""
         rates = self.rates_by_year.get(year)
         if rates is None:
-            monthly, annual = self._compute_year(year)
+            monthly, annual = self._earlier_year(year) or self._compute_year(year)
             if self.year_adjuster is not None:
                 monthly, annual = self.adjusted(year, monthly, annual)
             self.monthly_by_year[year] = monthly
             self.rates_by_year[year] = rates = annual
         return rates
+
+    def is_known(self, name: str, year: int) -> bool:
+        """Whether the ``name`` rate of ``year`` is what happened: of a year simulated so far, or one before the run that
+        ``earlier_years`` gives."""
+        if year < self.model.start_year:
+            return year in self.config.earlier_years.get(name, {})
+        return year <= self.model.year
+
+    def _earlier_year(self, year: int) -> "tuple[dict[str, list[float]], dict[str, float]] | None":
+        """The rates of a year before the run of which ``earlier_years`` gives some (the others are the constants), None for
+        any other year."""
+        given = {name: years[year] for name, years in self.config.earlier_years.items() if year in years}
+        if not given or year >= self.model.start_year:
+            return None
+        annual = {**self._fixed_rates(), **given}
+        annual[MORTGAGE_RATE] = max(self.config.mortgage.floor, self._bond_level() + self.config.mortgage.spread)
+        return {name: [annual_to_monthly(rate)] * 12 for name, rate in annual.items()}, annual
 
     def adjusted(self, year: int, monthly: dict, annual: dict) -> "tuple[dict, dict]":
         adjusted = self.year_adjuster(year, dict(annual))
@@ -433,6 +450,11 @@ class EconomyModel(LifeModelAgent):
         year = self.model.year if year is None else year
         return self._ensure_year(year, currency)[name]
 
+    def is_known(self, name: str, year: int, *, currency: str | None = None) -> bool:
+        """Whether the ``name`` rate of ``year`` is what happened (:meth:`CurrencyEconomy.is_known`), so that reading it does
+        not draw a future year's."""
+        return self.series(currency).is_known(name, year)
+
     def monthly_rate(
         self, name: str, year: int | None = None, month: int | None = None, *, currency: str | None = None
     ) -> float:
@@ -495,6 +517,29 @@ class EconomyModel(LifeModelAgent):
         if month is not None:
             for rate in self.monthly_rates("inflation", year, currency=currency)[: month - 1]:
                 factor *= 1 + rate / 100
+        return factor
+
+    @property
+    def cost_tables_year(self) -> int:
+        """The year whose money the model's own cost tables are in: the run's first, or the one before it that
+        ``economy.cost_tables_year`` gives."""
+        given = self.config.cost_tables_year
+        return self.model.start_year if given is None else min(given, self.model.start_year)
+
+    def table_inflation(self, year: int) -> float:
+        """The reporting currency's inflation of ``year`` for :meth:`table_price_level`: one before the run that
+        ``earlier_years`` does not give is the long-run assumption."""
+        if year >= self.model.start_year or self.is_known("inflation", year):
+            return self.inflation(year)
+        config = self.config
+        return config.stochastic.inflation_mean if config.mode == "stochastic" else config.inflation
+
+    def table_price_level(self, year: int) -> float:
+        """What an amount of the model's own cost tables is multiplied by in ``year``: :meth:`cumulative_inflation`, from the
+        year the tables are in (:attr:`cost_tables_year`)."""
+        factor = 1.0
+        for y in range(self.cost_tables_year, year):
+            factor *= 1 + self.table_inflation(y) / 100
         return factor
 
     def pre_step(self):

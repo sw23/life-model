@@ -96,6 +96,7 @@ class USPayrollBenefits(PayPart):
 
     key = "us_payroll_benefits"
     order = 20
+    ITEMS = ("premiums", "hsa", "hsa_employer", "health_fsa", "fsa", "commuter")
 
     def on_paycheck(self, job: Any, paycheck: Any, booked: Any) -> Any:
         deductions = job.payroll if isinstance(job.payroll, PayrollDeductions) else None

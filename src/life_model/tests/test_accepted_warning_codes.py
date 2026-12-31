@@ -46,7 +46,8 @@ def _codes_given(path: Path) -> set[str]:
 class TestTheListOfCodes(unittest.TestCase):
     def test_it_is_that_of_the_validator(self):
         """(``code`` is a variable: ``warn``'s own, and the code that a warning shares with an error.)"""
-        given = _codes_given(PACKAGE / "spec" / "validate.py") - {"code"}
+        given = _codes_given(PACKAGE / "spec" / "validate.py") | _codes_given(PACKAGE / "spec" / "validate_year.py")
+        given -= {"code"}
         self.assertEqual(sorted(given ^ (WARNING_CODES - {"event_home_purchase_year"})), [])
 
     def test_each_pack_lists_its_own(self):

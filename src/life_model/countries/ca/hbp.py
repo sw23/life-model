@@ -128,7 +128,7 @@ class HomeBuyersPlan:
         year = self.person.model.year
         later = lost = 0.0
         first = 0
-        for month, amount in self._recent_contributions(account):
+        for month, amount in self.recent_contributions(account):
             gone = min(amount, max(0.0, before - later)) - min(amount, max(0.0, account.balance - later))
             later += amount
             if gone > 0:
@@ -144,8 +144,11 @@ class HomeBuyersPlan:
                 more = hbp.not_deductible[year] - already
                 hbp.lost_in_spouses[year] = hbp.lost_in_spouses.get(year, 0.0) + more
 
-    def _recent_contributions(self, account: Any) -> list[tuple[int, float]]:
-        """This year's contributions to ``account`` in the 89 days before now, the latest first: their months and amounts."""
+    def recent_contributions(self, account: Any) -> list[tuple[int, float]]:
+        """This year's contributions to ``account`` in the 89 days before now, the latest first: their months and amounts. Those
+        of a year under way from before the run are the account's ``recent_contributions``."""
+        from .. import item_block
+
         model = self.person.model
         now = month_number(model.year, model.month)
         first = now - self._law(model.year).recent_contribution_days // DAYS_IN_MONTH
@@ -158,6 +161,11 @@ class HomeBuyersPlan:
                 made = month_number(entry.year, entry.month) + (entry.stage in _MONTH_END)
                 if made >= first:
                     found.append((entry.month, entry.amount))
+        block = item_block(account, "CA") if model.year == model.start_year else None
+        for when, amount in sorted(((block and block.recent_contributions) or {}).items(), reverse=True):
+            year, month = (int(part) for part in when.split("-"))
+            if month_number(year, month) >= first:
+                found.append((max(1, month - 1), amount))
         return found
 
     def _shares(self, account: Any, total: float) -> dict:

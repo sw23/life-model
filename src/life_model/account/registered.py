@@ -33,6 +33,7 @@ Growth is the :class:`~life_model.base_classes.Investment` growth in the account
 """
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
@@ -178,6 +179,45 @@ class RegisteredAccount(KindedAccount, Investment):
             room_state(owner, kind, self.model.year, opening_room)
         self.model.registries.registered_accounts.register(owner, self)
         self._register_kind()
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "opening_balance": "balance_at_year_start",
+        "contributed": "contributions_ytd",
+        "withdrawn": "withdrawals_ytd",
+        "transferred": "transferred_ytd",
+    }
+
+    def year_so_far(self) -> dict:
+        """The year's opening balance, contributions, withdrawals and required minimum. (The room is the owner's:
+        :meth:`RoomState.so_far <life_model.account.rules.RoomState.so_far>`.) In a model of several countries, each
+        withdrawal besides, for a system that taxes the kind by another treatment (:attr:`distributions`)."""
+        minimum, figures = self.minimum.so_far(), super().year_so_far()
+        if not minimum and not self.model.multi_country:
+            figures.pop("opening_balance", None)  # (another country can tax the growth of the year by it)
+        figures = {**minimum, **figures}
+        if self.model.multi_country and self.distributions:
+            figures["withdrawals"] = [
+                {"month": one.month, "amount": one.amount, "contributions": one.basis, "required": one.required or None}
+                for one in self.distributions
+            ]
+        return figures
+
+    def resume_year(self, figures) -> None:
+        own = {name: value for name, value in figures.items() if name in self.YEAR_FIGURES}
+        made = figures.get("withdrawals", ())
+        super().resume_year({"opening_balance": self.balance, **own})
+        self.minimum.resume(**{name: value for name, value in figures.items() if name in self.minimum.FIGURES})
+        self.distributions = [
+            Distribution(one.month, one.amount, one.contributions or 0.0, bool(one.required), self.kind) for one in made
+        ]
+        room = {name: value for name, value in figures.items() if name in RoomState.FIGURES}
+        state = self.room_state() if room else None
+        if state is not None:
+            state.resume(**room)
+            state.excess_now = self.excess_contributions()
+
+    def withdrawn_so_far(self) -> float:
+        return self.withdrawals_ytd
 
     # --- room ---------------------------------------------------------------------------------------
 

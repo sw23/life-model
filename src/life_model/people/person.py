@@ -23,7 +23,7 @@ from .family import Family
 from .types import GenderAtBirth, MortalityMode
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from ..account.bank import BankAccount
     from ..account.brokerage import BrokerageAccount
@@ -589,6 +589,16 @@ class Person(LifeModelAgent):
             merged[index] = place
         self._residency = sorted(merged.items())
 
+    def lived_before(self, places: "Mapping[int, Jurisdiction]") -> None:
+        """Put where the person lived in earlier months of a year under way into the timeline: each place by its first month
+        (:func:`~life_model.model.month_index`)."""
+        for place in places.values():
+            _check_residence(self.model, place)
+            self.connect_country(place.country)
+            self.model.register_country(place.country)
+        timeline = sorted({**places, **dict(self._residency)}.items())
+        self._residency = [one for k, one in enumerate(timeline) if k == 0 or one[1] != timeline[k - 1][1]]
+
     def move_to(self, place: "Jurisdiction") -> None:
         """Live in ``place`` from the current month on (later entries of the timeline are kept).
 
@@ -915,11 +925,12 @@ class Person(LifeModelAgent):
         person reaches ``from_age`` when later, through the current month (or the ``(year, month)``
         ``through``).
 
-        The timeline starts at the model's first month: residence before the run is not recorded.
+        It counts from the model's first month: residence before the run is in :attr:`prior_residence`, also that of the
+        earlier months of a year under way (:meth:`lived_before`).
         """
         from ..model import month_index
 
-        first = self._residency[0][0]
+        first = max(self._residency[0][0], month_index(self.model.start_year, self.model.start_month))
         if from_age is not None:
             birth = month_index(self.birth_year, self.birth_month)
             first = max(first, birth + math.ceil(from_age * 12))
@@ -1736,6 +1747,7 @@ class Person(LifeModelAgent):
         # Remarrying ends qualifying-surviving-spouse status (IRC §2(a)(2)(A)).
         self.spouse_death_year = self.spouse_death_month = None
         self.late_spouse = None
+        self._widowed_year = None  # (what is over at the end of the year of a death is the widowhood)
         if link_spouse:
             # Merge the spouse's family into this person's family so the couple settles as a
             # single joint tax unit (otherwise each spouse could sit in a separate family and
@@ -1966,7 +1978,7 @@ class Person(LifeModelAgent):
 
         # Determine who inherits before moving any money.
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
-        inheritor = spouse if spouse is not None else self._find_beneficiary()
+        inheritor = self.heir
 
         # 1b. Joint accounts pass to the surviving co-owner by right of survivorship, outside the estate.
         self._settle_joint_accounts()
@@ -2135,6 +2147,14 @@ class Person(LifeModelAgent):
                     if hasattr(account, "joint_primary"):
                         account.joint_primary = False
 
+    @property
+    def heir(self) -> Optional["Person"]:
+        """Who the estate goes to at the person's death: a surviving spouse, else a named beneficiary or another member of the
+        family; None with nobody left."""
+        if self.spouse is not None and not self.spouse.is_deceased:
+            return self.spouse
+        return self._find_beneficiary()
+
     def _find_beneficiary(self) -> Optional["Person"]:
         """Non-spouse beneficiary: an explicit designation, else the first surviving family member."""
         if self.estate_beneficiary is not None and not self.estate_beneficiary.is_deceased:
@@ -2183,7 +2203,7 @@ class Person(LifeModelAgent):
             coverage.settle_at_death()
 
         end_of_life = self.model.cost_level(self, "end_of_life")
-        cost = end_of_life.funeral_cost * self.model.economy.cumulative_inflation(self.model.year)
+        cost = end_of_life.funeral_cost * self.model.economy.table_price_level(self.model.year)
         for medical in self.medical_costs:
             cost += medical.final_year_cost(end_of_life.final_year_medical_multiplier)
         unpaid = self.deduct_from_bank_accounts(
@@ -3032,6 +3052,33 @@ class Person(LifeModelAgent):
                 **fx,
             )
         )
+
+    def died_before_the_run(self, month: "tuple[int, int]", survivor: "Person | None") -> None:
+        """Take this person out of a run that goes on with a year (:meth:`LifeModel.resume_year
+        <life_model.model.LifeModel.resume_year>`) in whose earlier ``month`` they died, as a death in the run does once the
+        estate has passed. Their last return is still to be settled, by whoever has them in :attr:`final_returns`. ``survivor``
+        was their spouse then."""
+        from ..model import month_index
+
+        self.is_deceased = True
+        self._death_month_index = month_index(*month)
+        self.main_homes.append((month, None))
+        if survivor is not None:
+            if survivor.spouse is None:
+                survivor.get_married(self, log_event=False)
+                survivor.spouse = None
+                survivor._widowed_year = month[0]
+                survivor.spouse_death_year, survivor.spouse_death_month = month
+                survivor.late_spouse = self
+            else:  # who has married again
+                self.spouse = survivor
+                for record in self._records():
+                    record.on_marriage(survivor)
+            survivor.deceased_spouse_this_year = self
+        for policy in list(self.model.registries.general_insurance_policies.get_items(self)):
+            policy.is_active = False
+            policy.remove()
+        self._remove_from_simulation()
 
     def _remove_from_simulation(self):
         """Remove the deceased and any now-empty owned agents from the model, and zero the

@@ -3,7 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ..model import LifeModelAgent, snap_money
 
@@ -81,6 +82,12 @@ class Child(LifeModelAgent):
         # ownership reassignment (registries.iter_registries drives estate transfer).
         self.model.registries.children.register(person, self)
 
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "care_expenses": "care_expenses_this_year",
+        "education_expenses": "education_expenses_this_year",
+        "education_paid_by_529": "education_paid_by_529",
+    }
+
     # Boundary between the childcare band (0 to CHILDCARE_END_AGE-1, ~0-5) and the school-age band
     # (CHILDCARE_END_AGE to adult_age-1, ~6-17). Kept as a constant rather than a config knob to
     # match the DependentsConfig field list.
@@ -120,7 +127,8 @@ class Child(LifeModelAgent):
         return cfg.college_start_age <= self.age_now < cfg.college_start_age + cfg.college_years
 
     def nominal_cost_for_age(self, age: int) -> float:
-        """Start-year-dollar cost of the child at ``age`` (before inflation indexing).
+        """The cost of the child at ``age`` before inflation indexing: an entered one in start-year money, a band's in the
+        money of the year the cost tables are in.
 
         Age bands (:attr:`bands`, the residence country's): childcare (0 .. CHILDCARE_END_AGE-1), school-age
         (CHILDCARE_END_AGE .. adult_age-1), and college (college_start_age .. +college_years).
@@ -144,13 +152,16 @@ class Child(LifeModelAgent):
         """The yearly rate of the child's cost this month, in current (nominal) dollars (by the exact age,
         :attr:`age_now`).
 
-        The nominal band cost is grown by cumulative inflation from the start year so a child born
-        later costs later-year dollars.
+        The nominal cost is grown by cumulative inflation so a child born later costs later-year dollars: an entered one
+        from the start year, a band's from the year the cost tables are in.
         """
-        nominal = self.nominal_cost_for_age(self.age_now)
+        age, economy, year = self.age_now, self.model.economy, self.model.year
+        nominal = self.nominal_cost_for_age(age)
         if nominal <= 0:
             return 0.0
-        return nominal * self.model.economy.cumulative_inflation(self.model.year)
+        entered = self.cost_annual if age < self.bands.adult_age else self.college_cost_annual
+        level = economy.table_price_level(year) if entered is None else economy.cumulative_inflation(year)
+        return nominal * level
 
     def grow_up(self, *, retirement_age: float = 65, spending: "Spending | None" = None) -> "Person":
         """Promote this child to an independent ``Person`` in the same family and stop modeling

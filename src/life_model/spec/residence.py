@@ -125,9 +125,14 @@ def residences(person: Any, meta: Any) -> list[SpecResidence]:
     """The residences of a spec person from the run's first month on, in order: the last entry of ``residency`` that
     starts by then (one without ``from`` does), else the household's default country, and each entry after it. An entry
     that a later one replaces before the run starts is left out."""
+    return residences_since(person, meta, start_month(meta))
+
+
+def residences_since(person: Any, meta: Any, first: int) -> list[SpecResidence]:
+    """:func:`residences` from the month ``first`` (``model.month_index``) on, which can be one before the run."""
     from ..model import month_index
 
-    first, default = start_month(meta), household_default(meta)
+    default = household_default(meta)
     found = [SpecResidence(first, default)]
     for k, entry in enumerate(person.residency or ()):
         regions = fragments.region_values(entry)

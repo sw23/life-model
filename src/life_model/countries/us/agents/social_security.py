@@ -44,14 +44,16 @@
 
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 from ....config.financial_config import resolve_financial_config as _fin
 from ....ledger import FlowKind
 from ....model import Event, LifeModelAgent, snap_money
+from ....people.country_profile import CountryProfile
 from ....people.person import Person
 from ....public_pension import CoveredYear
+from ....tax.income import IncomeType
 from ..ages import attained_period
 from ..income_rules import (
     ledger_benefit_test_income,
@@ -69,12 +71,13 @@ if TYPE_CHECKING:
 
 def _realized_rate(economy: "EconomyModel | None", name: str, year: int, fallback: float) -> float:
     """The economy's realized ``name`` rate for ``year`` when that year has been simulated
-    (start year through the current year), else the configured long-run ``fallback``.
+    (start year through the current year) or its rate is given (``economy.earlier_years``), else the configured long-run
+    ``fallback``.
 
     Projecting with only realized rates keeps a stochastic economy from being sampled ahead of the
     simulation (which would peek at future outcomes and reorder the shared random stream).
     """
-    if economy is not None and economy.model.start_year <= year <= economy.model.year:
+    if economy is not None and economy.is_known(name, year):
         return economy.rate(name, year)
     return fallback
 
@@ -441,10 +444,13 @@ class SurvivorBenefit:
     start before the survivor's full retirement age reduces it, and after an early claim by the deceased it is at most
     the larger of what they would be getting and 82.5% of the primary insurance amount."""
 
-    def __init__(self, claim: "SocialSecurity", deceased: "SocialSecurity"):
+    def __init__(self, claim: "SocialSecurity", deceased: "SocialSecurity", death: tuple[int, int] | None = None):
         self.claim = claim
         self.deceased = deceased
-        self.death_period: tuple[int, int] = (claim.model.year, claim.model.month)
+        #: ``(year, month)`` of the death: this month, or one before the run.
+        self.death_period: tuple[int, int] = death or (claim.model.year, claim.model.month)
+        #: The last month of an ended marriage made before 60, given for one before the run.
+        self.remarried_until: tuple[int, int] | None = None
         #: Benefits the deceased was overpaid, still to be withheld from this one (:meth:`SocialSecurity.settle_at_death`).
         self.withholding_due = 0.0
         # The deceased's PIA by year (it changes with COLAs only at year boundaries).
@@ -457,9 +463,10 @@ class SurvivorBenefit:
         start = max(
             _next_month(self.death_period), claim._attained_period(claim.model.config.social_security.survivor_min_age)
         )
-        if claim._barred_through is not None:
-            # Not entitled while a marriage made before 60 lasts (42 U.S.C. 402(e)(1)(A), (q)(6)(A)(iii)).
-            start = max(start, _next_month(claim._barred_through))
+        for barred_through in (claim._barred_through, self.remarried_until):
+            if barred_through is not None:
+                # Not entitled while a marriage made before 60 lasts (42 U.S.C. 402(e)(1)(A), (q)(6)(A)(iii)).
+                start = max(start, _next_month(barred_through))
         if claim.survivor_claim_age is not None:
             start = max(start, claim.person.get_period_at_age(claim.survivor_claim_age))
         return start
@@ -510,13 +517,35 @@ class SurvivorBenefit:
         amount, limit = self._amounts()
         return _to_the_dollar(min(amount * self.reduction_factor(), limit))
 
-    @property
-    def is_due_at_62(self) -> bool:
-        """Whether the person would be entitled to it this month at 62, on application: the deceased was insured, and the
-        person's own benefit is less than the deceased's primary insurance amount (42 U.S.C. 402(e)(1)(D), 416(b)(3)(A))."""
+    def is_due_at_62(self, period: tuple[int, int]) -> bool:
+        """Whether the person would have been entitled to it in the month ``period`` at 62, on application: the deceased was
+        insured, and the person's own benefit, if it had started, is less than the deceased's primary insurance amount (42
+        U.S.C. 402(e)(1)(D), 416(b)(3)(A))."""
         claim = self.claim
-        own = claim.own_benefit() if claim.is_entitled else 0.0
-        return own < self._amounts()[0]
+        own = claim.own_benefit() if claim.is_entitled and claim.entitlement_period <= period else 0.0
+        return self.death_period <= period and own < self._amounts()[0]
+
+
+class LateSpouse:
+    """The owner of the Social Security record of somebody who died before the run: what :class:`SocialSecurity` asks of
+    a person who no longer earns, claims or files."""
+
+    is_deceased = True
+    spouse = None
+    children: tuple = ()
+    retirement_age = math.inf
+
+    def __init__(self, survivor: Person, birth: tuple[int, int], birth_day: int | None, death: tuple[int, int]):
+        self.model = survivor.model
+        self.name = f"{survivor.name}'s late spouse"
+        self.birth_year, self.birth_month = birth
+        self.birth_day = birth_day
+        self.death_period = death
+        self.public_pension_claims: dict[str, SocialSecurity] = {}
+        self._profiles = {"US": CountryProfile(self, "US")}  # type: ignore[arg-type]
+
+    #: ``(year, month)`` of an age, as for the living.
+    get_period_at_age = Person.get_period_at_age
 
 
 class SocialSecurity(LifeModelAgent):
@@ -551,6 +580,7 @@ class SocialSecurity(LifeModelAgent):
         spousal_benefit: bool = False,
         earnings_test: bool = False,
         survivor_claim_age: float | None = None,
+        statement_year: int | None = None,
     ):
         """Models Social Security benefits for a person
 
@@ -561,7 +591,7 @@ class SocialSecurity(LifeModelAgent):
                 on the person's own record (:meth:`claim` makes it later)
             earnings_history: The person's covered earnings by year
             pia_override_monthly: The monthly benefit at full retirement age from the SSA statement, in today's
-                (the model start's) dollars, instead of computing the PIA from ``income_history``
+                (the model start's, or ``statement_year``'s) dollars, instead of computing the PIA from ``income_history``
                 (keyword-only). It is wage-indexed to the year the person turns 62 (the
                 statement's "today's dollars" are wage-indexed), then gets the COLAs. The statement's
                 estimate assumes work until full retirement age at the latest earnings; with an
@@ -570,6 +600,9 @@ class SocialSecurity(LifeModelAgent):
                 to the PIA of the statement's assumption (the history plus the latest year's earnings,
                 wage-indexed, every year until full retirement age) -- SSA's own method of zero years.
                 Without a history the override is used as is (it overstates an early retiree's benefit).
+            statement_year: The year of the statement ``pia_override_monthly`` is from, in whose dollars it is (the model's
+                first year by default). The statement's record is then the ``earnings_history`` of the years before it, and
+                later years in it are what was earned since.
             fra_from_birth_year: Use the full retirement age of the person's birth year (66 and 6
                 months for 1957, ...) instead of the configured ``normal_retirement_age``.
             spousal_benefit: Pay the spousal benefit: once both spouses have claimed and been married a year
@@ -599,14 +632,16 @@ class SocialSecurity(LifeModelAgent):
         self.spousal_benefit = spousal_benefit
         self.earnings_test = earnings_test
         self.survivor_claim_age = survivor_claim_age
-        #: The year the PIA override's dollars are (the model's first year).
-        self._override_year = self.model.start_year
+        #: The year of the statement that the PIA override is from, in whose dollars it is.
+        self.statement_year = self.model.start_year if statement_year is None else statement_year
         #: Benefits still to withhold under the earnings test.
         self.withholding_due = 0.0
         #: The ``(year, month)`` of each benefit the earnings test has charged excess earnings to, in full or in part.
         self.months_charged: list[tuple[int, int]] = []
         #: The same of each spousal benefit charged with the excess earnings of the spouse it is paid on.
         self.spousal_months_charged: list[tuple[int, int]] = []
+        #: ``(year, month)`` the own benefit started in, when that is later than the claim and the record say.
+        self.benefit_start: tuple[int, int] | None = None
         #: The first year with a month of benefits and little or no work, whose months without work are not charged.
         self.grace_year: int | None = None
         # The last year whose earnings test was made.
@@ -631,11 +666,13 @@ class SocialSecurity(LifeModelAgent):
         self.record = US_SOCIAL_SECURITY.attach(person, entries)
         #: The statement's earnings record when a PIA override comes with one: the override is then scaled
         #: for the years the run does not work before full retirement age (see ``pia_override_monthly``).
-        self._statement_history: list[tuple[int, float]] | None = (
-            [(income.year, income.amount) for income in self.income_history]
-            if pia_override_monthly is not None and self.income_history
-            else None
-        )
+        self._statement_history: list[tuple[int, float]] | None = None
+        if pia_override_monthly is not None and self.income_history:
+            self._statement_history = [
+                (income.year, income.amount)
+                for income in self.income_history
+                if statement_year is None or income.year < statement_year
+            ]
 
         if self.withdrawal_start_age < get_min_early_retirement_age(self.model.config):
             raise ValueError("Withdrawal start age cannot be before early retirement age")
@@ -740,12 +777,20 @@ class SocialSecurity(LifeModelAgent):
                 )
             )
 
+    def add_earlier_survivor_benefit(
+        self, deceased: "LateSpouseClaim", remarried_until: tuple[int, int] | None = None
+    ) -> None:
+        """Entitle the person to a widow(er)'s benefit on the record of a spouse who died before the run."""
+        benefit = SurvivorBenefit(self, deceased, deceased.person.death_period)
+        benefit.withholding_due, benefit.remarried_until = deceased.withholding_due, remarried_until
+        self.survivor_benefits.append(benefit)
+
     def note_marriage(self, month: tuple[int, int] | None) -> None:
         """The person marries in ``month``: this month, or one before the run (None: long before it)."""
         self.married_in = month
         if month is not None and month < self._attained_period(self.model.config.social_security.survivor_min_age):
             self._early_spouse = self.person.spouse
-        self._widowed_before_marriage = month is not None and any(b.is_due_at_62 for b in self.survivor_benefits)
+        self._widowed_before_marriage = month is not None and any(b.is_due_at_62(month) for b in self.survivor_benefits)
 
     @property
     def spousal_marriage_period(self) -> tuple[int, int]:
@@ -764,22 +809,16 @@ class SocialSecurity(LifeModelAgent):
         return min([(married[0] + 1, married[1]), *(birth for birth in births if birth >= married)])
 
     @property
-    def is_spousal_undated(self) -> bool:
-        """Whether the spousal benefit is the same without the date of the wedding: a widow(er)'s benefit makes the year of
-        marriage unnecessary, and the claims start it (as they do without a date) no earlier than the wedding or full
-        retirement age does, so with the same reduction."""
-        worker = None if self.person.spouse is None else self.person.spouse.social_security
-        if worker is None or not self._widowed_before_marriage:
-            return False
-        claimed = max(self.claim_period, worker.entitlement_period)
-        return claimed >= min(self.spousal_marriage_period, self._fra_period())
-
-    @property
     def remarried_early(self) -> bool:
         """Whether the person is in a marriage made before 60, which bars a widow(er)'s benefit while it lasts
         (20 CFR 404.335(e))."""
         spouse = self.person.spouse
         return spouse is not None and spouse is self._early_spouse
+
+    def ended_early_marriage(self, since: tuple[int, int]) -> tuple[int, int] | None:
+        """``(year, month)`` that a marriage made before 60, after the death in ``since``, ended in, if one has."""
+        barred = self._barred_through
+        return barred if barred is not None and barred > since and not self.remarried_early else None
 
     def claim(self, age: float | None = None) -> None:
         """Claim at ``age`` (default: now, at the exact age), no earlier than the earliest retirement age; the
@@ -859,7 +898,17 @@ class SocialSecurity(LifeModelAgent):
         start = max(claimed, insured)
         if self._last_uninsured is not None:
             start = max(start, _next_month(self._last_uninsured))
+        if self.benefit_start is not None:
+            start = max(start, self.benefit_start)
         return Entitlement(claimed, start, insured)
+
+    @property
+    def late_start(self) -> tuple[int, int] | None:
+        """``(year, month)`` the own benefit started in, if it has started and later than the claim and the record say."""
+        entitlement = self._entitled
+        if entitlement is None or entitlement.start == max(entitlement.claimed, entitlement.insured):
+            return None
+        return entitlement.start
 
     @property
     def entitlement_period(self) -> tuple[int, int]:
@@ -933,16 +982,13 @@ class SocialSecurity(LifeModelAgent):
         pia += max(0, aime - bend_points[1]) * 0.15
         return _to_the_dime(pia)
 
-    def statement_assumed_history(
-        self, record: "Sequence[tuple[int, float]] | None" = None, start_year: int | None = None
-    ) -> list[Income]:
-        """The earnings record an SSA statement's estimate assumes: the statement's history (or ``record``) plus, for every
-        year from the model's first year (or ``start_year``) until the year before full retirement age, the latest year's
-        earnings (wage-indexed, capped at each year's wage base). Empty without a statement history."""
+    def statement_assumed_history(self) -> list[Income]:
+        """The earnings record an SSA statement's estimate assumes: the statement's history plus, for every year from the
+        statement's until the year before full retirement age, the latest year's earnings (wage-indexed, capped at each
+        year's wage base). Empty without a statement history."""
         if not self._statement_history:
             return []
-        record = self._statement_history if record is None else record
-        start_year = self.model.start_year if start_year is None else start_year
+        record = self._statement_history
         config, economy = self.model.config, self.model.economy
         history = [Income(year, amount) for year, amount in record]
         last_year, last_amount = max(((year, amount) for year, amount in record if amount > 0), default=(None, 0.0))
@@ -950,7 +996,7 @@ class SocialSecurity(LifeModelAgent):
             return history
         fra_year = self._fra_period()[0]
         known = {year for year, _ in record}
-        for year in range(max(start_year, last_year + 1), fra_year):
+        for year in range(max(self.statement_year, last_year + 1), fra_year):
             if year in known:
                 continue
             amount = (
@@ -982,10 +1028,9 @@ class SocialSecurity(LifeModelAgent):
         return recorded / assumed
 
     def statement_benefit(self, year: int) -> float | None:
-        """The statement's benefit (``pia_override_monthly``) as a statement of ``year`` would give it: grown by the average
-        wage index to the year the person turns 62, then by the cost-of-living adjustments, and, when it came with an
-        earnings record, for the record as it is now. None without one."""
-        given, given_in = self.pia_override, self._override_year
+        """The statement's benefit (``pia_override_monthly``) in the dollars of ``year``: grown by the average wage index to
+        the year the person turns 62, then by the cost-of-living adjustments. None without one."""
+        given, given_in = self.pia_override, self.statement_year
         if given is None or year == given_in:
             return given
         config, economy = self.model.config, self.model.economy
@@ -999,15 +1044,7 @@ class SocialSecurity(LifeModelAgent):
                 pia = _to_the_dime(pia)
         for cola_year in range(first_cola_year, year):
             pia = _to_the_dime(pia * (1 + get_cost_of_living_adj(cola_year, config, economy=economy) / 100.0))
-        if self._statement_history:
-            now = [(income.year, income.amount) for income in self.income_history]
-            before, after = (
-                self._formula_pia(self.get_aime(assumed), eligibility_year)
-                for assumed in (self.statement_assumed_history(), self.statement_assumed_history(now, year))
-            )
-            if before > 0 and after > 0:
-                pia *= after / before
-        return round(pia, 2)
+        return pia
 
     @property
     def normal_retirement_age(self) -> float:
@@ -1190,12 +1227,12 @@ class SocialSecurity(LifeModelAgent):
         config, economy = self.model.config, self.model.economy
         if self.pia_override is not None:
             pia = float(self.pia_override)
-            first_cola_year = self._override_year
-            if self._override_year < eligibility_year:
+            first_cola_year = self.statement_year
+            if self.statement_year < eligibility_year:
                 # The statement's "today's dollars" are wage-indexed: grow them with the wage index to the
                 # eligibility year, then COLAs.
                 pia *= get_avg_wage_index(eligibility_year - 2, config, economy=economy) / get_avg_wage_index(
-                    self._override_year - 2, config, economy=economy
+                    self.statement_year - 2, config, economy=economy
                 )
                 pia = _to_the_dime(pia)
                 first_cola_year = eligibility_year
@@ -1393,6 +1430,41 @@ class SocialSecurity(LifeModelAgent):
         self._charged_by_month = {}
         self._self_employed_months = set()
 
+    def year_so_far(self) -> dict:
+        """The year's benefits by month, before any withholding, where the earnings test can still go by them and they are not
+        what was received, and the spousal part of them."""
+        year = self.model.year
+        benefits = {
+            month: amount
+            for month, amount in self._benefits_by_month.items()
+            if amount and self.earnings_test and (year, month) < self._fra_period()
+        }
+        received = self._received_by_month()
+        if all(abs(amount - received.get(month, 0.0)) < 0.005 for month, amount in benefits.items()):
+            benefits = {}
+        spousal = {month: amount for month, amount in self._spousal_by_month.items() if amount}
+        return {**({"benefits": benefits} if benefits else {}), **({"spousal_benefits": spousal} if spousal else {})}
+
+    def _received_by_month(self) -> dict[int, float]:
+        """What the person's income has of Social Security benefits this year, by month."""
+        received: dict[int, float] = {}
+        for entry in self.person.income.entries:
+            if entry.income_type is IncomeType.SS_BENEFIT and entry.source == "social_security" and entry.month:
+                received[entry.month] = received.get(entry.month, 0.0) + entry.gross
+        return received
+
+    def resume_year(self, figures) -> None:
+        """Take over the year's benefits; its earnings by month are those of the person's income."""
+        self._benefits_by_month = dict(figures.get("benefits", self._received_by_month()))
+        self._spousal_by_month = dict(figures.get("spousal_benefits", {}))
+        income = self.person.income
+        if self.earnings_test and income.entries:
+            for month in range(self.model.first_month_of_year, self.model.month):
+                so_far = income.through(month)
+                self._earnings_by_month[month] = ledger_fica_wages(so_far) + ledger_self_employment_income(so_far)
+            business = IncomeType.SELF_EMPLOYMENT
+            self._self_employed_months = {e.month for e in income.entries if e.income_type is business and e.month}
+
     @property
     def months_withheld(self) -> int:
         """The months of the own benefit before full retirement age that the earnings test has charged, in full or in
@@ -1537,3 +1609,14 @@ class SocialSecurity(LifeModelAgent):
         desc += f"<li>PIA: {self.get_pia()}</li>"
         desc += "</ul>"
         return desc
+
+
+class LateSpouseClaim(SocialSecurity):
+    """The Social Security claim of a :class:`LateSpouse`, which only a widow(er)'s benefit reads. The dollars of its
+    ``pia_override_monthly`` are those of the year of the death, unless it has a ``statement_year``. It is no agent of the model: nothing steps or reports it."""
+
+    def __init__(self, owner: LateSpouse, claim_age: float | None = None, **terms):
+        super().__init__(owner, math.inf if claim_age is None else claim_age, **terms)  # type: ignore[arg-type]
+        if terms.get("statement_year") is None:
+            self.statement_year = owner.death_period[0]
+        self.remove()

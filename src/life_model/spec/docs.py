@@ -70,31 +70,25 @@ the event dated that month in the spec. `die` and `divorce` cannot be applied li
 refused once the claim has started or when it would start before that month.
 
 **Saving a household during a run.** `spec_from_model(model)` writes the household as it is then: its balances, loans,
-jobs, policies and the events still to come. Amounts are in the money of the year it is saved in, with the growth since the
-start: a child's costs, medical costs, insurance premiums, a statement's Social Security or CPP. The spec has no field for the
-following, so a household that is saved and loaded goes on without them, and nothing warns about it:
+jobs, policies and the events still to come, what earlier tax returns leave for later ones (`tax_history`, `tax_balances`, in
+Canada the household's `canada` block), and the claims and clocks under way. Amounts are in the money of the year it is saved
+in, with the growth since the start, and the model's own cost tables keep theirs (`economy.cost_tables_year`). A household saved
+part-way through a year goes on with the year: its `year_to_date` blocks say what the months before the save were, so the year's
+return, limits and yearly payments are the whole year's. The loaded household then has the future of the run it was saved from,
+but for the following. A save warns of those marked with a star when the household has them:
 
-- what earlier returns carry forward: capital losses, net operating losses, the losses of a qualified business, charitable
-  gifts above the yearly limit, the minimum tax credit and the foreign tax credit (in Canada: capital losses, gifts
-  and minimum tax);
-- the balance due or the refund of last year's return, until it is settled in April;
-- what a tax rule remembers of earlier years: the income that Medicare's surcharges go by (the first years use the income
-  of the time), the years the American opportunity credit was claimed, the retirement withdrawals that lower the saver's
-  credit and the estate tax exemption used by gifts;
-- for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
-  home of the loaded household counts as the main one since its purchase. That the main home was sold in the last year is
-  not kept either, so a home bought after the load does not take its place;
-- the growth of costs that go by the model's own tables, which start again at their start-year level: a child's costs before
-  the age of 6, medical costs by age (`medical_costs: true`), long-term care, funeral costs, and Medicare premiums and
-  Medicaid limits after the last published year. Amounts entered in their place keep their growth;
-- how long an insurance policy other than life insurance has run: its premium stays level for the first year after loading.
-  An age-banded life insurance premium is the one at issue for that year;
-- the wages and prices of a year between the last published one and the save: Social Security from an earnings record goes by the
-  published trend of wages for them, and a stochastic economy draws new rates for the years after the save;
-- beneficiaries set in Python: an account's `beneficiary` and `person.estate_beneficiary`. Those of life insurance, trusts
-  and 529 plans are written.
+- random draws: a stochastic economy or exchange rate, deaths and long-term care draw anew after the save, also with the same seed;
+- the beneficiary of an account and of an estate, set in Python (`account.beneficiary`, `person.estate_beneficiary`)\\*. Those of
+  life insurance, trusts and 529 plans are written;
+- the `Stock Unvested` column of the year a job with stock grants ended in, which has what was unvested before it ended\\*. No money
+  goes by it;
+- the foreign tax credit carried to other years\\*, and a second country's own record of what an investment cost;
+- after a death: the untaxed part of a pension that was fixed for the couple is figured again for the survivor. A death between
+  January and April no longer ends the interest in last year's underpayment penalty (Form 2210);
+- in Canada: an RRSP contribution above the room of an earlier year that is still to be deducted; the parts of a CPP pension that
+  is paid with a survivor's pension, which are figured again from what is paid; and the history of an FHSA or of the Home Buyers' Plan of somebody with no registered account left\\*.
 
-In Python they can be set again on the people of the loaded model (`person.capital_loss_carryforward`, for example).
+In Python a beneficiary can be set again on the loaded model.
 """
 
 

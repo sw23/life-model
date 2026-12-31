@@ -31,6 +31,8 @@ CA_PLAN_KINDS = ("rrsp", "rpp_dc")
 class CAGroupPlan(EmployerPlan):
     """A group RRSP or a DC RPP on a job (see the module docstring)."""
 
+    ITEMS = ("ca_employee", "ca_employer")
+
     def __init__(self, account: Any, *, employee_pct: float, employer_pct: float = 0.0):
         code = account.kind.code
         if code not in CA_PLAN_KINDS:

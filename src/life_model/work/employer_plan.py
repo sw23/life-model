@@ -34,7 +34,7 @@ add a group plan with no change here.
 """
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     from .job import Job, Payroll
@@ -52,6 +52,10 @@ class PayPart:
     #: Where the part runs among the job's parts, lowest first. A part paid from the cash the earlier parts leave
     #: (:meth:`Payroll.cash_left <life_model.work.job.Payroll.cash_left>`) runs after them.
     order: int = 0
+    #: The names of the items the part gives a paycheck.
+    ITEMS: ClassVar[tuple[str, ...]] = ()
+    #: Whether its items are parts of the pay, so that a bonus has more of them (else the same each month).
+    by_pay: ClassVar[bool] = False
 
     def on_paycheck(self, job: "Job", paycheck: "Payroll", booked: "Payroll") -> "Payroll":
         """``paycheck`` with this part's items for the month (:meth:`Payroll.with_items
@@ -86,6 +90,11 @@ class PayPart:
         <life_model.work.job.Job.plan_pay_before_this_paycheck>`)."""
         return None
 
+    def plan_pay_so_far(self, paid: "Payroll") -> "float | None":
+        """The plan pay (:meth:`plan_pay`) of the paychecks of a year under way, added up in ``paid``, for a run that goes on
+        with the year; None for a part without one."""
+        return None
+
     def apply(self, job: "Job", delta: "Payroll", pay_to: Any) -> None:
         """Move ``delta``'s money (a paycheck, or the change to the month's booked paycheck): ``pay_to`` is where the
         pay was booked (the owner's bank, or the job's payroll clearing label when the bank holds another
@@ -106,6 +115,7 @@ class EmployerPlan(PayPart):
     :attr:`account`. A country's plan subclasses it (the U.S. 401(k), a group plan on a registered account)."""
 
     order = 10
+    by_pay = True
 
     def __init__(self, account: Any):
         #: The account the plan contributes to.

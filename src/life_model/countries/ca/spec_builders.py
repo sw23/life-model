@@ -6,13 +6,15 @@
 """What the household builder calls for a person's Canadian items (the CA fragment's ``person_builders``).
 
 :func:`build_public_pensions` gives a person what their ``ca_cpp`` and ``ca_oas`` entries say and the claims on the two
-programs, from a ``claim_public_pension`` event or the entry's ``claim_age``.
+programs, from a ``claim_public_pension`` event or the entry's ``claim_age``, and :func:`~life_model.countries.ca.year_so_far.resume`
+what the household says of the months before the run.
 """
 
 from typing import Any
 
 from ...insurance.public_pension import PublicPensionClaim
 from .pensions import CA_CPP, CA_OAS, add_spouse, spouse_paid_since_before
+from .year_so_far import resume
 
 __all__ = ["PERSON_BUILDERS", "build_public_pensions"]
 
@@ -66,4 +68,4 @@ def _month_index(text: str) -> int:
 
 
 #: The Canadian person builders by build stage (``SpecFragment.person_builders``).
-PERSON_BUILDERS = {"public_pensions": build_public_pensions}
+PERSON_BUILDERS = {"public_pensions": build_public_pensions, "household": resume}

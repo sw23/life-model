@@ -30,6 +30,8 @@ __all__ = ["MinimumPayer", "YearlyMinimum", "spouse_beneficiary"]
 
 #: What is still due below this is float residue, not a payment.
 _DUST = 0.005
+#: Two amounts closer than this are the same.
+_SAME = 1e-6
 
 
 class MinimumPayer(Protocol):
@@ -40,6 +42,18 @@ class MinimumPayer(Protocol):
     rules: Any
     currency: str
     stat_required_min_distrib: float
+
+    def minimum_base(self) -> float:
+        """What the minimum applies to, now."""
+        ...
+
+    def withdrawn_so_far(self) -> float:
+        """What the owner's income of the year has of withdrawals from the account."""
+        ...
+
+    def contributed_so_far(self) -> float:
+        """What went into the account this year."""
+        ...
 
     def pay_required_withdrawal(self, amount: float) -> float:
         """Withdraw up to ``amount`` as (part of) the year's required minimum, book its tax and move the money to the
@@ -79,6 +93,10 @@ class YearlyMinimum:
         #: The year's minimum (0 when none is due), for the months of the year simulated.
         self.amount = 0.0
         self._months = 12
+        # In a year under way, a month's payment; None: the month's part of the minimum.
+        self._monthly: float | None = None
+        # What :meth:`resume` was given.
+        self._given: dict[str, Any] | None = None
         #: What has been paid of it.
         self.taken = 0.0
         #: The year's other withdrawals, where they count toward the minimum.
@@ -98,14 +116,94 @@ class YearlyMinimum:
         model = account.model
         self.owner = account.person
         self.balance = balance
+        self._given = None
         self._months = model.months_in_year(model.year)
         amount = 0.0
         if required is not None:
             amount = required.amount(account.person, balance, model.year, spouse=spouse_beneficiary(account))
         self.amount = amount if self._months == 12 else amount * self._months / 12
+        self._monthly = None
         self.taken = 0.0
         self.other = other
         self.taken_early = self.settled = False
+
+    #: The figures of :meth:`so_far` and :meth:`resume`.
+    FIGURES = frozenset(
+        {"opening_balance", "minimum_due", "minimum_paid", "minimum_met_by_others", "minimum_paid_early"}
+    )
+
+    def so_far(self) -> dict[str, Any]:
+        """The year's minimum so far, as far as it does not follow (:meth:`resume`): the balance it is figured from and what was
+        met of it. Empty when none is due."""
+        balance = self.balance if self.amount > 0 else self._opening_balance()
+        due = self._figure(balance)
+        if max(self.amount, due) <= 0:
+            return {}
+        paid, other = self._split(self.amount)
+        said: dict[str, Any] = {"opening_balance": balance}
+        for name, amount, follows in (
+            ("minimum_due", self.amount, due),
+            ("minimum_paid", self.taken, paid),
+            ("minimum_met_by_others", self.other, other),
+        ):
+            if abs(amount - follows) > _SAME:
+                said[name] = amount
+        return {**said, **({"minimum_paid_early": True} if self.taken_early else {})}
+
+    def resume(self, **given: Any) -> None:
+        """Go on with the minimum of a year under way: ``opening_balance``, what it is figured from (default: today's balance
+        with what the year's withdrawals took and without its contributions), ``minimum_due`` for the year (default: the
+        rule's; less what a gift straight from the account met), ``minimum_paid`` of it and ``minimum_met_by_others``, other
+        withdrawals that count toward it (default: the owner's income from the account, as much as is due and the rest), and
+        ``minimum_paid_early``: the rest was paid before its months (:meth:`pay_rest`).
+
+        What is not given is figured when the household is complete (:meth:`complete`): the rule can go by a spouse."""
+        self._given = given
+        self.complete()
+
+    def complete(self) -> None:
+        """Figure what :meth:`resume` was not given of the minimum of a year under way."""
+        given = self._given
+        if given is None:
+            return
+        model = self.account.model
+        self.owner = self.account.person
+        self.balance = given.get("opening_balance", self._opening_balance())
+        self.amount = given.get("minimum_due", self._figure(self.balance))
+        paid, other = self._split(self.amount)
+        self.taken = given.get("minimum_paid", paid)
+        self.other = given.get("minimum_met_by_others", other)
+        self.taken_early = given.get("minimum_paid_early", False)
+        self._months = model.months_in_year()
+        # What the months before the run did not pay is paid in those left.
+        months_left = 13 - model.month
+        self._monthly = max(self.amount / self._months, (self.amount - self.taken - self.other) / months_left)
+
+    @property
+    def due_as_given(self) -> bool:
+        """Whether the minimum of a year under way was given, not figured by the rule."""
+        return self._given is not None and "minimum_due" in self._given
+
+    def _figure(self, balance: float) -> float:
+        """The year's whole minimum, figured from ``balance``."""
+        account = self.account
+        required = account.rules.required_withdrawals
+        if required is None:
+            return 0.0
+        return required.amount(account.person, balance, account.model.year, spouse=spouse_beneficiary(account))
+
+    def _split(self, due: float) -> tuple[float, float]:
+        """What the owner has withdrawn from the account this year, as their income has it: as much as the minimum ``due``,
+        and the rest."""
+        withdrawn = self.account.withdrawn_so_far()
+        paid = min(due, withdrawn)
+        return paid, withdrawn - paid if due > 0 else 0.0
+
+    def _opening_balance(self) -> float:
+        """What the account must have held at the start of the year: what the minimum applies to of it now, with what was
+        withdrawn since and without what was contributed."""
+        account = self.account
+        return max(0.0, account.minimum_base() + account.withdrawn_so_far() - account.contributed_so_far())
 
     def reduce(self, amount: float) -> None:
         """Take ``amount`` off the year's minimum: it was met before the monthly payments were set. Any more than the
@@ -145,12 +243,13 @@ class YearlyMinimum:
         (combined) minimum still lacks; once the rest was paid early, nothing. Returns the amount withdrawn."""
         if self.amount <= 0 or self.settled:
             return 0.0
-        due = self.amount / self._months
+        monthly = self.amount / self._months if self._monthly is None else self._monthly
+        due = monthly
         if self.taken_early:
             due = min(due, self.remaining())
         elif any(m.other > 0 for m in self._combined()):
             due = min(due, self.total_remaining())
-        if due < self.amount / self._months and due < _DUST:
+        if due < monthly and due < _DUST:
             return 0.0
         return self._pay(due)
 

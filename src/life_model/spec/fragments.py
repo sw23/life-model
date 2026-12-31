@@ -51,6 +51,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
   ``GeneralInsurance``, ``BrokerageAccount``, ``RegisteredAccount``, ``Healthcare``, ``Person`` or ``Marriage`` being written, the person's account entries of
   the country's kinds, or the events that have nothing left to do), so the neutral extractor never names a country's fields;
+* ``pay_items``: the names of the items its pay parts give a paycheck (``PayPart.ITEMS``), for a pay stub
+  (``jobs[].year_to_date.items``), with ``employer_pay_items``, those of them that the employer adds;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
@@ -123,8 +125,12 @@ class FragmentRegistrationError(RuntimeError):
 #: * ``public_pensions``: after the claims applied when the household is built are resolved (``claims``); a builder
 #:   removes the claims it builds, and the builder makes a ``PublicPensionClaim`` for each claim left;
 #: * ``policies``: after the person's contribution plans and savings sweep;
+#: * ``year_to_date``: for a household that starts part-way through a year with ``year_to_date`` blocks, after everything
+#:   but the marriages is built and has its figures (the person's own country figures);
 #: * ``marriage``: when the person marries, at the start or by an event (``spouse``; ``item``: the spec's marriage,
-#:   its ``relationships.marriages`` entry or its ``marry`` event).
+#:   its ``relationships.marriages`` entry or its ``marry`` event);
+#: * ``household``: once everything the household starts with is built and its couples are married: what goes by the whole
+#:   household.
 BUILD_STAGES = (
     "person",
     "job",
@@ -134,7 +140,9 @@ BUILD_STAGES = (
     "healthcare",
     "public_pensions",
     "policies",
+    "year_to_date",
     "marriage",
+    "household",
 )
 
 #: The stages of the extractor (:func:`life_model.spec.spec_from_model`) a fragment's ``extractors`` run at, in the
@@ -154,7 +162,12 @@ BUILD_STAGES = (
 #: * ``public_pensions``: the person's ``public_pensions`` entries for the country's programs (a country without one
 #:   writes back the entries the person's profile holds);
 #: * ``person``: extra ``Person`` fields;
+#: * ``year_to_date``: extra ``PersonYearToDate`` fields of a household saved part-way through a year (the taxes the person
+#:   has paid, what counts toward the year's limits; ``item``: the neutral fields, a dict whose ``income`` and
+#:   ``other_amounts`` the function takes out of what its builder of the stage figures itself);
 #: * ``marriage``: extra ``Marriage`` fields of a married couple (``item``: the spouse);
+#: * ``widowed``: the ``relationships.widowed`` entries of the person's late spouses whose records the country's programs
+#:   go by (a country without one leaves the latest death, which the extractor writes itself);
 #: * ``household``: extra fields of the household itself (``person`` is None; ``people``: the people written);
 #: * ``events``: the events still to come (``household.events``) that by now do nothing, on an account that has changed, say,
 #:   which are left out (``person`` is None; ``household``: the whole spec written). Called last, for a household saved during
@@ -170,7 +183,9 @@ EXTRACT_STAGES = (
     "healthcare",
     "public_pensions",
     "person",
+    "year_to_date",
     "marriage",
+    "widowed",
     "household",
     "events",
 )
@@ -254,6 +269,10 @@ class SpecFragment:
     #: Extractors of the parts of a household the country owns, by extraction stage (:data:`EXTRACT_STAGES`):
     #: ``(PersonExtract) -> extra fields, account entries or None``.
     extractors: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
+    #: The names of the items the country's pay parts give a paycheck (``PayPart.ITEMS``), which a pay stub's
+    #: ``jobs[].year_to_date.items`` can have, and those of them that the employer pays beside the wages.
+    pay_items: tuple[str, ...] = ()
+    employer_pay_items: tuple[str, ...] = ()
     #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
     #: ``life_model.spec.validate.Finding`` objects (it should return none for a spec that does not involve the
     #: country, and be cheap then).
@@ -280,6 +299,8 @@ class SpecFragment:
             "public_pensions",
             "documents",
             "legacy_fields",
+            "pay_items",
+            "employer_pay_items",
             "checks",
             "warning_codes",
         ):
@@ -363,7 +384,8 @@ def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
     """The description of the fragment's block on items of the schema model ``model_name``."""
     country = get_country(fragment.country)
-    what = "purchase" if model_name == "BuyHomeEvent" else model_name.lower()
+    names = {"BuyHomeEvent": "purchase", "PersonYearToDate": "year so far", "Widowed": "widow(er)'s benefit"}
+    what = names.get(model_name, model_name.lower())
     return f"{country.name} ({country.code}) fields of this {what}."
 
 

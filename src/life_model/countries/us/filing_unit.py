@@ -100,11 +100,14 @@ __all__ = ["USFilingUnit", "status_alone", "tax_for_estimates", "unmarried_statu
 
 
 def _pays_during_year(member: "Person") -> bool:
-    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year."""
+    """A member who withholds (a job with a withholding policy), pays estimates or has paid any tax for a year, in the run or
+    before it."""
     record = us_record(member)
     if getattr(record, "estimated_payments", None) is not None or getattr(record, "tax_payments", None):
         return True
-    return any(getattr(job, "withholding", None) is not None for job in member.jobs)
+    return getattr(record, "paid_before_the_run", None) is not None or any(
+        getattr(job, "withholding", None) is not None for job in member.jobs
+    )
 
 
 def status_alone(year: int, *, child: bool, relative: bool, spouse_death_year: int | None = None) -> FilingStatus:
@@ -164,7 +167,7 @@ def regular_share(entry) -> float:
     attributes = entry.attributes or {}
     if entry.source == "schedule_c" or (entry.source == "wages" and "gross" in attributes):
         gross = attributes.get("gross", entry.amount)
-        if not gross or getattr(entry.origin, "retired", False):
+        if not gross or getattr(entry.origin, "retired", True):  # (a job that ended before the run is not there)
             return 0.0
         return 1 - attributes.get("bonus", 0.0) / gross
     if entry.source == "annuity":
@@ -1477,8 +1480,8 @@ class USFilingUnit:
 
     def _prior_returns(self) -> "list[tuple[float, float | None]]":
         """The Form 2210 tax and AGI of each of last year's returns that this one goes by: from the run
-        (:func:`~life_model.countries.us.prior_year_tax.last_years_returns`), else the policies' inputs (of both
-        spouses, when each filed their own before a wedding this year). In a part-year first year, the tax for the months
+        (:func:`~life_model.countries.us.prior_year_tax.last_years_returns`), else the policies' inputs, else the
+        household's ``tax_history`` (of both spouses, when each filed their own before a wedding this year). In a part-year first year, the tax for the months
         simulated. Empty when it is not known."""
         model = self.members[0].model
         prior = last_years_returns(self.members, model.year)
@@ -1487,15 +1490,19 @@ class USFilingUnit:
         policies = [getattr(us_record(m), "estimated_payments", None) for m in self.members]
         given = [
             (p.prior_year_tax, p.prior_year_agi) for p in policies if p is not None and p.prior_year_tax is not None
+        ] or [
+            (record.full_year_tax[model.year - 1], record.agi_history.get(model.year - 1))
+            for record in map(us_profile, self.members)
+            if model.year - 1 in record.full_year_tax
         ]
         if not self._married_this_year():
             given = given[:1]
         return [(tax * model.months_in_year(model.year) / 12, agi) for tax, agi in given]
 
     def _married_this_year(self) -> bool:
-        """Whether the two members married in this year of the run."""
+        """Whether the two members married in this year, as far as the run knows it."""
         model = self.members[0].model
-        start = (model.start_year, model.start_month)
+        start = (model.start_year, model.first_month_in(model.start_year))
         return len(self.members) == 2 and any(
             spouse is self.members[1] and wedding is not None and wedding >= start and wedding[0] == model.year
             for spouse, wedding in us_profile(self.members[0]).marriages

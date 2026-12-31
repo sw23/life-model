@@ -26,7 +26,7 @@ model has no infirmity of a child), and the T778 exceptions for a parent who stu
 withholds without the eligible dependant amount and the deduction (Form TD1 and T1213 claims), so they come back as a refund.
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +45,7 @@ __all__ = [
     "leave_children",
     "missing_costs",
     "require_costs",
+    "resume_children_left",
 ]
 
 _MONTHS = 12
@@ -96,6 +97,17 @@ def leave_children(person: Any) -> None:
     profile.children_left = tuple(person.children)
     for child in person.children:
         child.country_records["CA"] = _Left(year, child.care_expenses_this_year)
+
+
+def resume_children_left(person: Any, care_paid: "Mapping[str, float]", left: "Collection[str]") -> None:
+    """Take over what :func:`leave_children` kept of ``person``, who died before the run in its first year: the care paid by then
+    for the children named in ``care_paid``, and the children ``left`` to an heir. They are somebody else's by now."""
+    profile, model = person.profile("CA"), person.model
+    known = {child.name: child for child in model.registries.children.get_all_items()}
+    profile.care_paid = tuple((known[name], paid) for name, paid in care_paid.items() if name in known)
+    profile.children_left = tuple(known[name] for name in left if name in known)
+    for child in profile.children_left:
+        child.country_records["CA"] = _Left(model.year, care_paid.get(child.name, 0.0))
 
 
 def age_at_start(child: Any, when: tuple[int, int]) -> int:

@@ -216,9 +216,10 @@ class USSocialSecurity(PublicPensionDefaults):
         test, as the law does. The earnings record of the run is kept."""
         import math
 
-        from .agents.social_security import SocialSecurity
+        from .agents.social_security import LateSpouseClaim, SocialSecurity
 
-        if deceased.is_survivor_only:
+        # (A late spouse from before the run has no claim age when their benefit had not started.)
+        if deceased.is_survivor_only and not isinstance(deceased, LateSpouseClaim):
             return None
         history = list(self.record_for(survivor).entries)
         return SocialSecurity(

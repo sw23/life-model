@@ -3,7 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
 from ....account.basis import ContributionsFirst, opening_basis
 from ....jurisdiction import Jurisdiction
@@ -18,6 +19,9 @@ from .base import TaxAdvantagedAccount
 #: Years a converted amount must stay in a Roth IRA before it can come out penalty-free under 59.5
 #: (IRC §408A(d)(3)(F): the 5-taxable-year period starting with the year of the conversion).
 CONVERSION_SEASONING_YEARS = 5
+
+#: Less than a cent.
+_CENT = 0.005
 
 
 @dataclass
@@ -36,9 +40,14 @@ class ConversionLot:
 class Conversions:
     """The conversions still in a Roth IRA, oldest first: the layer between its contributions and its earnings."""
 
-    def __init__(self, opening: float = 0.0):
-        """``opening``: converted amounts already in the account (assumed seasoned)."""
-        self.lots = [ConversionLot(opening, None, opening)] if opening > 0 else []
+    def __init__(self, opening: float = 0.0, recent: "Iterable[ConversionLot]" = ()):
+        """``opening``: converted amounts already in the account, seasoned but for the lots in ``recent``, a part of
+        them."""
+        lots = sorted((replace(lot) for lot in recent if lot.amount > 0), key=lambda lot: lot.year or 0)
+        older = opening - sum(lot.amount for lot in lots)
+        if older < -_CENT:
+            raise ValueError("recent_conversions must be a part of conversion_basis")
+        self.lots = [ConversionLot(older, None, older), *lots] if older > (_CENT if lots else 0) else lots
 
     @property
     def amount(self) -> float:
@@ -66,6 +75,10 @@ class Conversions:
             if lot.amount <= 1e-9:
                 self.lots.pop(0)
         return max(0.0, remaining), young
+
+    def recent(self, year: int) -> list[ConversionLot]:
+        """The lots less than five years old in ``year``."""
+        return [lot for lot in self.lots if not lot.seasoned(year)]
 
     def of_year(self, year: int) -> float:
         """What is still in the account of the conversions of ``year``."""
@@ -121,6 +134,7 @@ class RothIRA(TaxAdvantagedAccount):
         contribution_limit_annual: float | None = None,
         contribution_basis: float | None = None,
         conversion_basis: float = 0.0,
+        recent_conversions: "Iterable[ConversionLot]" = (),
         allocation: "dict[str, float] | None" = None,
         expense_ratio_pct: float = 0.0,
         jurisdiction: "Jurisdiction | str | None" = None,
@@ -142,9 +156,11 @@ class RothIRA(TaxAdvantagedAccount):
             contribution_limit_annual: Override for the annual contribution limit; the year's IRA limit plus the age-50 catch-up when None.
             contribution_basis: Regular contributions not yet withdrawn. When None the
                 whole balance less ``conversion_basis`` is treated as contributions (no earnings).
-            conversion_basis: Converted amounts not yet withdrawn (assumed more than five years old). After a loss the
-                two can be more than the balance: what is withdrawn is then free of tax, and the rest of them covers
-                later growth.
+            conversion_basis: Converted amounts not yet withdrawn (assumed more than five years old, but for
+                ``recent_conversions``). After a loss the two can be more than the balance: what is withdrawn is then free
+                of tax, and the rest of them covers later growth.
+            recent_conversions: The part of ``conversion_basis`` converted in the last five years, a
+                :class:`ConversionLot` a conversion.
             allocation: Target allocation in percent by asset class, rebalanced yearly.
             expense_ratio_pct: Fund expense ratio (percent a year).
         """
@@ -163,8 +179,19 @@ class RothIRA(TaxAdvantagedAccount):
         )
         self._contribution_limit_override = contribution_limit_annual
         #: Conversions still in the account.
-        self.conversions = Conversions(conversion_basis)
+        self.conversions = Conversions(conversion_basis, recent_conversions)
         self.model.registries.roth_iras.register(owner, self)
+
+    def year_so_far(self) -> dict:
+        """The year's contributions, and what the IRA has earned and paid out by month when there are any."""
+        from ..tax.returned_contributions import ira_year_so_far
+
+        return ira_year_so_far(self, super().year_so_far())
+
+    def resume_year(self, figures) -> None:
+        from ..tax.returned_contributions import resume_ira_months
+
+        super().resume_year(resume_ira_months(self, figures))
 
     @property
     def earnings(self) -> float:

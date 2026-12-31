@@ -12,7 +12,8 @@ fragment's where they have always been (:data:`AFTER`), so the assembled unions,
 ``docs/household-spec.md`` keep their order. Its public pension entry is Social Security (``program: social_security``)
 and its elections (:func:`elections`) are separate returns for a married couple, the foreign earned income exclusion and
 the treatment of a non-resident spouse as a resident, which the profile and
-:func:`~life_model.countries.us.cross_border.us_election` read.
+:func:`~life_model.countries.us.cross_border.us_election` read. Its blocks (``us``, :mod:`~life_model.countries.us.spec_models`) are on a
+person's year under way (``people[].year_to_date.us``) and on a late spouse's entry (``relationships.widowed[].us``).
 
 Its builders are :mod:`~life_model.countries.us.spec_builders` and its extractors, which write the U.S. fields back
 from a model, :mod:`~life_model.countries.us.spec_extract`.
@@ -41,6 +42,7 @@ LEGACY_FIELDS = (
     "people[].roth_conversion",
     "people[].jobs[].payroll",
     "people[].jobs[].sstb",
+    "people[].tax_history",
     "estimated_payments",
 )
 
@@ -120,13 +122,18 @@ def fragment() -> Any:
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
     from .checks import CHECK_POINTS, WARNING_CODES
+    from .employer_plans import US401kPlan
+    from .payroll_deductions import USPayrollBenefits
     from .reconcile.actuals import models as documents
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
     from .spec_extract import EXTRACTORS
+    from .spec_models import widowed_block, year_to_date_block
 
     return SpecFragment(
         country="US",
         region_help=REGION_HELP,
+        block_field="us",
+        item_blocks={"PersonYearToDate": year_to_date_block(), "Widowed": widowed_block()},
         accounts=(
             s.Job401k,
             s.TraditionalIRA,
@@ -147,6 +154,8 @@ def fragment() -> Any:
         elections=elections(),
         public_pensions=(s.SocialSecurity,),
         documents=tuple(documents()),
+        pay_items=(*US401kPlan.ITEMS, *USPayrollBenefits.ITEMS),
+        employer_pay_items=("match", "hsa_employer"),
         checks=(_check_spec,),
         check_points=CHECK_POINTS,
         warning_codes=WARNING_CODES,

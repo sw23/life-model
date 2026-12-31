@@ -597,12 +597,17 @@ class USTaxSystem(TaxSystemDefaults):
         """The last earnings test of the person's Social Security, and the repayment of what it finds overpaid
         (:meth:`~life_model.countries.us.agents.social_security.SocialSecurity.settle_at_death`); the end of the interest
         in last year's underpayment penalty (:func:`~life_model.countries.us.tax.payments.end_penalty_at_death`); the basis
-        in their IRAs divided before any passes on (:func:`~life_model.countries.us.person_rules.divide_ira_basis`)."""
+        in their IRAs divided before any passes on (:func:`~life_model.countries.us.person_rules.divide_ira_basis`). Whoever
+        takes over the person's jobs settles in April as they did when tax was withheld from them."""
         from .person_rules import divide_ira_basis
+        from .profile import us_record
         from .tax.payments import end_penalty_at_death
 
         divide_ira_basis(person)
         end_penalty_at_death(person, datetime.date(*month, 1))
+        record, heir = us_record(person), None if person.heir is None else us_record(person.heir)
+        if heir is not None and record is not None and record.paid_before_the_run == "withholding":
+            heir.paid_before_the_run = "withholding"
         claim = person.public_pension("social_security")
         if claim is not None:
             claim.settle_at_death()

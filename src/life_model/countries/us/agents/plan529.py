@@ -3,7 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
-from typing import TYPE_CHECKING, Optional
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, ClassVar, Optional
 
 from ....account.basis import ProRata, opening_basis
 from ....account.rules import KindedAccount
@@ -24,6 +25,7 @@ class Plan529(KindedAccount, Investment):
     STATS_OWNED = frozenset({"stat_529_balance"})
     BALANCE_STAT = "stat_529_balance"
     kind = US_529
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"contributed": "contributions_this_year"}
 
     #: Contributions still in the plan.
     total_contributions = PartAttribute("basis", "amount")

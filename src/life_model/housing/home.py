@@ -7,13 +7,14 @@ import copy
 import html
 import math
 from calendar import monthrange
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from .._aliases import warn_moved_name
-from ..base_classes import Loan
+from ..base_classes import _SAME_AMOUNT, Loan
 from ..countries import get_country
 from ..currency import format_amount
 from ..death import PaidThrough
@@ -582,14 +583,30 @@ class Home(LifeModelAgent):
         )
         return net_proceeds
 
+    def sold_before_the_run(self, month: int, lines: list) -> None:
+        """Take the home out of a run that goes on with a year (:meth:`LifeModel.resume_year
+        <life_model.model.LifeModel.resume_year>`) in whose earlier ``month`` its owner sold it: what was paid on it, its
+        mortgage and its equity ``lines`` until then is on the return of the year."""
+        self._keep_as_it_stands(lines, month)
+        for debt in (self.mortgage, *lines):
+            if debt is not None:
+                debt.remove()
+        self.sold = True
+        self.model.registries.homes.unregister(self.person, self)
+        for line in lines:
+            self.model.registries.home_equity_lines.unregister(self.person, line)
+
     def _keep_what_was_paid(self, lines: list) -> None:
         """Keep the home, its mortgage and its equity ``lines`` as they stand before a sale repays them: the mortgage
         interest and property tax paid on them this year are on the seller's return."""
         if self.model.current_stage is None and self.model.period == 0:
             return  # before the first month: nothing has been paid
+        self._keep_as_it_stands(lines, self.model.month)
+
+    def _keep_as_it_stands(self, lines: list, month: int) -> None:
         kept = self.person.paid_on_sold_homes
         as_it_stood = self.pass_on()
-        as_it_stood.sold = True
+        as_it_stood.sold, as_it_stood.left_in = True, month
         kept.homes.append(as_it_stood)
         kept.home_equity_lines.extend(line.pass_on() for line in lines)
 
@@ -640,6 +657,12 @@ class Home(LifeModelAgent):
         self.paid_through.append(PaidThrough(self.person, self.property_tax_paid_this_year))
         return as_it_stood
 
+    def paid_since(self, start: PaidThrough) -> "Home":
+        """The home with only the property tax paid this year after ``start``, to read."""
+        part = copy.copy(self)
+        part.property_tax_paid_this_year -= start.amount
+        return part
+
     def make_monthly_payment(self) -> float:
         """Pay this month's housing costs: a twelfth of the year's home expenses and PMI, and one
         mortgage payment (PMI and the mortgage from the month after the loan is made). Improvement spending accrues to the cost basis. ``year_payment`` holds the
@@ -667,6 +690,27 @@ class Home(LifeModelAgent):
         self.year_payment = lines
         self.property_tax_paid_this_year += lines.get("property_tax", 0.0)
         return total
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"property_tax_paid": "property_tax_paid_this_year"}
+
+    def year_so_far(self) -> dict:
+        """The property tax paid this year, when it is not a twelfth of the year's for each month (:meth:`resume_year`)."""
+        paid = self.property_tax_paid_this_year
+        return {} if abs(paid - self._property_tax_so_far()) <= _SAME_AMOUNT else {"property_tax_paid": paid}
+
+    def resume_year(self, figures) -> None:
+        self.months_before = self._first_month_owned() - 1
+        super().resume_year({"property_tax_paid": self._property_tax_so_far(), **figures})
+
+    def _first_month_owned(self) -> int:
+        """The first month of this year, as far as the run knows it, in which the home was the owner's."""
+        bought, first = self.purchase_period, self.model.first_month_of_year
+        return max(first, bought[1]) if bought is not None and bought[0] == self.model.year else first
+
+    def _property_tax_so_far(self) -> float:
+        """The property tax of the months before this one, a twelfth of the year's each."""
+        months = max(0, self.model.month - self._first_month_owned())
+        return self.expenses.year_lines().get("property_tax", 0.0) / 12 * months
 
     def on_year_start(self):
         self.property_tax_paid_this_year = 0.0
@@ -1368,6 +1412,25 @@ class Mortgage(Loan):
         if self.home is not None:
             self.appraised_value = self.home.home_value
         return new_principal
+
+    def year_so_far(self) -> dict:
+        """The year's payments, and what was paid at once for insurance that this year ended (``ended_insurance``)."""
+        ended, premium = [], self.upfront_insurance
+        while premium is not None:
+            if premium.ended is not None and premium.ended[0] == self.model.year:
+                ended.append(replace(premium, replaced=None))
+            premium = premium.replaced
+        return {**super().year_so_far(), **({"ended_insurance": ended} if ended else {})}
+
+    def resume_year(self, figures) -> None:
+        figures = dict(figures)
+        ended = None
+        for premium in reversed(figures.pop("ended_insurance", ())):
+            ended = replace(premium, replaced=ended)
+        if ended is not None:
+            own = self.upfront_insurance
+            self.upfront_insurance = ended if own is None else replace(own, replaced=ended)
+        super().resume_year(figures)
 
     def end_upfront_insurance(self) -> None:
         """From this month on, what is left of the insurance paid for at once (:attr:`upfront_insurance`) is nobody's."""

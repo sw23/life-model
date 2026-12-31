@@ -4,8 +4,10 @@
 # https://github.com/sw23/life-model/blob/main/LICENSE
 import html
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from enum import Enum
+from typing import ClassVar
 
 from ..base_classes import Loan
 from ..jurisdiction import Jurisdiction
@@ -267,6 +269,8 @@ class StudentLoan(Loan):
         self.deferred_interest = 0.0
         self.model.registries.student_loans.register(owner, self)
 
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {**Loan.YEAR_FIGURES, "deferred_interest": "deferred_interest"}
+
     @property
     def repayment_plan(self) -> StudentLoanRepaymentPlan:
         """How the loan is repaid."""
@@ -298,6 +302,11 @@ class StudentLoan(Loan):
                 self.deferred_interest += self.get_interest_amount("month")
             return 0.0
         return super()._service_due_month()
+
+    def scheduled_payment(self) -> float | None:
+        """None for a loan in deferment, or whose payment goes by the borrower's income."""
+        by_income = self.repayment_plan is not StudentLoanRepaymentPlan.STANDARD
+        return None if self.in_deferment or by_income else super().scheduled_payment()
 
     def on_year_end(self):
         if self.deferred_interest:

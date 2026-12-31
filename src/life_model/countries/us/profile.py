@@ -21,8 +21,9 @@ The U.S. alias table (:mod:`life_model.countries.us.aliases`) gives ``Person`` t
 they connect later. A person nothing U.S. asks about has none.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from ...people.country_profile import CountryProfile, ElectionTerm
 from .tax.federal import FilingStatus
@@ -57,6 +58,9 @@ class USProfile(CountryProfile):
         self.estimated_payments: EstimatedPayments | None = None
         #: Tax payments by tax year (withholding, estimated payments): ``TaxPayments`` records.
         self.tax_payments: dict = {}
+        #: How the person paid tax during a year before the run: ``"withholding"`` (from the pay of a job, which passes to
+        #: their heir) or ``"estimates"``; None when they did not, or it is not known.
+        self.paid_before_the_run: str | None = None
         #: The balance due on a filed return, payable in April (a liability, ``TaxDue:<id>``), and a refund
         #: receivable in April (an asset, ``TaxRefund:<id>``).
         self.taxes_owed: float = 0.0
@@ -79,6 +83,11 @@ class USProfile(CountryProfile):
         #: The AGI estimated before any return is filed, ``(year, amount)``
         #: (:func:`~life_model.countries.us.earlier_income.estimated_agi`).
         self.agi_estimate: tuple[int, float] | None = None
+        #: The year under way in whose months before the run the person was in the plan of a job (``workplace_plan`` of the
+        #: household spec), which can have ended.
+        self.workplace_plan_year: int | None = None
+        #: The filing status of the returns from before the run (``tax_history.returns`` of the household spec).
+        self.earlier_filing_status: dict[int, FilingStatus] = {}
         #: The return the person was on each year (shared by both spouses of a joint return).
         self.tax_returns: dict[int, TaxReturn] = {}
         #: The choice of a couple filing separately, ``(tax year, whether both itemize, what it saves)``: made once a
@@ -143,7 +152,8 @@ class USProfile(CountryProfile):
     def last_year_for_estimates(self, year: int) -> tuple[float, float] | None:
         """The tax and the AGI of the year before ``year`` that the estimated tax of the person's return of ``year`` goes by:
         those of its return, or after a change of who files together the two spouses' or the person's part
-        (:func:`~life_model.countries.us.prior_year_tax.last_year_for_estimates`). None without a return."""
+        (:func:`~life_model.countries.us.prior_year_tax.last_year_for_estimates`), or of a return from before the run
+        (``tax_history``). None without a return."""
         from .prior_year_tax import last_year_for_estimates
 
         person = self.person
@@ -152,9 +162,19 @@ class USProfile(CountryProfile):
         spouse = person.spouse or getattr(person, "deceased_spouse_this_year", None)
         joint = spouse is not None and self.filing_status is FilingStatus.MARRIED_FILING_JOINTLY
         # (Between two years, the spouse who died in the one before is still on record.)
-        if joint and (spouse.death_period is None or spouse.death_period[0] >= year):
-            return last_year_for_estimates([person, spouse], year)
-        return last_year_for_estimates([person], year)
+        filers = [person, spouse] if joint and (spouse.death_period or (year, 0))[0] >= year else [person]
+        found = last_year_for_estimates(filers, year)
+        if found is None and year - 1 in self.full_year_tax:
+            return self.full_year_tax[year - 1], self.agi_history.get(year - 1, 0.0)
+        return found
+
+    #: What :meth:`on_year_end` starts again, by the names of the household spec (``year_to_date``).
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {
+        "elective_deferrals": "elective_deferrals_ytd",
+        "roth_conversions": "roth_conversions_ytd",
+        "hsa_reimbursed": "hsa_medical_reimbursed",
+        "qualified_charitable_distributions": "charitable_distributions_ytd",
+    }
 
     def on_year_end(self) -> None:
         """Start the next year's limits empty."""

@@ -39,6 +39,7 @@ Documented simplifications:
 
 import math
 import random
+from collections.abc import Mapping
 from typing import Any, ClassVar, cast
 
 from ..health_system import active_health_system
@@ -47,7 +48,7 @@ from ..model import Event, LifeModel, LifeModelAgent, snap_money
 from ..mortality_table import monthly_hazard
 from ..people.country_profile import accepts_aliases
 from ..people.person import Person
-from .inflation import medical_inflation_factor
+from .inflation import medical_table_factor
 
 
 class LongTermCare(LifeModelAgent):
@@ -202,8 +203,8 @@ class LongTermCare(LifeModelAgent):
         return self.config.settings[-1]
 
     def _medical_inflation_factor(self) -> float:
-        """Cumulative medical price level (CPI + premium) from the start year (cached per model)."""
-        return medical_inflation_factor(self.model, self.model.year)
+        """Cumulative medical price level (CPI + premium) from the year the costs are in."""
+        return medical_table_factor(self.model, self.model.year)
 
     def start_episode(self, setting: str | None = None, *, months: int | None = None) -> None:
         """Start a care episode now in ``setting`` (drawn when None) lasting ``months`` (drawn when None)."""
@@ -223,6 +224,50 @@ class LongTermCare(LifeModelAgent):
                 f"{self.person.age} ({self.care_months_remaining} month(s) expected{cut})"
             )
         )
+
+    def resume_care(
+        self,
+        setting: str | None,
+        *,
+        months_left: int,
+        months_so_far: int,
+        program_records: "Mapping[str, Mapping[str, float]] | None" = None,
+    ) -> None:
+        """Go on with the care of before the run: in ``setting`` for ``months_left`` (None: out of care), after
+        ``months_so_far`` over every episode. ``program_records`` are what the means-tested programs kept
+        (:attr:`program_state`)."""
+        if setting is not None:
+            self._setting = self._setting_named(setting)
+            if self._setting is None:
+                raise ValueError(f"unknown long-term-care setting {setting!r}")
+        self.in_care = setting is not None and months_left > 0
+        self.care_months_remaining = months_left if self.in_care else 0
+        self.care_months_total = months_so_far
+        self.program_state = {name: dict(kept) for name, kept in (program_records or {}).items()}
+
+    def year_so_far(self) -> dict[str, Any]:
+        """The year's care months with what each was charged (``charged``, by the month's number over every episode, in the
+        spending's currency), the costs
+        by currency (``costs``) and what the means-tested program paid."""
+        figures = {
+            "charged": {
+                number: self._converted(charged, currency, self._spending_currency)
+                for number, charged, currency in self._months_this_year
+            },
+            "costs": dict(self.costs_by_currency),
+            "program_paid": self.program_paid_this_year,
+        }
+        return {name: value for name, value in figures.items() if value}
+
+    def resume_year(self, figures) -> None:
+        currency = self._spending_currency
+        self._months_this_year = [
+            (number, charged, currency) for number, charged in sorted(figures.get("charged", {}).items())
+        ]
+        self.costs_by_currency = dict(figures.get("costs", {}))
+        self.program_paid_this_year = figures.get("program_paid", 0.0)
+        self._gross_charged_total = sum(charged for _, charged, _ in self._months_this_year)
+        self.stat_medical_costs = sum(self.person.in_reporting(v, code) for code, v in self.costs_by_currency.items())
 
     # --- the means-tested program ---
 

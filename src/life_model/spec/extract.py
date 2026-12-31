@@ -27,22 +27,24 @@ are the U.S. fragment's), each called with a :class:`PersonExtract`.
 Lossy cases (documented, not errors): a value equal to the core/config default extracts as
 "unset"; an age-banded term policy with custom multipliers extracts as ``age_banded``; a home
 bought with ``purchase: true`` extracts as already owned; a fired event is gone (its effect is in
-the state); retired jobs are omitted; what tax
-returns carry forward, a tax balance not yet settled and the beneficiaries of accounts have no field either (the spec
-reference lists them, "Saving a household during a run").
+the state); retired jobs are omitted. What the spec has no field for is listed in the spec reference ("Saving a household during
+a run"); :meth:`_Extractor.warn_of_what_is_lost` warns of what a household has of it.
 """
 
 import re
-from dataclasses import asdict, dataclass, field
+import warnings
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from typing import Any, Literal, cast
 
 from ..account.bank import COMPOUNDING_PERIODS
+from ..account.rules import contributed_to_room
 from ..config.financial_config import FinancialConfig
 from ..countries import default_country, get_country
 from ..healthcare.inflation import medical_inflation_factor
 from ..jurisdiction import Citizenship, Jurisdiction
 from ..property_rules import is_community_property, property_rules_for
+from ..tax.income import IncomeEntry, IncomeType, added, like, same
 from . import fragments
 from . import schema as s
 from .accepted import with_ids
@@ -51,12 +53,28 @@ from .builder import (
     COVERAGE_TERMS,
     DEBT_KIND_ORDER,
     INSURANCE_KIND_ORDER,
+    SpecWarning,
     _sorted,
     sorted_elections,
     sorted_housing,
     sorted_pensions,
 )
 from .residence import ambiguous_region, default_region_country
+from .year_to_date import DEFAULT_SOURCES, contributed_by_plan
+
+#: The retirement age written for somebody who works after theirs, whose jobs end by their own terms.
+WORKS_ON = 100
+
+#: Less than any amount that is written.
+_RESIDUE = 1e-6
+
+#: The income that no rule reads by the month, for somebody who stays where they are.
+_PASSIVE = {
+    IncomeType.INTEREST,
+    IncomeType.TREASURY_INTEREST,
+    IncomeType.TAX_EXEMPT_INTEREST,
+    IncomeType.QUALIFIED_DIVIDEND,
+}
 
 
 def _growth(override: float | None) -> float | Literal["economy"]:
@@ -76,6 +94,12 @@ def _pcts(schedule) -> list[float] | None:
     return None if schedule is None else [round(f * 100, 10) for f in schedule.fractions]
 
 
+def _sold(person: s.Person) -> list[Any]:
+    """The homes that ``person`` sold in the year so far."""
+    block = person.year_to_date
+    return (None if block is None else block.homes_sold) or []
+
+
 @dataclass
 class PersonExtract:
     """What a fragment's extractor (``SpecFragment.extractors``) is called with: the extractor and the person whose
@@ -88,8 +112,9 @@ class PersonExtract:
     person: Any = None
     #: The person's spec id.
     pid: str | None = None
-    #: The stage's item: the job (``job``), the registered account (``account``), the policy (``insurance``) or the spouse
-    #: (``marriage``).
+    #: The stage's item: the job (``job``), the registered account (``account``), the policy (``insurance``), the spouse
+    #: (``marriage``), or the neutral figures of the person's ``year_to_date``, from which a fragment takes out what its
+    #: builder figures from the rest (``year_to_date``).
     item: Any = None
     #: The people written, at the ``household`` stage.
     people: tuple = ()
@@ -103,8 +128,13 @@ class PersonExtract:
         return self.extractor.item_id(agent)
 
     def situs(self, agent: Any) -> dict[str, Any]:
-        """An item's ``country`` / ``currency`` fields, where they differ from the builder's defaults."""
+        """An item's ``country`` / ``currency`` fields, where they differ from the builder's defaults, and its
+        ``year_to_date``."""
         return self.extractor.situs(agent)
+
+    def year_to_date(self, agent: Any) -> dict[str, Any]:
+        """The ``year_to_date`` field of an item without a ``country``, when there is anything to say of its year."""
+        return self.extractor.year_to_date(agent)
 
     @staticmethod
     def growth(override: float | None) -> "float | Literal['economy']":
@@ -138,8 +168,15 @@ class _Extractor:
         self.start = model.year
         self.build_time = [] if self.stepped else list(getattr(model, "household_build_time_events", []) or [])
         self.spec_built = household is not None
+        #: Whether the household is saved part-way through a year whose earlier months it says (the ``year_to_date``
+        #: blocks): one that has begun, or was given them.
+        self.year_under_way = model.month > 1 and (self.stepped or model.year_in_progress)
         self.person_ids: dict[int, str] = {}
+        #: Those of the people whose final returns are written, who are not among :attr:`person_ids`.
+        self.late_ids: set[str] = set()
         self.item_ids: dict[int, str] = {}
+        #: The spec ids of the jobs written.
+        self.written_jobs: set[str] = set()
 
     # --- the fragments' extractors ---
 
@@ -174,17 +211,10 @@ class _Extractor:
             factor = medical_inflation_factor(self.model, self.start)
         else:
             factor = self.model.economy.cumulative_inflation(self.start)
-        return amount if factor == 1.0 else round(amount * factor, 2)
+        return amount if factor == 1.0 else amount * factor
 
     def child(self, child, referenced_id: str | None) -> s.Child:
-        """``child``, with the yearly costs in today's money. A child past the childcare years who goes by the costs of the
-        country gets those written out too: the saved household's price level starts at 1 again."""
-        cost, college = child.cost_annual, child.college_cost_annual
-        priced = self.stepped and self.model.economy.cumulative_inflation(self.start) != 1.0
-        levels = self.model.cost_levels(child.person).children if priced else None
-        if levels is not None and child.age_now >= child.CHILDCARE_END_AGE and not self.moves_abroad(child.person):
-            cost = levels.school_age_annual_cost if cost is None else cost
-            college = levels.college_annual_cost if college is None else college
+        """``child``, with the yearly costs that were entered in today's money."""
         return s.Child(
             id=self.item_id(child, referenced_id),
             name=child.name,
@@ -193,26 +223,22 @@ class _Extractor:
             care_expenses_annual=self.in_todays_money(child.care_expenses_annual),
             interest_annual=child.interest_annual,
             dividends_annual=child.dividends_annual,
-            cost_override_annual=self.in_todays_money(cost),
-            college_cost_annual=self.in_todays_money(college),
+            cost_override_annual=self.in_todays_money(child.cost_annual),
+            college_cost_annual=self.in_todays_money(child.college_cost_annual),
+            **self.year_to_date(child),
         )
-
-    def moves_abroad(self, person) -> bool:
-        """Whether ``person`` has a move to another country ahead."""
-        from ..model import month_index
-
-        now = month_index(*self._first_period())
-        return any(when > now and place.country != person.residence.country for when, place in person._residency)
 
     def _first_period(self) -> tuple[int, int]:
         return self.start, self.model.month
 
     def residency(self, person, default_state: str | None) -> "list[s.Residence] | None":
-        """The residence in the first month (left out where the household's defaults give it) and the moves after it."""
+        """The residence in the first month (left out where the household's defaults give it) and the moves after it; in a year
+        under way, since the year began."""
         from ..model import month_index
 
-        first = month_index(*self._first_period())
-        place = person.residence_at(*self._first_period())
+        period = (self.start, self.model.first_month_of_year) if self.year_under_way else self._first_period()
+        first = month_index(*period)
+        place = person.residence_at(*period)
         places: list[s.Residence] = []
         given = default_state if place.country == default_region_country() else None
         if place.country != self.model.default_country or place.region not in (None, given):
@@ -247,9 +273,41 @@ class _Extractor:
             for c in held
         ]
 
+    @staticmethod
+    def _ended_insurance(premium) -> dict[str, Any]:
+        return {
+            "amount": premium.amount,
+            "paid": None if premium.paid is None else f"{premium.paid[0]}-{premium.paid[1]:02d}",
+            "ended": f"{premium.ended[0]}-{premium.ended[1]:02d}",
+            "kind": "guarantee_fee" if premium.months == 1 else None,
+            "term_months": premium.term_months,
+        }
+
+    def year_to_date(self, agent) -> dict[str, Any]:
+        """The ``year_to_date`` field of the item ``agent`` was built from: its year so far, when there is anything to say of
+        it."""
+        figures = self.paid_by_its_owner(agent).year_so_far() if self.year_under_way else {}
+        if "ended_insurance" in figures:
+            figures["ended_insurance"] = [self._ended_insurance(premium) for premium in figures["ended_insurance"]]
+        return {"year_to_date": figures} if figures else {}
+
+    @staticmethod
+    def paid_by_its_owner(agent) -> Any:
+        """A home or a debt with only what its owner has paid this year, for one that came to them from somebody who died in it
+        and has a last return of their own (a couple's joint return has all of it)."""
+        owner = getattr(agent, "person", None)
+        partner = None if owner is None or owner.spouse is not None else owner.deceased_spouse_this_year
+        paid = [one for one in getattr(agent, "paid_through", ()) if one.owner not in (partner, owner)]
+        return agent.paid_since(paid[-1]) if paid else agent
+
     def situs(self, agent) -> dict[str, Any]:
-        """An item's ``country`` / ``currency``, written only when they differ from what the builder
-        defaults to: the owner's first-residence country and that country's currency."""
+        """The fields every kind of item can have: its ``year_to_date`` (:meth:`year_to_date`), and its ``country`` /
+        ``currency``, written only when they differ from what the builder defaults to: the owner's first-residence country
+        and that country's currency."""
+        return {**self.year_to_date(agent), **self.place(agent)}
+
+    def place(self, agent) -> dict[str, Any]:
+        """An item's ``country`` and ``currency`` (:meth:`situs`)."""
         owner = getattr(agent, "person", None) or getattr(agent, "owner", None) or getattr(agent, "grantor", None)
         place, currency = getattr(agent, "jurisdiction", None), getattr(agent, "currency", None)
         if owner is None or place is None:
@@ -282,6 +340,7 @@ class _Extractor:
         for agent in self.model.registries.registered_accounts.get_items(person):
             kind = agent.kind
             opening_room = None
+            so_far = agent.year_so_far() if self.year_under_way else {}
             state = agent.room_state()
             key = (kind.country, kind.room_key())
             if state is not None and key not in rooms_written:
@@ -289,8 +348,16 @@ class _Extractor:
                 default = kind.rules.room.open(person, state.year).available
                 if abs(state.available - default) >= 0.005:
                     opening_room = state.available
+                if self.year_under_way:
+                    of_room = state.so_far(self.model.month)
+                    if abs(state.contributed - contributed_to_room(person, kind)) < _RESIDUE:
+                        of_room.pop("room_contributed", None)
+                    elif not state.contributed:
+                        of_room["room_contributed"] = 0.0
+                    so_far |= of_room
             of_countries = {
                 "opening_room": opening_room,
+                "year_to_date": so_far or None,
                 **self.item_blocks(agent, "RegisteredAccount"),
                 **self.fragment_fields("account", person, item=agent),
             }
@@ -317,14 +384,17 @@ class _Extractor:
         return person is not None and person.unique_id in self.person_ids
 
     def assign_person_ids(self, people) -> None:
-        used: set[str] = set()
         for person in people:
-            pid = getattr(person, "spec_id", None) or _slug(person.name)
-            base, n = pid, 2
-            while pid in used:
-                pid, n = f"{base}_{n}", n + 1
-            used.add(pid)
-            self.person_ids[person.unique_id] = pid
+            self.name_person(person)
+
+    def name_person(self, person) -> None:
+        """Give ``person`` a spec id that nobody else has: the one they were built from, else their name's."""
+        used = {*self.person_ids.values(), *self.late_ids}
+        pid = getattr(person, "spec_id", None) or _slug(person.name)
+        base, n = pid, 2
+        while pid in used:
+            pid, n = f"{base}_{n}", n + 1
+        self.person_ids[person.unique_id] = pid
 
     def item_id(self, agent, generated: str | None = None) -> str | None:
         """The agent's explicit spec id, else ``generated`` (registered for references)."""
@@ -370,12 +440,34 @@ class _Extractor:
             **self.fragment_fields("household", people=tuple(people)),
             events=self.events(),
         )
+        household = self.without_gone_payers(household)
+        self.warn_of_what_is_lost(people)
         if self.stepped and household.events:
             spent = self.fragment_items("events", household=household)
             household = (
                 household.model_copy(update={"events": _without(household.events, spent)}) if spent else household
             )
         return household if self.source is None else with_ids(self.source, household)
+
+    def warn_of_what_is_lost(self, people) -> None:
+        """Warn of what the household has that the spec has no field for (the list in docs/household-spec.md)."""
+        for person in people:
+            lost = []
+            if person.estate_beneficiary is not None:
+                lost.append(f"that {person.name}'s estate goes to {person.estate_beneficiary.name}")
+            for account, beneficiary in person._designated_accounts():
+                lost.append(f"that {beneficiary.name} is the beneficiary of {person.name}'s {type(account).__name__}")
+            for profile in person.profiles.values():
+                if any(profile.foreign_tax_carryovers.values()):
+                    lost.append(f"{person.name}'s foreign tax credit carried to later years")
+            for job in person.jobs if self.year_under_way else ():
+                if job.retired and job.stock_plan is not None and job.stock_plan.stat_stock_unvested:
+                    lost.append(
+                        f"what the Stock Unvested column has for {self.start} of {person.name}'s job at {job.company}, which "
+                        "has ended (nothing else goes by it)"
+                    )
+            for what in lost:
+                warnings.warn(f"The saved household does not say {what}.", SpecWarning, stacklevel=4)
 
     def withdrawal_order(self) -> list | None:
         from ..people.family import Family
@@ -404,6 +496,7 @@ class _Extractor:
             as_of=src.as_of if src is not None else None,
             start_year=self.start,
             start=f"{self.start}-{self.model.month:02d}" if self.model.month != 1 else None,
+            year_to_date_from=_none_if(self.model.first_month_of_year, 1) if self.year_under_way else None,
             end_year=max(self.model.end_year, self.start),
             seed=src.seed if src is not None else None,
             scenario=self.config.scenario,
@@ -432,18 +525,20 @@ class _Extractor:
         current = self.base.economy
         baseline = FinancialConfig(scenario=self.config.scenario).base.economy
         values = self._series(current, baseline)
+        if earlier := self.earlier_years(current, None):
+            values["earlier_years"] = earlier
+        tables = self.model.economy.cost_tables_year
+        if tables < self.start:
+            values["cost_tables_year"] = tables
         # Other currencies' series and the exchange rates, where they differ from the config's.
         currencies = {}
         for code, block in current.currencies.items():
             base = baseline.currencies.get(code)
-            if base is None:
-                base = type(block)()
-                changed = self._series(block, base) or {}
+            changed = self._series(block, type(block)() if base is None else base)
+            if earlier := self.earlier_years(block, code):
+                changed["earlier_years"] = earlier
+            if base is None or changed:
                 currencies[code] = s.CurrencyEconomy(**changed)
-            else:
-                changed = self._series(block, base)
-                if changed:
-                    currencies[code] = s.CurrencyEconomy(**changed)
         if currencies:
             values["currencies"] = currencies
         fx: dict[str, Any] = {}
@@ -470,8 +565,27 @@ class _Extractor:
     def last_rate(self, pair: str) -> float:
         """Where the random walk of the exchange rate ``pair`` (``USD/CAD``) had come in the last month simulated."""
         base, quote = pair.split("/")
-        year, month = (self.start, self.model.month - 1) if self.model.month > 1 else (self.start - 1, 12)
-        return self.model.fx.rate(base, quote, year, month)
+        return self.model.fx.rate(base, quote, *self._last_month())
+
+    def _last_month(self) -> tuple[int, int]:
+        """The last month simulated: the one before the saved household starts."""
+        return (self.start, self.model.month - 1) if self.model.month > 1 else (self.start - 1, 12)
+
+    def earlier_years(self, block, currency: str | None) -> dict[str, dict[int, float]]:
+        """What prices and wages did in ``currency`` in the years before the save: those given with the run, and the run's
+        own."""
+        from .builder import _ECONOMY_FIELDS
+
+        found: dict[str, dict[int, float]] = {}
+        for spec_name in ("inflation_pct", "wage_growth_pct"):
+            name = _ECONOMY_FIELDS[spec_name]
+            years = dict(block.earlier_years.get(name, {}))
+            for year in self.model.simulated_years:
+                if year < self.start:
+                    years[year] = round(self.model.economy.rate(name, year, currency=currency), 8)
+            if years:
+                found[spec_name] = years
+        return found
 
     @staticmethod
     def _series(current, baseline) -> dict[str, Any]:
@@ -515,13 +629,15 @@ class _Extractor:
             mortality, death_age = "immortal", None  # events() gives the month
         default_state = self.source_meta.default_state if self.source_meta is not None else None
         self.name_policy_accounts(person, pid)
+        self.name_payers(person, pid)
+        self.name_like_accounts(person, pid)
         jobs, job_ids = self.jobs(person)
         referenced = {id(plan.beneficiary) for plan in person.plan_529s if plan.beneficiary is not None}
         children = [
             self.child(c, f"{pid}_child{i + 1}" if id(c) in referenced else None) for i, c in enumerate(person.children)
         ]
         housing = self.housing(person)  # before debts: a home equity line references its home's id
-        return s.Person(
+        written = s.Person(
             id=pid,
             name=person.name,
             age=person.age,
@@ -530,7 +646,7 @@ class _Extractor:
             else f"{person.birth_year:04d}-{person.birth_month:02d}",
             birth_day=getattr(person, "birth_day", None),
             gender=person.gender.value,
-            retirement_age=person.retirement_age,
+            retirement_age=WORKS_ON if self.works_past_retirement(person) else person.retirement_age,
             residency=self.residency(person, default_state),
             prior_residence=self.prior_residence(person),
             citizenship=self.citizenship(person, self._first_period()),
@@ -560,9 +676,132 @@ class _Extractor:
                     for d in person.qualifying_relatives
                 ]
             ),
+            account_order=self.account_order(person, pid),
+            main_home_sold_in=self.main_home_sold_in(person),
+            tax_balances=self.tax_balances(person),
             **self.policies(person),
             **self.fragment_fields("person", person, job_ids=job_ids),
+            **self.person_year_to_date(person),
         )
+        return self.without_plans_of_accounts(written)
+
+    def tax_balances(self, person) -> "list[s.TaxBalance] | None":
+        """The balance due or the refund of the person's last return, in each country, not settled yet."""
+        from ..people.payment_unit import tax_balance
+
+        found = []
+        for country in person.profiles:
+            system = get_country(country).tax_system
+            if system is None:
+                continue
+            due, refund = (tax_balance(person, label) for label in system.balance_labels(person))
+            if due or refund:
+                found.append(s.TaxBalance(country=country, due=due, refund=refund))
+        return found or None
+
+    def person_year_to_date(self, person) -> dict[str, Any]:
+        """The person's ``year_to_date``: their income so far, and what each country adds to it. An empty block says that
+        there was none."""
+        if not self.year_under_way:
+            return {}
+        income = person.income
+        currency = person.currency
+        follows = {id(job) for job in person.jobs if not job.retired and job.income_follows()}
+        entries = []
+        for entry, month in self.income_so_far(person):
+            payer = entry.origin
+            if id(payer) in follows and entry.source == payer.pay.source:
+                continue  # (the job's own year_to_date gives it)
+            held = getattr(payer, "currency", None) or currency
+            place = getattr(payer, "jurisdiction", None) or person.residence_at(
+                self.start, month or self.model.first_month_of_year
+            )
+            entries.append(
+                {
+                    "type": entry.income_type.value,
+                    "month": month,
+                    "amount": entry.amount or None,
+                    "payroll_wages": entry.fica_wages or None,
+                    "received": entry.gross or None,
+                    "source": _none_if(entry.source, DEFAULT_SOURCES.get(entry.income_type)),
+                    "item": None if payer is None else self.item_ids.get(id(payer)) or getattr(payer, "spec_id", None),
+                    "currency": _none_if(entry.currency, held),
+                    "country": _none_if(entry.source_country, place.country),
+                    "details": self.income_details(entry),
+                }
+            )
+        figures = {
+            "homes_sold": self.homes_sold(person),
+            "income": entries,
+            "penalties": dict(income.penalties_by_source),
+            "other_amounts": {name: amount for name, amount in income.memos.items() if amount},
+        }
+        blocks = self.fragment_fields("year_to_date", person, item=figures)
+        return {"year_to_date": {**{name: value or None for name, value in figures.items()}, **blocks}}
+
+    def income_so_far(self, person) -> "list[tuple[IncomeEntry, int | None]]":
+        """The person's income of the year: each payer's payments of a kind by month, or in one entry without a month where
+        they were even, or where the month says nothing (interest and dividends of somebody who stays where they are)."""
+        months = range(self.model.first_month_of_year, self.model.month)
+        alike: dict[tuple, list[IncomeEntry]] = {}
+        for entry in person.income.so_far():
+            # (What was done between two months, in Python code, is before the month that the household starts in.)
+            entry.month = min(entry.month or months[-1], months[-1])
+            alike.setdefault(like(entry), []).append(entry)
+        found: list[tuple[IncomeEntry, int | None]] = []
+        for entries in alike.values():
+            total = entries[0] if len(entries) == 1 else added(entries)
+            even = [entry.month for entry in entries] == list(months) and all(
+                same(entry, total, len(months)) for entry in entries
+            )
+            if even or (total.income_type in _PASSIVE and not self.moves_this_year()):
+                found.append((total, None))
+            else:
+                found += [(entry, entry.month) for entry in entries]
+        return found
+
+    def moves_this_year(self) -> bool:
+        """Whether where somebody lives, or an exchange rate, can tell one month of the year from another."""
+        if self.model.multi_currency:
+            return True
+        months = range(self.model.first_month_of_year, 13)
+        places = [{person.residence_at(self.start, month) for month in months} for person in self.people()]
+        coming = (event for event in self.pending_sources() if isinstance(event, s.MoveEvent))
+        return any(len(lived) > 1 for lived in places) or any(event.at.year == self.start for event in coming)
+
+    @staticmethod
+    def income_details(entry: IncomeEntry) -> dict[str, Any] | None:
+        """What an income entry says of itself, without what is nothing or what the entry gives."""
+        details = {name: value for name, value in (entry.attributes or {}).items() if value or isinstance(value, bool)}
+        paycheck = entry.income_type is IncomeType.WAGES and entry.source == DEFAULT_SOURCES[IncomeType.WAGES]
+        if paycheck and entry.origin is not None and not entry.origin.retired:
+            wages = entry.fica_wages or entry.amount
+            if abs(details.get("gross", 0.0) - wages) <= _RESIDUE:
+                details.pop("gross", None)
+        return details or None
+
+    def name_payers(self, person, pid: str) -> None:
+        """Give every job, account and policy that has paid the person this year an id, by which its income names it."""
+        payers = {id(e.origin): e.origin for e in person.income.entries if e.origin is not None}
+        unnamed = [p for key, p in payers.items() if key not in self.item_ids and getattr(p, "spec_id", None) is None]
+        for n, payer in enumerate(unnamed if self.year_under_way else (), start=1):
+            self.item_ids[id(payer)] = f"{pid}_payer{n}"
+
+    def without_gone_payers(self, household: s.HouseholdSpec) -> s.HouseholdSpec:
+        """``household`` with the ``item`` of the income only where it is written: a job that has ended is not."""
+        written = {
+            item.id
+            for person in household.people
+            for items in (person.jobs, person.accounts, person.insurance, person.housing, person.debts, _sold(person))
+            for item in items
+            if getattr(item, "id", None) is not None
+        }
+        late = [final.person for final in household.relationships.final_returns or ()]
+        for person in (*household.people, *late):
+            for entry in (person.year_to_date.income if person.year_to_date is not None else None) or ():
+                if entry.item not in written:
+                    entry.item = None
+        return household
 
     @staticmethod
     def item_blocks(agent, model_name: str) -> dict[str, Any]:
@@ -652,6 +891,8 @@ class _Extractor:
 
     def name_policy_accounts(self, person, pid: str) -> None:
         """Give every account a policy references an id (so the policy can name it)."""
+        if person.is_deceased:
+            return  # (their policies are over, and the accounts are the heir's)
         referenced = [plan.account for plan in person.contribution_plans]
         referenced += [account for account, _ in self.business_plans(person)]
         policy = person.savings_policy
@@ -676,6 +917,9 @@ class _Extractor:
     def policies(self, person) -> dict:
         from ..policies import MAX
 
+        if person.is_deceased:
+            return {}
+
         def window(plan) -> dict[str, Any]:
             written = getattr(plan, "spec_window", None)
             if written is not None:  # built from a spec: the window as written
@@ -697,8 +941,10 @@ class _Extractor:
                 bucket=cast(Any, plan.bucket),
                 months=len(plan.months) if plan.months == tuple(range(1, len(plan.months) + 1)) else list(plan.months),
                 **window(plan),
+                **self.plan_year_to_date(plan),
             )
             for plan in person.contribution_plans
+            if self.is_paid(person, plan)
         ]
         plans += [
             s.ContributionPlan(account=cast(str, self.item_id(account)), profit_pct=percent)
@@ -715,6 +961,69 @@ class _Extractor:
                 end_year=policy.end_year,
             )
         return out
+
+    def plan_year_to_date(self, plan) -> dict[str, Any]:
+        """The ``year_to_date`` field of a contribution plan that has put something in this year, or has all of a yearly amount
+        to come."""
+        from ..policies import MAX
+
+        contributed = plan.contributed_ytd(self.start) if self.year_under_way else 0.0
+        yearly = self.year_under_way and plan.source == "bank" and plan.amount_annual not in (None, MAX)
+        return {"year_to_date": {"contributed": contributed}} if contributed or yearly else {}
+
+    def name_like_accounts(self, person, pid: str) -> None:
+        """Give an id to each account that is drawn beside others of its kind, by which their order is told."""
+        for alike in self.model.registries.like_accounts(person) if self.stepped else ():
+            for n, account in enumerate(alike, start=1):
+                kind = type(account).__name__.lower() if getattr(account, "kind", None) is None else account.kind.code
+                self.item_id(account, f"{pid}_{kind}{n}")
+
+    def account_order(self, person, pid: str) -> list[str] | None:
+        """The ids of the person's like accounts whose order is not the builder's (by id, the primary bank account first)."""
+        found: list[str] = []
+        for alike in self.model.registries.like_accounts(person) if self.stepped else ():
+            ids = [cast(str, self.item_id(account)) for account in alike]
+            primary = [not getattr(account, "primary", False) for account in alike]
+            if ids != [one for _, one in sorted(zip(primary, ids, strict=True))]:
+                found += ids
+        return found or None
+
+    def works_past_retirement(self, person) -> bool:
+        """Whether the person has reached their retirement age and has a job they took since, or takes one by an event to
+        come: on loading, that age would end it."""
+        if not person.retirement_triggered:
+            return False
+        pid = self.pid(person)
+        return any(not job.retired for job in person.jobs) or any(
+            isinstance(event, s.ChangeJobEvent) and event.person == pid and event.new_job is not None
+            for event in self.pending_sources()
+        )
+
+    @staticmethod
+    def without_plans_of_accounts(person: s.Person) -> s.Person:
+        """``person`` without the ``year_to_date`` of the contribution plans that follows from their accounts'."""
+        for plan in person.contribution_plans or ():
+            given = plan.year_to_date
+            if given is not None:
+                plan.year_to_date = None
+                follows = contributed_by_plan(person, plan)
+                if abs(follows - given.contributed) > _RESIDUE or not follows:
+                    plan.year_to_date = given
+        return person
+
+    def is_paid(self, person, plan) -> bool:
+        """Whether a contribution plan still has something to pay it: one from payroll needs the job that offers the plan,
+        or for another account a job with an employer, now or to come."""
+        if plan.source != "payroll":
+            return True
+        jobs = [job for job in person.jobs if not job.retired]
+        if plan.elects:
+            return plan.account.job in jobs
+        pid = self.pid(person)
+        return any(not job.self_employed for job in jobs) or any(
+            isinstance(event, s.ChangeJobEvent) and event.person == pid and event.new_job is not None
+            for event in self.pending_sources()
+        )
 
     # --- jobs ---
 
@@ -742,11 +1051,11 @@ class _Extractor:
                     bonus_range_pct=bonus.range_pct if bonus is not None else None,
                     signon_bonus=bonus.signon if bonus is not None and not job._signon_paid else 0.0,
                     raises=sorted((y, p) for y, p in salary.raises.items() if y > self.start) or None,
-                    start_year=_year_or_month(job.start, first=True)
-                    if job.start is not None and job.start > (self.start, self.model.month)
-                    else None,
+                    start_year=self.job_start(job),
                     end_year=_year_or_month(job.end, first=False) if job.end is not None else None,
                     stock_plan=None if job.stock_plan is None else self.stock_plan(job.stock_plan),
+                    years_of_service=self.years_of_service(job),
+                    last_year_payroll_wages=self.last_years_wages(person, job),
                     espp=self.stock_purchase_plan(job.espp),
                     remote_from=list(job.remote_from) or None,
                     detached=True if job.detached else None,
@@ -756,10 +1065,36 @@ class _Extractor:
                     **self.fragment_fields("job", person, item=job, job_ids=ids),
                 )
             )
+        self.written_jobs.update(ids.values())
         return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
 
+    def job_start(self, job) -> "int | str | None":
+        """When the job starts, for one still to come or one that began in the course of a year under way (its pay so far is
+        that of the months since)."""
+        now = (self.start, self.model.month)
+        if job.start is not None and job.start > now:
+            return _year_or_month(job.start, first=True)
+        if not self.year_under_way:
+            return None
+        first = job.first_month_paid
+        return _ym((self.start, first)) if first > self.model.first_month_of_year else None
+
+    def last_years_wages(self, person, job) -> float | None:
+        """What the employer paid the person last year for a job with a plan, with what it paid for jobs there that have ended,
+        which are not written."""
+        if job.retirement_account is None:
+            return None
+        there = [one for one in person.jobs if one.employer_pay is job.employer_pay]
+        ended = [one for one in there if one.retired and job is next(j for j in there if not j.retired)]
+        return sum(one.payroll_wages_in(self.start - 1) for one in (job, *ended)) or None
+
     @staticmethod
-    def stock_purchase_plan(espp) -> s.EmployeeStockPurchasePlan | None:
+    def years_of_service(job) -> int | None:
+        """The years a job with a plan that vests its employer's money has paid so far."""
+        match = getattr(job.retirement_account, "match", None)
+        return job.years_of_service or None if match is not None and match.vesting_years else None
+
+    def stock_purchase_plan(self, espp) -> s.EmployeeStockPurchasePlan | None:
         if espp is None:
             return None
         return s.EmployeeStockPurchasePlan(
@@ -768,6 +1103,9 @@ class _Extractor:
             purchase_months=list(espp.purchase_months),
             lookback=espp.lookback,
             disposition=cast(Any, espp.disposition),
+            set_aside=espp.set_aside or None,
+            offering_price_pct=espp.offering_price_pct,
+            bought_this_year=espp.bought_this_year or None,
         )
 
     def stock_plan(self, plan) -> s.StockPlan:
@@ -802,10 +1140,7 @@ class _Extractor:
                     vesting_schedule_pct=cast(list[float], _pcts(grant.schedule)),
                     unvested_value=None
                     if abs(price - grant.price_index_at_grant) < 1e-12
-                    else round(
-                        grant.value_at_grant * grant.unvested_fraction * price / grant.price_index_at_grant,
-                        2,
-                    ),
+                    else grant.value_at_grant * grant.unvested_fraction * price / grant.price_index_at_grant,
                 )
             )
         # The refreshers still to come, counted from the start of the saved household.
@@ -841,8 +1176,7 @@ class _Extractor:
         from ..account.cash_reserve import CashReserve
 
         out: list = []
-        banks = person.bank_accounts
-        for index, bank in enumerate(banks):
+        for bank in person.bank_accounts:
             out.append(
                 s.BankAccount(
                     kind="bank",
@@ -854,14 +1188,12 @@ class _Extractor:
                     compounding=None
                     if bank.compound_rate == self.base.accounts.bank.compound_rate
                     else cast(Any, {v: k for k, v in COMPOUNDING_PERIODS.items()}.get(bank.compound_rate)),
-                    primary=getattr(bank, "spec_primary", False)
-                    if self.spec_built
-                    else (index == 0 and len(banks) > 1),
                     reserve=bank.reserve,
                     joint=getattr(bank, "joint_owner", None) is not None,
                     **self.situs(bank),
                 )
             )
+        self.mark_first_bank(person, out)
         for account in self.model.agents_by_type.get(CashReserve, ()):
             if account.owner is person and account.balance > 0:
                 out.append(
@@ -898,7 +1230,10 @@ class _Extractor:
                     early_withdrawal_penalty_months=holding.early_withdrawal_penalty_months,
                     reserve=holding.reserve,
                     accrued_interest=holding.accrued_interest,
-                    cost_basis=None if abs(holding.cost_basis - holding.balance) < 0.005 else holding.cost_basis,
+                    cost_basis=None
+                    if abs(holding.cost_basis - holding.balance) < 0.005
+                    or (self.stepped and holding.kind in ("cd", "treasury"))  # (nothing reads theirs)
+                    else holding.cost_basis,
                     **self.situs(holding),
                 )
             )
@@ -952,6 +1287,15 @@ class _Extractor:
             formula = pension.benefit_multiplier is not None
             history = dict(pension.salary_history) or None
             final_salary = pension.final_salary
+            years, accrues = pension.years_of_service, pension.accrues_service
+            sponsor = pension.sponsoring_job()
+            if accrues and sponsor is not None and sponsor.retired:
+                # The service ended with the job, which is not written. That of this year is still to be credited.
+                accrues = False
+                if sponsor.last_paid_year == self.start:
+                    years += 1
+                    history = {**(history or {}), self.start: sponsor.salary.base} if formula else history
+                    final_salary = pension.final_salary_with(history, sponsor.salary.base) if formula else final_salary
             # The reductions are fixed when payments start: one that pays is written with what it pays, unless service
             # still changes the formula's benefit.
             job = pension.sponsoring_job() if pension.accrues_service else None
@@ -982,13 +1326,11 @@ class _Extractor:
                     start_age=start_age,
                     cola_pct=pension.cola_percent,
                     survivor_pct=pension.survivor_percent,
-                    years_of_service=_none_if(pension.years_of_service, pension.vesting_years),
+                    years_of_service=_none_if(years, pension.vesting_years),
                     benefit_multiplier_pct=None if fixed else pension.benefit_multiplier,
                     final_salary_annual=final_salary,
-                    job=self.item_ids.get(id(pension.job)) or getattr(pension.job, "spec_id", None)
-                    if pension.job is not None
-                    else None,
-                    accrues_service=pension.accrues_service,
+                    job=job_ids.get(pension.job.unique_id) if pension.job is not None else None,
+                    accrues_service=accrues,
                     salary_history_annual=history,
                     final_average_years=None if fixed else pension.final_average_years,
                     normal_retirement_age=pension.normal_retirement_age,
@@ -1034,6 +1376,22 @@ class _Extractor:
                 )
             )
         return out
+
+    def mark_first_bank(self, person, written: list) -> None:
+        """Mark the first of the bank accounts ``written`` as ``primary``, the one the income goes to, when it was marked so
+        in the source spec or when the builder would put another one first. A joint account that was not is left alone: as
+        the primary one it would take the spouse's income too."""
+        banks = person.bank_accounts
+        if not banks:
+            return
+        marked = [getattr(bank, "spec_primary", False) for bank in banks]
+        if self.spec_built:
+            moved = any(marked) or _sorted(written)[0] is not written[0]
+            first = marked[0] or (moved and banks[0].joint_owner is None)
+        else:
+            first = len(banks) > 1
+        if first:
+            written[0].primary = True
 
     def annuities(self, person) -> list[s.Annuity]:
         """The person's annuities in force. One annuitized in the run is written as already paying (``in_payout``, or
@@ -1167,7 +1525,6 @@ class _Extractor:
         }
 
     def debts(self, person, housing: list | None = None) -> list:
-        from ..debt.bridge import DatedBridgeLine
         from ..debt.student_loan import StudentLoanRepaymentPlan
 
         out: list = []
@@ -1190,6 +1547,7 @@ class _Extractor:
                     if loan.deferment_until is not None and loan.deferment_until >= self.start
                     else None,
                     qualifying_payments=loan.qualifying_payments,
+                    inherited=None if loan.borrower is person else True,
                     **self.loan_terms(
                         loan,
                         on_schedule=not loan.in_deferment and loan.repayment_plan is StudentLoanRepaymentPlan.STANDARD,
@@ -1218,49 +1576,49 @@ class _Extractor:
                 )
             )
         for line in person.home_equity_lines:
-            if line.home.sold:
-                continue  # the sale paid it off
             home_id = getattr(line.home, "spec_id", None) or self.item_ids.get(id(line.home))
-            if home_id is None:
-                continue  # its home has no id to reference (or was sold)
-            if isinstance(line, DatedBridgeLine):
-                out.append(
-                    s.BridgeLine(
-                        kind="bridge_line",
-                        id=self.item_id(line),
-                        home=home_id,
-                        name=_none_if(line.name, f"Bridge on {line.home.name}"),
-                        credit_limit=line.credit_limit,
-                        rate_pct=line.yearly_interest_rate,
-                        interest_mode=line.interest_mode,
-                        drawn_principal=float(line.drawn_principal),
-                        capitalized_interest=float(line.capitalized_interest),
-                        accrued_interest=float(line.accrued_interest),
-                        accrued_through=line.accrued_through,
-                        # A line past its maturity is closed (no credit, nothing owed).
-                        maturity=line.maturity
-                        if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
-                        else None,
-                    )
-                )
-                continue
-            out.append(
-                s.HomeEquityLine(
-                    kind="heloc",
-                    id=self.item_id(line),
-                    home=home_id,
-                    name=_none_if(line.name, f"HELOC on {line.home.name}"),
-                    credit_limit=line.credit_limit,
-                    balance=line.balance,
-                    rate_pct=line.yearly_interest_rate,
-                    improvement_balance=line.improvement_balance,
-                    payment_strategy=cast(Any, line.payment_strategy.value),
-                    payment_monthly=line.fixed_payment,
-                )
-            )
+            if not line.home.sold and home_id is not None:  # a sale paid it off
+                out.append(self.home_line(line, home_id))
         if person.debt:
             out.append(s.UnpaidBills(kind="unpaid_bills_debt", balance=person.debt))
         return out
+
+    def home_line(self, line, home_id: str) -> s.HomeEquityLine | s.BridgeLine:
+        """A line of credit secured by the home ``home_id``."""
+        from ..debt.bridge import DatedBridgeLine
+
+        if isinstance(line, DatedBridgeLine):
+            return s.BridgeLine(
+                kind="bridge_line",
+                id=self.item_id(line),
+                home=home_id,
+                name=_none_if(line.name, f"Bridge on {line.home.name}"),
+                credit_limit=line.credit_limit,
+                rate_pct=line.yearly_interest_rate,
+                interest_mode=line.interest_mode,
+                drawn_principal=float(line.drawn_principal),
+                capitalized_interest=float(line.capitalized_interest),
+                accrued_interest=float(line.accrued_interest),
+                accrued_through=line.accrued_through,
+                # A line past its maturity is closed (no credit, nothing owed).
+                maturity=line.maturity
+                if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
+                else None,
+                **self.year_to_date(line),
+            )
+        return s.HomeEquityLine(
+            kind="heloc",
+            id=self.item_id(line),
+            home=home_id,
+            name=_none_if(line.name, f"HELOC on {line.home.name}"),
+            credit_limit=line.credit_limit,
+            balance=line.balance,
+            rate_pct=line.yearly_interest_rate,
+            improvement_balance=line.improvement_balance,
+            payment_strategy=cast(Any, line.payment_strategy.value),
+            payment_monthly=line.fixed_payment,
+            **self.year_to_date(line),
+        )
 
     def _upfront_insurance(self, mortgage) -> dict:
         """The fields for what was paid at once for the insurance of ``mortgage``, while some of it may still count: not a
@@ -1276,82 +1634,7 @@ class _Extractor:
         return {"upfront_insurance": premium.amount, "upfront_insurance_kind": "guarantee_fee"}
 
     def housing(self, person) -> list:
-        out: list = []
-        for index, home in enumerate(person.homes_in_order):
-            mortgage = None
-            if home.mortgage is not None:
-                m = home.mortgage
-                terms = self.loan_terms(m)
-                if m.rate_compounding == "semiannual":
-                    terms["rate_pct"] = m.quoted_rate_pct
-                original_schedule = m.original_schedule
-                privilege = None
-                if m.prepayment_privilege is not None:
-                    cap = m.prepayment_privilege
-                    as_of = date(self.model.year, self.model.month, 1)
-                    entered = getattr(m, "spec_prepayment_privilege", None) if not self.stepped else None
-                    privilege = entered or s.MortgagePrepaymentPrivilege(
-                        anniversary=cap.anniversary,
-                        annual_limit_pct=float(cap.annual_limit_pct),
-                        basis_amount=float(cap.basis_amount),
-                        used=float(cap.used_for(as_of)),
-                    )
-                mortgage = s.Mortgage(
-                    pmi=m.pmi,
-                    pmi_monthly=m.pmi_monthly,
-                    **self._upfront_insurance(m),
-                    appraised_value=m.appraised_value,
-                    escrow_monthly=m.escrow_monthly if not self.stepped else None,
-                    rate_compounding=m.rate_compounding,
-                    original_schedule=(
-                        None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
-                    ),
-                    acquisition_debt=m.acquisition_cap,
-                    grandfathered_debt=m.lien.carried_grandfathered_debt,
-                    prepayment_privilege=privilege,
-                    **terms,
-                )
-            e = home.expenses
-            basis = home.cost_basis + (home.total_improvements if self.stepped else 0.0)
-            home_id = self.item_id(home)
-            if home_id is None and any(line.home is home for line in person.home_equity_lines):
-                home_id = self.item_id(home, f"{self.pid(person)}_home_{index}")
-            out.append(
-                s.Home(
-                    kind="home",
-                    id=home_id,
-                    name=home.name,
-                    purchase_price=home.purchase_price,
-                    value_growth_pct=_growth(home._value_yearly_increase_override),
-                    mortgage=mortgage,
-                    expenses=s.HomeExpenses(
-                        property_tax_pct=e.property_tax_percent,
-                        insurance_pct=e.home_insurance_percent,
-                        property_tax_annual=e.property_tax_annual,
-                        property_tax_growth_pct=_growth(e.property_tax_growth_pct),
-                        assessed_value=e.assessed_value,
-                        assessment_growth_cap_pct=e.assessment_growth_cap_pct,
-                        insurance_annual=e.insurance_annual,
-                        insurance_growth_pct=_growth(e.insurance_growth_pct),
-                        maintenance_annual=e.maintenance_amount,
-                        maintenance_growth_pct=_growth(e._maintenance_increase),
-                        improvement_annual=e.improvement_amount,
-                        improvement_growth_pct=_growth(e._improvement_increase),
-                        hoa_monthly=e.hoa_amount / 12,
-                        hoa_growth_pct=_growth(e._hoa_increase),
-                    ),
-                    current_value=_none_if(home.home_value, home.purchase_price),
-                    cost_basis=_none_if(basis, home.purchase_price),
-                    purchase_year=None
-                    if home.purchase_period is None
-                    else _year_or_month(home.purchase_period, first=True),
-                    joint=home.joint,
-                    community_property=self.community_property(home, home.joint),
-                    inherited_from=home.inherited_from,
-                    **self.situs(home),
-                    **self.item_blocks(home, "Home"),
-                )
-            )
+        out: list = [self.home(person, home, index) for index, home in enumerate(person.homes_in_order)]
         for apartment in person.apartments:
             out.append(
                 s.Rental(
@@ -1366,12 +1649,166 @@ class _Extractor:
             )
         return out
 
+    @staticmethod
+    def main_since(person, home) -> str | None:
+        """When ``home`` became the main one, for one that was not since its purchase."""
+        if not person.main_homes or person.main_homes[-1][1] is not home:
+            return None
+        since = person.main_homes[-1][0]
+        return None if since is None or since == home.purchase_period else f"{since[0]}-{since[1]:02d}"
+
+    def main_home_sold_in(self, person) -> str | None:
+        """When the person's last main home was sold, while a home they buy still takes its place."""
+        from ..model import month_index
+        from ..people.person import MOVING_MONTHS
+
+        sold = person.main_home_sold_in
+        if sold is None or month_index(self.start, self.model.month) - month_index(*sold) > MOVING_MONTHS:
+            return None
+        return f"{sold[0]}-{sold[1]:02d}"
+
+    def sold_home_id(self, person, home) -> str | None:
+        """The id given to the gain on ``home``, which the person sold this year."""
+        origins = (entry.origin for entry in person.income.entries)
+        found = next((one for one in origins if getattr(one, "unique_id", None) == home.unique_id), None)
+        return None if found is None else self.item_id(found)
+
+    def homes_sold(self, person) -> "list[dict[str, Any]]":
+        """The homes the person sold this year, with what was paid on them until then, and those that somebody who died in it
+        left to an heir, or to a spouse who has married again."""
+        kept, out = person.paid_on_sold_homes, []
+        survivor = person.spouse
+        if person.is_deceased and (survivor is None or survivor.spouse is not None):
+            left = person.paid_in_last_year
+            kept = replace(
+                kept,
+                homes=[*kept.homes, *left.homes],
+                home_equity_lines=[*kept.home_equity_lines, *left.home_equity_lines],
+            )
+        ranks = [home.rank for home in (*person.homes, *kept.homes)]
+        for number, home in enumerate(kept.homes, start=1):
+            sold = home in person.paid_on_sold_homes.homes  # (else it is the heir's, with its id)
+            named = self.sold_home_id(person, home) or f"{self.pid(person)}_sold_{number}"
+            home_id = self.item_id(home, named) if sold else None
+            lines = [line for line in kept.home_equity_lines if line.home.unique_id == home.unique_id]
+            bought = home.purchase_period
+            out.append(
+                {
+                    "month": home.left_in,
+                    "id": home_id,
+                    "main": True if len(ranks) > 1 and home.rank == min(ranks) else None,
+                    "joint": home.joint,
+                    "bought": _ym(bought) if bought is not None and bought[0] == self.start else None,
+                    "property_tax_paid": home.property_tax_paid_this_year or None,
+                    "mortgage": None if home.mortgage is None else self.sold_home_loan(home.mortgage),
+                    "lines": [self.sold_home_loan(line) for line in lines if line.lien.tracks_use] or None,
+                    **self.place(home),
+                }
+            )
+        return out
+
+    def sold_home_loan(self, loan) -> dict[str, Any]:
+        """What was paid this year on a mortgage or a line of credit until the sale of its home repaid it."""
+        borrowed, insured = getattr(loan, "borrowed", None), {}
+        figures = {"interest_paid": loan.interest_paid_this_year, "insurance_paid": loan.insurance_paid_this_year}
+        balances = {start.month: start.balance for start in loan.lien.month_starts}
+        home_debt = {start.month: start.home_debt for start in loan.lien.month_starts}
+        if getattr(loan, "upfront_insurance", None) is not None:
+            ended = loan.year_so_far().get("ended_insurance", ())
+            insured = {**self._upfront_insurance(loan), "term_months": loan.term_months}
+            insured["ended_insurance"] = [self._ended_insurance(premium) for premium in ended] or None
+        return {
+            **{name: amount or None for name, amount in figures.items()},
+            "balances": balances or None,
+            "home_debt": home_debt if home_debt != balances else None,
+            "taken_out": None if borrowed is None else _ym(borrowed),
+            "grandfathered_debt": getattr(loan.lien, "carried_grandfathered_debt", None),
+            **insured,
+        }
+
+    def home(self, person, home, index: int) -> s.Home:
+        """``home``, the ``index``-th of the person's."""
+        mortgage = None
+        if home.mortgage is not None:
+            m = home.mortgage
+            terms = self.loan_terms(m)
+            if m.rate_compounding == "semiannual":
+                terms["rate_pct"] = m.quoted_rate_pct
+            original_schedule = m.original_schedule
+            privilege = None
+            if m.prepayment_privilege is not None:
+                cap = m.prepayment_privilege
+                as_of = date(self.model.year, self.model.month, 1)
+                entered = getattr(m, "spec_prepayment_privilege", None) if not self.stepped else None
+                privilege = entered or s.MortgagePrepaymentPrivilege(
+                    anniversary=cap.anniversary,
+                    annual_limit_pct=float(cap.annual_limit_pct),
+                    basis_amount=float(cap.basis_amount),
+                    used=float(cap.used_for(as_of)),
+                )
+            mortgage = s.Mortgage(
+                pmi=m.pmi,
+                pmi_monthly=m.pmi_monthly,
+                **self._upfront_insurance(m),
+                appraised_value=m.appraised_value,
+                escrow_monthly=m.escrow_monthly if not self.stepped else None,
+                rate_compounding=m.rate_compounding,
+                original_schedule=(
+                    None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
+                ),
+                acquisition_debt=m.acquisition_cap,
+                grandfathered_debt=m.lien.carried_grandfathered_debt,
+                prepayment_privilege=privilege,
+                **self.year_to_date(m),
+                **terms,
+            )
+        e = home.expenses
+        basis = home.cost_basis + (home.total_improvements if self.stepped else 0.0)
+        home_id = self.item_id(home)
+        if home_id is None and any(line.home is home for line in person.home_equity_lines):
+            home_id = self.item_id(home, f"{self.pid(person)}_home_{index}")
+        return s.Home(
+            kind="home",
+            id=home_id,
+            name=home.name,
+            purchase_price=home.purchase_price,
+            value_growth_pct=_growth(home._value_yearly_increase_override),
+            mortgage=mortgage,
+            expenses=s.HomeExpenses(
+                property_tax_pct=e.property_tax_percent,
+                insurance_pct=e.home_insurance_percent,
+                property_tax_annual=e.property_tax_annual,
+                property_tax_growth_pct=_growth(e.property_tax_growth_pct),
+                assessed_value=e.assessed_value,
+                assessment_growth_cap_pct=e.assessment_growth_cap_pct,
+                insurance_annual=e.insurance_annual,
+                insurance_growth_pct=_growth(e.insurance_growth_pct),
+                maintenance_annual=e.maintenance_amount,
+                maintenance_growth_pct=_growth(e._maintenance_increase),
+                improvement_annual=e.improvement_amount,
+                improvement_growth_pct=_growth(e._improvement_increase),
+                hoa_monthly=e.hoa_amount / 12,
+                hoa_growth_pct=_growth(e._hoa_increase),
+            ),
+            current_value=_none_if(home.home_value, home.purchase_price),
+            cost_basis=_none_if(basis, home.purchase_price),
+            purchase_year=None if home.purchase_period is None else _year_or_month(home.purchase_period, first=True),
+            joint=home.joint,
+            community_property=self.community_property(home, home.joint),
+            inherited_from=home.inherited_from,
+            main_since=self.main_since(person, home),
+            **self.situs(home),
+            **self.item_blocks(home, "Home"),
+        )
+
     def insurance(self, person) -> list:
         from ..insurance.life_insurance import LifeInsuranceType, PremiumIncreaseType
 
         out: list = []
         life_cfg = self.base.insurance.life
         for policy in person.life_insurance_policies:
+            if not policy.is_active:
+                continue  # (it has lapsed or was cancelled)
             whole = policy.policy_type == LifeInsuranceType.WHOLE
             if policy.premium_increase_type == PremiumIncreaseType.YEARLY:
                 schedule, increase = "yearly_increase", policy.yearly_increase_rate
@@ -1414,10 +1851,18 @@ class _Extractor:
             coverage = policy.coverage
             terms = {name: getattr(coverage, name) for name in COVERAGE_TERMS if name in model.model_fields}
             amount = policy.coverage_amount
-            if self.stepped and kind == "ltc":  # the inflation rider's growth so far, and what is left of the pool
+            if self.stepped and kind == "ltc":  # with the inflation rider's growth so far
                 amount *= coverage.benefit_growth_factor
                 if coverage.lifetime_benefit_max is not None:
-                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_remaining
+                    terms["lifetime_benefit_max"] = coverage.lifetime_benefit_max * coverage.benefit_growth_factor
+            if kind == "ltc":
+                terms["lifetime_benefit_paid"] = policy.stat_claims_paid_out or None
+            if kind == "disability" and coverage.claim is not None:
+                paid_from, benefit = coverage.claim
+                terms["claim"] = {
+                    "benefit_monthly": benefit,
+                    "paid_from": f"{paid_from // 12}-{paid_from % 12 + 1:02d}",
+                }
             out.append(
                 model(
                     kind=cast(Any, kind),
@@ -1432,6 +1877,7 @@ class _Extractor:
                         policy.premium_increase_rate, general_cfg.default_premium_increase_rate
                     ),
                     max_claims_per_year=_none_if(policy.max_claims_per_year, general_cfg.default_max_claims_per_year),
+                    began_in=_none_if(policy.policy_start_year, self.start),
                     **terms,
                     **self.situs(policy),
                     **self.fragment_fields("insurance", person, item=policy),
@@ -1457,16 +1903,59 @@ class _Extractor:
                 ),
                 None,
             ),
+            care=next((self.care_need(care) for care in person.long_term_care), None),
             **extra,
+            **self.healthcare_year_to_date(person),
         )
         active = flags.medical_costs or flags.long_term_care or override is not None or any(extra.values())
         return flags if active else None
+
+    @staticmethod
+    def care_need(care) -> "s.CareNeed | None":
+        """The long-term care the person is in or has had."""
+        if not care.care_months_total:
+            return None
+        return s.CareNeed(
+            setting=care.setting.name if care.in_care else None,
+            months_left=care.care_months_remaining if care.in_care else 0,
+            months_so_far=care.care_months_total,
+            program_records=care.program_state or None,
+        )
+
+    def healthcare_year_to_date(self, person) -> dict[str, Any]:
+        """The ``healthcare.year_to_date`` field: what the person's care has cost them this year."""
+        from ..healthcare.public_coverage import PublicHealthCoverage
+
+        if not self.year_under_way:
+            return {}
+        care = next((agent.year_so_far() for agent in person.medical_costs), {})
+        need = next((agent.year_so_far() for agent in person.long_term_care), {})
+        # (Somebody who died this year is no longer among the agents.)
+        covered = [a for a in self.model.agents if isinstance(a, PublicHealthCoverage) and a.person is person]
+        covered += [a for a in person.medicare if a not in covered]
+        figures = {
+            "medical_costs": care.get("costs"),
+            "gross_medical_costs": care.get("gross_costs"),
+            "costs_under_policy": care.get("under_policy"),
+            "final_medical_costs": care.get("final_costs"),
+            "care_months": need.get("charged"),
+            "care_costs": need.get("costs"),
+            "care_paid_by_program": need.get("program_paid"),
+            "public_premiums": next((agent.year_so_far().get("costs") for agent in covered), None),
+        }
+        return {"year_to_date": figures} if any(figures.values()) else {}
 
     def giving(self, person) -> list:
         def keeps_years(d) -> bool:
             return d.start_year > self.start or d.frequency_years > 1
 
-        return [
+        # What somebody who died this year gave to a fund that another advises now is a gift on their last return.
+        to_funds = [
+            s.Donation(kind="donation", charity=fund.fund_name, amount_annual=0, year_to_date={"cash_given": given})
+            for fund in (person.donor_advised_funds if person.is_deceased else ())
+            if (given := fund.year_so_far().get("contributed"))
+        ]
+        return to_funds + [
             s.Donation(
                 kind="donation",
                 id=self.item_id(d),
@@ -1478,6 +1967,7 @@ class _Extractor:
                 # A gift made every few years keeps its years.
                 start_year=_none_if(d.start_year, self.start) if keeps_years(d) else None,
                 end_year=_none_if(d.end_year, self.model.end_year),
+                **self.year_to_date(d),
             )
             for d in person.donations
         ]
@@ -1505,19 +1995,47 @@ class _Extractor:
         for source in self.pending_sources():
             if isinstance(source, s.Marriage):
                 marriages.append(source)
-        widowed = [
-            s.Widowed(person=self.pid(person), year=person.spouse_death_year, month=person.spouse_death_month)
-            for person in people
-            if person.spouse_death_year is not None and person.spouse is None
-        ]
-        return s.Relationships(marriages=marriages, widowed=widowed or None)
+        widowed = []
+        for person in people:
+            entries = self.fragment_items("widowed", person)
+            died = (person.spouse_death_year, person.spouse_death_month)
+            if died[0] is not None and person.spouse is None and all((e.year, e.month) != died for e in entries):
+                entries.append(s.Widowed(person=self.pid(person), year=died[0], month=died[1]))
+            widowed += sorted(entries, key=lambda entry: (entry.year, entry.month or 1))
+        return s.Relationships(marriages=marriages, widowed=widowed or None, final_returns=self.final_returns(people))
+
+    def final_returns(self, people) -> "list[s.FinalReturn] | None":
+        """The people who died earlier in a year under way, whose last returns ``people`` settle."""
+        if not self.year_under_way:
+            return None
+        gone = ("accounts", "jobs", "debts", "housing", "public_pensions", "children", "dependents")
+        found, ids = [], {person.unique_id: self.pid(person) for person in people}
+        settled = [(heir, person) for heir in people for person in heir.final_returns]
+        for heir, person in settled:
+            self.name_person(person)
+            born = person.birth_year * 12 + person.birth_month
+            nothing = {**{name: [] for name in gone}, "spending": None, "mortality": "immortal", "death_age": None}
+            nothing["age"] = (self.start * 12 + self.model.month - born) // 12
+            written = self.person(person)
+            nothing["insurance"] = [policy for policy in written.insurance if policy.kind != "life"]  # their premiums
+            written = written.model_copy(update=nothing)
+            ids[person.unique_id] = self.person_ids.pop(person.unique_id)  # nothing else names them
+            self.late_ids.add(written.id)
+            died = person.death_period
+            found.append(s.FinalReturn(died=f"{died[0]}-{died[1]:02d}", settled_by=self.pid(heir), person=written))
+        for final, (_, person) in zip(found, settled, strict=True):
+            survivors = (*people, *(other for _, other in settled))
+            survivor = next((one for one in survivors if one.deceased_spouse_this_year is person), None)
+            final.spouse = None if survivor is None else ids[survivor.unique_id]
+        return found or None
 
     def prior_residence(self, person) -> "list[s.PriorResidence] | None":
         """Years lived in each country before the spec's start: the ones given, plus the years of the run so far."""
+        through = self._last_month()
         return [
             s.PriorResidence(
                 country=country,
-                years=years + (person.residence_years(country, from_age=18) if self.stepped else 0.0),
+                years=years + (person.residence_years(country, from_age=18, through=through) if self.stepped else 0.0),
             )
             for country, years in person.prior_residence.items()
         ] or None
@@ -1569,10 +2087,18 @@ class _Extractor:
                 if anchor is not None and first_pending[id(anchor)] == (first_year, first_month, first_day):
                     at = source.at
             update: dict[str, Any] = {"at": at}
+            if isinstance(source, s.MarryEvent) and self.is_before(source.spouse, source.person):
+                # The one made first heads the couple, and the builder makes the event's person first.
+                update |= {"person": source.spouse, "spouse": source.person}
             if isinstance(source, s.RecurringExpenseEvent):
                 update["until"] = s.At(year=max(when[0] for when in dates[id(source)]))
             retimed.append(source.model_copy(update=update))
         return retimed
+
+    def is_before(self, one: str, other: str) -> bool:
+        """Whether the person with the spec id ``one`` comes before ``other`` in the household."""
+        order = list(self.person_ids.values())
+        return one in order and other in order and order.index(one) < order.index(other)
 
     def deceased(self) -> set[str]:
         """The spec ids of the people of the source spec who have died."""
@@ -1644,6 +2170,9 @@ class _Extractor:
         renters = {e.rental.id: e.person for e in pending if isinstance(e, s.StartRentalEvent)}
         for person in self.people():
             renters.update((self.item_id(rental), self.pid(person)) for rental in person.apartments)
+        started = {e.new_job.id for e in pending if isinstance(e, s.ChangeJobEvent) and e.new_job is not None}
+        jobs = self.written_jobs | started
+        ended: list[s.Event] = []
         events: list[s.Event] = []
         for source in pending:
             if isinstance(source, s.Marriage):
@@ -1652,6 +2181,11 @@ class _Extractor:
                 if source.rental not in renters:
                     continue  # one that has ended has no end to come
                 source = source.model_copy(update={"person": renters[source.rental]})
+            if isinstance(source, s.ChangeJobEvent) and source.job is not None and source.job not in jobs:
+                if source.new_job is None:
+                    ended.append(source)  # the job it was to change has ended
+                    continue
+                source = source.model_copy(update={"job": None, "salary_annual": None, "stop": False, "severance": 0.0})
             if isinstance(source, s.BridgeEvent) and (line := lines.get(source.bridge)) is not None:
                 if line.home.sold or line.person.is_deceased:
                     continue
@@ -1666,7 +2200,7 @@ class _Extractor:
         for person in self.people():
             if (when := self.dated_death(person)) is not None:
                 events.append(s.DieEvent(action="die", person=self.pid(person), at=s.At(year=when[0], month=when[1])))
-        return _sorted(events)
+        return _sorted(_without(events, ended) if ended else events)
 
 
 _DEFAULT_FIXED_NAMES = {"cd": "CD", "treasury": "Treasury", "i_bond": "I bond", "bond_fund": "Bond fund"}

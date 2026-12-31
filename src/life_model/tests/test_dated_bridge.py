@@ -92,10 +92,11 @@ class TestDatedBridge(unittest.TestCase):
         for current in (built, *reloaded):
             current.model.step()
             self.assertEqual(current.items["line"].balance, 0)
-            # A resumed run opens with January's interest as a liability and charges only February's.
+            # A resumed run knows January's interest, opens with it as a liability and charges only February's.
             line = current.items["line"]
-            self.assertAlmostEqual(line.interest_paid_this_year, 60.98 if current is built else 30.49, places=2)
-            self.assertEqual(line.interest_paid_this_year, booked_bridge_interest(current.model, 2026))
+            self.assertAlmostEqual(line.interest_paid_this_year, 60.98, places=2)
+            booked = booked_bridge_interest(current.model, 2026)
+            self.assertAlmostEqual(booked, 60.98 if current is built else 30.49, places=2)
             self.assertAlmostEqual(current.items["cash"].balance, 16439.02, places=2)
             assert_conservation(current.model, monthly=True)
 
@@ -219,9 +220,9 @@ class TestDatedBridge(unittest.TestCase):
             interest = Decimal(53500) * Decimal("0.052") * (through - date(2026, 1, 28)).days / 365
             return interest.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        # 2027's interest: from the year start, or from the snapshot for the resumed run.
+        # 2027's interest from the year start, booked in the resumed run from the snapshot on.
         repaid = date(2027, 6, 5)
-        expected = {
+        booked = {
             "built": cents(repaid) - cents(date(2027, 1, 1)),
             "resumed": cents(repaid) - cents(date(2027, 2, 1)),
         }
@@ -232,8 +233,8 @@ class TestDatedBridge(unittest.TestCase):
             self.assertEqual(line.person.name, "Bo")
             self.assertEqual(line.balance, 0)
             self.assertEqual(line.stat_interest_payment_history[-1], float(cents(repaid)))
-            self.assertEqual(line.interest_paid_this_year, float(expected[label]))
-            self.assertEqual(line.interest_paid_this_year, booked_bridge_interest(run.model, 2027))
+            self.assertAlmostEqual(line.interest_paid_this_year, float(booked["built"]))
+            self.assertEqual(float(booked[label]), booked_bridge_interest(run.model, 2027))
             self.assertFalse(run.model.event_log.of_kind(EventKind.SHORTFALL_DEBT))
             assert_conservation(run.model, monthly=True)
 

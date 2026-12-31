@@ -188,7 +188,7 @@ class StockPrice:
         """The index in January of the current year (in the first year of a price made after January, what it would have
         been then). Setting it moves the price this month and later by as much; what was granted or bought before keeps
         the index it was made at."""
-        return self._in_month(1)
+        return self.in_month(1)
 
     @january.setter
     def january(self, value: float) -> None:
@@ -197,9 +197,9 @@ class StockPrice:
     @property
     def now(self) -> float:
         """The index this month."""
-        return self._in_month(self.model.month)
+        return self.in_month(self.model.month)
 
-    def _in_month(self, month: int) -> float:
+    def in_month(self, month: int) -> float:
         """The index in ``month`` of the current year."""
         self._bring_up_to_date()
         return self._index * self._growth_factor(month)
@@ -704,6 +704,29 @@ class ESPP(LifeModelAgent):
         self.discount_total = 0.0
         self.stat_gross_income = 0.0
         job.espp = self
+
+    @property
+    def set_aside(self) -> float:
+        """The pay set aside since the last purchase."""
+        return self._set_aside
+
+    @property
+    def offering_price_pct(self) -> float | None:
+        """The price the offering under way began with, percent of this month's; None before the first offering."""
+        return None if self._offering_index is None else 100 * self._offering_index / self.current_price_index
+
+    @property
+    def bought_this_year(self) -> float:
+        """The stock bought this year, valued at the price its offering began with."""
+        year, used = self._year_usage
+        return used if year == self.model.year else 0.0
+
+    def resume_offering(self, *, set_aside: float, offering_price_pct: float | None, bought_this_year: float) -> None:
+        """Go on with an offering from before the run."""
+        self._set_aside = set_aside
+        if offering_price_pct is not None:
+            self._offering_index = self.current_price_index * offering_price_pct / 100
+        self._year_usage = (self.model.year, bought_this_year)
 
     #: The growth the plan was given (None: the economy's equity return).
     growth_pct = PartAttribute("price")

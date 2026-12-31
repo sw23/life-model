@@ -15,13 +15,20 @@
 * ``insurance``: a health policy's ACA marketplace coverage (``marketplace``);
 * ``healthcare``: Medicare (``healthcare.medicare``);
 * ``public_pensions``: the Social Security entry;
-* ``person``: the standing Roth conversion (``roth_conversion``);
+* ``person``: the standing Roth conversion (``roth_conversion``), and what earlier returns leave (``tax_history``);
+* ``year_to_date``: the taxes the person has paid this year, and what counts toward its limits;
 * ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
-* ``household``: the ``estimated_payments`` entries.
+* ``widowed``: the late spouses whose Social Security records the person's widow(er)'s benefits are on;
+* ``household``: the ``estimated_payments`` entries;
+* ``events``: the changes to what goes into a 401(k) whose job has ended, which do nothing.
 """
 
+import math
 from dataclasses import asdict
 from typing import Any
+
+from .spec_models import widowed_block
+from .year_so_far import year_to_date
 
 __all__ = ["EXTRACTORS"]
 
@@ -64,21 +71,126 @@ def roth_conversion_accounts(context: Any) -> list:
 
 
 def person_fields(context: Any) -> dict[str, Any]:
-    """The person's standing Roth conversion (``roth_conversion``)."""
+    """The person's standing Roth conversion (``roth_conversion``), and what their earlier returns leave
+    (``tax_history``)."""
     from ...spec import schema as s
 
+    history = tax_history(context)
+    fields = {} if history is None else {"tax_history": history}
     rc = context.person.roth_conversion_policy
-    if rc is None:
-        return {}
+    if rc is None or context.person.is_deceased:
+        return fields
     return {
+        **fields,
         "roth_conversion": s.RothConversion(
             fill_bracket_pct=rc.fill_bracket_pct,
             amount_annual=rc.amount_annual,
             source=context.item_id(rc.source) if rc.source is not None else None,
             target=context.item_id(rc.target) if rc.target is not None else None,
             until_age=rc.until_age,
-        )
+        ),
     }
+
+
+def tax_history(context: Any) -> Any:
+    """What the person's earlier U.S. returns leave for later ones, None when they leave nothing."""
+    from ...spec import schema as s
+    from .profile import us_record
+
+    record, start = us_record(context.person), context.extractor.start
+    if record is None:
+        return None
+    by_year: dict[int, dict[str, float]] = {}
+    for name, gifts in (
+        ("cash", record.charitable_carryforwards),
+        ("property", record.charitable_property_carryforwards),
+    ):
+        for year, amount in gifts:
+            given = by_year.setdefault(year, {"cash": 0.0, "property": 0.0})
+            given[name] += amount
+    stashed = record.estimated_q4
+    history = {
+        "returns": earlier_returns(context.person, record, start),
+        "paid_during_year": paid_during_year(context),
+        "capital_loss": record.capital_loss_carryforward or None,
+        "net_operating_loss": record.net_operating_loss_carryforward or None,
+        "qualified_business_loss": record.qbi_loss_carryforward or None,
+        "minimum_tax_credit": record.amt_credit_carryforward or None,
+        "charitable_gifts": [s.CharitableCarryover(year=year, **by_year[year]) for year in sorted(by_year)] or None,
+        "unrecovered_annuity_basis": {y: left for y, left in record.unrecovered_annuity_basis.items() if y >= start}
+        or None,
+        "estate_exemption_used": record.estate_exemption_used or None,
+        "last_excluded_home_sale": _ym(record.last_excluded_home_sale),
+        "january_estimate": stashed[1] if stashed is not None and stashed[0] == start - 1 else None,
+        "american_opportunity_years": {
+            child.name: student.aotc_years_claimed
+            for child in context.person.children
+            if (student := child.country_records.get("US")) is not None and student.aotc_years_claimed
+        }
+        or None,
+    }
+    return s.TaxHistory(**history) if any(value is not None for value in history.values()) else None
+
+
+def paid_during_year(context: Any) -> "str | None":
+    """How the person has paid tax during the year, as far as nothing else of the saved household says that they did: from
+    then on their returns are settled in April."""
+    from .profile import us_record
+
+    person, record = context.person, us_record(context.person)
+    if not context.extractor.stepped:
+        return None
+    withheld = [job for job in person.jobs if getattr(job, "withholding", None) is not None]
+    if any(not job.retired for job in withheld):
+        return None
+    if withheld or record.paid_before_the_run == "withholding":
+        return "withholding"
+    # (The payments of somebody who died end with them, and the last return is settled in April all the same.)
+    estimates = record.tax_payments if record.estimated_payments is None else person.is_deceased
+    return "estimates" if estimates else record.paid_before_the_run
+
+
+#: How many years back a later return, premium or loan payment looks.
+LOOKBACK_YEARS = 3
+
+
+def _last_year(person: Any, record: Any, start: int) -> "tuple[float, float] | None":
+    """The tax and AGI of last year's return for the estimated tax of ``start``: the person's own for one of a couple who each
+    filed their own, whose first joint return goes by both."""
+    from .prior_year_tax import last_year_for_estimates
+    from .profile import us_record
+
+    theirs = None if person.spouse is None else us_record(person.spouse)
+    own, other = record.tax_returns.get(start - 1), None if theirs is None else theirs.tax_returns.get(start - 1)
+    if own is not None and other is not None and own is not other:
+        return last_year_for_estimates([person], start)
+    return record.last_year_for_estimates(start)
+
+
+def earlier_returns(person: Any, record: Any, start: int) -> "list | None":
+    """The person's returns of the last years, as far as later rules read them."""
+    from ...spec import schema as s
+    from .earlier_income import agi_by_year
+
+    returns = []
+    for year, agi in sorted(agi_by_year(person).items()):
+        if not start - LOOKBACK_YEARS <= year < start:
+            continue
+        filed, household = record.tax_returns.get(year), record.return_households.get(year)
+        known = record.earlier_filing_status.get(year)
+        status = filed.filing_status if filed is not None else None if known is None else known.name
+        last = _last_year(person, record, start) if year == start - 1 else None
+        returns.append(
+            s.PastReturn(
+                year=year,
+                agi=agi,
+                tax=None if last is None else max(0.0, last[0]),
+                filing_status=None if status is None else status.lower(),
+                dependents=None if household is None else household.dependents or None,
+                retirement_distributions=record.retirement_distribution_history.get(year) or None,
+            )
+        )
+    return returns or None
 
 
 def public_pensions(context: Any) -> list[Any]:
@@ -90,7 +202,6 @@ def public_pensions(context: Any) -> list[Any]:
 def social_security(context: Any) -> Any:
     """The person's Social Security entry: the claim age (as written, when a build-time claim event set it), the
     benefit flags and the earnings record (a statement PIA, a synthesized career or the history)."""
-    from ...spec import schema as s
     from ...spec.events import is_claim
 
     person, pid = context.person, context.pid
@@ -102,26 +213,90 @@ def social_security(context: Any) -> Any:
         event = record["event"]
         if is_claim(event) and event.claimed_program == "social_security" and event.person == pid:
             claim = record["previous"]["claim_age"]
+    return social_security_entry(ss, claim, context.extractor.start, **context.year_to_date(ss))
+
+
+def benefit_state(ss: Any) -> dict[str, Any]:
+    """What has happened to a claim's benefit so far, as far as anything has: a late start, and the earnings test's months
+    and withholding."""
+
+    def by_year(months: list) -> "dict[int, list[int]] | None":
+        return {year: sorted(m for y, m in set(months) if y == year) for year in sorted({y for y, _ in months})} or None
+
+    return {
+        "benefit_start": _ym(ss.benefit_start or ss.late_start),
+        "months_charged": by_year(ss.months_charged),
+        "spousal_months_charged": by_year(ss.spousal_months_charged),
+        "withholding_due": ss.withholding_due or None,
+        "grace_year": ss.grace_year,
+    }
+
+
+def social_security_entry(ss: Any, claim: "float | None", year: int, **fields: Any) -> Any:
+    """The entry of the claim ``ss`` with the claim age ``claim``, a statement's benefit in the dollars of ``year`` (of the statement's year when it
+    came with its record)."""
+    from ...spec import schema as s
+
     flags = {
         "program": "social_security",
         "spousal_benefit": ss.spousal_benefit,
         "fra_from_birth_year": ss.fra_from_birth_year,
         "earnings_test": ss.earnings_test,
         "survivor_claim_age": ss.survivor_claim_age,
+        **benefit_state(ss),
+        **fields,
     }
     if ss.pia_override is not None:
-        history = (
-            {income.year: income.amount for income in ss.income_history}
-            if getattr(ss, "_statement_history", None)
-            else None
+        if not ss._statement_history:
+            return s.SocialSecurity(claim_age=claim, pia_override_monthly=ss.statement_benefit(year), **flags)
+        # The statement as it was given: its estimate is of its own record, and is scaled for the years since.
+        history = {income.year: income.amount for income in ss.income_history}
+        as_given = ss.statement_year == year and len(history) == len(ss._statement_history)
+        return s.SocialSecurity(
+            claim_age=claim,
+            pia_override_monthly=ss.pia_override,
+            statement_year=None if as_given else ss.statement_year,
+            earnings_history=history,
+            **flags,
         )
-        pia = ss.statement_benefit(context.extractor.start)
-        return s.SocialSecurity(claim_age=claim, pia_override_monthly=pia, earnings_history=history, **flags)
     synthesized = getattr(ss, "spec_synthesized_history", None)
     if synthesized is not None and len(ss.income_history) == synthesized[1]:
         return s.SocialSecurity(claim_age=claim, assumed_career_start_age=synthesized[0], **flags)
     history = {income.year: income.amount for income in ss.income_history}
     return s.SocialSecurity(claim_age=claim, earnings_history=history or None, **flags)
+
+
+def widowed(context: Any) -> list[Any]:
+    """The ``relationships.widowed`` entry of each late spouse on whose record the person has a widow(er)'s benefit."""
+    from ...spec import schema as s
+
+    claim = context.person.social_security
+    entries = []
+    for benefit in () if claim is None else claim.survivor_benefits:
+        deceased, died = benefit.deceased, benefit.death_period
+        spouse = deceased.person
+        # A claim still to come at the death counts for nothing, and what was to be withheld is the survivor's now.
+        age = deceased.withdrawal_start_age
+        claimed = None if math.isinf(age) or deceased.entitlement_period > died else age
+        ss = social_security_entry(deceased, claimed, died[0], withholding_due=benefit.withholding_due or None)
+        entries.append(
+            s.Widowed(
+                person=context.pid,
+                year=died[0],
+                month=died[1],
+                birth=f"{spouse.birth_year:04d}-{spouse.birth_month:02d}",
+                birth_day=spouse.birth_day,
+                public_pensions=[ss],
+                remarried_until=_ym(benefit.remarried_until or claim.ended_early_marriage(died)),
+            )
+        )
+    if entries and claim.is_survivor_only:  # (its state has no entry of the person's own to be on)
+        last = max(entries, key=lambda entry: (entry.year, entry.month or 1))
+        state = {**benefit_state(claim), **(claim.year_so_far() if context.extractor.year_under_way else {})}
+        said = {name: state.get(name) for name in ("months_charged", "withholding_due", "grace_year", "benefits")}
+        if any(said.values()):
+            last.us = widowed_block()(**said)
+    return entries
 
 
 def self_employment(context: Any) -> list[Any]:
@@ -142,6 +317,7 @@ def self_employment(context: Any) -> list[Any]:
         expenses_annual=job.pay.expenses_this_year,
         growth_pct=context.growth(job.salary._yearly_increase_override),
         sstb=job.pay.sstb,
+        **context.year_to_date(job),
     )
     return [business]
 
@@ -194,6 +370,31 @@ def match_tiers(account: Any) -> Any:
     return None if tiers is None else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in tiers]
 
 
+def recent_conversions(roth: Any, year: int) -> "list | None":
+    """The conversions still in a Roth IRA that are less than five years old in ``year``."""
+    from ...spec import schema as s
+
+    lots = roth.conversions.recent(year)
+    return [
+        s.RothConversionLot(year=lot.year, amount=lot.amount, taxable=_none_if(lot.taxable, lot.amount)) for lot in lots
+    ] or None
+
+
+def elections_and_match(account: Any) -> dict[str, Any]:
+    """The part of a 401(k) that comes from the job offering it: the deferral elections, what counts as plan pay, and the
+    employer match with its vesting."""
+    return {
+        "pretax_contrib_pct": account.pretax_contrib_percent,
+        "roth_contrib_pct": account.roth_contrib_percent,
+        "after_tax_contrib_pct": account.after_tax_contrib_percent,
+        "in_plan_roth_conversion": account.in_plan_roth_conversion,
+        "match_tiers": match_tiers(account),
+        "bonus_is_plan_pay": account.bonus_is_plan_pay,
+        "match_vesting_years": account.match_vesting_years,
+        "unvested_match": account.unvested_match or None,
+    }
+
+
 def accounts(context: Any) -> list:
     """The person's U.S. accounts: 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529
     plans (an HSA's and a 529's limits and employer contribution omitted at the U.S. config's defaults)."""
@@ -204,27 +405,22 @@ def accounts(context: Any) -> list:
     growth, invest, situs, item_id = context.growth, context.invest, context.situs, context.item_id
     out: list = []
     for account in person.all_retirement_accounts:
-        job = account.job
+        job = None if account.job is None else job_ids.get(account.job.unique_id)
+        offered = {} if job is None else elections_and_match(account)  # a job that has ended pays nothing in
         out.append(
             s.Job401k(
                 kind="401k",
                 id=item_id(account),
-                job=job_ids.get(job.unique_id) if job is not None else None,
+                job=job,
                 pretax_balance=account.pretax_balance,
                 roth_balance=account.roth_balance,
-                pretax_contrib_pct=account.pretax_contrib_percent,
-                roth_contrib_pct=account.roth_contrib_percent,
                 growth_pct=growth(account._growth_rate_override),
-                match_tiers=match_tiers(account),
-                bonus_is_plan_pay=account.bonus_is_plan_pay,
-                match_vesting_years=account.match_vesting_years,
                 after_tax_balance=account.after_tax_balance or None,
                 after_tax_basis=None
                 if abs(account.after_tax_basis - account.after_tax_balance) < 0.005
                 else account.after_tax_basis,
-                after_tax_contrib_pct=account.after_tax_contrib_percent,
-                in_plan_roth_conversion=account.in_plan_roth_conversion,
                 roth_basis=account.roth_basis,
+                **offered,
                 **invest(account),
                 **situs(account),
             )
@@ -254,6 +450,7 @@ def accounts(context: Any) -> list:
                 if abs(account.contribution_basis + account.conversion_basis - account.balance) < 0.005
                 else account.contribution_basis,
                 conversion_basis=account.conversion_basis or None,
+                recent_conversions=recent_conversions(account, extractor.start),
                 **invest(account),
                 **situs(account),
             )
@@ -273,8 +470,8 @@ def accounts(context: Any) -> list:
                     cfg.accounts.hsa.default_employer_contribution,
                 ),
                 contribution_limit_annual=account.own_override,
-                hdhp_start=_coverage_month(account.hdhp_start) if own else None,
-                hdhp_end=_coverage_month(account.hdhp_end if own else (extractor.start - 1, 12)),
+                hdhp_start=_ym(account.hdhp_start) if own else None,
+                hdhp_end=_ym(account.hdhp_end if own else (extractor.start - 1, 12)),
                 basis=None if abs(account.contribution_basis - account.balance) < 0.005 else account.contribution_basis,
                 **invest(account),
                 **situs(account),
@@ -373,14 +570,10 @@ def estimated_payments_spec(policy: Any, person: str, last_year: "tuple[float, f
 
 def marriage_fields(context: Any) -> dict[str, Any]:
     """The year of the marriage, and the month of a wedding in the run or of one given with it, when they are known: to a
-    spouse's U.S. record, or without a month to a Social Security claim. No date where it would only make a remarried
-    widow(er) wait: the spec does not keep the widow(er)'s benefit that waives the year of marriage."""
+    spouse's U.S. record, or without a month to a Social Security claim."""
     from .profile import us_record
 
     claims = [person.social_security for person in (context.person, context.item)]
-    spousal = [claim for claim in claims if claim is not None and claim.spousal_benefit]
-    if spousal and all(claim.is_spousal_undated for claim in spousal):
-        return {}
     records = [us_record(person) for person in (context.person, context.item)]
     for record in records:
         if record is not None and record.marriages and record.marriages[-1][1] is not None:
@@ -388,6 +581,20 @@ def marriage_fields(context: Any) -> dict[str, Any]:
             return {"year": year, "month": month}
     years = [claim.married_in[0] for claim in claims if claim is not None and claim.married_in is not None]
     return {"year": years[0]} if years else {}
+
+
+def spent_events(context: Any) -> list:
+    """The events to come that change or stop the contributions to a 401(k) without a job: nothing pays into one."""
+    from ...spec import schema as s
+
+    without_job = {
+        account.id
+        for person in context.household.people
+        for account in person.accounts
+        if isinstance(account, s.Job401k) and account.job is None and account.id is not None
+    }
+    changes = (s.ChangeContributionEvent, s.StopContributionEvent)
+    return [event for event in context.household.events if isinstance(event, changes) and event.account in without_job]
 
 
 #: The U.S. extractors by extraction stage (``SpecFragment.extractors``).
@@ -401,11 +608,14 @@ EXTRACTORS = {
     "healthcare": healthcare_fields,
     "public_pensions": public_pensions,
     "person": person_fields,
+    "year_to_date": year_to_date,
     "marriage": marriage_fields,
+    "widowed": widowed,
     "household": household_fields,
+    "events": spent_events,
 }
 
 
-def _coverage_month(month: "tuple[int, int] | None") -> "str | None":
-    """An HSA's HDHP coverage month as the spec writes it (``YYYY-MM``)."""
+def _ym(month: "tuple[int, int] | None") -> "str | None":
+    """A month as the spec writes it (``YYYY-MM``)."""
     return None if month is None else f"{month[0]:04d}-{month[1]:02d}"

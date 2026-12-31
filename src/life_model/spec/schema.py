@@ -243,6 +243,13 @@ class Meta(SpecModel):
         unit="YYYY-MM",
         core="LifeModel.start",
     )
+    year_to_date_from: Annotated[int, Field(ge=1, le=11)] | None = spec_field(
+        None,
+        description="The first month (1-11) of the first year that the year_to_date blocks cover, for a household that itself "
+        "began part-way through that year; default 1 (January).",
+        unit="month",
+        core="LifeModel.year_known_from",
+    )
     seed: int | None = spec_field(
         None, description="Random seed (stochastic economy and mortality draws).", core="LifeModel.seed"
     )
@@ -284,7 +291,7 @@ class Meta(SpecModel):
     def _sorted_codes(cls, value: list[str] | None) -> list[str] | None:
         return None if value is None else sorted(set(value))
 
-    _OMIT_WHEN_NONE = ("default_country", "reporting_currency")
+    _OMIT_WHEN_NONE = ("year_to_date_from", "default_country", "reporting_currency")
 
 
 class StochasticEconomy(SpecModel):
@@ -391,6 +398,14 @@ class _EconomySeries(SpecModel):
         description="Path mode: per-rate, per-year percentages, e.g. {equity_return_pct: {2027: -10}}.",
     )
     stochastic: StochasticEconomy | None = spec_field(None, description="Stochastic-mode distribution overrides.")
+    earlier_years: dict[Literal["inflation_pct", "wage_growth_pct"], dict[Year, float]] | None = spec_field(
+        None,
+        description="What prices and wages did in years before start_year, percent by year, e.g. {inflation_pct: {2027: "
+        "2.9}}: for what is indexed from the last published year on (tax brackets, Social Security). A year without one "
+        "takes the long-run assumption of what is indexed.",
+    )
+
+    _OMIT_WHEN_NONE = ("earlier_years",)
 
 
 class CurrencyEconomy(_EconomySeries):
@@ -460,7 +475,16 @@ class Economy(_EconomySeries):
     )
     fx: Fx | None = spec_field(None, description="Exchange rates between the model's currencies.")
 
-    _OMIT_WHEN_NONE = ("currencies", "fx")
+    _OMIT_WHEN_NONE = ("earlier_years", "currencies", "fx", "cost_tables_year")
+
+    cost_tables_year: Year | None = spec_field(
+        None,
+        description="The year whose money the model's own cost tables are in: a child's cost bands, medical costs by age, "
+        "long-term care, funerals, and the amounts of public coverage after the last published ones. They grow with the prices "
+        "from then on (earlier_years, else the long-run assumption). Default: start_year.",
+        unit="year",
+        core="EconomyModel.cost_tables_year",
+    )
 
 
 # --- Timing -------------------------------------------------------------------------------------
@@ -893,6 +917,7 @@ class EmployeeStockPurchasePlan(SpecModel):
     ``stock_plan.growth_pct`` says (the economy's equity return without a stock plan)."""
 
     CORE_CLASS = "ESPP"
+    _OMIT_WHEN_NONE = ("set_aside", "offering_price_pct", "bought_this_year")
 
     contribution_pct: Annotated[Percent, Field(gt=0)] = spec_field(
         description="Contribution, percent of gross pay (after tax).",
@@ -922,6 +947,27 @@ class EmployeeStockPurchasePlan(SpecModel):
         description="Sell the shares at purchase, or hold them in the first brokerage account.",
         core="ESPP.disposition",
     )
+    set_aside: NonNegativeMoney | None = spec_field(
+        None,
+        description="Pay set aside since the last purchase, for the next one.",
+        unit="money",
+        core="ESPP.set_aside",
+    )
+    offering_price_pct: NonNegativePercent | None = spec_field(
+        None,
+        description="The stock's price when the offering under way began, percent of its price at the start, for an offering that "
+        "began before it (lookback, and the $25,000 limit, go by that price). Default: the offering begins with the start.",
+        unit="percent",
+        core="ESPP.offering_price_pct",
+        typical_above_one=True,
+    )
+    bought_this_year: NonNegativeMoney | None = spec_field(
+        None,
+        description="Stock bought in the start's calendar year before it, at the price its offering began with: the $25,000 "
+        "limit counts it.",
+        unit="money",
+        core="ESPP.bought_this_year",
+    )
 
 
 @situs_fields("job")
@@ -929,7 +975,14 @@ class Job(SpecModel):
     """A W-2 job: base salary, raises and bonus. A 401k is a separate ``kind: 401k`` account."""
 
     CORE_CLASS = "Job + Salary"
-    _OMIT_WHEN_NONE = ("espp", "remote_from", "detached", "covered_by_agreement")
+    _OMIT_WHEN_NONE = (
+        "espp",
+        "remote_from",
+        "detached",
+        "covered_by_agreement",
+        "years_of_service",
+        "last_year_payroll_wages",
+    )
 
     id: Identifier | None = _id_field("job")
     company: str = spec_field(
@@ -955,6 +1008,20 @@ class Job(SpecModel):
         typical_above_one=True,
     )
     stock_plan: StockPlan | None = spec_field(None, description="RSU plan attached to this job.")
+    years_of_service: Annotated[int, Field(ge=0, le=MAX_YEARS)] | None = spec_field(
+        None,
+        description="Calendar years the person has been paid by this job before the start, for the vesting of the employer's "
+        "money (match_vesting_years); a first year with a year_to_date counts. Default: none.",
+        unit="years",
+        core="Job.years_of_service",
+    )
+    last_year_payroll_wages: NonNegativeMoney | None = spec_field(
+        None,
+        description="The payroll wages this employer paid the person last year (in the U.S. box 5 of the W-2), by which somebody "
+        "of 50 or more can have to make their catch-up contributions as Roth ones. Unset: not known, and they need not.",
+        unit="money",
+        core="Job.payroll_wages_in",
+    )
     espp: EmployeeStockPurchasePlan | None = spec_field(
         None, description="Employee stock purchase plan of this job.", core="StockPlan.espp"
     )
@@ -1320,6 +1387,7 @@ class Job401k(SpecModel):
     """A 401(k) at one of the person's jobs (pre-tax and Roth buckets)."""
 
     CORE_CLASS = "Job401kAccount"
+    _OMIT_WHEN_NONE = ("unvested_match",)
 
     kind: Literal["401k"]
     id: Identifier | None = _id_field("account")
@@ -1379,6 +1447,13 @@ class Job401k(SpecModel):
         core="Job401kAccount.match_vesting_years",
         ge=0,
         le=MAX_YEARS,
+    )
+    unvested_match: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of pretax_balance that is employer money not vested yet (the statement's vested balance leaves it "
+        "out).",
+        unit="money",
+        core="EmployerMatch.unvested",
     )
     after_tax_balance: NonNegativeMoney | None = spec_field(
         None,
@@ -1457,11 +1532,37 @@ class TraditionalIRA(SpecModel):
     )
 
 
+class RothConversionLot(SpecModel):
+    """What is left in a Roth IRA of the money converted in one year."""
+
+    CORE_CLASS = "ConversionLot"
+
+    year: Year = spec_field(description="The year of the conversion.", unit="year", core="ConversionLot.year")
+    amount: NonNegativeMoney = spec_field(
+        description="What is left of it in the account.", unit="money", core="ConversionLot.amount"
+    )
+    taxable: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of amount that was taxed when it was converted (Form 8606 line 18). Unset: all of it.",
+        unit="money",
+        core="ConversionLot.taxable",
+    )
+
+    _OMIT_WHEN_NONE = ("taxable",)
+
+    @model_validator(mode="after")
+    def _part(self) -> "RothConversionLot":
+        if self.taxable is not None and self.taxable > self.amount + 0.005:
+            raise ValueError("taxable is a part of amount")
+        return self
+
+
 @situs_fields("account")
 class RothIRA(SpecModel):
     """A Roth IRA. Withdrawals follow the Roth ordering: contributions, then conversions, then earnings."""
 
     CORE_CLASS = "RothIRA"
+    _OMIT_WHEN_NONE = ("recent_conversions",)
 
     kind: Literal["roth_ira"]
     id: Identifier | None = _id_field("account")
@@ -1489,10 +1590,16 @@ class RothIRA(SpecModel):
     )
     conversion_basis: NonNegativeMoney | None = spec_field(
         None,
-        description="Converted amounts not yet withdrawn (assumed more than five years old: tax- and penalty-free). After "
-        "a loss they can be more than the balance.",
+        description="Converted amounts not yet withdrawn (assumed more than five years old, so tax- and penalty-free, but for "
+        "recent_conversions). After a loss they can be more than the balance.",
         unit="money",
         core="RothIRA.conversion_basis",
+    )
+    recent_conversions: list[RothConversionLot] | None = spec_field(
+        None,
+        description="The part of conversion_basis converted in the last five years, by year: before 59.5 the taxable part of "
+        "one that comes out within five years carries the 10% additional tax, e.g. [{year: 2024, amount: 20000}].",
+        core="RothIRA.recent_conversions",
     )
     allocation_pct: dict[AssetClass, float] | None = spec_field(
         None, description=_ALLOCATION_DESC, unit="percent", core="Investment.allocation"
@@ -2254,6 +2361,7 @@ class StudentLoan(_LoanTerms):
     __doc__ = f"A student loan. {_LOAN_STATEMENT}"
 
     CORE_CLASS = "StudentLoan"
+    _OMIT_WHEN_NONE = ("inherited",)
 
     kind: Literal["student"]
     id: Identifier | None = _id_field("debt")
@@ -2288,6 +2396,12 @@ class StudentLoan(_LoanTerms):
         core="StudentLoan.qualifying_payments",
         ge=0,
         le=MAX_MONTHS,
+    )
+    inherited: bool | None = spec_field(
+        None,
+        description="It was taken out by somebody who has died, whose heir the person is: they go on paying it, and cannot deduct "
+        "its interest, since the debt is not their own.",
+        core="StudentLoan.borrower",
     )
 
 
@@ -2741,7 +2855,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from", "main_since")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2809,6 +2923,13 @@ class Home(SpecModel):
         "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
         "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
         core="Home.inherited_from",
+    )
+    main_since: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) since when this home is the owner's main one, for one that was a second home before. In "
+        "the U.S. the exclusion of a gain needs two years of that, and leaves out the part of the time before. Unset: the "
+        "main home (the first one) has been that since it was bought.",
+        core="Person.main_homes",
     )
 
     @model_validator(mode="after")
@@ -2976,6 +3097,7 @@ class InsurancePolicy(SpecModel):
     """What every policy but life insurance has."""
 
     CORE_CLASS = "Insurance"
+    _OMIT_WHEN_NONE = ("began_in",)
 
     kind: str
     id: Identifier | None = _id_field("policy")
@@ -3004,6 +3126,13 @@ class InsurancePolicy(SpecModel):
     )
     max_claims_per_year: int | None = spec_field(
         None, description="Claims allowed per year.", core="Insurance.max_claims_per_year", ge=0
+    )
+    began_in: Year | None = spec_field(
+        None,
+        description="The year the policy began: its premium rises (premium_increase_pct) from the second January after. Default: "
+        "the start year, so the premium stays level for the first two.",
+        unit="year",
+        core="Insurance.policy_start_year",
     )
 
 
@@ -3037,11 +3166,23 @@ class HealthInsurance(InsurancePolicy):
     )
 
 
+class DisabilityClaim(SpecModel):
+    """A disability claim open at the start."""
+
+    CORE_CLASS = "DisabilityCoverage.claim"
+
+    benefit_monthly: NonNegativeMoney = spec_field(description="The benefit.", unit="money/month")
+    paid_from: YearMonth = spec_field(
+        description="The first month it is paid for (YYYY-MM): the month after the elimination period."
+    )
+
+
 @situs_fields("policy")
 class DisabilityInsurance(InsurancePolicy):
     """A disability policy: it replaces pay after a ``disability`` event."""
 
     CORE_CLASS = "Insurance + DisabilityCoverage"
+    _OMIT_WHEN_NONE = ("began_in", "claim")
 
     kind: Literal["disability"]
     benefit_pct: NonNegativePercent | None = spec_field(
@@ -3075,6 +3216,12 @@ class DisabilityInsurance(InsurancePolicy):
         "tax-free).",
         core="DisabilityCoverage.premiums_pretax",
     )
+    claim: DisabilityClaim | None = spec_field(
+        None,
+        description="The claim of somebody who was disabled before the start: the benefit goes on to benefit_end_age, and no "
+        "premium is due.",
+        core="DisabilityCoverage.claim",
+    )
 
 
 @situs_fields("policy")
@@ -3083,6 +3230,7 @@ class LongTermCareInsurance(InsurancePolicy):
     (``healthcare.long_term_care``)."""
 
     CORE_CLASS = "Insurance + LongTermCareCoverage"
+    _OMIT_WHEN_NONE = ("began_in", "lifetime_benefit_paid")
 
     kind: Literal["ltc"]
     elimination_months: int = spec_field(
@@ -3106,6 +3254,12 @@ class LongTermCareInsurance(InsurancePolicy):
         description="The policy's lifetime benefit pool (unlimited when unset).",
         unit="money",
         core="LongTermCareCoverage.lifetime_benefit_max",
+    )
+    lifetime_benefit_paid: NonNegativeMoney | None = spec_field(
+        None,
+        description="What the policy has paid of lifetime_benefit_max before the start.",
+        unit="money",
+        core="Insurance.stat_claims_paid_out",
     )
     waive_premium_in_claim: bool = spec_field(
         True,
@@ -3134,7 +3288,15 @@ class SocialSecurity(SpecModel):
     """A person's U.S. Social Security retirement benefits, from an earnings record."""
 
     CORE_CLASS = "SocialSecurity"
-    _OMIT_WHEN_NONE = ("survivor_claim_age",)
+    _OMIT_WHEN_NONE = (
+        "survivor_claim_age",
+        "benefit_start",
+        "months_charged",
+        "spousal_months_charged",
+        "withholding_due",
+        "grace_year",
+        "statement_year",
+    )
 
     program: Literal["social_security"]
 
@@ -3171,6 +3333,13 @@ class SocialSecurity(SpecModel):
         unit="money/month",
         core="SocialSecurity.pia_override",
     )
+    statement_year: Year | None = spec_field(
+        None,
+        description="The year of the SSA statement that pia_override_monthly is from, in whose dollars it then is. The "
+        "statement's record is the earnings_history of the years before it; later years there are what was earned since. "
+        "Default: the start year (for a late spouse, the year of the death).",
+        core="SocialSecurity.statement_year",
+    )
     spousal_benefit: bool = spec_field(
         False,
         description="Pay the spousal benefit once both spouses claim and a year after the wedding: half the spouse's PIA "
@@ -3202,6 +3371,39 @@ class SocialSecurity(SpecModel):
         unit="age",
         core="SocialSecurity.survivor_claim_age",
     )
+    benefit_start: YearMonth | None = spec_field(
+        None,
+        description="The first month (YYYY-MM) of a benefit already in payment that began after claim_age, because the "
+        "person was not fully insured before. Unset: the month of claim_age, or of the last credit on the record.",
+        core="SocialSecurity.benefit_start",
+    )
+    months_charged: dict[Year, list[Annotated[int, Field(ge=1, le=12)]]] | None = spec_field(
+        None,
+        description="The months whose benefit the earnings test has withheld so far, in full or in part, by year (SSA's "
+        "letters say them), e.g. {2027: [1, 2, 3]}: at full retirement age they stop counting as months of early "
+        "retirement.",
+        core="SocialSecurity.months_charged",
+    )
+    spousal_months_charged: dict[Year, list[Annotated[int, Field(ge=1, le=12)]]] | None = spec_field(
+        None,
+        description="The same for the person's spousal benefit: the months withheld for the earnings of the spouse it is "
+        "paid on.",
+        core="SocialSecurity.spousal_months_charged",
+    )
+    withholding_due: NonNegativeMoney | None = spec_field(
+        None,
+        description="Benefits overpaid because of earnings that SSA still has to withhold from the next checks. On a late "
+        "spouse's entry: those withheld from the survivor's benefit.",
+        unit="money",
+        core="SocialSecurity.withholding_due",
+    )
+    grace_year: Year | None = spec_field(
+        None,
+        description="The year the monthly earnings test was used in: the first one with a month of benefits and little or no "
+        "work. It is used once.",
+        unit="year",
+        core="SocialSecurity.grace_year",
+    )
 
     @field_validator("earnings_history")
     @classmethod
@@ -3218,6 +3420,8 @@ class SocialSecurity(SpecModel):
                 "pia_override_monthly comes from the SSA statement: give it with the statement's earnings_history "
                 "(or alone), not with a synthesized assumed_career_start_age record"
             )
+        if self.statement_year is not None and self.pia_override_monthly is None:
+            raise ValueError("statement_year is the year of the statement that pia_override_monthly is from: give both")
         return self
 
 
@@ -3247,8 +3451,46 @@ class ElectionBase(SpecModel):
         return True if self.VALUE_FIELD is None else getattr(self, self.VALUE_FIELD)
 
 
+class CareNeed(SpecModel):
+    """The long-term care a person has had by the start."""
+
+    CORE_CLASS = "LongTermCare"
+    _OMIT_WHEN_NONE = ("setting", "program_records")
+
+    setting: str | None = spec_field(
+        None,
+        description="Where they are cared for at the start: home_care, assisted_living or nursing_home (the settings of the "
+        "country's cost levels). Unset: they are not in care.",
+        core="LongTermCare.setting",
+    )
+    months_left: int = spec_field(
+        0,
+        description="The months the care still lasts.",
+        unit="months",
+        core="LongTermCare.care_months_remaining",
+        ge=0,
+        le=MAX_MONTHS,
+    )
+    months_so_far: int = spec_field(
+        0,
+        description="The care months before the start, over every episode: a policy's elimination_months count them.",
+        unit="months",
+        core="LongTermCare.care_months_total",
+        ge=0,
+        le=MAX_MONTHS,
+    )
+    program_records: dict[str, dict[str, float]] | None = spec_field(
+        None,
+        description="What a means-tested program goes by from month to month, by the program's name (Medicaid: last month's "
+        "income and spouse_income).",
+        core="LongTermCare.program_state",
+    )
+
+
 class Healthcare(SpecModel):
     """Opt-in healthcare cost agents."""
+
+    _OMIT_WHEN_NONE = ("care",)
 
     medical_costs: bool = spec_field(False, description="Age-banded out-of-pocket medical costs.", core="MedicalCosts")
     medical_costs_annual: NonNegativeMoney | None = spec_field(
@@ -3285,6 +3527,11 @@ class Healthcare(SpecModel):
         core="LongTermCare.facility_spending_offset_pct",
         fraction_up_to=1,
     )
+    care: CareNeed | None = spec_field(
+        None,
+        description="The long-term care the person is in, or has had, at the start. Needs long_term_care.",
+        core="LongTermCare",
+    )
 
     @model_validator(mode="after")
     def _medicaid_needs_care(self) -> "Healthcare":
@@ -3292,6 +3539,8 @@ class Healthcare(SpecModel):
             raise ValueError("medicaid needs long_term_care: true (Medicaid here pays long-term care)")
         if self.facility_spending_offset_pct is not None and not self.long_term_care:
             raise ValueError("facility_spending_offset_pct needs long_term_care: true")
+        if self.care is not None and not self.long_term_care:
+            raise ValueError("care needs long_term_care: true")
         return self
 
 
@@ -3407,6 +3656,155 @@ class EstimatedPayments(SpecModel):
         if isinstance(self.quarterly, list) and len(self.quarterly) != 4:
             raise ValueError("estimated_payments.quarterly: four amounts (or one)")
         return self
+
+
+class TaxBalance(SpecModel):
+    """What is still to be settled of the last return a person filed: a balance due or a refund, until the month its country
+    settles in (the U.S. and Canada: April)."""
+
+    country: str = spec_field(description="The country of the return (ISO 3166-1 alpha-2).")
+    due: NonNegativeMoney = spec_field(0.0, description="The balance still to pay.", unit="money")
+    refund: NonNegativeMoney = spec_field(0.0, description="The refund still to come.", unit="money")
+
+
+#: The filing status of an earlier U.S. return.
+EarlierFilingStatus = Literal[
+    "single",
+    "married_filing_jointly",
+    "married_filing_separately",
+    "head_of_household",
+    "qualifying_surviving_spouse",
+]
+
+
+class PastReturn(SpecModel):
+    """What later years read of a U.S. return a person filed before the start."""
+
+    _OMIT_WHEN_NONE = ("tax", "filing_status", "dependents", "retirement_distributions")
+
+    year: Year = spec_field(description="The tax year.", unit="year")
+    agi: float = spec_field(
+        description="Adjusted gross income (Form 1040 line 11) of the return the person was on, with a spouse's on a joint "
+        "one. Medicare's surcharges go by it two years later, and income-driven student loan payments the next year.",
+        unit="money",
+        core="USProfile.agi_history",
+    )
+    tax: NonNegativeMoney | None = spec_field(
+        None,
+        description="The year's tax for the next year's estimated tax (Form 2210 line 8).",
+        unit="money",
+        core="USProfile.full_year_tax",
+    )
+    filing_status: EarlierFilingStatus | None = spec_field(
+        None, description="Its filing status; default: today's.", core="USProfile.earlier_filing_status"
+    )
+    dependents: Annotated[int, Field(ge=0, le=100)] | None = spec_field(
+        None, description="How many dependents it claimed.", core="USProfile.return_households"
+    )
+    retirement_distributions: NonNegativeMoney | None = spec_field(
+        None,
+        description="The person's own withdrawals from retirement plans and IRAs that year, which lower the saver's credit for "
+        "two years.",
+        unit="money",
+        core="USProfile.retirement_distribution_history",
+    )
+
+
+class CharitableCarryover(SpecModel):
+    """Gifts of one year above its limits, still to be deducted (a U.S. return carries them five years)."""
+
+    year: Year = spec_field(description="The year of the gift.", unit="year")
+    cash: NonNegativeMoney = spec_field(0.0, description="In cash.", unit="money")
+    property: NonNegativeMoney = spec_field(0.0, description="In appreciated property.", unit="money")
+
+
+class TaxHistory(SpecModel):
+    """What a person's earlier U.S. returns leave for later ones: amounts carried forward, and what later rules look back
+    at."""
+
+    _OMIT_WHEN_NONE = (
+        "returns",
+        "paid_during_year",
+        "capital_loss",
+        "net_operating_loss",
+        "qualified_business_loss",
+        "minimum_tax_credit",
+        "charitable_gifts",
+        "unrecovered_annuity_basis",
+        "estate_exemption_used",
+        "last_excluded_home_sale",
+        "january_estimate",
+        "american_opportunity_years",
+    )
+
+    returns: list[PastReturn] | None = spec_field(None, description="The returns of the last three years.")
+    paid_during_year: Literal["withholding", "estimates"] | None = spec_field(
+        None,
+        description="How the person paid tax during an earlier year, for somebody who pays none that way now: tax withheld "
+        "from the pay of a job that has ended, or estimated payments. The balance of each return is then settled in "
+        "April. Unset: in the December of a year without withholding or estimates.",
+        core="USProfile.paid_before_the_run",
+    )
+    capital_loss: NonNegativeMoney | None = spec_field(
+        None,
+        description="Capital losses carried to this year (Schedule D's carryover worksheet); a couple's may be on one of "
+        "them.",
+        unit="money",
+        core="USProfile.capital_loss_carryforward",
+    )
+    net_operating_loss: NonNegativeMoney | None = spec_field(
+        None,
+        description="Net operating losses carried to this year.",
+        unit="money",
+        core="USProfile.net_operating_loss_carryforward",
+    )
+    qualified_business_loss: NonNegativeMoney | None = spec_field(
+        None,
+        description="Qualified business losses carried to this year (Form 8995 line 3).",
+        unit="money",
+        core="USProfile.qbi_loss_carryforward",
+    )
+    minimum_tax_credit: NonNegativeMoney | None = spec_field(
+        None,
+        description="Minimum tax credit carried to this year (Form 8801 line 26).",
+        unit="money",
+        core="USProfile.amt_credit_carryforward",
+    )
+    charitable_gifts: list[CharitableCarryover] | None = spec_field(
+        None, description="Gifts above the yearly limits, by the year given.", core="USProfile.charitable_carryforwards"
+    )
+    unrecovered_annuity_basis: dict[Year, NonNegativeMoney] | None = spec_field(
+        None,
+        description="After-tax money that an annuity or a pension ending with a life had not paid back, by the year it is "
+        "deducted in.",
+        unit="money",
+        core="USProfile.unrecovered_annuity_basis",
+    )
+    estate_exemption_used: NonNegativeMoney | None = spec_field(
+        None,
+        description="The part of the estate tax exemption that taxable gifts have used (Form 709).",
+        unit="money",
+        core="USProfile.estate_exemption_used",
+    )
+    last_excluded_home_sale: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) of the last sale of a home whose gain was excluded: another one's is not for two "
+        "years.",
+        core="USProfile.last_excluded_home_sale",
+    )
+    january_estimate: NonNegativeMoney | None = spec_field(
+        None,
+        description="For a start in January: last year's fourth estimated tax installment, paid that month.",
+        unit="money",
+        core="USProfile.estimated_q4",
+    )
+    american_opportunity_years: dict[str, Annotated[int, Field(ge=0, le=4)]] | None = spec_field(
+        None,
+        description="In how many years the American opportunity credit was claimed for each of the person's children, by the "
+        "child's name: four at most.",
+        unit="years",
+        core="StudentRecord.aotc_years_claimed",
+    )
 
 
 class Child(SpecModel):
@@ -3772,7 +4170,16 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence")
+    _OMIT_WHEN_NONE = (
+        "residency",
+        "citizenship",
+        "birth_day",
+        "prior_residence",
+        "account_order",
+        "main_home_sold_in",
+        "tax_balances",
+        "tax_history",
+    )
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3867,6 +4274,30 @@ class Person(SpecModel):
     children: list[Child] = spec_field(default_factory=list, description="Child dependents.")
     dependents: list[Dependent] = spec_field(
         default_factory=list, description="Dependents other than children (e.g. a supported parent)."
+    )
+    account_order: list[Identifier] | None = spec_field(
+        None,
+        description="The ids of accounts, or debts, of one kind in the order they are drawn or paid, where it is not that of "
+        "their ids: in a household saved during a run, one that was inherited or opened since comes after those there were. "
+        "It names all of a kind.",
+        core="ModelRegistries.arrange",
+    )
+    main_home_sold_in: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) the person's main home was sold, in the year before the start: a home bought within a year "
+        "of it takes its place as the main one.",
+        core="Person.main_home_sold_in",
+    )
+    tax_balances: list[TaxBalance] | None = spec_field(
+        None,
+        description="The balance due or the refund of the last return, by country, for a start before it is settled.",
+        core="Person.tax_balances",
+    )
+    tax_history: TaxHistory | None = spec_field(
+        None,
+        description="What the person's earlier U.S. returns leave for later ones: income that later rules look back at, "
+        "losses and credits carried forward.",
+        core="USProfile",
     )
     contribution_plans: list[ContributionPlan] | None = spec_field(
         None,
@@ -3979,9 +4410,9 @@ class Marriage(SpecModel):
 class Widowed(SpecModel):
     """A marriage that ended with a spouse's death before the run (the spouse is not one of ``people``). In the U.S. the
     survivor files as a qualifying surviving spouse for the two following years while a dependent child lives with
-    them."""
+    them, and gets a widow(er)'s Social Security benefit on the record that ``public_pensions`` gives."""
 
-    _OMIT_WHEN_NONE = ("month",)
+    _OMIT_WHEN_NONE = ("month", "birth", "birth_day", "public_pensions", "remarried_until")
 
     person: Identifier = spec_field(description="The surviving spouse.")
     year: Year = spec_field(
@@ -3996,15 +4427,66 @@ class Widowed(SpecModel):
         unit="month",
         core="Person.spouse_death_month",
     )
+    birth: YearMonth | None = spec_field(
+        None,
+        description="The late spouse's birth month (YYYY-MM), which public_pensions needs.",
+        core="LateSpouse.birth",
+    )
+    birth_day: Annotated[int, Field(ge=1, le=31)] | None = spec_field(
+        None, description="The late spouse's day of birth (1-31).", core="LateSpouse.birth_day"
+    )
+    public_pensions: list["PublicPension"] | None = spec_field(
+        None,
+        description="The late spouse's own public pension, on whose record the survivor is paid: a social_security entry, "
+        "as the person's own would be written, with the earnings_history to the death or a pia_override_monthly in the "
+        "dollars of the year of the death, and the claim_age if the benefit had started. The survivor's own entry has "
+        "their survivor_claim_age.",
+        core="SocialSecurity.survivor_benefits",
+    )
+    remarried_until: YearMonth | None = spec_field(
+        None,
+        description="The last month (YYYY-MM) of a later marriage made before 60 that has ended: the widow(er)'s benefit is "
+        "not paid while such a marriage lasts.",
+        core="SurvivorBenefit.start_period",
+    )
+
+    @model_validator(mode="after")
+    def _born(self) -> "Widowed":
+        if self.birth is None and (self.public_pensions or self.birth_day is not None):
+            raise ValueError("a late spouse's public_pensions and birth_day need their birth (YYYY-MM)")
+        return self
+
+
+class FinalReturn(SpecModel):
+    """Somebody who died in the first year before the start, for a household that starts part-way through it: their last
+    return is still to be settled in December, by whoever settles their estate."""
+
+    died: YearMonth = spec_field(description="The month of the death (YYYY-MM).", core="Person.death_period")
+    settled_by: Identifier = spec_field(
+        description="Who settles the return: the surviving spouse, else the heir.", core="Person.final_returns"
+    )
+    spouse: Identifier | None = spec_field(
+        None,
+        description="Their spouse at the death: one of the people, or somebody else in the list who died later in the year. In "
+        "the U.S. the two file a joint return for the year.",
+        core="Person.deceased_spouse_this_year",
+    )
+    person: "Person" = spec_field(
+        description="The person, with their year_to_date and tax_history. What they had is the heir's already, so they have "
+        "no accounts, jobs or budget here; giving, insurance and healthcare hold what they gave and paid this year."
+    )
 
 
 class Relationships(SpecModel):
     """Relationships between people."""
 
-    _OMIT_WHEN_NONE = ("widowed",)
+    _OMIT_WHEN_NONE = ("widowed", "final_returns")
 
     marriages: list[Marriage] = spec_field(default_factory=list, description="Marriages.")
     widowed: list[Widowed] | None = spec_field(None, description="Spouses who died before the run.")
+    final_returns: list[FinalReturn] | None = spec_field(
+        None, description="People who died in the first year before the start, whose returns are still to be settled."
+    )
 
 
 # --- Events --------------------------------------------------------------------------------------
@@ -4635,7 +5117,12 @@ WithdrawalFloorSource = Literal[
 # --- Top level -----------------------------------------------------------------------------------
 
 from . import actuals as _actuals  # (imported here: the records read the unit types above)
+from . import year_to_date as _year_to_date  # (the same)
 from .actuals import ActualsByYear
+from .year_to_date import PersonYearToDate
+
+_year_to_date.add_blocks(globals())
+Home.model_rebuild(force=True)  # (its mortgage took a block after it was built)
 
 
 class HouseholdSpec(SpecModel):
@@ -4842,6 +5329,7 @@ def _assemble() -> None:
     _set_annotation(HouseholdSpec, "events", list[Event])
     _set_annotation(HouseholdSpec, "tax_elections", list[Election])
     _set_annotation(Person, "public_pensions", list[PublicPension])
+    _set_annotation(Widowed, "public_pensions", list[PublicPension] | None)
     _set_annotation(_actuals.ActualRecords, "documents", list[Document])
     _assemble_item_blocks(found)
     _assemble_regions(found)
@@ -4849,7 +5337,11 @@ def _assemble() -> None:
         Residence,
         ChangeJobEvent,
         BuyHomeEvent,
+        PersonYearToDate,
         Person,
+        Widowed,
+        FinalReturn,
+        Relationships,
         MoveEvent,
         AddAccountEvent,
         _actuals.ActualRecords,

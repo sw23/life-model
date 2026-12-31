@@ -12,7 +12,8 @@ they can be drawn without a penalty (``is_useable``) from their kind's U.S. trea
 """
 
 from abc import ABC
-from typing import TYPE_CHECKING, ClassVar, Optional
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 from ....account.basis import ContributionsFirst
 from ....account.rules import KindedAccount
@@ -25,7 +26,49 @@ if TYPE_CHECKING:
     from ....jurisdiction import Jurisdiction
     from ....people.person import Person
 
-__all__ = ["RetirementAccount", "TaxAdvantagedAccount"]
+__all__ = [
+    "RetirementAccount",
+    "TaxAdvantagedAccount",
+    "contributions_by_month",
+    "contributions_to_say",
+    "distributed_so_far",
+]
+
+
+def distributed_so_far(account: Any) -> float:
+    """What the owner's income of the year has of distributions from a plan or an IRA that count toward its required minimum
+    (a conversion does not)."""
+    entries = account.person.income.entries
+    return sum(one.amount for one in entries if one.origin is account and one.source in _DISTRIBUTIONS)
+
+
+#: The ``source`` of the distributions that count toward a required minimum.
+_DISTRIBUTIONS = frozenset({"rmd", "ira", "401k"})
+
+
+def contributions_by_month(model: Any, contributed: "float | Mapping[int, float]") -> dict[int, float]:
+    """What was contributed in each month of a year under way before the run (0: at the start of the year): as given, or an
+    amount spread evenly over the months."""
+    if isinstance(contributed, Mapping):
+        return dict(contributed)
+    months = range(model.first_month_of_year, model.month)
+    return {month: contributed / len(months) for month in months} if contributed else {}
+
+
+def contributions_to_say(model: Any, total: float, by_month: Mapping[int, float]) -> "float | dict[int, float]":
+    """The year's contributions for a household saved during the year: by month, or their ``total`` when they came evenly
+    (or the months do not add up to it)."""
+    months = {month: amount for month, amount in by_month.items() if amount}
+    even = contributions_by_month(model, total)
+    if abs(sum(months.values()) - total) > _SAME:
+        return total
+    if months.keys() == even.keys() and all(abs(amount - even[month]) <= _SAME for month, amount in months.items()):
+        return total
+    return months
+
+
+#: Two amounts closer than this are the same.
+_SAME = 1e-6
 
 
 class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
@@ -79,6 +122,12 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         self._register_kind()
         #: Contributions still in the account, for a class whose withdrawals take them first (None otherwise).
         self.basis = basis
+
+        #: What went in and out in the months before a run that goes on with its first year, by month: ``contributed``,
+        #: ``earned`` and ``withdrawn`` (what a contribution returned at the year end earned is figured on them).
+        self.moved_before: Mapping[str, Mapping[int, float]] = {}
+
+    YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"contributed": "contributions_ytd"}
 
     def annual_contribution_limit(self) -> float:
         """The contribution limit for the owner this year (year- and age-indexed): the override, else the kind's
