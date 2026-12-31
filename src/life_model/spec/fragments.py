@@ -124,7 +124,9 @@ class FragmentRegistrationError(RuntimeError):
 #: * ``year_to_date``: for a household that starts part-way through a year with ``year_to_date`` blocks, after everything
 #:   but the marriages is built and has its figures (the person's own country figures);
 #: * ``marriage``: when the person marries, at the start or by an event (``spouse``; ``item``: the spec's marriage,
-#:   its ``relationships.marriages`` entry or its ``marry`` event).
+#:   its ``relationships.marriages`` entry or its ``marry`` event);
+#: * ``household``: once everything the household starts with is built and its couples are married: what goes by the whole
+#:   household.
 BUILD_STAGES = (
     "person",
     "job",
@@ -136,6 +138,7 @@ BUILD_STAGES = (
     "policies",
     "year_to_date",
     "marriage",
+    "household",
 )
 
 #: The stages of the extractor (:func:`life_model.spec.spec_from_model`) a fragment's ``extractors`` run at, in the

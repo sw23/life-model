@@ -70,6 +70,7 @@ KNOWN_CYCLES = frozenset(
         ("life_model.spec.residence", "life_model.spec"),
         ("life_model.spec.schema", "life_model.spec"),
         ("life_model.spec.validate", "life_model.spec"),
+        ("life_model.spec.year_to_date", "life_model.spec.schema"),
     }
 )
 

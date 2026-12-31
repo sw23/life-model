@@ -207,8 +207,18 @@ class TestAStubUsesTheSlots(unittest.TestCase):
                 ("healthcare", "Rae"),
                 ("public_pensions", "Rae"),
                 ("policies", "Rae"),
+                ("household", "Rae"),
             ],
         )
+
+    def test_a_year_under_way_has_its_own_stage(self):
+        spec = spec_with({"year_to_date": {}})
+        spec.meta.start = "2026-07"
+        model = build(spec)
+        self.assertEqual(CALLS[-2:], [("year_to_date", "Rae"), ("household", "Rae")])
+        with mock.patch.object(_Extractor, "economy", return_value=None):
+            spec_from_model(model)
+        self.assertIn(("year_to_date", "rae", None), EXTRACTS)
 
     def test_a_marriage_calls_the_marriage_stage(self):
         data = spec_with().model_dump(mode="json", by_alias=True, exclude_none=True)

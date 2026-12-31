@@ -1585,6 +1585,7 @@ class _Builder:
                 # state, not an event of the run; another one of the start year is logged as that year's event.
                 now = marriage.year == self.model.start_year and marriage.month in (None, self.model.start_month)
                 self.marry(head, spouse, marriage, log_event=now)
+        self.build_stage_for_all("household")
 
         life_events = ev.compile_events(self, timing)
         if life_events:

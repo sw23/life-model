@@ -4690,6 +4690,7 @@ WithdrawalFloorSource = Literal[
 from . import actuals as _actuals  # (imported here: the records read the unit types above)
 from . import year_to_date as _year_to_date  # (the same)
 from .actuals import ActualsByYear
+from .year_to_date import PersonYearToDate  # noqa: F401  (a country adds its block to it)
 
 _year_to_date.add_blocks(globals())
 Home.model_rebuild(force=True)  # (its mortgage took a block after it was built)

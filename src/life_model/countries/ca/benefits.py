@@ -409,10 +409,15 @@ def _housing(family: Family, year: int) -> HousingPaid:
 
 
 def housing_paid(members: "tuple[Any, ...]", year: int) -> HousingPaid:
-    """The rent and the property tax ``members`` have paid in ``year``, in CAD, from the ledger."""
+    """The rent and the property tax ``members`` have paid in ``year``, in CAD: from the ledger, and what they had paid by the
+    start of a run that goes on with the year."""
     model = members[0].model
     owners = {member.unique_id for member in members}
-    totals = {"rent": 0.0, "property tax": 0.0}
+    before = [paid for when, paid in (member.profile(CA).housing_so_far for member in members) if when == year]
+    totals = {
+        "rent": sum((paid.rent for paid in before), 0.0),
+        "property tax": sum((paid.property_tax for paid in before), 0.0),
+    }
     for entry in model.ledger.for_year(year):
         if entry.kind != FlowKind.HOUSING or entry.agent_id not in owners or not entry.sink:
             continue

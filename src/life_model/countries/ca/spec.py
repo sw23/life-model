@@ -95,9 +95,11 @@ def household_block(extract: Any) -> dict[str, Any]:
     """The household's ``canada`` block: what a run from this month needs from before it."""
     from .spec_extract import warn_of_what_is_lost
     from .spec_models import models
+    from .year_so_far import benefits_to_come, carryovers
 
     warn_of_what_is_lost(extract)
     fields = {**earlier_returns(extract), **home_history(extract)}
+    fields |= {**benefits_to_come(extract), **carryovers(extract)}
     return {"canada": models().CanadaHousehold(**fields)} if fields else {}
 
 
@@ -136,6 +138,7 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
     it, as entered or as settled so far."""
     from .benefits import earlier_years
     from .spec_models import models
+    from .year_so_far import owed
 
     m = models()
     model = extract.extractor.model
@@ -143,9 +146,10 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
     written: set[int] = set()
     for person in extract.people:
         profile = person.profiles.get("CA")
-        for year in earlier_years(model.year, model.month) if profile is not None else ():
-            income = profile.net_income(year)
-            if income is None:
+        of_benefits = earlier_years(model.year, model.month) if profile is not None else []
+        for year in sorted({model.year - 2, model.year - 1, *of_benefits}) if profile is not None else ():
+            income, taxes = profile.net_income(year), owed(profile, year)
+            if income is None or (year not in of_benefits and "net_tax_owing" not in taxes):
                 continue
             # A couple's record of its homes is one that both hold: it is written once.
             paid = profile.housing_paid(year)
@@ -154,7 +158,7 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
                 written.add(id(paid))
                 housing = {"rent_annual": paid.rent, "property_tax_annual": paid.property_tax}
             whose = extract.extractor.pid(person)
-            found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing))
+            found.append(m.EarlierReturn(person=whose, year=year, net_income=income, **housing, **taxes))
     return {"earlier_returns": found} if found else {}
 
 
@@ -168,6 +172,7 @@ def fragment() -> Any:
     from .validate import check_spec
     from .validate_accounts import check_accounts, spent_events
     from .validate_first_home import check_first_home
+    from .year_so_far import year_to_date
 
     def check_run(checker: Any) -> None:
         check_first_home(checker)
@@ -184,6 +189,7 @@ def fragment() -> Any:
             "Job": m.CanadaJob,
             "RegisteredAccount": m.CanadaAccount,
             "BrokerageAccount": m.CanadaBrokerage,
+            "PersonYearToDate": m.CanadaYearToDate,
         },
         person_builders={**PERSON_BUILDERS, "policies": _build_policies},
         extractors={
@@ -191,6 +197,7 @@ def fragment() -> Any:
             "public_pensions": public_pensions,
             "household": household_block,
             "events": spent_events,
+            "year_to_date": year_to_date,
         },
         account_kinds=tuple(kind.code for kind in CA_ACCOUNT_KINDS),
         events=(m.ConvertRrspToRrifEvent, m.HbpWithdrawalEvent, m.FhsaWithdrawalEvent, m.FhsaTransferEvent),

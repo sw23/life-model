@@ -97,7 +97,7 @@ Region field: `state`. Currency: USD.
 
 Region field: `province`. Currency: CAD.
 
-- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
+- Blocks: `canada` of [HouseholdSpec](#householdspec), `canada` of [BuyHomeEvent](#buyhomeevent), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount), `canada` of [PersonYearToDate](#personyeartodate).
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -608,6 +608,18 @@ Canadian fields of a brokerage account (accounts[].canada). A household saved du
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `adjusted_cost_base` | number (optional) | CAD | — |  | The adjusted cost base of what the account holds, in CAD whatever the account's currency (the broker's statement, or the owner's record; for a security held in several accounts, this account's part of the average cost by value). Canada's gains are figured on it in place of the cost of the lots. Unset: the lots' cost, each at the exchange rate of the month it was acquired, or of the run's first month for one from before it. Read by the non_registered_acb feature. |
+| `recent_purchases` | map[string → number] (optional) | CAD | — |  | What was bought of the security in the month before the start, in CAD: a sale at a loss in the first month is a superficial loss for that part. |
+| `recent_losses` | list[[CanadaLoss](#canadaloss)] (optional) |  | — |  | The sales at a loss in the month before the start, for a purchase in the first month. |
+
+## CanadaLoss
+
+A sale at a loss in the month before the start: buying the same security again denies it (a superficial loss).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `month` | string |  | **required** |  | The month of the sale. |
+| `sold` | number | CAD | **required** |  | What was sold and not bought again yet, at its price, in CAD. |
+| `loss` | number | CAD | **required** |  | The loss on that, in CAD. |
 
 ## Job401k
 
@@ -1011,6 +1023,8 @@ Canadian fields of a registered account (accounts[].canada): what its owner had 
 | `hbp_withdrawn` | number (optional) | CAD | — |  | What was withdrawn in all. Unset: hbp_balance (nothing was repaid early). It sets the first repayment. |
 | `hbp_from_spouse` | number | CAD | `0` |  | The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what one person can withdraw. |
 | `taken_over_birth_year` | integer (optional) | year | — |  | For a rrif that the owner took over from a spouse who died: the birth year its minimum goes on by, that of the spouse who died, or the owner's when the spouse had chosen the owner's younger age. What the fund pays is then pension income at any age (the pension income amount, and pension splitting). Unset: a RRIF of the owner's own. Read by the rrif feature. |
+| `spouse_contributions` | map[integer → number] (optional) | CAD | — |  | What the owner's spouse put into this spousal plan (or the plans it was made of) in the run's first year so far and in each of the two before, less what a withdrawal has made the spouse report since: a withdrawal within two years of it is the spouse's income (Form T2205). Read by the rrsp feature. |
+| `recent_contributions` | map[string → number] (optional) | CAD | — |  | For an RRSP, in a year under way at the start: the contributions of the last three months, by the month that began next. A withdrawal under the Home Buyers' Plan within 89 days keeps them from being deducted. Read by the hbp feature. |
 
 ## CarLoan
 
@@ -1755,6 +1769,7 @@ The year so far of a person whose household starts part-way through it: their in
 | `roth_conversions` | number (optional) | USD | — | `USProfile.roth_conversions_ytd` | Converted to a Roth IRA so far. |
 | `hsa_reimbursed` | number (optional) | USD | — | `USProfile.hsa_medical_reimbursed` | Medical costs an HSA has reimbursed so far. |
 | `qualified_charitable_distributions` | number (optional) | USD | — | `USProfile.charitable_distributions_ytd` | Given straight from the person's IRAs so far. |
+| `canada` | [CanadaYearToDate](#canadayeartodate) (optional) |  | — |  | Canada (CA) fields of this personyeartodate. |
 
 ## IncomeSoFar
 
@@ -1785,6 +1800,53 @@ The U.S. taxes an employer has withheld this year (the year-to-date column of it
 | `social_security` | number (optional) | USD | — |  | Social Security tax. |
 | `medicare` | number (optional) | USD | — |  | Medicare tax, with the Additional Medicare Tax. |
 | `state` | number (optional) | USD | — |  | State income tax. |
+
+## CanadaYearToDate
+
+What the Canadian return and benefits of a year under way have of its months before the start, in CAD (people[].year_to_date.canada).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `income_tax_withheld` | number (optional) | CAD | — |  | Income tax withheld from pay, pensions and withdrawals so far. |
+| `instalments` | number (optional) | CAD | — |  | Tax paid in instalments for the year so far. |
+| `pay` | list[[CanadaPay](#canadapay)] (optional) |  | — |  | Pay and contributions, by employer. |
+| `lump_sums` | map[string → number] (optional) | CAD | — |  | Lump sums paid by a pension so far, by the id of its account: the rate withheld from the next one goes by them together. |
+| `capital_gains` | list[[CanadaGain](#canadagain)] (optional) |  | — |  | Capital gains and losses on holdings outside registered plans. |
+| `rent_paid` | number (optional) | CAD | — |  | Rent paid so far, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
+| `property_tax_paid` | number (optional) | CAD | — |  | Property tax paid so far, the same way. |
+| `rrsp_contributed` | map[integer → number] (optional) | CAD | — |  | RRSP contributions of the year by the end of each month that had one: the person's, a spouse's plan included. |
+| `rrsp_contributed_own` | map[integer → number] (optional) | CAD | — |  | The part of them in the person's own plans. Unset: all of it. |
+| `fhsa_contributed` | number (optional) | CAD | — |  | Deductible FHSA contributions so far. |
+| `fhsa_transferred` | number (optional) | CAD | — |  | Transferred from an RRSP to an FHSA so far. |
+| `hbp_not_deductible` | number (optional) | CAD | — |  | RRSP contributions of the year that a withdrawal under the Home Buyers' Plan within 89 days keeps from being deducted. |
+| `hbp_not_deductible_from` | integer (optional) | month | — |  | The month of the first of them. |
+| `hbp_not_deductible_in_spouses` | number (optional) | CAD | — |  | The part of them made to a spouse's plan. |
+| `hbp_taken_over` | number (optional) | CAD | — |  | The part of the Home Buyers' Plan balance taken over from a spouse who died this year: no share of it is due until the next. |
+
+## CanadaPay
+
+What an employer in Canada has paid a person this year and withheld for CPP and EI, in CAD (the year-to-date column of the last pay stub).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `employer` | string |  | **required** |  | The employer (jobs[].company). |
+| `wages` | map[integer → number] | CAD | **required** |  | The pay that contributions are figured on, by month. |
+| `cpp` | number (optional) | CAD | — |  | CPP contributions withheld. |
+| `cpp_wages` | number (optional) | CAD | — |  | The pay they are the rate of: above the exemption, up to the maximum. |
+| `cpp2` | number (optional) | CAD | — |  | CPP2 contributions withheld. |
+| `cpp2_wages` | number (optional) | CAD | — |  | The pay above the first maximum that they are the rate of. |
+| `ei` | number (optional) | CAD | — |  | EI premiums withheld. |
+| `ei_wages` | number (optional) | CAD | — |  | The pay they are the rate of, up to the maximum. |
+
+## CanadaGain
+
+A capital gain or loss of the year so far on holdings outside registered plans.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `month` | integer | month | **required** |  | The month of the sale. |
+| `amount` | number | CAD | **required** |  | The gain, or a loss below zero, in CAD. |
+| `country` | string (optional) |  | — |  | The country it arises in, when it has one. |
 
 ## Relationships
 
@@ -2552,10 +2614,13 @@ Canadian fields of the household (canada, at the top level).
 | `earlier_returns` | list[[EarlierReturn](#earlierreturn)] |  | [] |  | The people's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before. Without these nothing is paid until July of the second year. |
 | `designated_years` | list[[DesignatedYears](#designatedyears)] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used: no other home can have them. Unset: none. |
 | `last_lived_in_own_home` | list[[LastOwnHome](#lastownhome)] (optional) |  | — |  | The last year each person lived in a home they owned that was sold before the run. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
+| `benefits` | list[[CanadaBenefits](#canadabenefits)] (optional) |  | — |  | The benefit payments still to come on returns from before the run, in place of those figured from earlier_returns (which a later change of the family still reads). Unset: they are figured. |
+| `paid_at_once` | list[[CanadaPaidAtOnce](#canadapaidatonce)] (optional) |  | — |  | Beside benefits: the small ones that are one payment for several months, made or to come. |
+| `carryovers` | list[[CanadaCarryover](#canadacarryover)] (optional) |  | — |  | Capital losses, gifts and minimum tax carried to the run's first year. Unset: none. |
 
 ## EarlierReturn
 
-What the benefits of the run's first months are figured on, of a person's return from before it (features ccb, gst_credit and trillium), in CAD.
+What the benefits of the run's first months are figured on, of a person's return from before it (features ccb, gst_credit and trillium), in CAD. The last three fields are for the taxes paid during a year.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
@@ -2564,6 +2629,9 @@ What the benefits of the run's first months are figured on, of a person's return
 | `net_income` | number | CAD | **required** |  | Net income, line 23600 of the return (on the notice of assessment). |
 | `rent_annual` | number | CAD/year | `0` |  | Rent paid in the year for the home in Ontario, for the Ontario Trillium Benefit. A couple gives it on one of the two. |
 | `property_tax_annual` | number | CAD/year | `0` |  | Property tax paid in the year for the home in Ontario, the same way. |
+| `net_income_before_repayment` | number (optional) | CAD | — |  | Net income before adjustments, line 23400, for somebody paid Old Age Security: the recovery tax withheld from its payments goes by it. Unset: nothing is withheld for it. |
+| `net_tax_owing` | number (optional) | CAD | — |  | Net tax owing: the federal and Ontario tax less the tax withheld (the CRA's instalment calculation). Instalments are due when it is above the threshold in either of the last two years. Unset: none are. |
+| `cpp_payable` | number (optional) | CAD | — |  | CPP contributions payable on business income, line 42100, which the instalments have besides. |
 
 ## DesignatedYears
 
@@ -2582,3 +2650,35 @@ When a person last lived in a home they owned that is not in the spec: one sold 
 |---|---|---|---|---|---|
 | `person` | string |  | **required** |  | Whose home it was. Each owner of a joint one has an entry. |
 | `year` | integer | year | **required** |  | The last year they lived in it. |
+
+## CanadaBenefits
+
+The payments of one benefit still to come to one person, in CAD, as its notice lists them.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who is paid. |
+| `benefit` | `"ccb"` \\| `"ontario_child_benefit"` \\| `"gst_credit"` \\| `"trillium"` |  | **required** |  | The Canada Child Benefit, the Ontario Child Benefit, the GST/HST credit or the Ontario Trillium Benefit. |
+| `payments` | map[string → number] | CAD | **required** |  | Each payment, by its month. |
+
+## CanadaPaidAtOnce
+
+A small benefit that is one payment for the rest of a benefit year, in CAD. When the family changes, what it had for the months to come is taken off the new amounts.
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Who is paid. |
+| `benefit` | `"ccb"` \\| `"ontario_child_benefit"` \\| `"gst_credit"` \\| `"trillium"` |  | **required** |  | The benefit, as in benefits. |
+| `tax_year` | integer | year | **required** |  | The year of the return that set it. |
+| `months` | map[string → number] | CAD | **required** |  | What the payment, made in the first of the months, has for each of them. |
+
+## CanadaCarryover
+
+What a person's returns from before the run leave for later ones, in CAD (feature federal_tax).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `person` | string |  | **required** |  | Whose returns they are. |
+| `capital_losses` | number (optional) | CAD | — |  | Capital losses not used yet, in full (before the inclusion rate). |
+| `gifts` | map[integer → number] (optional) | CAD | — |  | Charitable gifts not claimed yet, by the year given. |
+| `minimum_tax` | map[integer → number] (optional) | CAD | — |  | Minimum tax not recovered yet, by the year paid. |

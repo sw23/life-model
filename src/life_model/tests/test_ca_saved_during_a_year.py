@@ -1,0 +1,222 @@
+# Copyright 2026 Spencer Williams
+#
+# Use of this source code is governed by an MIT license:
+# https://github.com/sw23/life-model/blob/main/LICENSE
+
+"""A Canadian household saved during a year goes on with the year, its benefits and what its earlier returns leave: the
+``year_to_date.canada`` block, the household's ``canada.benefits``, ``paid_at_once`` and ``carryovers``, and the
+``accounts[].canada`` blocks (:mod:`life_model.countries.ca.year_so_far`)."""
+
+import unittest
+from typing import Any
+
+from ..countries.ca.spousal import unreported
+from ..spec import HouseholdSpec, build_model
+from ..spec.validate import validate_spec
+from .saved_household_helpers import SavedHouseholdCase, bank, event, job, person
+from .saved_household_helpers import household as _household
+
+
+def resident(name: str, birth: str, accounts=(), **fields: Any) -> dict:
+    return person(name, birth, accounts, **fields) | {"residency": [{"country": "CA", "province": "ON"}]}
+
+
+def in_canada(*people: dict, **fields: Any) -> dict:
+    spec = _household(*people, **fields)
+    spec["meta"] |= {"default_state": None, "default_country": "CA", "reporting_currency": "CAD"}
+    return spec
+
+
+def plan(kind: str, balance: float, **fields: Any) -> dict:
+    return {"kind": kind, "country": "CA", "id": kind, "balance": balance, "growth_pct": 5, **fields}
+
+
+def returned(who: str, year: int, net_income: float) -> dict:
+    return {"person": who, "year": year, "net_income": net_income}
+
+
+KIT = {"id": "kit", "name": "Kit", "birth_year": 2020, "birth_month": 5, "cost_override_annual": 5_000}
+
+
+class TestTheYearsReturn(SavedHouseholdCase):
+    def test_pay_plans_and_a_child(self):
+        accounts = [
+            bank(20_000),
+            plan("rrsp", 40_000, opening_room=20_000),
+            plan("tfsa", 10_000, opening_room=20_000),
+            plan("fhsa", 8_000, canada={"opened": 2024}),
+        ]
+        plans = [{"account": kind, "amount_annual": 6_000} for kind in ("rrsp", "tfsa", "fhsa")]
+        kit = KIT | {"care_expenses_annual": 6_000}
+        pat = resident("Pat", "1988-06", accounts, jobs=[job(70_000)], contribution_plans=plans, children=[kit])
+        robin = resident("Robin", "1989-03", jobs=[job(30_000, id="other", company="Bargain Ben")], spend=10_000)
+        saved = self.assert_goes_on(in_canada(pat, robin, married=True, end=2029), 1, 6, 11, 18)
+        block = saved[6].people[0].year_to_date.canada
+        self.assertEqual([slip.employer for slip in block.pay], ["Example Analytics"])
+        self.assertEqual(sorted(block.pay[0].wages), [1, 2, 3, 4, 5, 6])
+        self.assertAlmostEqual(block.fhsa_contributed, 3_000)
+        rrsp = next(one for one in saved[6].people[0].accounts if one.kind == "rrsp")
+        self.assertAlmostEqual(rrsp.year_to_date.room_contributed, 3_000)
+
+    def test_a_job_that_ended_earlier_in_the_year(self):
+        """Its CPP contributions are still on the year's return, with those of the next one."""
+        pat = resident("Pat", "1980-06", jobs=[job(80_000)])
+        change = event("change_job", "pat", 2026, 5, new_job={"company": "Bargain Ben", "salary_annual": 70_000})
+        saved = self.assert_goes_on(in_canada(pat, events=[change], end=2028), 5, 8, 11)
+        slips = saved[8].people[0].year_to_date.canada.pay
+        self.assertEqual({slip.employer for slip in slips}, {"Example Analytics", "Bargain Ben"})
+
+    def test_gains_and_a_superficial_loss(self):
+        fund = {
+            "kind": "brokerage",
+            "id": "fund",
+            "company": "Example Brokerage",
+            "lots": [{"value": 400_000, "cost_basis": 500_000, "acquired_year": 2010}],
+            "growth_pct": 0,
+            "dividend_yield_pct": 3,
+        }
+        pat = resident("Pat", "1960-06", [bank(20_000), fund], spend=60_000)
+        saved = self.assert_goes_on(in_canada(pat, end=2029), 5, 7, 11, 12, 13)
+        self.assertGreater(len(saved[7].people[0].year_to_date.canada.capital_gains), 1)
+        held = next(one for one in saved[7].people[0].accounts if one.kind == "brokerage")
+        self.assertEqual([loss.month for loss in held.canada.recent_losses], ["2026-07"])
+
+    def test_instalments_and_rent(self):
+        """Instalments go by last year's return, and the Trillium Benefit by the year's whole rent."""
+        flat = {"kind": "rental", "id": "flat", "rent_monthly": 1_500, "rent_growth_pct": 2}
+        business = {"kind": "self_employed", "id": "job", "business": "Example Analytics", "net_profit_annual": 60_000}
+        pat = resident("Pat", "1970-06", [bank(80_000)], jobs=[business], housing=[flat])
+        saved = self.assert_goes_on(in_canada(pat, end=2029), 6, 12, 18, 24)
+        self.assertAlmostEqual(saved[6].people[0].year_to_date.canada.rent_paid, 9_000)
+        (filed,) = (one for one in saved[12].canada.earlier_returns if one.year == 2026)
+        self.assertGreater(filed.net_tax_owing, 5_000)
+        self.assertGreater(filed.cpp_payable, 3_000)
+        self.assertGreater(saved[18].people[0].year_to_date.canada.instalments, 0)
+
+    def test_a_first_home(self):
+        """The Home Buyers' Plan keeps the contributions of the 89 days before the withdrawal from being deducted, and the
+        home buyers' amount is claimed for the year of the purchase."""
+        accounts = [bank(200_000), plan("rrsp", 58_000, opening_room=30_000)]
+        pat = resident("Pat", "1990-06", accounts, jobs=[job(90_000)])
+        pat["contribution_plans"] = [{"account": "rrsp", "amount_annual": 12_000}]
+        home = {"kind": "home", "id": "home", "purchase_price": 400_000, "expenses": {"property_tax_pct": 1}}
+        home["mortgage"] = {"original_amount": 300_000, "rate_pct": 4, "term_years": 25}
+        events = [
+            event("hbp_withdrawal", "pat", 2026, 5, account="rrsp", amount=60_000, home="home"),
+            event("buy_home", "pat", 2026, 6, home=home),
+        ]
+        saved = self.assert_goes_on(in_canada(pat, events=events, end=2028), 4, 5, 6, 9, 12)
+        rrsp = next(one for one in saved[4].people[0].accounts if one.kind == "rrsp")
+        self.assertEqual(sorted(rrsp.canada.recent_contributions), ["2026-03", "2026-04", "2026-05"])
+        self.assertGreater(saved[5].people[0].year_to_date.canada.hbp_not_deductible, 0)
+
+    def test_a_retirement_funds_minimum_and_the_oas_recovery(self):
+        accounts = [bank(80_000), plan("rrif", 1_800_000)]
+        pensions = [
+            {"program": "ca_oas", "claim_age": 65},
+            {"program": "ca_cpp", "pension_paid_monthly": 1_000, "claim_age": 65},
+        ]
+        pat = resident(
+            "Pat",
+            "1950-06",
+            accounts,
+            spend=60_000,
+            public_pensions=pensions,
+            prior_residence=[{"country": "CA", "years": 50}],
+        )
+        saved = self.assert_goes_on(in_canada(pat, end=2029), 6, 11, 12, 18, 30)
+        (filed,) = (one for one in saved[12].canada.earlier_returns if one.year == 2026)
+        self.assertGreater(filed.net_income_before_repayment, filed.net_income)
+
+
+class TestWhatEarlierReturnsLeave(SavedHouseholdCase):
+    def test_losses_and_gifts(self):
+        fund = {
+            "kind": "brokerage",
+            "id": "fund",
+            "company": "Example Brokerage",
+            "lots": [{"value": 200_000, "cost_basis": 260_000, "acquired_year": 2010}],
+            "growth_pct": 9,
+        }
+        gift = {"kind": "donation", "charity": "Community Food Bank", "amount_annual": 60_000, "end_year": 2026}
+        pat = resident("Pat", "1960-06", [bank(60_000), fund], spend=30_000, giving=[gift])
+        saved = self.assert_goes_on(in_canada(pat, end=2031), 12, 18, 36)
+        (left,) = saved[12].canada.carryovers
+        self.assertGreater(left.capital_losses, 0)
+
+    def test_a_spouses_contributions_to_a_plan(self):
+        """What is left of two years' contributions after a withdrawal took the oldest first."""
+        self.assertEqual(
+            unreported({2024: 5_000, 2025: 5_000, 2026: 2_000}, {2025: 7_000}, 2026),
+            {2024: 0, 2025: 3_000, 2026: 2_000},
+        )
+        pat = resident(
+            "Pat", "1960-06", [bank(200_000), plan("rrsp", 40_000, opening_room=60_000)], jobs=[job(120_000)]
+        )
+        theirs = plan("spousal_rrsp", 60_000, canada={"spouse_contributions": {2025: 9_000}})
+        robin = resident("Robin", "1962-03", [bank(1_000), theirs], spend=20_000)
+        spec = in_canada(pat, robin, married=True, end=2027)
+        model = build_model(HouseholdSpec.model_validate(spec))
+        (account,) = (one for one in model.household.items.values() if getattr(one, "contributions_by", None))
+        self.assertEqual(account.contributions_by, {model.household.people["pat"]: {2025: 9_000}})
+
+
+class TestTheBenefits(SavedHouseholdCase):
+    def family(self, *events: dict, **fields: Any) -> dict:
+        pat = resident("Pat", "1988-06", [bank(200_000)], children=[KIT], spend=20_000)
+        robin = resident("Robin", "1989-03", [bank(20_000)], spend=10_000)
+        before = [returned(who, year, 20_000) for who in ("pat", "robin") for year in (2024, 2025)]
+        return (
+            in_canada(pat, robin, married=True, end=2029, events=list(events), canada={"earlier_returns": before})
+            | fields
+        )
+
+    def test_a_family_saved_during_the_benefit_year(self):
+        """The next benefit year goes by the whole year's return, not only by the months after the save."""
+        saved = self.assert_goes_on(self.family(), 3, 6, 9, 12, 18)
+        listed = {(one.person, one.benefit) for one in saved[9].canada.benefits}
+        self.assertIn(("pat", "ccb"), listed)
+        self.assertNotIn("earlier_returns_not_given", {one.code for one in validate_spec(saved[9])})
+
+    def test_a_small_benefit_paid_at_once_before_a_death(self):
+        """What the payment of July had for the months after the death comes off the survivor's new credit."""
+        pat = resident("Pat", "1988-06", [bank(200_000)], spend=20_000)
+        robin = resident("Robin", "1989-03", [bank(20_000)], spend=10_000)
+        before = [returned("pat", year, 0) for year in (2024, 2025)]
+        before += [returned("robin", 2024, 57_000), returned("robin", 2025, 62_000)]
+        spec = in_canada(pat, robin, married=True, end=2028, canada={"earlier_returns": before})
+        spec["events"] = [event("die", "robin", 2026, 9)]
+        _, saved = self.saves(spec, 7, 9)
+        self.assertTrue(saved[7].canada.paid_at_once)
+        for month in (7, 9):
+            with self.subTest(saved_after=month):
+                run, loaded = (build_model(one) for one in (HouseholdSpec.model_validate(spec), saved[month]))
+                run.run()
+                loaded.run()
+                self.assertEqual(
+                    self.credits(loaded), {when: v for when, v in self.credits(run).items() if when > month}
+                )
+
+    @staticmethod
+    def credits(model: Any) -> dict[int, float]:
+        """The benefits paid from the start of 2026 to June 2027, by month counted from there."""
+        found: dict[int, float] = {}
+        for entry in model.ledger.entries:
+            when = (entry.year - 2026) * 12 + entry.month
+            if str(entry.kind) == "benefit" and when <= 18:
+                found[when] = round(found.get(when, 0.0) + entry.amount, 2)
+        return found
+
+
+class TestAHouseholdDescribedInJuly(unittest.TestCase):
+    def test_a_return_for_instalments_alone_is_allowed(self):
+        filed = returned("pat", 2025, 80_000) | {"net_tax_owing": 12_000}
+        spec = in_canada(resident("Pat", "1970-06", [bank(80_000)]), end=2027, canada={"earlier_returns": [filed]})
+        model = build_model(HouseholdSpec.model_validate(spec))
+        model.run()
+        paid = [e for e in model.ledger.entries if e.year == 2026 and "instalment" in str(e.cause)]
+        self.assertAlmostEqual(sum(entry.amount for entry in paid), 12_000)
+
+
+if __name__ == "__main__":
+    unittest.main()

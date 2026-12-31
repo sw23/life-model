@@ -570,14 +570,18 @@ def _earlier_return_findings(spec) -> Iterator:
     """The returns from before the run: of a year that sets a benefit, once each, and given for both of a couple with a
     child (or for both when one has them)."""
     from ...spec.validate import ERROR, WARNING, Finding
+    from ...spec.year_to_date import blocks_of
 
     first, _ = _run_months(spec)
     start = (first // 12, first % 12 + 1)
     years = earlier_years(*start)
+    if blocks_of(spec) and (spec.meta.year_to_date_from or 1) == 1:
+        years = [year for year in years if year < start[0]]  # the first year's return is a whole year's
     end = benefit_year_months(years[-1])[-1]
     index = {person.id: i for i, person in enumerate(spec.people) if _residences(spec, person)[0][1][0] == CA}
     given: dict[str, set[int]] = {pid: set() for pid in index}
     known = {person.id for person in spec.people}
+    stated = spec.canada is not None and spec.canada.benefits is not None
     for k, one in enumerate(spec.canada.earlier_returns if spec.canada is not None else ()):
         path = f"canada.earlier_returns[{k}]"
         if one.person not in known:
@@ -589,7 +593,8 @@ def _earlier_return_findings(spec) -> Iterator:
                 "unknown_reference",
             )
         seen = given.setdefault(one.person, set())
-        if one.year not in years or one.year in seen:
+        for_instalments = one.net_tax_owing is not None and start[0] - 2 <= one.year < start[0]
+        if (one.year not in years and not for_instalments) or one.year in seen:
             wanted = " and ".join(str(year) for year in years)
             yield Finding(
                 ERROR,
@@ -614,7 +619,7 @@ def _earlier_return_findings(spec) -> Iterator:
         )
         lacking = {person.name: [year for year in years if year not in given[person.id]] for person in members}
         lacking = {name: missed for name, missed in lacking.items() if missed}
-        if not lacking or not (young or any(given[person.id] for person in members)):
+        if not lacking or stated or not (young or any(given[person.id] for person in members)):
             continue
         what = "; ".join(f"{name}'s for {' and '.join(map(str, missed))}" for name, missed in lacking.items())
         yield Finding(

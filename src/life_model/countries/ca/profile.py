@@ -137,6 +137,12 @@ class ACBPools(PoolBasis):
                     self._deny(open_loss, matched, pools, key)
         self._losses.setdefault(self._key(account), []).append(open_loss)
 
+    def keep_loss(self, account: Any, month: int, sold: float, loss: float) -> None:
+        """Keep a sale of ``account``'s from before the run open for a purchase that makes it a superficial loss: ``loss`` on what
+        was ``sold`` in ``month``."""
+        kept = _Loss(month, sold, loss / sold, account, account.income_owners())
+        self._losses.setdefault(self._key(account), []).append(kept)
+
     def _deny_earlier_losses(self, account: Any, bought: float, month: int) -> None:
         """Deny the open losses of the person, and of their spouse, that a purchase of ``bought`` follows."""
         key = self._key(account)
@@ -350,6 +356,8 @@ class CAProfile(CountryProfile):
         self.earlier_returns: dict[int, EarlierReturn] = {}
         #: What the household paid for its homes in each settled year. A couple's record is one that both hold.
         self.housing: dict[int, HousingPaid] = {}
+        #: What the person had paid for homes by the start of a run that goes on with a year, ``(year, paid)``.
+        self.housing_so_far: tuple[int, HousingPaid] = (0, HousingPaid())
         #: The small benefits paid as one amount, ``(kind, tax year) -> [{month: what the payment had for it}, ...]``. Each was paid
         #: in its first month.
         self.paid_at_once: dict[tuple[str, int], list[dict[tuple[int, int], float]]] = {}

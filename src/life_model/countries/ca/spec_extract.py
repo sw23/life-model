@@ -13,12 +13,12 @@ A person's FHSA fields are on their first FHSA, or, once the accounts had to clo
 Buyers' Plan are on an RRSP, or on a RRIF for somebody without one. For a person with no such account they cannot be said:
 :func:`warn_of_what_is_lost` warns of it.
 
-A save at a year's end loses nothing of them. One part-way through a year, like the rest of the household, starts that year
-again: what was contributed so far is in the block (``contributed`` and ``undeducted``, or a lower ``hbp_balance``), but a
-taxable withdrawal of the year from an FHSA gives no room back the next January.
+The blocks are as the year began, and what the year has used of a plan is in the person's ``year_to_date``
+(:mod:`~life_model.countries.ca.year_so_far`).
 """
 
 import warnings
+from dataclasses import replace
 from typing import Any
 
 from .accounts import taken_over_birth_year
@@ -26,6 +26,7 @@ from .facts import year_law
 from .fhsa import FHSAState, fhsa_accounts, fhsa_state, last_year, opening_refusal
 from .first_home import HALF_CENT
 from .pensions import CA_CPP, CA_OAS
+from .year_so_far import recent_contributions, recent_trades, spouse_contributions
 
 __all__ = ["account_fields", "public_pensions", "warn_of_what_is_lost"]
 
@@ -88,19 +89,25 @@ def account_fields(extract: Any) -> dict[str, Any]:
     if CA not in person.profiles or not extract.extractor.stepped:
         return {}
     if hasattr(account, "lots"):
-        cost = _cost_to_keep(account, person)
-        return {"canada": None if cost is None else models().CanadaBrokerage(adjusted_cost_base=cost)}
+        cost, trades = _cost_to_keep(account, person), recent_trades(account, person.profile(CA))
+        kept = models().CanadaBrokerage(adjusted_cost_base=cost, **trades) if trades or cost is not None else None
+        return {"canada": kept}
     if account.kind.country != CA:
         return {}
     fields: dict[str, Any] = {}
     since = taken_over_birth_year(account.kind)
     if since is not None:
         fields["taken_over_birth_year"] = since
+    if (given := spouse_contributions(account)) and extract.extractor.is_written(person.spouse):
+        fields["spouse_contributions"] = given
+    if account.kind.code in _RRSPS and extract.extractor.year_under_way:
+        fields["recent_contributions"] = recent_contributions(account)
     for holder, _, said in _parts(extract, person):
         if holder is account:
             fields |= said
     rooms = {"opening_room": fields.pop("opening_room", None)} if account.kind.code == "fhsa" else {}
     fields.pop("opening_room", None)
+    fields = {name: value for name, value in fields.items() if value is not None}
     return {"canada": models().CanadaAccount(**fields) if fields else None, **rooms}
 
 
@@ -142,7 +149,8 @@ def _parts(extract: Any, person: Any) -> list[tuple[Any, str, dict[str, Any]]]:
     state = fhsa_state(person, model.year)
     if state is not None and _is_open(state, person):
         law = year_law(person, model.year).accounts.fhsa
-        fields = _fhsa_fields(state, law)
+        # As the year began: what it has used is in the person's year_to_date.
+        fields = _fhsa_fields(replace(state, fresh=0.0, transferred=0.0, contributed=0.0, withdrawn=0.0), law)
         holder = first("fhsa")
         if not fhsa_accounts(person) and model.year > last_year(state, person, law):
             holder = first(*_RRSPS) or first("rrif")
@@ -150,7 +158,7 @@ def _parts(extract: Any, person: Any) -> list[tuple[Any, str, dict[str, Any]]]:
             fields |= {"above_limits": state.over, "above_limits_transferred": 0.0, "above_limits_withdrawn": 0.0}
         parts.append((holder, "what their FHSAs had", fields))
     plan = person.profile(CA).hbp
-    balance = plan.balance - plan.designated(model.year)
+    balance = plan.balance
     if balance > HALF_CENT:
         said = {"hbp_first_withdrawal": plan.first_year, "hbp_balance": balance}
         # What was withdrawn in all sets the first share.

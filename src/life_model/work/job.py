@@ -213,10 +213,6 @@ def _item_with(item, other, item_type, subtract: bool):
     )
 
 
-#: The period of a payment made before the run's first month.
-_BEFORE_THE_RUN = -1
-
-
 class Job(LifeModelAgent):
     """A person's work, paid monthly: an employer's job, or a business of their own.
 
@@ -476,6 +472,7 @@ class Job(LifeModelAgent):
         return {name: value for name, value in figures.items() if value}
 
     def resume_year(self, figures) -> None:
+        """Take over the year's paychecks. The employer's payments are those of the owner's income, by month."""
         if not figures.get("gross_pay"):
             return
         year, payroll_wages = self.model.year, figures.get("payroll_wages", 0.0)
@@ -483,9 +480,16 @@ class Job(LifeModelAgent):
         self._ytd_compensation = figures.get("plan_pay", 0.0)
         self._ytd_year = self._booked_year = year
         self._payroll_wages[year] = payroll_wages
-        supplemental = figures.get("supplemental_wages", 0.0)
-        paid = EmployerPayment(self, _BEFORE_THE_RUN, 0.0, supplemental, payroll_wages)
-        self.employer_pay.add(paid)
+        now = self.model.month
+        by_month: dict[int, float] = {}
+        for entry in self.owner.income.entries:
+            if entry.origin is self and entry.month is not None and entry.month < now:
+                by_month[entry.month] = by_month.get(entry.month, 0.0) + entry.fica_wages
+        # What the income does not say, and the supplemental wages, count in the last month before now.
+        by_month[now - 1] = by_month.get(now - 1, 0.0) + payroll_wages - sum(by_month.values())
+        for month, wages in sorted(by_month.items()):
+            supplemental = figures.get("supplemental_wages", 0.0) if month == now - 1 else 0.0
+            self.employer_pay.add(EmployerPayment(self, month - now, 0.0, supplemental, wages))
 
     def pay_this_year(self) -> "Payroll":
         """:attr:`year_to_date` plus this month's paycheck when it is not booked yet (a job still paying)."""
