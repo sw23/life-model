@@ -170,7 +170,7 @@ class ProspectiveSale:
 def _sales_as_booked(system: Any, entries: Any) -> Any:
     """The hypothetical ``entries`` with the gains on a :class:`ProspectiveSale` from ``system``'s own record of basis
     (:meth:`~life_model.tax_system.TaxSystem.prospective_gain`), each owner of an account with their share, in place of the
-    engine's; ``entries`` itself for a system without a record."""
+    engine's; ``entries`` itself when nothing is replaced."""
     if not getattr(system, "keeps_basis", False):
         return entries
     out: list = []
@@ -189,7 +189,7 @@ def _sales_as_booked(system: Any, entries: Any) -> Any:
         elif id(member) in sold and entry.income_type is IncomeType.SHORT_TERM_CAPITAL_GAIN:
             continue
         out.append((member, entry))
-    return out
+    return out if sold else entries
 
 
 def prospective_entries_for(system: Any, entries: Any) -> Any:
