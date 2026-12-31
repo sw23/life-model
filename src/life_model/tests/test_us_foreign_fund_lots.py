@@ -113,10 +113,10 @@ class TestADeathAtAnotherRate(Case):
                 self.assertYears(self.by_year(spec), 0, 0, 0)
 
     def test_somebody_treated_as_a_resident_before(self):
-        """Pat, a Canadian, was treated as a U.S. resident for 2026 alone (§6013(g)), so was no non-resident alien at all times: Robin
-        goes on from the adjusted basis."""
+        """Pat, a Canadian, was treated as a U.S. resident until 2026 (§6013(g)), so was no non-resident alien at all times: Robin goes on
+        from the adjusted basis."""
         spec = moving(fund(800000, 100000), late=CANADIAN)
-        election = {"election": "nonresident_spouse_as_resident", "person": "robin", "from": 2026, "until": 2026}
+        election = {"election": "nonresident_spouse_as_resident", "person": "robin", "from": 2020, "until": 2026}
         spec["tax_elections"] = [election]
         returns = build(yaml.safe_dump(spec), seed=1, checks="strict").run().tax_returns.values()
         found = {year: [one.total_income for one in returns if one.year == year] for year in RATES}
@@ -148,6 +148,29 @@ class TestADeathAtAnotherRate(Case):
         250,000 of the one before, and 34,285.71 of the other."""
         joint = {"joint": True, "community_property": True}
         self.assertYears(self.by_year(moving(fund(800000, 100000, **joint))), 500000, 34285.71, -104285.71)
+
+
+class TestTheLesserValue(Case):
+    def test_a_rise_after_a_fall(self):
+        """§1296(i), "or, if lesser": Pat's basis is 571,428.57 after 2026, and the fund is worth $400,000 at the death in June 2027, for a
+        dollar at 2.00. Robin starts from that, so 2027 has 240,000 as it is worth 640,000 in December, and 2028 takes back 140,000."""
+        for joint in (False, True):
+            with self.subTest(joint=joint):
+                spec = moving(fund(800000, 100000, joint=joint))
+                spec["economy"]["fx"]["pairs"]["USD/CAD"]["paths"]["2027-06"] = 2.0
+                # Of a joint fund Robin's own half rises from 285,714.29 to 320,000, and Pat's from 200,000.
+                self.assertYears(self.by_year(spec), 500000, 154285.71 if joint else 240000, -140000)
+
+    def test_the_engines_basis_of_a_nonresidents_half(self):
+        """The cost of the half that passes by survivorship from a Canadian stays in the engine's own lots too, as the U.S. gives it no
+        step-up (§1014(b)(9), §2103): 100,000 for a U.S. return's figures, whoever asks. What Pat leaves by will has its value."""
+        for joint in (True, False):
+            with self.subTest(joint=joint):
+                spec = moving(fund(800000, 100000, joint=joint), late=CANADIAN)
+                model = build(yaml.safe_dump(spec), seed=1, checks="strict")
+                model.run()
+                (account,) = model.registries.brokerage_accounts.get_all_items()
+                self.assertAlmostEqual(account.cost_basis, 100000 if joint else 800000, places=2)
 
 
 class TestLotsApart(Case):

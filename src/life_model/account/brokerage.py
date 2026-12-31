@@ -40,6 +40,9 @@ class TaxLot:
     valued: tuple[int, int] | None = field(default=None, repr=False, compare=False)
     #: The part of what the lot was at first that is still in it: a sale or a gift of a part takes as much of it as of the value.
     kept: float = field(default=1.0, repr=False, compare=False)
+    #: The year under way, what the lot was worth as it began (or as the run did) and what was ``kept`` of it then (None: it was
+    #: bought since).
+    year_opening: tuple[int, float, float] | None = field(default=None, repr=False, compare=False)
     #: The country blocks of the spec's lot (``SpecFragment.item_blocks``), by country code.
     country_blocks: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
     #: What the tax systems keep with the lot, by country code. It is replaced, never changed in place, so a copy of the lot
@@ -443,6 +446,11 @@ class BrokerageAccount(Investment):
         if short_term_gain != 0:
             self.add_income(IncomeType.SHORT_TERM_CAPITAL_GAIN, short_term_gain, source="brokerage_sale")
         return withdrawn
+
+    def on_year_start(self) -> None:
+        super().on_year_start()
+        for lot in self.lots:
+            lot.year_opening = (self.model.year, lot.value, lot.kept)
 
     def note_sale(self, amount: float) -> None:
         """Keep the lots that a sale of ``amount`` now takes from on the owners' income ledgers (a :class:`LotSale` each), before

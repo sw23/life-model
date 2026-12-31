@@ -52,8 +52,26 @@ def _citizenships(spec: Any, p: Any) -> "list[tuple[str, str]]":
     return [(c, "citizen") if isinstance(c, str) else (c.country, c.kind) for c in listed]
 
 
-def _us_person(spec: Any, p: Any) -> bool:
+def _holds_us_status(spec: Any, p: Any) -> bool:
     return any(country == US for country, _ in _citizenships(spec, p))
+
+
+def _us_person(spec: Any, index: int) -> bool:
+    """Whether ``people[index]`` is a U.S. person in some month of the run
+    (:func:`~life_model.countries.us.cross_border.ever_us_person`): by a citizenship or a green card, a residence, or the election of either
+    spouse."""
+    from ...spec.residence import household_default
+    from .cross_border import RESIDENT_SPOUSE_ELECTION
+
+    p = spec.people[index]
+    if _holds_us_status(spec, p):
+        return True
+    if any(country == US for _, country in _residences(spec, index, household_default(spec.meta))):
+        return True
+    couple = {p.id} | {
+        q for marriage in spec.relationships.marriages if p.id in marriage.spouses for q in marriage.spouses
+    }
+    return any(made.election == RESIDENT_SPOUSE_ELECTION and made.person in couple for made in spec.tax_elections)
 
 
 def _residences(spec: Any, index: int, default: str) -> "list[tuple[int, str]]":
@@ -139,10 +157,8 @@ def _separate_returns_unmarried(spec: Any) -> "Iterator[Any]":
 def _unused_lot_figures(spec: Any) -> "Iterator[Any]":
     """``lot_figures_unused`` for a brokerage account with U.S. figures that nothing reads."""
     from ...spec.validate import WARNING, Finding
-    from .cross_border import RESIDENT_SPOUSE_ELECTION
 
-    people = {p.id: p for p in spec.people}
-    elected = {made.person for made in spec.tax_elections if made.election == RESIDENT_SPOUSE_ELECTION}
+    index = {p.id: i for i, p in enumerate(spec.people)}
     for i, p in enumerate(spec.people):
         for k, item in enumerate(p.accounts):
             if not any(getattr(lot, "us", None) is not None for lot in getattr(item, "lots", None) or ()):
@@ -152,7 +168,7 @@ def _unused_lot_figures(spec: Any) -> "Iterator[Any]":
             }
             owners = {p.id} | (couple if item.joint else set())
             abroad = (item.country or _first_country(spec, p)) != US
-            if abroad and (elected & (couple | owners) or any(_us_person(spec, people[pid]) for pid in owners)):
+            if abroad and any(_us_person(spec, index[pid]) for pid in owners):
                 continue
             yield Finding(
                 WARNING,
@@ -177,7 +193,7 @@ def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
     default = household_default(meta)
     end_year = meta.end_year if meta.end_year is not None else meta.start_year + 50
     for i, p in enumerate(spec.people):
-        if not _us_person(spec, p):
+        if not _us_person(spec, i):
             continue
         home = _first_country(spec, p)
         for k, item in enumerate(p.accounts):
@@ -205,6 +221,8 @@ def check_spec(spec: Any, config: Any) -> "Iterator[Any]":
                     None,
                     "fbar_fatca_reporting",
                 )
+        if not _holds_us_status(spec, p):
+            continue
         birth = getattr(p, "birth", None)
         if birth is not None:
             born = month_index(*(int(part) for part in str(birth).split("-")[:2]))

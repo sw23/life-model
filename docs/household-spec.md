@@ -588,8 +588,20 @@ U.S. figures of a tax lot (accounts[].lots[].us) in an account outside the U.S. 
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
-| `adjusted_basis` | number (optional) | USD | — |  | The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was acquired or of the run's first month for one from before it, and included. |
+| `adjusted_basis` | number (optional) | USD | — |  | The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was acquired or of the run's first month for one from before it, with included and gain_before_us_person. |
 | `included` | number | USD | `0` |  | What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction. |
+| `gain_before_us_person` | number | USD | `0` |  | What of the adjusted basis is the lot's rise from before the first day of the year in which the owner became a U.S. person (IRC §1296(l)): no income of the years since, and a capital gain when the lot is sold (26 CFR §1.1296-1(d)(5)(ii)). For a run that starts in a later year, or later in that one. |
+| `joint_owner` | [USTaxLotFigures](#ustaxlotfigures) (optional) |  | — |  | The figures of the half of the owner a joint account is not titled to, when they differ (also of one who is no U.S. person: the cost), as if the whole lot had them; the others are then the titled owner's. Unset: both owners who are U.S. persons have the same, and any other the cost. |
+
+## USTaxLotFigures
+
+The U.S. figures of the joint owner's half of a tax lot (accounts[].lots[].us.joint_owner).
+
+| Field | Type | Unit | Default | Maps to | Description |
+|---|---|---|---|---|---|
+| `adjusted_basis` | number (optional) | USD | — |  | The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was acquired or of the run's first month for one from before it, with included and gain_before_us_person. |
+| `included` | number | USD | `0` |  | What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction. |
+| `gain_before_us_person` | number | USD | `0` |  | What of the adjusted basis is the lot's rise from before the first day of the year in which the owner became a U.S. person (IRC §1296(l)): no income of the years since, and a capital gain when the lot is sold (26 CFR §1.1296-1(d)(5)(ii)). For a run that starts in a later year, or later in that one. |
 
 ## CanadaBrokerage
 

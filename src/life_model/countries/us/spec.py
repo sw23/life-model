@@ -94,20 +94,18 @@ def elections() -> tuple[Any, ...]:
 
 
 @cache
-def tax_lot_block() -> Any:
-    """The U.S. block of a brokerage account's tax lot (built once, after the schema's models)."""
+def tax_lot_half() -> Any:
+    """The U.S. figures of one owner's part of a tax lot (built once, after the schema's models)."""
     from ...spec import schema as s
 
-    class USTaxLot(s.SpecModel):
-        """U.S. figures of a tax lot (accounts[].lots[].us) in an account outside the U.S. that a U.S. person owns, whose change in
-        value the U.S. taxes each year (IRC §1296, Form 8621). A household saved during a run has them. They are of the whole lot; of
-        a joint account each owner who is a U.S. person has half."""
+    class USTaxLotFigures(s.SpecModel):
+        """The U.S. figures of the joint owner's half of a tax lot (accounts[].lots[].us.joint_owner)."""
 
         adjusted_basis: s.NonNegativeMoney | None = s.spec_field(
             None,
             description="The U.S. adjusted basis, whatever the account's currency: the cost with what U.S. returns have included in "
             "income of the lot, less what they have deducted. Unset: the lot's cost_basis, at the exchange rate of the month it was "
-            "acquired or of the run's first month for one from before it, and included.",
+            "acquired or of the run's first month for one from before it, with included and gain_before_us_person.",
             unit="money",
         )
         included: s.NonNegativeMoney = s.spec_field(
@@ -115,6 +113,33 @@ def tax_lot_block() -> Any:
             description="What U.S. returns before the run have included in the owner's income of the lot's rise, less what they have "
             "deducted (the unreversed inclusions, IRC §1296(d)): the most that a fall in value gives as a deduction.",
             unit="money",
+        )
+        gain_before_us_person: s.NonNegativeMoney = s.spec_field(
+            0,
+            description="What of the adjusted basis is the lot's rise from before the first day of the year in which the owner became a "
+            "U.S. person (IRC §1296(l)): no income of the years since, and a capital gain when the lot is sold (26 CFR "
+            "§1.1296-1(d)(5)(ii)). For a run that starts in a later year, or later in that one.",
+            unit="money",
+        )
+
+    return USTaxLotFigures
+
+
+@cache
+def tax_lot_block() -> Any:
+    """The U.S. block of a brokerage account's tax lot (built once, after the schema's models)."""
+    from ...spec import schema as s
+
+    class USTaxLot(tax_lot_half()):
+        """U.S. figures of a tax lot (accounts[].lots[].us) in an account outside the U.S. that a U.S. person owns, whose change in
+        value the U.S. taxes each year (IRC §1296, Form 8621). A household saved during a run has them. They are of the whole lot; of
+        a joint account each owner who is a U.S. person has half."""
+
+        joint_owner: tax_lot_half() | None = s.spec_field(
+            None,
+            description="The figures of the half of the owner a joint account is not titled to, when they differ (also of one who is no "
+            "U.S. person: the cost), as if the whole lot had them; the others are then the titled owner's. Unset: both owners "
+            "who are U.S. persons have the same, and any other the cost.",
         )
 
     return USTaxLot

@@ -365,7 +365,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | A state's part-year return after months abroad | The income of the months abroad is in the year's income but taxed by no state; the exclusion is left out; the year-end additions are spread evenly over the months. | A state that follows the federal exclusion (its year's income would be less), and when in the year a fund's value or a loan's exchange gain arose. |
 | The earned income credit abroad | A U.S. main home for more than half the year is more than six months of U.S. residence of the head. | Days, and the main home of U.S. military personnel stationed abroad (which counts as in the U.S.). |
 | Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax; the whole excluded amount added back to each modified AGI. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, the AMT's stacking, and the deductions §911(d)(6) disallows netted from an add-back (§1411(d)(2)). |
-| PFIC | Mark-to-market every year as ordinary income (and net investment income, 26 CFR §1.1411-10(c)(2)(ii)), in dollars and lot by lot (26 CFR §1.1296-1(c)(5)): a lot's value at December's rate over its adjusted basis, which is its cost at the rate of its purchase month (the run's first month for a lot bought before the run) with what was included before. A lot below its basis is deducted up to its own earlier inclusions; a sale at a loss is an ordinary loss up to them and a capital loss beyond. The first year includes the whole unrealized gain. Of a fund held jointly, each owner's half, whoever it is titled to. A gift takes its part of the basis along. A saved household has the figures in `accounts[].lots[].us`. For a death see the table below. | The §1291 excess-distribution regime, the qualified electing fund election, the greater basis of somebody who becomes a U.S. person (§1296(l)) and the rate history before the run. |
+| PFIC | Mark-to-market every year as ordinary income (and net investment income, 26 CFR §1.1411-10(c)(2)(ii)), in dollars and lot by lot (26 CFR §1.1296-1(c)(5)): a lot's value at December's rate over its adjusted basis, which is its cost at the rate of its purchase month (the run's first month for a lot bought before the run) with what was included before. A lot below its basis is deducted up to its own earlier inclusions; a sale at a loss is an ordinary loss up to them and a capital loss beyond. The first year of somebody who was a U.S. person before the run includes the whole unrealized gain; somebody who becomes one during it starts from the value on the first day of that year, if greater (§1296(l); see below). Of a fund held jointly, each owner's half, whoever it is titled to. A gift takes its part of the basis along. A saved household has the figures in `accounts[].lots[].us`. For a death see the table below. | The §1291 excess-distribution regime, the qualified electing fund election and the rate history before the run. |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |
 | The exchange gain on a personal loan | Each loan's year of principal repaid is one transaction (a gain taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction, and a loan for a business or an investment (§988 itself). |
 | U.S. estate tax residence | Domicile is living in the U.S. in the death month. | An intention to remain or leave, which domicile turns on. |
@@ -374,6 +374,21 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Medicare abroad | Part B is taken to be dropped while abroad; the penalty counts the full 12-month periods from leaving (or 65) to the return. | Keeping Part B abroad, the general enrollment period's wait, and Part A premiums. |
 | Totalized Social Security | The pro rata PIA of 20 CFR 404.1918 (relative earnings position, theoretical record and PIA, U.S. quarters over the coverage lifetime), with the model's wage index for years not yet published. | The agreement's own minimum of U.S. quarters, the average wages before 1951, the death and disability computations, and the other agreement's benefit formulas. |
 | Exchange gains on a loan (the stub ZY's) | The year's principal repaid (`Loan.principal_repaid_by_origination`: payments, a payoff at a sale, and the old loan's balance at a refinance, by the month each loan was borrowed), valued at the rate when borrowed less the year's average. | Each payment at its own month's rate; a home equity line's repayments. |
+
+### The foreign fund of somebody who becomes a U.S. person
+
+Whoever the U.S. taxes on worldwide income is a U.S. person here: a citizen or a green-card holder, somebody who lives in the U.S., or a
+spouse treated as a resident (`nonresident_spouse_as_resident`). In the year in which somebody becomes one, their basis in each lot they
+have owned since its first day is "the greater of its fair market value or its adjusted basis on such first day" (26 CFR
+§1.1296-1(d)(5)(i)), so what the lot had risen before is not in any yearly inclusion:
+
+- the first day is that of the calendar year, also for a citizenship or a move later in it. Its value is the lot's as the year begins (as
+  the run begins, in a first year that starts later), at the exchange rate of the year's first month in the run: the model has one rate a
+  month;
+- an election or a citizenship from the year in which the run starts counts as new in it. Give the earlier year if it was made before;
+- the greater basis is "solely for purposes of this section": when the lot is sold, the rise from before the first day is a capital gain,
+  long-term by the lot's own holding period (its (d)(5)(ii) Example). `accounts[].lots[].us.gain_before_us_person` keeps it in a saved
+  household, and whoever inherits the lot goes on from both bases.
 
 ### A U.S. person's foreign fund at a death
 
@@ -400,10 +415,9 @@ Three of these are readings of the law that a preparer may see otherwise:
   §1296(i), so its untaxed rise is not forgiven.
 
 The step-up from a non-resident alien needs that the decedent was one "at all times during his holding period in the stock"
-(§1291(e)(2)). The model does not check it: somebody who lived in the U.S. while they held the fund is treated as if they never had (a
-move from the U.S. to Canada during a run is refused, so this can only have been before the run). The one exception is a spouse who was
-treated as a U.S. resident by an election that has ended (`nonresident_spouse_as_resident`) and leaves the fund to the other spouse:
-that one goes on from the adjusted basis.
+(§1291(e)(2)). The model asks what it knows of the years since the oldest lot was bought: a residence in the U.S. earlier in the run, or an
+election that has ended (`nonresident_spouse_as_resident`). Whoever takes such a fund goes on from the adjusted basis. Somebody who lived
+in the U.S. before the run is treated as if they never had.
 
 ## Limitations
 

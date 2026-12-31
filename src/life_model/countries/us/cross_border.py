@@ -82,6 +82,7 @@ __all__ = [
     "US_PERSON_KINDS",
     "USIncomeView",
     "USReturnAbroad",
+    "ever_us_person",
     "feie",
     "fica_covered",
     "install_views",
@@ -226,9 +227,21 @@ def _elected_resident(person: Any, year: int) -> bool:
 
 
 def is_us_person(person: Any, year: int, month: int) -> bool:
-    """Whether ``person`` is taxed by the U.S. on worldwide income in ``year``-``month`` wherever they live: a citizen,
-    a green-card holder, or a spouse under the joint-filing election."""
-    return _holds_us_status(person, year, month) or _elected_resident(person, year)
+    """Whether ``person`` is taxed by the U.S. on worldwide income in ``year``-``month`` (:func:`us_kinds`): a citizen or a
+    green-card holder wherever they live, somebody who lives in the U.S., or a spouse under the joint-filing election."""
+    return us_kinds(person, year)[month - 1] is not NONRESIDENT
+
+
+def ever_us_person(person: Any) -> bool:
+    """Whether ``person`` is a U.S. person in some month, so far as is known now: by a citizenship or a green card, a residence, or
+    the joint-filing election of either spouse."""
+    if any(c.country == US and c.kind in US_PERSON_KINDS for c in person.citizenships):
+        return True
+    if any(place.country == US for _, place in person._residency):
+        return True
+    couple = (person, person.spouse or person.late_spouse)
+    records = [us_record(member) for member in couple if member is not None]
+    return any(term.name == RESIDENT_SPOUSE_ELECTION for one in records if one is not None for term in one.elections)
 
 
 def us_kinds(person: Any, year: int) -> "list[ConnectionKind]":
@@ -432,12 +445,13 @@ class USIncomeView:
                 continue
             month = entry.month if entry.month is not None else person.model.month
             if us_person and entry.source_country not in (None, US):
+                as_booked = not any(entry is r for r in rebooked)
                 again = entry.source in set_aside or (
                     entry.source == FUND_SALE_SOURCE and id(entry.origin) in sold_from
                 )
-                if again and not any(entry is r for r in rebooked):
+                if again and as_booked:
                     continue  # booked again under the U.S. treatment
-                if entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
+                if as_booked and entry.income_type in _PFIC_TYPES and entry.source in _PFIC_SOURCES:
                     entry = replace(entry, income_type=IncomeType.ORDINARY)
                 if self.kind_in(month) is RESIDENT:
                     included = residence_inclusion(US, entry)
