@@ -12,7 +12,7 @@ from ....parts import PartAttribute
 from ....people.person import Person
 from ..accounts import US_HSA
 from ..health import medicare_from
-from ..hsa_limit import contributed, hsa_limit
+from ..hsa_limit import contributed, hsa_limit, override_room
 from ..income_rules import EMPLOYER_HSA_MEMO, add_deduction
 from ..person_rules import withdraw_from_hsas
 from ..profile import us_profile
@@ -78,7 +78,8 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
             hsa_type: Type of HSA (Individual or Family).
             balance: Current HSA balance.
             contribution_limit_annual: Override for this account's annual contribution limit, whatever the owner's other
-                HSAs and spouse contribute. Uses the year's limit when None.
+                HSAs and spouse plan to contribute; money that comes after theirs is held to what they have left of the
+                limits. Uses the year's limit when None.
             employer_contribution_annual: A yearly employer contribution deposited at each year start
                 while the owner has an active W-2 job (prefer
                 ``PayrollDeductions(hsa_employer_annual=)``, paid per paycheck). Uses the configured
@@ -143,7 +144,10 @@ class HealthSavingsAccount(TaxAdvantagedAccount):
         return contributed(self.person) if self.own_override is None else self.contributions_ytd
 
     def remaining_contribution_room(self) -> float:
-        """Contribution room left this year."""
+        """Contribution room left this year. With an override it is the override's, within what the couple's other
+        contributions have left (:func:`~life_model.countries.us.hsa_limit.override_room`)."""
+        if self.own_override is not None:
+            return override_room(self)
         return max(0.0, self.annual_contribution_limit() - self.counted_contributions())
 
     @property

@@ -1478,7 +1478,7 @@ class HealthSavingsAccount(SpecModel):
     contribution_limit_annual: NonNegativeMoney | None = spec_field(
         None,
         description="Override of this account's annual contribution limit, whatever the person's other HSAs and their "
-        "spouse's take.",
+        "spouse's plan to take; money that comes after theirs is held to what they have left of the family limit.",
         unit="money/year",
         core="HealthSavingsAccount.contribution_limit",
     )

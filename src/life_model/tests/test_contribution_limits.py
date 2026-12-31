@@ -552,7 +552,9 @@ class TestTheCheckerAfterADeath(unittest.TestCase):
                 # A younger heir, whose limit is lower, and one with a higher limit than Kim's.
                 for age, heir_age in ((60, 40), (49, 62)):
                     model, kim, _ = self._run(kind, age, "spouse", heir_age, extra=300, checks="off")
-                    (over,) = [v for v in check_model(model) if v.invariant == "contribution_limits"]
+                    found = [v for v in check_model(model) if v.invariant == "contribution_limits"]
+                    # Kim has no pay, so what is left of the 300 in the IRA is over the compensation too.
+                    (over,) = [v for v in found if "compensation" not in v.message]
                     self.assertTrue(over.message.startswith(message), over.message)
                     self.assertAlmostEqual(over.amount, 300, places=2)
                     self.assertEqual((over.year, over.person_id), (2026, kim.unique_id))
