@@ -12,6 +12,7 @@ import unittest
 from ..spec import build_household, validate_spec
 from ..spec.migrate import migrate_data
 from .spec_helpers import fixture_config, minimal, spec_of
+from .stub_countries.zy import register_zy
 
 HOME = {
     "kind": "home",
@@ -203,6 +204,29 @@ class TestAFeeThatTheLoanPays(unittest.TestCase):
                 (finding,) = [f for f in _findings(data) if f.code == "purchase_price_not_covered"]
                 self.assertIn("adds the premium", finding.message)
                 self.assertIn("285,000", finding.fix)
+
+
+class TestTheFeeOfAnotherCountry(unittest.TestCase):
+    def test_the_limit_is_of_the_homes_country(self):
+        """In ZY a loan of 200,000 can lend a fee of 2%, 4,000, besides."""
+        register_zy(self, fragment=True)
+        for amount, found in (
+            (200000, []),
+            (203900, [("warning", "financed_fee")]),
+            (204100, [("error", "purchase_price_not_covered")]),
+        ):
+            data = _household({**LOAN, "original_amount": amount}, down_payment=100000)
+            data["meta"]["default_country"] = "ZY"
+            data["people"][0]["residency"] = [{"country": "ZY", "province": "N"}]
+            with self.subTest(amount=amount):
+                findings = [f for f in validate_spec(data) if f.path.startswith("events[0]")]
+                self.assertEqual([(f.level, f.code) for f in findings], found)
+                if found != [("error", "purchase_price_not_covered")]:
+                    self.assertEqual([f for f in validate_spec(data) if f.level == "error"], [])
+                    model = build_household(spec_of(data), collect="month").model
+                    model.step()
+                    fees = [(e.amount, e.currency) for e in model.ledger if e.sink == "loan fee"]
+                    self.assertEqual(fees, [(3900, "ZYD")] if found else [])
 
 
 class TestTheLeastDownPayment(unittest.TestCase):
