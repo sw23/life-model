@@ -1931,6 +1931,7 @@ Death in the event's month, before that year's birthday or after it; without a m
 | `person` | string |  | **required** |  | Person the event applies to. |
 | `name` | string (optional) |  | — |  | Description shown in the event list. |
 | `action` | `"die"` |  | **required** |  |  |
+| `accidental` | boolean (optional) |  | — | `Person.accidental_death` | Whether the death was an accident: some public pension rules treat a short marriage differently after one. Unset: it was not. |
 
 ## RefinanceEvent
 

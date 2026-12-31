@@ -1633,10 +1633,12 @@ class _Extractor:
 
     def dated_death(self, person) -> "tuple[int, int] | None":
         """The year and month of a ``die`` event still to come in a model that has been stepped, None for a death in
-        the birth month of ``death_age``."""
-        if not self.stepped or person.death_month is None or person.mortality_mode.value != "fixed_age":
+        the birth month of ``death_age``, which needs none unless it is an accident."""
+        if not self.stepped or person.mortality_mode.value != "fixed_age":
             return None
-        return person.get_year_at_age(person.death_age), person.death_month
+        if person.death_month is None and not person.accidental_death:
+            return None
+        return person.get_year_at_age(person.death_age), person.death_month or person.birth_month
 
     def events(self) -> list:
         from ..debt.bridge import DatedBridgeLine
@@ -1668,7 +1670,9 @@ class _Extractor:
         events += [record["event"] for record in self.build_time if record["event"].person not in gone]
         for person in self.people():
             if (when := self.dated_death(person)) is not None:
-                events.append(s.DieEvent(action="die", person=self.pid(person), at=s.At(year=when[0], month=when[1])))
+                at = s.At(year=when[0], month=when[1])
+                accidental = True if person.accidental_death else None
+                events.append(s.DieEvent(action="die", person=self.pid(person), at=at, accidental=accidental))
         return _sorted(events)
 
 

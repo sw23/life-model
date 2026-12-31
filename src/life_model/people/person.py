@@ -312,6 +312,9 @@ class Person(LifeModelAgent):
         #: The month (1-12) a fixed-age death falls in, in the year the person reaches :attr:`death_age` (None: the
         #: birth month). A dated ``die`` event sets it.
         self.death_month: int | None = None
+        #: Whether that death is an accident, and once the person has died, whether it was (:meth:`die`): some public pension
+        #: rules treat a short marriage differently then. A dated ``die`` event sets it.
+        self.accidental_death = False
         self.is_deceased = False
         # The absolute month (``LifeModel.month_index``) of death; ages stop advancing then.
         self._death_month_index: int | None = None
@@ -1844,7 +1847,7 @@ class Person(LifeModelAgent):
             else:
                 due = (self.model.year, self.model.month) >= (self.get_year_at_age(self.death_age), self.death_month)
             if due:
-                self.die()
+                self.die(accidental=self.accidental_death)
         elif self.mortality_mode == MortalityMode.STOCHASTIC and self.model.random.random() <= monthly_hazard(
             self.annual_mortality_chance()
         ):
@@ -1891,8 +1894,9 @@ class Person(LifeModelAgent):
                 )
                 self._retirement_age_event_logged = True
 
-    def die(self):
-        """Orchestrate the person's death for the current year.
+    def die(self, *, accidental: bool = False):
+        """Orchestrate the person's death for the current year. ``accidental``: it was an accident
+        (:attr:`accidental_death`); one drawn from a mortality table never is.
 
         Executes, in order: stop earned income, pay out life-insurance death benefits, settle
         annuities by payout type, transfer the estate to the inheritor (spouse first), apply
@@ -1930,6 +1934,7 @@ class Person(LifeModelAgent):
         if self.is_deceased:
             return
         self.is_deceased = True
+        self.accidental_death = accidental
         self._death_month_index = self.model.month_index
         self.model.event_log.add(Event(EventKind.DIED, person=self, message=f"{self.name} died at age {self.age}"))
 

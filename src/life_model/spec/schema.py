@@ -4447,7 +4447,15 @@ class DieEvent(EventBase):
     """Death in the event's month, before that year's birthday or after it; without a month, in the person's birth
     month. Until then the person does not die (it replaces their ``mortality``)."""
 
+    _OMIT_WHEN_NONE = ("accidental",)
+
     action: Literal["die"]
+    accidental: bool | None = spec_field(
+        None,
+        description="Whether the death was an accident: some public pension rules treat a short marriage differently after "
+        "one. Unset: it was not.",
+        core="Person.accidental_death",
+    )
 
 
 # ``Event``, the union of every event discriminated by ``action``, and ``EVENT_ACTIONS`` are assembled from
