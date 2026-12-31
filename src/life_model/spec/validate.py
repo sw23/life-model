@@ -2422,6 +2422,11 @@ class _SpecChecker:
                     "allocation_ignored",
                 )
 
+    def _works_for_an_employer(self, p: s.Person) -> bool:
+        """Whether the person has a job with an employer, now or by a later ``change_job`` event."""
+        later = (e for e in self.spec.events if isinstance(e, s.ChangeJobEvent) and e.person == p.id)
+        return bool(p.wage_jobs) or any(event.new_job is not None for event in later)
+
     def _person_accounts(self, p: s.Person) -> dict:
         accounts = {a.id: a for a in p.accounts if a.id is not None}
         for event in self.spec.events:
@@ -2465,7 +2470,7 @@ class _SpecChecker:
                 self.error(f"{ppath}.bucket", "bucket is for 401k plans.")
             if plan.source == "payroll" and kind not in ("401k", "hsa"):
                 self.error(f"{ppath}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
-            if plan.source == "payroll" and kind == "hsa" and not p.wage_jobs:
+            if plan.source == "payroll" and kind == "hsa" and not self._works_for_an_employer(p):
                 self.error(f"{ppath}.source", f"{p.name} has no W-2 job to deduct the HSA contribution from.")
             rules_kind = find_kind(kind)
             if plan.max_out and (rules_kind is None or not has_room(rules_kind)):
@@ -3197,11 +3202,11 @@ class _SpecChecker:
                         self.error(f"{path}.source", "401k contributions come from payroll (source: payroll).")
                     if source == "payroll" and kind not in ("401k", "hsa"):
                         self.error(f"{path}.source", "payroll contributions go to a 401k or an HSA; use source: bank.")
-                    if source == "payroll" and kind == "hsa" and not self.spec.person(event.person).wage_jobs:
+                    person = self.spec.person(event.person)
+                    if source == "payroll" and kind == "hsa" and not self._works_for_an_employer(person):
                         self.error(
                             f"{path}.source",
-                            f"{self.spec.person(event.person).name} has no W-2 job to deduct the HSA contribution "
-                            "from.",
+                            f"{person.name} has no W-2 job to deduct the HSA contribution from.",
                         )
             if isinstance(event, s.RecurringExpenseEvent):
                 last: int | None = self.end

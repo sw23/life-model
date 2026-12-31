@@ -138,6 +138,8 @@ class _Extractor:
         self.spec_built = household is not None
         self.person_ids: dict[int, str] = {}
         self.item_ids: dict[int, str] = {}
+        #: The spec ids of the jobs written.
+        self.written_jobs: set[str] = set()
 
     # --- the fragments' extractors ---
 
@@ -695,6 +697,7 @@ class _Extractor:
                 **window(plan),
             )
             for plan in person.contribution_plans
+            if self.is_paid(person, plan)
         ]
         plans += [
             s.ContributionPlan(account=cast(str, self.item_id(account)), profit_pct=percent)
@@ -711,6 +714,20 @@ class _Extractor:
                 end_year=policy.end_year,
             )
         return out
+
+    def is_paid(self, person, plan) -> bool:
+        """Whether a contribution plan still has something to pay it: one from payroll needs the job that offers the plan,
+        or for another account a job with an employer, now or to come."""
+        if plan.source != "payroll":
+            return True
+        jobs = [job for job in person.jobs if not job.retired]
+        if plan.elects:
+            return plan.account.job in jobs
+        pid = self.pid(person)
+        return any(not job.self_employed for job in jobs) or any(
+            isinstance(event, s.ChangeJobEvent) and event.person == pid and event.new_job is not None
+            for event in self.pending_sources()
+        )
 
     # --- jobs ---
 
@@ -752,6 +769,7 @@ class _Extractor:
                     **self.fragment_fields("job", person, item=job, job_ids=ids),
                 )
             )
+        self.written_jobs.update(ids.values())
         return _sorted(jobs) + self.fragment_items("work", person, job_ids=ids), ids
 
     @staticmethod
@@ -837,8 +855,7 @@ class _Extractor:
         from ..account.cash_reserve import CashReserve
 
         out: list = []
-        banks = person.bank_accounts
-        for index, bank in enumerate(banks):
+        for bank in person.bank_accounts:
             out.append(
                 s.BankAccount(
                     kind="bank",
@@ -850,14 +867,12 @@ class _Extractor:
                     compounding=None
                     if bank.compound_rate == self.base.accounts.bank.compound_rate
                     else cast(Any, {v: k for k, v in COMPOUNDING_PERIODS.items()}.get(bank.compound_rate)),
-                    primary=getattr(bank, "spec_primary", False)
-                    if self.spec_built
-                    else (index == 0 and len(banks) > 1),
                     reserve=bank.reserve,
                     joint=getattr(bank, "joint_owner", None) is not None,
                     **self.situs(bank),
                 )
             )
+        self.mark_first_bank(person, out)
         for account in self.model.agents_by_type.get(CashReserve, ()):
             if account.owner is person and account.balance > 0:
                 out.append(
@@ -948,6 +963,15 @@ class _Extractor:
             formula = pension.benefit_multiplier is not None
             history = dict(pension.salary_history) or None
             final_salary = pension.final_salary
+            years, accrues = pension.years_of_service, pension.accrues_service
+            sponsor = pension.sponsoring_job()
+            if accrues and sponsor is not None and sponsor.retired:
+                # The service ended with the job, which is not written. That of this year is still to be credited.
+                accrues = False
+                if sponsor.last_paid_year == self.start:
+                    years += 1
+                    history = {**(history or {}), self.start: sponsor.salary.base} if formula else history
+                    final_salary = pension.final_salary_with(history, sponsor.salary.base) if formula else final_salary
             # The reductions are fixed when payments start: one that pays is written with what it pays, unless service
             # still changes the formula's benefit.
             job = pension.sponsoring_job() if pension.accrues_service else None
@@ -978,13 +1002,11 @@ class _Extractor:
                     start_age=start_age,
                     cola_pct=pension.cola_percent,
                     survivor_pct=pension.survivor_percent,
-                    years_of_service=_none_if(pension.years_of_service, pension.vesting_years),
+                    years_of_service=_none_if(years, pension.vesting_years),
                     benefit_multiplier_pct=None if fixed else pension.benefit_multiplier,
                     final_salary_annual=final_salary,
-                    job=self.item_ids.get(id(pension.job)) or getattr(pension.job, "spec_id", None)
-                    if pension.job is not None
-                    else None,
-                    accrues_service=pension.accrues_service,
+                    job=job_ids.get(pension.job.unique_id) if pension.job is not None else None,
+                    accrues_service=accrues,
                     salary_history_annual=history,
                     final_average_years=None if fixed else pension.final_average_years,
                     normal_retirement_age=pension.normal_retirement_age,
@@ -1030,6 +1052,22 @@ class _Extractor:
                 )
             )
         return out
+
+    def mark_first_bank(self, person, written: list) -> None:
+        """Mark the first of the bank accounts ``written`` as ``primary``, the one the income goes to, when it was marked so
+        in the source spec or when the builder would put another one first. A joint account that was not is left alone: as
+        the primary one it would take the spouse's income too."""
+        banks = person.bank_accounts
+        if not banks:
+            return
+        marked = [getattr(bank, "spec_primary", False) for bank in banks]
+        if self.spec_built:
+            moved = any(marked) or _sorted(written)[0] is not written[0]
+            first = marked[0] or (moved and banks[0].joint_owner is None)
+        else:
+            first = len(banks) > 1
+        if first:
+            written[0].primary = True
 
     def annuities(self, person) -> list[s.Annuity]:
         """The person's annuities in force. One annuitized in the run is written as already paying (``in_payout``, or
@@ -1626,6 +1664,9 @@ class _Extractor:
         renters = {e.rental.id: e.person for e in pending if isinstance(e, s.StartRentalEvent)}
         for person in self.people():
             renters.update((self.item_id(rental), self.pid(person)) for rental in person.apartments)
+        started = {e.new_job.id for e in pending if isinstance(e, s.ChangeJobEvent) and e.new_job is not None}
+        jobs = self.written_jobs | started
+        ended: list[s.Event] = []
         events: list[s.Event] = []
         for source in pending:
             if isinstance(source, s.Marriage):
@@ -1634,6 +1675,11 @@ class _Extractor:
                 if source.rental not in renters:
                     continue  # one that has ended has no end to come
                 source = source.model_copy(update={"person": renters[source.rental]})
+            if isinstance(source, s.ChangeJobEvent) and source.job is not None and source.job not in jobs:
+                if source.new_job is None:
+                    ended.append(source)  # the job it was to change has ended
+                    continue
+                source = source.model_copy(update={"job": None, "salary_annual": None, "stop": False, "severance": 0.0})
             if isinstance(source, s.BridgeEvent) and (line := lines.get(source.bridge)) is not None:
                 if line.home.sold or line.person.is_deceased:
                     continue
@@ -1648,7 +1694,7 @@ class _Extractor:
         for person in self.people():
             if (when := self.dated_death(person)) is not None:
                 events.append(s.DieEvent(action="die", person=self.pid(person), at=s.At(year=when[0], month=when[1])))
-        return _sorted(events)
+        return _sorted(_without(events, ended) if ended else events)
 
 
 _DEFAULT_FIXED_NAMES = {"cd": "CD", "treasury": "Treasury", "i_bond": "I bond", "bond_fund": "Bond fund"}

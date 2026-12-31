@@ -449,6 +449,11 @@ class Job(LifeModelAgent):
         """The paychecks booked so far this year (an empty paycheck before the year's first)."""
         return self._ytd if self._ytd_year == self.model.year else Payroll()
 
+    @property
+    def last_paid_year(self) -> int | None:
+        """The last year in which the job paid (None before its first paycheck)."""
+        return self._booked_year
+
     def pay_this_year(self) -> "Payroll":
         """:attr:`year_to_date` plus this month's paycheck when it is not booked yet (a job still paying)."""
         ytd = self.year_to_date

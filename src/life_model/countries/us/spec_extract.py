@@ -17,7 +17,8 @@
 * ``public_pensions``: the Social Security entry;
 * ``person``: the standing Roth conversion (``roth_conversion``);
 * ``marriage``: the date of a marriage, which Social Security and the HSA limit go by;
-* ``household``: the ``estimated_payments`` entries.
+* ``household``: the ``estimated_payments`` entries;
+* ``events``: the changes to what goes into a 401(k) whose job has ended, which do nothing.
 """
 
 from dataclasses import asdict
@@ -194,6 +195,20 @@ def match_tiers(account: Any) -> Any:
     return None if tiers is None else [s.MatchTier(match_pct=rate, up_to_pay_pct=width) for rate, width in tiers]
 
 
+def elections_and_match(account: Any) -> dict[str, Any]:
+    """The part of a 401(k) that comes from the job offering it: the deferral elections, what counts as plan pay, and the
+    employer match with its vesting."""
+    return {
+        "pretax_contrib_pct": account.pretax_contrib_percent,
+        "roth_contrib_pct": account.roth_contrib_percent,
+        "after_tax_contrib_pct": account.after_tax_contrib_percent,
+        "in_plan_roth_conversion": account.in_plan_roth_conversion,
+        "match_tiers": match_tiers(account),
+        "bonus_is_plan_pay": account.bonus_is_plan_pay,
+        "match_vesting_years": account.match_vesting_years,
+    }
+
+
 def accounts(context: Any) -> list:
     """The person's U.S. accounts: 401(k)s, traditional and Roth IRAs, HSAs, inherited pre-tax accounts and 529
     plans (an HSA's and a 529's limits and employer contribution omitted at the U.S. config's defaults)."""
@@ -204,27 +219,22 @@ def accounts(context: Any) -> list:
     growth, invest, situs, item_id = context.growth, context.invest, context.situs, context.item_id
     out: list = []
     for account in person.all_retirement_accounts:
-        job = account.job
+        job = None if account.job is None else job_ids.get(account.job.unique_id)
+        offered = {} if job is None else elections_and_match(account)  # a job that has ended pays nothing in
         out.append(
             s.Job401k(
                 kind="401k",
                 id=item_id(account),
-                job=job_ids.get(job.unique_id) if job is not None else None,
+                job=job,
                 pretax_balance=account.pretax_balance,
                 roth_balance=account.roth_balance,
-                pretax_contrib_pct=account.pretax_contrib_percent,
-                roth_contrib_pct=account.roth_contrib_percent,
                 growth_pct=growth(account._growth_rate_override),
-                match_tiers=match_tiers(account),
-                bonus_is_plan_pay=account.bonus_is_plan_pay,
-                match_vesting_years=account.match_vesting_years,
                 after_tax_balance=account.after_tax_balance or None,
                 after_tax_basis=None
                 if abs(account.after_tax_basis - account.after_tax_balance) < 0.005
                 else account.after_tax_basis,
-                after_tax_contrib_pct=account.after_tax_contrib_percent,
-                in_plan_roth_conversion=account.in_plan_roth_conversion,
                 roth_basis=account.roth_basis,
+                **offered,
                 **invest(account),
                 **situs(account),
             )
@@ -390,6 +400,20 @@ def marriage_fields(context: Any) -> dict[str, Any]:
     return {"year": years[0]} if years else {}
 
 
+def spent_events(context: Any) -> list:
+    """The events to come that change or stop the contributions to a 401(k) without a job: nothing pays into one."""
+    from ...spec import schema as s
+
+    without_job = {
+        account.id
+        for person in context.household.people
+        for account in person.accounts
+        if isinstance(account, s.Job401k) and account.job is None and account.id is not None
+    }
+    changes = (s.ChangeContributionEvent, s.StopContributionEvent)
+    return [event for event in context.household.events if isinstance(event, changes) and event.account in without_job]
+
+
 #: The U.S. extractors by extraction stage (``SpecFragment.extractors``).
 EXTRACTORS = {
     "meta": meta_fields,
@@ -403,6 +427,7 @@ EXTRACTORS = {
     "person": person_fields,
     "marriage": marriage_fields,
     "household": household_fields,
+    "events": spent_events,
 }
 
 
