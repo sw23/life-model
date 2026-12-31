@@ -124,10 +124,10 @@ class DonorAdvisedFund(Investment):
         """Contribute to DAF from person's bank account (creates tax deduction)
 
         Args:
-            amount: Amount to contribute
+            amount: Amount to contribute, in the donor's currency
 
         Returns:
-            Amount actually contributed
+            Amount actually contributed, in the donor's currency
         """
         # Withdraw from person's bank account
         # Note: deduct_from_bank_accounts returns amount that COULD NOT be deducted
@@ -138,16 +138,18 @@ class DonorAdvisedFund(Investment):
 
         if amount_withdrawn > 0:
             # The deduction keys off cash actually leaving the person's accounts.
-            self.balance += amount_withdrawn
+            model, currency = cast(LifeModel, self.person.model), self.person.currency
+            arriving = amount_withdrawn
+            if self.currency != currency:
+                arriving = model.fx.convert(amount_withdrawn, currency, self.currency)
+            self.balance += arriving
             self.stat_contributions_this_year += amount_withdrawn
-            currency = self.person.currency
             self.contributions_by_currency[currency] = (
                 self.contributions_by_currency.get(currency, 0.0) + amount_withdrawn
             )
             self.stat_total_contributions += amount_withdrawn
-            model = cast(LifeModel, self.person.model)
-            event = f"{self.person.name} contributed {model.format_money(amount_withdrawn)} to {self.fund_name} DAF"
-            model.event_log.add(Event(event))
+            money = model.format_money(self.person.in_reporting(amount_withdrawn, currency))
+            model.event_log.add(Event(f"{self.person.name} contributed {money} to {self.fund_name} DAF"))
 
         return amount_withdrawn
 
@@ -171,7 +173,10 @@ class DonorAdvisedFund(Investment):
         # Log distribution event
         model = cast(LifeModel, self.person.model)
         model.event_log.add(
-            Event(f"{self.fund_name} DAF distributed {model.format_money(actual_distribution)} to charity")
+            Event(
+                f"{self.fund_name} DAF distributed "
+                f"{model.format_money(self.person.in_reporting(actual_distribution, self.currency))} to charity"
+            )
         )
 
         return actual_distribution
