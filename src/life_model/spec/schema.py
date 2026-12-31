@@ -152,6 +152,9 @@ NonNegativeMoney = Annotated[float, Field(ge=0)]
 Age = Annotated[int, Field(ge=0, le=119)]
 #: A (possibly fractional) age such as a retirement age of 59.5.
 AgeFloat = Annotated[float, Field(ge=0, le=119)]
+#: The longest term, in years and in months, that a loan, a contract or a record of the past can have.
+MAX_YEARS = 100
+MAX_MONTHS = 12 * MAX_YEARS
 #: A calendar year.
 Year = Annotated[int, Field(ge=1900, le=2200)]
 #: A spec identifier (referenced by other entries).
@@ -466,7 +469,7 @@ class Relative(SpecModel):
     """A time relative to another event."""
 
     after: Identifier = spec_field(description="Id of the anchor event.")
-    years: int = spec_field(0, description="Years after the anchor event (may be 0).", unit="years", ge=0)
+    years: int = spec_field(0, description="Years after the anchor event (may be 0).", unit="years", ge=0, le=300)
 
 
 class At(SpecModel):
@@ -832,6 +835,7 @@ class StockPlan(SpecModel):
         unit="years",
         core="StockPlan.refresher_start_year",
         ge=0,
+        le=MAX_YEARS,
     )
     refresher_growth_pct: Percent = spec_field(
         0.0,
@@ -1180,6 +1184,7 @@ class FixedIncomeAccount(SpecModel):
         0,
         description="CD penalty in months of interest.",
         ge=0,
+        le=MAX_MONTHS,
         core="FixedIncomeHolding.early_withdrawal_penalty_months",
     )
     reserve: bool = spec_field(
@@ -1370,6 +1375,7 @@ class Job401k(SpecModel):
         unit="years",
         core="Job401kAccount.match_vesting_years",
         ge=0,
+        le=MAX_YEARS,
     )
     after_tax_balance: NonNegativeMoney | None = spec_field(
         None,
@@ -1634,8 +1640,9 @@ class InheritedPretaxAccount(SpecModel):
         unit="years",
         core="InheritedPretaxAccount.years",
         ge=1,
+        le=MAX_YEARS,
     )
-    first_year: int | None = spec_field(
+    first_year: Year | None = spec_field(
         None, description=_FIRST_YEAR_DESC, unit="year", core="InheritedPretaxAccount.first_year"
     )
     basis: NonNegativeMoney | None = spec_field(
@@ -1680,8 +1687,9 @@ class InheritedRothAccount(SpecModel):
         unit="years",
         core="InheritedRothAccount.years",
         ge=1,
+        le=MAX_YEARS,
     )
-    first_year: int | None = spec_field(
+    first_year: Year | None = spec_field(
         None, description=_FIRST_YEAR_DESC, unit="year", core="InheritedRothAccount.first_year"
     )
     growth_pct: GrowthPct = spec_field(
@@ -1710,7 +1718,7 @@ class Pension(SpecModel):
     id: Identifier | None = _id_field("account")
     company: str = spec_field(description="Plan sponsor.", core="Pension.company")
     vesting_years: int = spec_field(
-        description="Years of service to vest.", unit="years", core="Pension.vesting_years", ge=0
+        description="Years of service to vest.", unit="years", core="Pension.vesting_years", ge=0, le=MAX_YEARS
     )
     benefit_annual: NonNegativeMoney = spec_field(
         0.0,
@@ -1746,6 +1754,7 @@ class Pension(SpecModel):
         unit="years",
         core="Pension.years_of_service",
         ge=0,
+        le=MAX_YEARS,
     )
     benefit_multiplier_pct: NonNegativePercent | None = spec_field(
         None,
@@ -1782,6 +1791,7 @@ class Pension(SpecModel):
         unit="years",
         core="Pension.final_average_years",
         ge=1,
+        le=MAX_YEARS,
     )
     normal_retirement_age: AgeFloat | None = spec_field(
         None, description="The plan's normal retirement age.", unit="age", core="Pension.normal_retirement_age"
@@ -1907,9 +1917,15 @@ class Annuity(SpecModel):
         unit="years",
         core="Annuity.period_certain_years",
         ge=0,
+        le=MAX_YEARS,
     )
     surrender_charge_years: int | None = spec_field(
-        None, description="Years surrender charges apply.", unit="years", core="Annuity.surrender_charge_years", ge=0
+        None,
+        description="Years surrender charges apply.",
+        unit="years",
+        core="Annuity.surrender_charge_years",
+        ge=0,
+        le=MAX_YEARS,
     )
     surrender_charge_pct: NonNegativePercent | None = spec_field(
         None,
@@ -1962,6 +1978,7 @@ class Annuity(SpecModel):
         unit="months",
         core="Annuity.remaining_period_certain_payments",
         ge=0,
+        le=MAX_MONTHS,
     )
     annuitant_deceased: bool = spec_field(
         False,
@@ -2157,9 +2174,15 @@ class _LoanTerms(SpecModel):
         unit="years",
         core="Loan.length_years",
         ge=0,
+        le=MAX_YEARS,
     )
     term_months: int | None = spec_field(
-        None, description="Original term in months (66, 75, 360, ...).", unit="months", core="Loan.term_months", ge=0
+        None,
+        description="Original term in months (66, 75, 360, ...).",
+        unit="months",
+        core="Loan.term_months",
+        ge=0,
+        le=MAX_MONTHS,
     )
     payment_monthly: NonNegativeMoney | None = spec_field(
         None,
@@ -2175,6 +2198,7 @@ class _LoanTerms(SpecModel):
         description="Payments made before the start (instead of origination).",
         core="Loan.payments_made",
         ge=0,
+        le=MAX_MONTHS,
     )
     remaining_months: int | None = spec_field(
         None,
@@ -2182,6 +2206,7 @@ class _LoanTerms(SpecModel):
         unit="months",
         core="Loan.remaining_months",
         ge=0,
+        le=MAX_MONTHS,
     )
     extra_principal_monthly: NonNegativeMoney = spec_field(
         0.0,
@@ -2258,6 +2283,7 @@ class StudentLoan(_LoanTerms):
         description="Forgiveness-qualifying payments already made under an income-driven plan.",
         core="StudentLoan.qualifying_payments",
         ge=0,
+        le=MAX_MONTHS,
     )
 
 
@@ -2471,8 +2497,10 @@ class OriginalSchedule(SpecModel):
         description="Annual rate on a monthly compounding basis.", unit="percent", fraction_up_to=0.25
     )
     payment_monthly: NonNegativeMoney = spec_field(description="Scheduled principal and interest.", unit="money/month")
-    term_months: int = spec_field(description="Full term.", unit="month", ge=0)
-    payments_made: int = spec_field(description="Payments made across all renewal terms.", unit="month", ge=0)
+    term_months: int = spec_field(description="Full term.", unit="month", ge=0, le=MAX_MONTHS)
+    payments_made: int = spec_field(
+        description="Payments made across all renewal terms.", unit="month", ge=0, le=MAX_MONTHS
+    )
     origination: YearMonth | None = spec_field(None, description="Month the loan was taken out, when known.")
 
 
@@ -2837,7 +2865,12 @@ class LifeInsurance(SpecModel):
         description="Monthly premium.", unit="money/month", core="LifeInsurance.monthly_premium"
     )
     term_years: int | None = spec_field(
-        None, description="Term length (term policies).", unit="years", core="LifeInsurance.term_years", ge=1
+        None,
+        description="Term length (term policies).",
+        unit="years",
+        core="LifeInsurance.term_years",
+        ge=1,
+        le=MAX_YEARS,
     )
     premium_schedule: Literal["level", "age_banded", "yearly_increase"] = spec_field(
         "level",
@@ -3024,6 +3057,7 @@ class DisabilityInsurance(InsurancePolicy):
         unit="months",
         core="DisabilityCoverage.elimination_months",
         ge=0,
+        le=MAX_MONTHS,
     )
     benefit_end_age: AgeFloat | None = spec_field(
         None,
@@ -3053,6 +3087,7 @@ class LongTermCareInsurance(InsurancePolicy):
         unit="months",
         core="LongTermCareCoverage.elimination_months",
         ge=0,
+        le=MAX_MONTHS,
     )
     benefit_growth_pct: NonNegativePercent = spec_field(
         0.0,
@@ -3283,7 +3318,7 @@ class Donation(SpecModel):
         core="Donation.qualified_charity",
     )
     frequency_years: int = spec_field(
-        1, description="Give every N years.", unit="years", core="Donation.frequency_years", ge=1
+        1, description="Give every N years.", unit="years", core="Donation.frequency_years", ge=1, le=MAX_YEARS
     )
     start_year: Year | None = spec_field(
         None, description="First year (defaults to start).", unit="year", core="Donation.start_year"
@@ -3704,7 +3739,10 @@ class PriorResidence(SpecModel):
 
     country: str = spec_field(description="ISO 3166-1 alpha-2 country code (uppercase).")
     years: float = spec_field(
-        description="Years lived there after age 18 and before the first simulated month.", unit="years", ge=0
+        description="Years lived there after age 18 and before the first simulated month.",
+        unit="years",
+        ge=0,
+        le=MAX_YEARS,
     )
 
 
@@ -4058,7 +4096,7 @@ class HomeCashFunding(SpecModel):
     rate_compounding: MortgageRateCompounding = spec_field(
         "monthly", description="Compounding of the quoted rate (semiannual quotes convert to the monthly equivalent)."
     )
-    term_years: int = spec_field(description="Mortgage amortization in years.", unit="years", ge=1)
+    term_years: int = spec_field(description="Mortgage amortization in years.", unit="years", ge=1, le=MAX_YEARS)
     cash_pct: Annotated[float, Field(ge=0, le=100)] = spec_field(
         100.0,
         description="Percent of the bank cash left after the closing costs, cash_floor and the year's unpaid tax to put "
@@ -4350,8 +4388,8 @@ class RefinanceEvent(EventBase):
         description="Compounding of a mortgage's new quoted rate. Semiannual quotes are converted to the monthly "
         "equivalent. Car and student loans use monthly.",
     )
-    term_years: int | None = spec_field(None, description="New term in years.", unit="years", ge=1)
-    term_months: int | None = spec_field(None, description="New term in months.", unit="months", ge=1)
+    term_years: int | None = spec_field(None, description="New term in years.", unit="years", ge=1, le=MAX_YEARS)
+    term_months: int | None = spec_field(None, description="New term in months.", unit="months", ge=1, le=MAX_MONTHS)
     costs: NonNegativeMoney = spec_field(0.0, description="Closing costs.", unit="money")
     finance_costs: bool = spec_field(False, description="Roll the costs into the new loan (else paid in cash).")
     cash_out: NonNegativeMoney = spec_field(0.0, description="Cash taken out above the balance.", unit="money")
@@ -4402,6 +4440,7 @@ class MortgageRenewalEvent(EventBase):
         description="Number of new monthly payments. By default, keep the scheduled number of payments remaining.",
         unit="months",
         ge=1,
+        le=MAX_MONTHS,
     )
     prepayment_privilege: MortgagePrepaymentPrivilege | Literal["uncapped"] | None = spec_field(
         None,
@@ -4672,7 +4711,10 @@ class HouseholdSpec(SpecModel):
         if value is not None:
             from ..people.payment_unit import validate_withdrawal_floors
 
-            return validate_withdrawal_floors(value) or None
+            try:
+                return validate_withdrawal_floors(value) or None
+            except TypeError as error:  # (Pydantic makes an error of the field of a ValueError only)
+                raise ValueError(str(error)) from None
         return value
 
     def person(self, person_id: str) -> Person:

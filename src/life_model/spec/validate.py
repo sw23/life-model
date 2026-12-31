@@ -2863,7 +2863,7 @@ class _SpecChecker:
         with them; amounts are written in ``currency`` (the mortgage's)."""
         from datetime import date
 
-        from ..debt.terms import mortgage_rate_on_monthly_basis
+        from ..debt.terms import amortizing_payment, mortgage_rate_on_monthly_basis
 
         if m.prepayment_privilege is not None:
             from .builder import prepayment_privilege
@@ -2881,7 +2881,7 @@ class _SpecChecker:
             return terms  # statement inputs: resolved (and checked) above
         rate_pct = mortgage_rate_on_monthly_basis(m.rate_pct, m.rate_compounding)
         # A new loan: its payment is the amortized one, unless the statement's includes escrow.
-        payment = _amortized_payment(m.original_amount, rate_pct, m.term_years)
+        payment = amortizing_payment(m.original_amount, rate_pct, m.term_years * 12)
         payment_off = m.payment_monthly is not None and payment > 0 and abs(m.payment_monthly - payment) / payment
         if m.escrow_monthly is None and payment_off and payment_off > MORTGAGE_PAYMENT_TOLERANCE:
             self.warn(
@@ -3718,25 +3718,13 @@ def _opening_targets(person: s.Person) -> list[tuple[str, str]]:
     return [(path, target) for path, target in found if target is not None]
 
 
-def _amortized_payment(principal: float, rate_pct: float, years: int) -> float:
-    n = years * 12
-    i = rate_pct / 1200
-    if n <= 0:
-        return principal
-    if i == 0:
-        return principal / n
-    return principal * i * (1 + i) ** n / ((1 + i) ** n - 1)
-
-
 def _remaining_balance(principal: float, rate_pct: float, years: int, payments_made: int) -> float:
-    n = years * 12
-    i = rate_pct / 1200
-    if payments_made >= n:
+    """What ``payments_made`` payments leave of a new loan of ``years``."""
+    from ..debt.terms import amortizing_payment, scheduled_balance
+
+    if payments_made >= years * 12:
         return 0.0
-    if i == 0:
-        return principal * (1 - payments_made / n)
-    payment = _amortized_payment(principal, rate_pct, years)
-    return principal * (1 + i) ** payments_made - payment * ((1 + i) ** payments_made - 1) / i
+    return scheduled_balance(principal, rate_pct, amortizing_payment(principal, rate_pct, years * 12), payments_made)
 
 
 # --- Model validation ----------------------------------------------------------------------------

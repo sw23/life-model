@@ -152,6 +152,7 @@ def models() -> CASpecModels:
             "lived in Canada since the claim.",
             unit="years",
             ge=0,
+            le=s.MAX_YEARS,
         )
 
     class PensionSplitElection(s.ElectionBase):
