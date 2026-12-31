@@ -78,6 +78,23 @@ class TestWithoutCompensation(unittest.TestCase):
                         self.model.run()
                     self.assertEqual(self.found(), found)
 
+    def test_converted_to_a_roth_ira_that_is_empty_now(self):
+        """The net income of the Roth contributions, returned first, takes a little of what the converted 200 earned (Treas. Reg.
+        §1.408-11(a) spreads what the IRA earned over every dollar in it), so that not all of the 200 can come back."""
+        self.start()
+        self.roth = RothIRA(self.alex, growth_pct=6)
+        for month in range(1, 7):
+            self.at(month, lambda: self.roth.contribute(700))
+        self.at(1, lambda: self.new.contribute(200))
+        self.at(2, lambda: convert_to_roth(self.alex, 200, source=self.new, target=self.roth))
+        self.model.run()
+        self.assertAlmostEqual(self.roth.balance, 0, places=2)
+        returned = [
+            e.amount for e in self.model.ledger.entries if "traditional IRA contribution returned" in (e.cause or "")
+        ]
+        self.assertTrue(190 < sum(returned) < 199.5, returned)
+        self.assertEqual(self.found(), [])
+
     def test_in_two_iras_after_a_death(self):
         """The spouse who has the two IRAs now empties one of them for the bills."""
         self.start()

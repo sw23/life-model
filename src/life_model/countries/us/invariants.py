@@ -146,6 +146,12 @@ def _kept(ctx: YearContext, accounts: "list[tuple[Any, float]]", returned: "dict
     moved = {entry.seq: entry for entry in ctx.entries if entry.kind == FlowKind.TRANSFER.value}
     after = {entry.seq: entry for entry in conversions_after_contributions(ctx.entries, set(holders))}
     converted = 0.0
+    agents = ctx.agents_by_label()
+
+    def holder_of(label: "str | None") -> "str | None":
+        """The label of the account that has the money of the one with ``label`` now."""
+        agent = agents.get(label)
+        return label if getattr(agent, "passed_to", None) is None else account_label(money_of(agent))
 
     def contributed(entries: "list[Any]", most: float) -> float:
         """At most ``most`` of the contributions that ``entries`` moved out of the empty IRAs, which are counted once."""
@@ -167,12 +173,14 @@ def _kept(ctx: YearContext, accounts: "list[tuple[Any, float]]", returned: "dict
         total = sum(entry.amount for entry in came)
         if gave_back:
             in_money -= returned_from_it - contributed(came, returned_from_it)
-            converted += contributed(came, max(0.0, min(total - returned_from_it, conversion.lot.amount)))
+            # An empty Roth IRA has given back what there was.
+            there = sum(lines.get(roth, 0.0) for roth in {holder_of(entry.to_account) for entry in came})
+            converted += contributed(came, max(0.0, min(total - returned_from_it, conversion.lot.amount, there)))
         else:
             converted += contributed(came, min(total, conversion.lot.amount + returned_from_it))
     if not gave_back:
         # Those of a year whose notes are gone, all of which could have been given back, and no withdrawals.
-        roths = {label for label, agent in ctx.agents_by_label().items() if hasattr(agent, "conversions")}
+        roths = {label for label, agent in agents.items() if hasattr(agent, "conversions")}
         converted += contributed([entry for entry in after.values() if entry.to_account in roths], math.inf)
     return min(kept, max(0.0, in_money) + converted)
 
