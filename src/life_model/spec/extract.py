@@ -1230,7 +1230,10 @@ class _Extractor:
                     early_withdrawal_penalty_months=holding.early_withdrawal_penalty_months,
                     reserve=holding.reserve,
                     accrued_interest=holding.accrued_interest,
-                    cost_basis=None if abs(holding.cost_basis - holding.balance) < 0.005 else holding.cost_basis,
+                    cost_basis=None
+                    if abs(holding.cost_basis - holding.balance) < 0.005
+                    or (self.stepped and holding.kind in ("cd", "treasury"))  # (nothing reads theirs)
+                    else holding.cost_basis,
                     **self.situs(holding),
                 )
             )

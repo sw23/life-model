@@ -37,6 +37,20 @@ class TestTheScenarioAndTheAcceptedWarnings(SavedHouseholdCase):
                 codes = {found.code for found in validate_spec(copy)}
                 self.assertFalse(codes & {"default_rent_growth", "unmatched_accepted_warning"}, codes)
 
+    def test_no_warning_of_a_field_that_a_save_writes(self):
+        """A certificate of deposit has no cost basis to give, whatever interest it has earned."""
+        kinds = [
+            {"instrument": "cd", "maturity": "2029-06"},
+            {"instrument": "treasury", "maturity": "2029-06"},
+            {"instrument": "i_bond", "purchased": "2024-05"},
+            {"instrument": "bond_fund"},
+        ]
+        holdings = [{"kind": "fixed_income", "face": 20_000, "rate_pct": 4, **one} for one in kinds]
+        spec = household(person("John", "1980-03", [bank(50_000), *holdings], jobs=[job(90_000)]), end=2030)
+        for month, copy in self.assert_goes_on(spec, 5, 18).items():
+            with self.subTest(saved_after=month):
+                self.assertNotIn("unused_field", [found.code for found in validate_spec(copy)])
+
 
 if __name__ == "__main__":
     unittest.main()
