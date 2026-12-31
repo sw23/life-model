@@ -1995,13 +1995,13 @@ What an employer in Canada has paid a person this year and withheld for CPP and 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `employer` | string |  | **required** |  | The employer (jobs[].company). |
-| `wages` | map[integer → number] | CAD | **required** |  | The pay that contributions are figured on, by month. |
+| `wages` | map[integer → number] (optional) | CAD | — |  | The pay that contributions are figured on, by month. Unset: that of the person's jobs there (jobs[].year_to_date); needed for a job that has ended. |
 | `cpp` | number (optional) | CAD | — |  | CPP contributions withheld. |
-| `cpp_wages` | number (optional) | CAD | — |  | The pay they are the rate of: above the exemption, up to the maximum. |
+| `cpp_wages` | number (optional) | CAD | — |  | The pay they are the rate of: above the exemption, up to the maximum. Unset: what was withheld, over the year's rate. |
 | `cpp2` | number (optional) | CAD | — |  | CPP2 contributions withheld. |
-| `cpp2_wages` | number (optional) | CAD | — |  | The pay above the first maximum that they are the rate of. |
+| `cpp2_wages` | number (optional) | CAD | — |  | The pay above the first maximum that they are the rate of. Unset: what was withheld, over the year's rate. |
 | `ei` | number (optional) | CAD | — |  | EI premiums withheld. |
-| `ei_wages` | number (optional) | CAD | — |  | The pay they are the rate of, up to the maximum. |
+| `ei_wages` | number (optional) | CAD | — |  | The pay they are the rate of, up to the maximum. Unset: what was withheld, over the year's rate. |
 
 ## CanadaGain
 

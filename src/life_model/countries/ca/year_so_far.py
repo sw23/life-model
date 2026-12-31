@@ -22,6 +22,7 @@ from dataclasses import MISSING, dataclass, fields
 from typing import Any
 
 from ...account.rules import contributed_to_room, kind_for, room_state
+from ...debt.lien import same_amounts
 from ...tax.income import IncomeType
 from ...tax_system import ScheduledPayment, TaxResult
 from ...work.employer_pay import EmployerPay, EmployerPayment
@@ -106,10 +107,17 @@ def _paid(extract: Any, payments: CAPayments) -> dict[str, Any]:
         employers.setdefault(id(one.employer), []).append(one)
     pay = []
     for by_month, withheld in zip(payments.wages(model, model.year), employers.values(), strict=True):
-        slip: dict[str, Any] = {"employer": withheld[0].job.company, "wages": by_month}
+        company = withheld[0].job.company
+        slip: dict[str, Any] = {"employer": company}
+        if not same_amounts(by_month, _wages_of_jobs(extract.person, company)):
+            slip["wages"] = by_month
         for name, item in _CONTRIBUTIONS.items():
-            slip[name] = sum(one.amount for one in withheld if one.name == item) or None
-            slip[f"{name}_wages"] = sum(one.wages for one in withheld if one.name == item) or None
+            amount, wages = (
+                sum(getattr(one, of) for one in withheld if one.name == item) for of in ("amount", "wages")
+            )
+            slip[name] = amount or None
+            if abs(wages - amount / _contribution_rate(extract.person, name)) > HALF_CENT:
+                slip[f"{name}_wages"] = wages
         pay.append(slip)
     ids = {one.unique_id: extract.item_id(one) for one in extract.person.pensions}
     lump_sums = {ids[payer]: amount for payer, amount in payments.lump_sums.items() if ids.get(payer) is not None}
@@ -119,6 +127,29 @@ def _paid(extract: Any, payments: CAPayments) -> dict[str, Any]:
         "pay": pay,
         "lump_sums": lump_sums,
     }
+
+
+def _wages_of_jobs(person: Any, company: str) -> dict[int, float]:
+    """The payroll wages of the year so far of the jobs that the person has at ``company``, by month in CAD, as their income
+    has them."""
+    jobs = [job for job in person.jobs if job.company == company and not job.self_employed and not job.retired]
+    found: dict[int, float] = {}
+    for entry in person.income.entries:
+        if entry.fica_wages and any(entry.origin is job for job in jobs):
+            wages = entry.fica_wages * _rate(person.model, entry.origin.currency, entry.month)
+            found[entry.month] = found.get(entry.month, 0.0) + wages
+    return found
+
+
+def _contribution_rate(person: Any, name: str) -> float:
+    """What one dollar of the wages that a contribution (``cpp``, ``cpp2`` or ``ei``) is figured on costs an employee."""
+    law = year_law(person, person.model.year).payroll
+    rates = {
+        "cpp": law.cpp_base_rate_pct + law.cpp_first_additional_rate_pct,
+        "cpp2": law.cpp2_rate_pct,
+        "ei": law.ei_employee_rate_pct,
+    }
+    return rates[name] / 100
 
 
 def _plans(profile: CAProfile, year: int) -> dict[str, Any]:
@@ -428,12 +459,14 @@ def _resume_pay(person: Any, payments: CAPayments, slip: Any) -> None:
     for paid in employer.payments:
         month = first + paid.period
         known[month] = known.get(month, 0.0) + paid.payroll_wages * _rate(model, paid.job.currency, month)
-    for month, wages in sorted(slip.wages.items()):
+    for month, wages in sorted((slip.wages or {}).items()):
         missing = wages - known.get(month, 0.0)
         if missing > HALF_CENT:
             employer.add(EmployerPayment(job, month - first, 0.0, 0.0, missing / _rate(model, job.currency, month)))
     for name, item in _CONTRIBUTIONS.items():
-        amount, wages = getattr(slip, name) or 0.0, getattr(slip, f"{name}_wages") or 0.0
+        amount, wages = getattr(slip, name) or 0.0, getattr(slip, f"{name}_wages")
+        if wages is None:
+            wages = amount / _contribution_rate(person, name) if amount else 0.0
         if amount or wages:
             payments.contributions[item] = payments.contributions.get(item, 0.0) + amount
             payments.contribution_wages[item] = payments.contribution_wages.get(item, 0.0) + wages

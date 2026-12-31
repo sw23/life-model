@@ -55,7 +55,9 @@ class TestTheYearsReturn(SavedHouseholdCase):
         saved = self.assert_goes_on(in_canada(pat, robin, married=True, end=2029), 1, 6, 11, 18)
         block = saved[6].people[0].year_to_date.canada
         self.assertEqual([slip.employer for slip in block.pay], ["Example Analytics"])
-        self.assertEqual(sorted(block.pay[0].wages), [1, 2, 3, 4, 5, 6])
+        # The pay by month is the job's, and what each contribution is the rate of follows from it.
+        self.assertIsNone(block.pay[0].wages)
+        self.assertEqual([block.pay[0].cpp_wages, block.pay[0].ei_wages], [None, None])
         self.assertIsNone(block.fhsa_contributed)  # as the account has it
         rrsp = next(one for one in saved[6].people[0].accounts if one.kind == "rrsp")
         self.assertAlmostEqual(rrsp.year_to_date.contributed, 3_000)
@@ -333,8 +335,7 @@ class TestAHouseholdDescribedInJuly(unittest.TestCase):
             account["year_to_date"] = {"contributed": 3_000}
         person_["jobs"][0]["year_to_date"] = {"gross_pay": 36_000}
         # 5.95% of 36,000 less half of 3,500; 1.63% of 36,000 (the rates of 2026, canada.ca).
-        slip = {"employer": "Example Analytics", "wages": {month: 6_000 for month in range(1, 7)}}
-        slip |= {"cpp": 2_037.88, "cpp_wages": 34_250, "ei": 586.80, "ei_wages": 36_000}
+        slip = {"employer": "Example Analytics", "cpp": 2_037.88, "ei": 586.80}
         person_["year_to_date"] = {"canada": {"income_tax_withheld": 4_000, "pay": [slip]}}
         lines = []
         for spec in (january, july):
@@ -347,6 +348,18 @@ class TestAHouseholdDescribedInJuly(unittest.TestCase):
         self.assertEqual([lines[0]["T1:20800"], lines[0]["T1:20805"]], [6_000, 6_000])
         for line, amount in lines[0].items():
             self.assertAlmostEqual(lines[1][line], amount, places=0, msg=line)
+
+    def test_the_pay_of_a_job_that_has_ended_is_given(self):
+        """Nothing else says what an employer paid that the person does not work for any more."""
+        slip = {"employer": "Bargain Ben", "cpp": 1_000}
+        pat = resident("Pat", "1988-06", year_to_date={"canada": {"pay": [slip]}})
+        spec = in_canada(pat, end=2027)
+        spec["meta"]["start"] = "2026-07"
+        spec["people"][0]["age"] = 38
+        for wages, expected in ((None, ["pay_without_wages"]), ({1: 20_000}, [])):
+            slip["wages"] = wages
+            found = validate_spec(HouseholdSpec.model_validate(spec))
+            self.assertEqual([f.code for f in found if f.level == "error"], expected)
 
     def test_a_return_for_instalments_alone_is_allowed(self):
         filed = returned("pat", 2025, 80_000) | {"net_tax_owing": 12_000}

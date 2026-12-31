@@ -399,6 +399,7 @@ def check_spec(spec, config) -> list:
     findings += _cpp_findings(spec, config)
     findings += _oas_findings(spec, config)
     findings += _us_person_findings(spec)
+    findings += _pay_findings(spec)
     for code, uses in needed_features(spec, config).items():
         found = feature(code)
         if found.status == DONE:
@@ -433,6 +434,28 @@ def check_spec(spec, config) -> list:
                 )
             )
     return findings + references
+
+
+def _pay_findings(spec) -> Iterator:
+    """What an employer has paid this year is on a job there, or on the slip itself."""
+    from ...spec.validate import ERROR, Finding
+
+    late = enumerate(spec.relationships.final_returns or ())
+    people = [(f"people[{i}]", person) for i, person in enumerate(spec.people)]
+    people += [(f"relationships.final_returns[{i}].person", final.person) for i, final in late]
+    for path, person in people:
+        block = getattr(person.year_to_date, "canada", None)
+        stubs = {job.company for _, job in person.wage_jobs if getattr(job.year_to_date, "gross_pay", None)}
+        for k, slip in enumerate((None if block is None else block.pay) or ()):
+            if slip.wages is None and slip.employer not in stubs:
+                yield Finding(
+                    ERROR,
+                    f"{path}.year_to_date.canada.pay[{k}].wages",
+                    f"{person.name} has no job at {slip.employer} with a year_to_date that says what it paid this year.",
+                    "give the pay by month here for a job that has ended; for one the person has, jobs[].year_to_date.gross_pay, "
+                    "with the employer spelled as jobs[].company.",
+                    "pay_without_wages",
+                )
 
 
 def _us_person_findings(spec) -> Iterator:

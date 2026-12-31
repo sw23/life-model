@@ -512,23 +512,32 @@ def models() -> CASpecModels:
         """What an employer in Canada has paid a person this year and withheld for CPP and EI, in CAD (the year-to-date column
         of the last pay stub)."""
 
-        _OMIT_WHEN_NONE = ("cpp", "cpp_wages", "cpp2", "cpp2_wages", "ei", "ei_wages")
+        _OMIT_WHEN_NONE = ("wages", "cpp", "cpp_wages", "cpp2", "cpp2_wages", "ei", "ei_wages")
 
         employer: str = s.spec_field(description="The employer (jobs[].company).")
-        wages: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] = s.spec_field(
-            description="The pay that contributions are figured on, by month.", unit="money"
+        wages: dict[Annotated[int, Field(ge=1, le=12)], s.NonNegativeMoney] | None = s.spec_field(
+            None,
+            description="The pay that contributions are figured on, by month. Unset: that of the person's jobs there "
+            "(jobs[].year_to_date); needed for a job that has ended.",
+            unit="money",
         )
         cpp: s.NonNegativeMoney | None = s.spec_field(None, description="CPP contributions withheld.", unit="money")
         cpp_wages: s.NonNegativeMoney | None = s.spec_field(
-            None, description="The pay they are the rate of: above the exemption, up to the maximum.", unit="money"
+            None,
+            description="The pay they are the rate of: above the exemption, up to the maximum. Unset: what was withheld, over the year's rate.",
+            unit="money",
         )
         cpp2: s.NonNegativeMoney | None = s.spec_field(None, description="CPP2 contributions withheld.", unit="money")
         cpp2_wages: s.NonNegativeMoney | None = s.spec_field(
-            None, description="The pay above the first maximum that they are the rate of.", unit="money"
+            None,
+            description="The pay above the first maximum that they are the rate of. Unset: what was withheld, over the year's rate.",
+            unit="money",
         )
         ei: s.NonNegativeMoney | None = s.spec_field(None, description="EI premiums withheld.", unit="money")
         ei_wages: s.NonNegativeMoney | None = s.spec_field(
-            None, description="The pay they are the rate of, up to the maximum.", unit="money"
+            None,
+            description="The pay they are the rate of, up to the maximum. Unset: what was withheld, over the year's rate.",
+            unit="money",
         )
 
     class CanadaGain(s.SpecModel):
