@@ -21,7 +21,7 @@ this module for the U.S. return and owns the federal filing-status keys a pack's
 :func:`life_model.countries.us.income_rules.state_exempt_interest`.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -39,7 +39,7 @@ from ..regions import status_keys as _us_status_keys
 
 if TYPE_CHECKING:
     from ....config.financial_config import FinancialConfig
-    from ..config import StateFilerAge, StateTaxPack
+    from ..config import StateFilerAge, StateRetirementExclusion, StateTaxPack
     from .federal import FilingStatus
 
 
@@ -178,6 +178,20 @@ class StateMember:
     #: The age by then with a birthday on January 1 counted for the year before (None: ``age``), for the packs with
     #: ``age_attained_day_before_birthday``.
     attained_age: int | None = None
+    #: Born on a January 1, for the rules with ``january_1_as_year_before``.
+    born_january_1: bool = False
+
+
+@dataclass(frozen=True)
+class StateSpouse:
+    """The spouse of a separate return, for a state that measures a limit on the income of both."""
+
+    #: Their age and birth; the other figures are not filled in.
+    member: StateMember
+    #: Their federal AGI without the taxable Social Security in it.
+    income: float
+    #: The code of the state they file in.
+    state: str
 
 
 @dataclass(frozen=True)
@@ -191,6 +205,9 @@ class StateHousehold:
     members: tuple[StateMember, ...] = ()
     #: The return's federal deduction for seniors (IRC 151(d)(5)(C)).
     federal_senior_deduction: float = 0.0
+    #: On a separate return, a function that figures the spouse (None without one). Only a rule with
+    #: ``separate_spouses_share`` calls it.
+    separate_spouse: "Callable[[], StateSpouse | None] | None" = None
 
     @property
     def federal_deductions(self) -> dict[str, float]:
@@ -309,11 +326,36 @@ def _is_eligible(pack: "StateTaxPack", rule: "StateFilerAge", member: StateMembe
     age = _age(pack, member)
     if age < rule.min_age or (rule.max_age is not None and age > rule.max_age):
         return False
-    if member.birth_year is None:
+    born = member.birth_year
+    if born is None:
         return True
-    return (rule.born_from is None or member.birth_year >= rule.born_from) and (
-        rule.born_through is None or member.birth_year <= rule.born_through
+    if rule.january_1_as_year_before and member.born_january_1:
+        born -= 1
+    return (rule.born_from is None or born >= rule.born_from) and (
+        rule.born_through is None or born <= rule.born_through
     )
+
+
+def _phased_out(
+    pack: "StateTaxPack",
+    rule: "StateRetirementExclusion",
+    household: StateHousehold,
+    filing_status: "FilingStatus",
+    state: str,
+    excluded: float,
+    limit_income: float,
+) -> float:
+    """What the phase-out of ``rule`` leaves of the ``excluded`` amount on a return in ``state``."""
+    start = _status_value(pack, rule.phaseout_start, filing_status)
+    if start is None:
+        return excluded
+    spouses = 1
+    if rule.separate_spouses_share and household.separate_spouse is not None:
+        spouse = household.separate_spouse()
+        if spouse is not None:
+            limit_income += spouse.income
+            spouses += spouse.state == state and _is_eligible(pack, rule, spouse.member)
+    return max(0.0, spouses * excluded - max(0.0, limit_income - start)) / spouses
 
 
 def _share_by_income(rows: "list[list[float]]", income: float) -> float:
@@ -327,11 +369,12 @@ def _retirement_exclusion(
     pack: "StateTaxPack",
     household: StateHousehold,
     filing_status: "FilingStatus",
+    state: str,
     base: float,
     totals_by_type: "Mapping[IncomeType, float]",
 ) -> float:
-    """The pack's partial retirement exclusion (or age deduction) for the return; ``base`` is the state's income
-    before it."""
+    """The pack's partial retirement exclusion (or age deduction) for the return in ``state``; ``base`` is the state's
+    income before it."""
     rules = pack.retirement_exclusion
     if rules is None or not household.members:
         return 0.0
@@ -339,7 +382,6 @@ def _retirement_exclusion(
         rules = [rules]
     limit_income = _limit_income(pack, household, base, totals_by_type)
     total = 0.0
-    phaseouts = []
     for rule in rules:
         if rule.income_limit is not None and limit_income > rule.income_limit:
             continue
@@ -370,12 +412,7 @@ def _retirement_exclusion(
                 if m not in eligible
             )
             excluded += min(unused, max(0.0, base - others - excluded))
-        if rule.phaseout_start is not None:
-            start = _status_value(pack, rule.phaseout_start, filing_status)
-            if start is not None:
-                phaseouts.append(max(0.0, limit_income - start))
-        total += excluded
-    total = max(0.0, total - sum(phaseouts))
+        total += _phased_out(pack, rule, household, filing_status, state, excluded, limit_income)
     return min(max(base, 0.0), total)
 
 
@@ -555,7 +592,7 @@ def state_income_tax_detail(
     )
     limit_income = _limit_income(pack, household, base, totals_by_type)
     exemptions = _exemptions(pack, household, filing_status, limit_income)
-    excluded = _retirement_exclusion(pack, household, filing_status, base, totals_by_type)
+    excluded = _retirement_exclusion(pack, household, filing_status, resolved, base, totals_by_type)
     base -= excluded
     base -= _senior_deduction(pack, household, filing_status, base, totals_by_type, excluded, exemptions)
     if pack.federal_senior_deduction:

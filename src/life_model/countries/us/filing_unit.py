@@ -47,6 +47,7 @@ from .income_rules import (
     ledger_preferential_income,
     ledger_retirement_income,
     ledger_social_security_benefits,
+    ledger_taxable_social_security,
     net_investment_income,
     set_net_operating_loss,
     set_taxable_social_security,
@@ -79,7 +80,7 @@ from .tax.household import (
 from .tax.net_operating_loss import net_operating_loss_deduction
 from .tax.return_record import TaxReturn, build_tax_return
 from .tax.self_employment import self_employment_tax
-from .tax.state import StateHousehold, StateMember, StateTaxDetail
+from .tax.state import StateHousehold, StateMember, StateSpouse, StateTaxDetail
 from .tax.tax import TaxesDue, compute_taxes
 
 if TYPE_CHECKING:
@@ -629,7 +630,39 @@ class USFilingUnit:
             federal_deductions=deductions,
             payroll_tax=payroll_tax,
             attained_age=attained_age(member, year),
+            born_january_1=member.birth_month == 1 and member.birth_day == 1,
         )
+
+    def _separate_state_spouse(self) -> "StateSpouse | None":
+        """The spouse of a separate return (one who died this year included), for a state that measures a limit on the
+        income of both: what their own return showed when it is settled already, else their income so far, with the
+        deductions for half the self-employment tax and student loan interest."""
+        member = self.members[0]
+        spouse = member.spouse or getattr(member, "deceased_spouse_this_year", None)
+        if self.filing_status != FilingStatus.MARRIED_FILING_SEPARATELY or len(self.members) != 1 or spouse is None:
+            return None
+        year = member.model.year
+        other = USFilingUnit([spouse], FilingStatus.MARRIED_FILING_SEPARATELY)
+        filed = us_profile(spouse).tax_returns.get(year)
+        if filed is not None:
+            income = (filed.agi - filed.social_security_taxable) * self.year_over_months
+        else:
+            full_year: AbstractContextManager[None] = nullcontext()
+            if self.looks_ahead:
+                full_year = other._projected_year()
+            elif self.year_over_months != 1:
+                full_year = other._full_year_income(settled=True)
+            with preserved_income(other.members), other.capital_losses_netted(), full_year:
+                if not self.looks_ahead and self.year_over_months == 1:
+                    post_projected_deductions(other)
+                income = other.agi() - ledger_taxable_social_security(spouse.income)
+        born = StateMember(
+            age_at_year_end(spouse, year),
+            birth_year=getattr(spouse, "birth_year", None),
+            attained_age=attained_age(spouse, year),
+            born_january_1=spouse.birth_month == 1 and spouse.birth_day == 1,
+        )
+        return StateSpouse(born, income, self.config.tax.state.resolve_state_code(other.state))
 
     def losses_against_the_other_spouse(self) -> "dict[int, dict[int | None, float]]":
         """What each member's net capital loss of the year takes off the other member's net gain on the return, by the
@@ -733,6 +766,7 @@ class USFilingUnit:
                 for m, business in zip(self.members, se_profits(self), strict=True)
             ),
             federal_senior_deduction=senior_deduction(self.members, self.filing_status, agi, year, self.config),
+            separate_spouse=self._separate_state_spouse,
         )
         return regions.state_tax_detail(
             self,

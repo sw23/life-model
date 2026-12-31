@@ -695,12 +695,14 @@ class StateStandardDeductionConfig(StrictModel):
 
 class StateFilerAge(StrictModel):
     """Whom a state's rule for older filers covers: ``min_age`` to ``max_age`` by the end of the year (or a death in it),
-    born in ``born_from`` - ``born_through``."""
+    born in ``born_from`` - ``born_through``. ``january_1_as_year_before``: a birth on January 1 counts for the year before,
+    for a limit that the law sets on that day (Virginia: born on or before January 1, 1939)."""
 
     min_age: int = Field(default=0, ge=0)
     max_age: int | None = None
     born_from: int | None = None
     born_through: int | None = None
+    january_1_as_year_before: bool = False
 
 
 class StateRetirementExclusion(StateFilerAge):
@@ -710,8 +712,10 @@ class StateRetirementExclusion(StateFilerAge):
     Per person who is ``min_age`` (to ``max_age``) by the end of the year and born in ``born_from`` -
     ``born_through``: up to ``amount`` (or ``amount_by_status``) of that person's retirement income. With
     ``per_return`` the amount is a cap for the whole return. The income each of these limits reads is the pack's
-    ``income_limits_on``. ``income_limit``: no exclusion over it. ``phaseout_start``: the total is reduced a dollar
-    per dollar over the status's amount (Virginia's age deduction). ``share_by_income``: per status,
+    ``income_limits_on``. ``income_limit``: no exclusion over it. ``phaseout_start``: what the rule excludes is
+    reduced a dollar per dollar over the status's amount (Virginia's age deduction). ``separate_spouses_share``: on a
+    separate return the reduction goes by the income of both spouses, off what the rule excludes for the two of them when
+    both file in the state, and each takes half of the rest (Virginia). ``share_by_income``: per status,
     ``[[income_max, share], ...]``, the share of the retirement income excluded (0 over the last row; New Jersey).
 
     ``older_filer``: the older filer's age and birth year decide for the return, and both spouses' retirement income
@@ -725,6 +729,7 @@ class StateRetirementExclusion(StateFilerAge):
     per_return: bool = False
     income_limit: float | None = None
     phaseout_start: dict[str, float] | None = None
+    separate_spouses_share: bool = False
     applies_to: Literal["retirement", "any"] = "retirement"
     older_filer: bool = False
     share_by_income: dict[str, list[list[float]]] | None = None

@@ -327,6 +327,11 @@ first, also when that spouse died in the year.
 and phase-outs read: `federal_agi` (the default), `federal_agi_less_social_security`,
 without the taxable benefits in it (Virginia's age deduction), or `state_income`, the state's
 own total, without Social Security and Treasury interest (New Jersey, Ohio).
+With `separate_spouses_share: true` on a `retirement_exclusion` with a `phaseout_start`, a couple's separate
+returns are limited on the income of both and each takes half of what the two are left with (Virginia; the
+return figured first counts the spouse's income before their December withdrawals). `born_from` / `born_through` say
+whom a rule covers; with `january_1_as_year_before: true` a birth on January 1 counts for the year before (Virginia: no
+income limit for those born on or before January 1, 1939).
 
 **Part-year residents.** Income entries carry the month they were booked in;
 each month's income belongs to the head's state that month (wages by the
