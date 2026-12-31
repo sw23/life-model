@@ -165,6 +165,20 @@ class TestTheJointAccountIsDivided(unittest.TestCase):
             self.assertEqual(other, found[0])
         self.assertEqual(found[0]["alex_ira"], 7000)
 
+    def test_cash_that_neither_needs_covers_the_tax(self):
+        """Sam's own 50,000 is more than the year's tax, so the joint account can go into Alex's plan whole."""
+        plans = {"alex": [("alex_taxable", 20000)], "sam": [("sam_taxable", 500)]}
+        for marriage in ORDERS:
+            data = _couple(
+                2000,
+                plans=plans,
+                marriage=marriage,
+                accounts={"sam": [_bank("own", 50000)]},
+                wages={"alex": 30000, "sam": 90000},
+            )
+            data["people"][0]["accounts"][-1]["primary"] = True  # (which has the pay of both: 10,000)
+            self.assertEqual(_balances(_built(data)), {"own": 49500, "alex_taxable": 12000, "sam_taxable": 500})
+
     def test_a_saved_household_goes_on_the_same(self):
         for marriage in ORDERS:
             built = _built(_couple(7000, plans=BOTH, marriage=marriage))
