@@ -4453,7 +4453,8 @@ class DieEvent(EventBase):
     accidental: bool | None = spec_field(
         None,
         description="Whether the death was an accident: some public pension rules treat a short marriage differently after "
-        "one. Unset: it was not.",
+        "one, and set conditions on it (the U.S.: the death came within three months of the injury, and at the wedding the "
+        "person could be expected to live nine months). Unset: it was not.",
         core="Person.accidental_death",
     )
 

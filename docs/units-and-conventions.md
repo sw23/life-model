@@ -166,7 +166,8 @@ Defaults differ between the spec and the core: the spec's spending `growth_pct` 
   benefit does not wait for that claim: it starts the month after the death, or at 60 (`survivor_claim_age` puts it
   off), if the spouse who died had a `social_security` entry; the survivor needs none. The couple must have been married
   for nine months, unless they have a child (`children[].other_parent` says so for one born before the wedding) or the
-  death was an accident (`accidental: true` on the `die` event).
+  death was an accident (`accidental: true` on the `die` event; in the U.S. set it only for a death within three months
+  of the injury, of somebody who could be expected at the wedding to live nine months).
 - Years are inclusive: a run covers `start_year` (from `meta.start`'s month, default January)
   through `end_year`'s December, `end_year - start_year + 1` reporting years. Output rows describe
   the year's flows and its year-end balances.
