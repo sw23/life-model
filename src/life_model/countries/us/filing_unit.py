@@ -95,7 +95,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from ...people.person import Person
-    from .tax.payments import Form2210
+    from .tax.payments import EstimatedPayments, Form2210
 
 __all__ = ["USFilingUnit", "status_alone", "tax_for_estimates", "unmarried_status", "us_filing_units"]
 
@@ -1478,6 +1478,14 @@ class USFilingUnit:
         first = self._first_installment()
         return max(0.0, (index + 1 - first) / (4 - first) * (required - withheld) - paid)
 
+    def estimated_payers(self) -> "list[tuple[Person, EstimatedPayments]]":
+        """The living members who have an estimated tax policy, with it, in the order in which their installments are figured:
+        those with fixed quarters first, since a policy that goes by the return's tax pays what the others leave of it; then
+        by name, whoever heads the return."""
+        found = [(m, getattr(us_record(m), "estimated_payments", None)) for m in self.living_members]
+        payers = [(m, policy) for m, policy in found if policy is not None]
+        return sorted(payers, key=lambda payer: (payer[1].quarterly is None, payer[0].name, payer[0].age))
+
     def _first_installment(self) -> int:
         """The first of the year's installments (0-3) due in the months simulated: 0 but in a part-year first year."""
         from .tax.payments import first_installment
@@ -1793,10 +1801,7 @@ class USFilingUnit:
         year = self.members[0].model.year
         installments: list[tuple[Person, float]] = []
         estimated_q4 = 0.0
-        for member in self.living_members:
-            policy = getattr(us_record(member), "estimated_payments", None)
-            if policy is None:
-                continue
+        for member, policy in self.estimated_payers():
             if policy.quarterly is not None:
                 q4 = float(policy.quarterly[3])
             else:
