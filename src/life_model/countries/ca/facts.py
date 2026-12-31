@@ -84,8 +84,8 @@ def year_law(member: Any, year: int) -> CATaxYear:
 
 
 def _given(member: Any, year: int) -> float:
-    """The gifts to charities ``member`` made this year, in CAD (a gift of shares at its value at the rate of its month, in
-    which the donation records it in the donor's currency)."""
+    """The gifts to charities ``member`` made this year, in CAD at the rate of the year's first month, which gifts are made in (the
+    donation has a gift of shares at its value then, in the donor's currency)."""
     model = member.model
     if year != model.year:
         return 0.0
@@ -93,7 +93,8 @@ def _given(member: Any, year: int) -> float:
     for donation in member.donations:
         given = donation.get_tax_deduction_amount() + donation.get_property_deduction_amount()
         if given:
-            total += model.fx.convert(given, donation.cash_currency or member.currency, "CAD")
+            when = (year, model.first_month_of_year)
+            total += model.fx.convert(given, donation.cash_currency or member.currency, "CAD", when=when)
     return total
 
 

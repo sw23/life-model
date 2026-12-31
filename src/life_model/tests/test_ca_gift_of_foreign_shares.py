@@ -14,6 +14,7 @@ import unittest
 import yaml
 
 from ..api import build
+from ..countries.ca.facts import _given
 from .test_ca_payroll import employee
 
 
@@ -59,6 +60,17 @@ class TestTheValueOfAGift(unittest.TestCase):
         claimed, given = self.claimed({"2026-12": 1.6}, kind="cash")
         self.assertAlmostEqual(claimed, given, places=2)
         self.assertAlmostEqual(given, 10000, places=2)
+
+    def test_a_donor_with_another_currency(self):
+        """Gifts are made in the first month of the year, whatever the donor's own currency is: USD 10,000 at 1.40, when December comes too."""
+        for kind in ("cash", "stock"):
+            with self.subTest(kind=kind):
+                model = build(yaml.safe_dump(giver({"2026-12": 1.6}, kind=kind)), seed=1)
+                pat = model.household.people["pat"]
+                pat.currency = "USD"
+                for _ in range(11):
+                    model.step()
+                    self.assertAlmostEqual(_given(pat, 2026), 14000, places=2)
 
 
 if __name__ == "__main__":
