@@ -39,6 +39,8 @@ export const FORM_FIXES: Record<string, string> = {
   ira_without_compensation: "Save in a brokerage account instead, or set what the IRA saves each year to nothing.",
   fraction_percent: "Enter 4.5 for 4.5%, not 0.045. If {value}% is right, leave it.",
   financed_fee: "If the loan pays no such fee, change the price or the down payment under Events.",
+  financed_fee_insurance:
+    "If the loan pays no such fee, change the price or the down payment under Events. If the fee is a charge of the lender, add “upfront_insurance: 0” to the mortgage with “Edit as text”.",
   purchase_price_not_covered: "Change the price or the down payment under Events.",
   down_payment_below_minimum: "Raise the down payment under Events.",
   cpp_statement_above_maximum: "Enter only the pension at 65, a month, as their statement has it.",
@@ -83,6 +85,8 @@ export const FORM_MESSAGES: Record<string, string> = {
   fraction_percent: "A percentage, the “{field}”, is only {value}%.",
   financed_fee:
     "The mortgage and the down payment come to {more} more than the price of a home, {price}. The simulator takes that as a fee that the loan pays.",
+  financed_fee_insurance:
+    "The mortgage and the down payment come to {more} more than the price of a home, {price}. The simulator takes that as a fee that the loan pays, and for mortgage insurance, which can lower taxes.",
   earlier_returns_not_given:
     "The family benefits and credits of the first months are not paid, since the household does not have the tax returns that set them: {whose}.",
   oas_residence_not_given: "{name} has no years in Canada from before the simulation, so Old Age Security counts only those in it.",

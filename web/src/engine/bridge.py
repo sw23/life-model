@@ -79,6 +79,9 @@ def _coded(finding: dict[str, Any]) -> dict[str, Any]:
     """The finding with a code for the page to have its own text, and the ``details`` that the text names."""
     for code, pattern in _CODES.items():
         if match := re.fullmatch(pattern, finding["message"], re.DOTALL):
+            # Only its advice tells a fee at the rate of a loan program, which can lower taxes.
+            if code == "financed_fee" and "upfront_insurance: 0" in (finding["fix"] or ""):
+                code = "financed_fee_insurance"
             return {**finding, "code": code, "details": match.groupdict()}
     return finding
 

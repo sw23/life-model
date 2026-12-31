@@ -169,7 +169,7 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(finding["details"], {"year": "2150", "end": str(household["meta"]["end_year"])})
 
     def test_every_warning_of_a_run_has_a_code(self):
-        # For one more, add its code to _CODES in bridge.py and its text to FORM_MESSAGES in Findings.tsx.
+        # For one more, add its code to _CODES in bridge.py and its text to FORM_MESSAGES in findingText.ts.
         package = Path(api.__file__).parent
         warned = set()
         for path in package.rglob("*.py"):

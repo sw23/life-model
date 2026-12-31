@@ -7,6 +7,7 @@
 
 import copy
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -33,6 +34,7 @@ TYPED = [
     ("new in US: add recurring_expense", "events.0.at.year", 2010),
     ("new in US: add recurring_expense", "events.0.until", {"year": 2030}),
     ("new in US: add buy_home", "events.0.home.mortgage.original_amount", 245000),
+    ("new in US: add buy_home", "events.0.home.mortgage.original_amount", 242400),
     ("new in US: add buy_home", "events.0.home.mortgage.original_amount", 100000),
     ("new in US: Alex: add car debt", "people.0.debts.0.payment_monthly", 10),
     ("new in US: Alex: benefit from the statement", "people.0.retirement_age", 58),
@@ -80,12 +82,20 @@ class TestFindingTexts(unittest.TestCase):
             with self.subTest(name, code=finding["code"]):
                 self.assertEqual(text["path"], "", f"no advice of the page's own: {text}")
                 shown = f"{text['message']} {text['advice']}"
+                shown = re.sub("“[^”]*” to", "", shown)  # what to add with “Edit as text”
                 self.assertNotRegex(shown, r"\w_\w|\[\d|\bmeta\b|\bspec\b|\bcore\b|\bNone\b")
 
     def test_a_last_year_before_the_first_is_one_finding(self):
         findings = self.typed["new in US: unchanged, meta.end_year 2020"]
         self.assertEqual([(finding["code"], finding["path"]) for finding in findings], [("years", "meta.end_year")])
         self.assertEqual(findings[0]["details"], {"end": "2020", "start": "2026"})
+
+    def test_a_fee_that_counts_as_mortgage_insurance_says_how_to_change_that(self):
+        path = "new in US: add buy_home, events.0.home.mortgage.original_amount"
+        codes = [[f["code"] for f in self.typed[f"{path} {owed}"] if "fee" in f["code"]] for owed in (245000, 242400)]
+        self.assertEqual(codes, [["financed_fee"], ["financed_fee_insurance"]])
+        (finding,) = (f for f in self.typed[f"{path} 242400"] if "fee" in f["code"])
+        self.assertIn("upfront_insurance: 0", finding["fix"])
 
     def test_a_key_given_twice_is_refused_with_its_lines(self):
         text = "meta: {name: Test, start_year: 2026}\npeople:\n  - id: pat\n    age: 40\n    name: Pat\n    age: 50\n"
