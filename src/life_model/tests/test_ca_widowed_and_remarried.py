@@ -98,6 +98,20 @@ class TestTheLastReturn(unittest.TestCase):
         self.assertAlmostEqual(found["pat"]["T1:21400"], 4000, places=6)
         self.assertNotIn("T1:21400", found["sam"])
 
+    def test_the_care_is_claimed_once_when_one_of_the_new_couple_dies_too(self):
+        # Form T778, page 2: the expenses can be claimed "as long as the expenses were not claimed on the return of another
+        # person". Robin's return has the 4,000 paid by March, and Pat's and Sam's the other 12,000 between them.
+        children = [child("kit", 2021, 8000), child("lee", 2018, 8000)]
+        pat = person("pat", "1986-01", children=children, **job("pat", 60000))
+        robin, sam = (person(key, "1986-01", **job(key, pay)) for key, pay in (("robin", 45000), ("sam", 50000)))
+        for died in ("pat", "sam"):
+            with self.subTest(died=died):
+                spec = family(pat, robin, sam, married=6)
+                spec["events"].append({"action": "die", "person": died, "at": {"year": 2026, "month": 11}})
+                claimed = {key: found.get("T1:21400", 0.0) for key, found in lines(spec).items()}
+                self.assertAlmostEqual(claimed["robin"], 4000, places=6)
+                self.assertAlmostEqual(claimed["pat"] + claimed["sam"], 12000, places=6)
+
     def test_the_spouse_amount_when_the_new_spouse_does_not_claim_it(self):
         # Robin was paid 90,000 x 11/12 and supported Pat, who has 5,000 of income. Pat claims nobody and Sam, with
         # less, has nothing to claim: 16,452 - 5,000 on Robin's return.

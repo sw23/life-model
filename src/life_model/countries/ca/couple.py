@@ -246,8 +246,10 @@ def settle_after_remarriage(
         lasts[i] = replace(last, claims_dependants=False)
     pair = [replace(one, child_care_expenses=_left_of(one.child_care_expenses, claimed)) for one in facts]
     settled = settle_couple((pair[0], pair[1]), elections, law)
+    # When one of the couple died too, one's terms already have what the other's return leaves.
     first, second = (
-        replace(terms, child_care_left=one.child_care_expenses) for terms, one in zip(settled.terms, pair, strict=True)
+        replace(terms, child_care_left=one.child_care_expenses) if terms.child_care_left is None else terms
+        for terms, one in zip(settled.terms, pair, strict=True)
     )
     settled = CoupleReturns((first, second), settled.tax)
     for i, last in enumerate(lasts):
