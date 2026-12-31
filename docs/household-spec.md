@@ -878,7 +878,7 @@ Builds: `RegisteredAccount`.
 
 ## CanadaAccount
 
-Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it is about, and last_lived_in_own_home on any of them. A household saved during a run has them.
+Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it is about, and last_lived_in_own_home on any of them. The account is one held at the start of the run, not one an add_account event opens. A household saved during a run has them.
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|

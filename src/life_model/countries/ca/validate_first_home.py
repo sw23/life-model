@@ -6,10 +6,11 @@
 """The validator checks of the first-home plans (features ``fhsa`` and ``hbp``), which run
 among the neutral checks (the CA fragment's ``SpecFragment.check_points``: :func:`check_first_home`):
 
-* ``first_home_field_misplaced`` (an error): a field of ``accounts[].canada`` on an account it does not belong to;
+* ``first_home_field_misplaced`` (an error): a field of ``accounts[].canada`` on an account it does not belong to, or, telling of
+  the years before the run, on one opened in it;
 * ``first_home_field_repeated`` (an error): one person's history under a plan on two accounts, of which one is read;
-* ``fhsa_opened_before_plan``, ``hbp_balance_above_limit``, ``hbp_withdrawn_below_balance`` and
-  ``last_lived_in_own_home_in_the_future`` (errors): a value of those fields that cannot be;
+* ``fhsa_opened_before_plan``, ``hbp_balance_above_limit``, ``hbp_withdrawn_below_balance``,
+  ``hbp_from_spouse_above_balance`` and ``last_lived_in_own_home_in_the_future`` (errors): a value of those fields that cannot be;
 * ``fhsa_room_above_limit`` (an error): more ``opening_room``, or a larger ``carry_forward``, than the law can give an FHSA;
 * ``fhsa_history_not_given`` (an error): an FHSA with a balance that does not say when it was opened;
 * ``fhsa_contributed_above_limits`` (a warning): more ``contributed`` than the limits of the years since then allow;
@@ -228,7 +229,10 @@ class _Checks:
                     f"{person.name}'s FHSA has a balance, but not when it was opened and what went into it: the limits, the "
                     "deduction and the closing year depend on them.",
                     f"give {path}.canada.opened, contributed and undeducted, and opening_room, from the CRA's My Account "
-                    "(on the person's first fhsa account).",
+                    "(on the person's first fhsa account)."
+                    if path.startswith("people[")
+                    else "hold the account at the start of the run (people[].accounts), with canada.opened, contributed and "
+                    "undeducted, and opening_room, from the CRA's My Account.",
                     "fhsa_history_not_given",
                 )
             elif month is not None and (why := self._cannot_open(person, month)) is not None:
@@ -236,7 +240,7 @@ class _Checks:
                     ERROR,
                     path,
                     f"{person.name} cannot open an FHSA: {why}.",
-                    "remove the account, or give canada.opened when it was opened before the run.",
+                    "remove the account, or hold it at the start with canada.opened when it was opened before the run.",
                     "fhsa_cannot_open",
                 )
 
@@ -345,6 +349,13 @@ class _Checks:
                 "hbp_from_spouse.",
                 "hbp_balance_above_limit",
             )
+        if block.hbp_from_spouse > owed + HALF_CENT:
+            yield refuse(
+                "hbp_from_spouse",
+                f"{block.hbp_from_spouse:,.0f} left by a spouse is more than the {owed:,.0f} still to be repaid in all.",
+                "give the part of hbp_balance that the spouse left, at most the whole of it.",
+                "hbp_from_spouse_above_balance",
+            )
         if withdrawn is not None and withdrawn < owed - HALF_CENT:
             yield refuse(
                 "hbp_withdrawn",
@@ -374,6 +385,18 @@ class _Checks:
     def _misplaced(self, path: str, person: Any, account: Any, block: Any) -> Iterator:
         from ...spec.validate import ERROR, Finding
 
+        fields = (*_FHSA_FIELDS, *_HBP_FIELDS, "last_lived_in_own_home")
+        if path.startswith("events["):
+            if given := [name for name in fields if getattr(block, name)]:
+                yield Finding(
+                    ERROR,
+                    f"{path}.canada",
+                    f"the account is opened in the run, and its {', '.join(given)} would tell of the years before.",
+                    f"give what {person.name} had before the run on an account held at the start (people[].accounts), which "
+                    "can have a balance of 0.",
+                    "first_home_field_misplaced",
+                )
+            return
         belongs = {"fhsa": _FHSA_FIELDS, "rrsp": _HBP_FIELDS, "spousal_rrsp": _HBP_FIELDS, "rrif": _HBP_FIELDS}
         mine = belongs.get(account.kind, ()) if account.country == CA else ()
         if mine is _HBP_FIELDS and self._closed(person, block):

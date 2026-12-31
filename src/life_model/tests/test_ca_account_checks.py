@@ -123,6 +123,31 @@ class TestFirstHomeHistory(_Checks):
         spec["people"][0]["accounts"][1]["canada"]["hbp_from_spouse"] = 40000
         self.assertEqual(errors(spec), {})
 
+    def test_more_left_by_a_spouse_than_is_owed(self):
+        """The part a spouse left is not held to the limit, so it cannot be more than the whole."""
+        for left, refused in ((160000, []), (160001, ["hbp_from_spouse_above_balance"])):
+            with self.subTest(left=left):
+                spec = saver(owing(160000, 2024))
+                spec["people"][0]["accounts"][1]["canada"]["hbp_from_spouse"] = left
+                self.assertEqual(list(errors(spec)), refused)
+
+    def test_a_history_on_an_account_opened_in_the_run(self):
+        """What somebody had before the run cannot be in an account that is opened later."""
+        for of_before in (
+            account("fhsa", balance=6000, canada={"opened": 2024, "contributed": 6000}),
+            owing(5000, 2024),
+            account("tfsa", canada={"last_lived_in_own_home": 2020}),
+        ):
+            with self.subTest(of_before["kind"]):
+                opening = {"action": "add_account", "person": "pat", "at": {"year": 2027}, "account": of_before}
+                self.assertEqual(errors(saver(of_before, end=2028)), {})
+                self.refused(
+                    saver(end=2028, events=[opening]),
+                    "first_home_field_misplaced",
+                    "events[0].account.canada",
+                    next(iter(of_before["canada"])),
+                )
+
     def test_less_withdrawn_than_is_owed(self):
         spec = saver(owing(50000, 2024))
         spec["people"][0]["accounts"][1]["canada"]["hbp_withdrawn"] = 100
