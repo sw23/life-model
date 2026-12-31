@@ -62,18 +62,21 @@ __all__ = ["ACBPools", "CAPayments", "CAProfile", "CPPSpouse", "CPPStanding", "O
 @dataclass
 class _Loss:
     """A sale at a loss, while a purchase can still deny part of it: its month (counted from year 0), what of the value
-    sold is not matched with a purchase yet, the loss for each dollar of it, and the account."""
+    sold is not matched with a purchase yet, the loss for each dollar of it, the account and its owners."""
 
     month: int
     value: float
     rate: float
     account: Any
+    #: Whose loss it is, with their shares (``FinancialAccount.income_owners`` at the sale).
+    owners: list[tuple[Any, float]]
 
 
 class ACBPools(PoolBasis):
     """A person's adjusted cost base by security, in CAD (see the module docstring): a
     :class:`~life_model.cross_border.PoolBasis` pooled by security across the person's accounts. ``gains`` keeps
-    each disposition's gain by year for the return (``gains_by_source``)."""
+    each disposition's gain by year for the return (``gains_by_source``). A couple's joint account is in the pools of the
+    spouse it is titled to, and half of its gains (and of a denied loss) is in the other's ``gains``."""
 
     def __init__(self) -> None:
         super().__init__("CAD", by_security=True)
@@ -88,31 +91,30 @@ class ACBPools(PoolBasis):
         """The accounts sharing ``account``'s pool, without those that left it at the owner's death."""
         return [other for other in super()._members(account) if other is account or id(other) not in self._passed]
 
-    def record(self, change: Any) -> None:
+    def record(self, change: Any) -> float | None:
         """Keep the pool of ``change``'s account through a purchase (cost in CAD at the transaction's rate), a
         reinvested distribution, a sale (the average cost of the part sold, and the gain after the superficial-loss
         rule), a gift to a charity (no gain: listed securities) and a step-up."""
         account = change.account
         if id(account) in self._passed:
-            return  # the step-up at the death: the heir's pools have the new cost
+            return None  # the step-up at the death: the heir's pools have the new cost
         year, m = change.month
         month = year * 12 + m
         cad = _convert(account, 1.0, "CAD", change.month)
-        booked = self.gains.get((account.person.unique_id, year), [])
-        before = len(booked)
-        super().record(change)
+        gain = super().record(change)
         if change.kind == ACQUIRED:
             self._deny_earlier_losses(account, change.amount * cad, month)
-        elif change.kind == DISPOSED:
-            booked = self.gains.get((account.person.unique_id, year), [])
-            loss = -booked[-1][1] if len(booked) > before else 0.0
-            if loss > 0:
-                self._deny_loss(account, change, change.amount * cad, loss, month, cad)
+        elif change.kind == DISPOSED and gain is not None and gain < 0:
+            self._deny_loss(account, change, change.amount * cad, -gain, month, cad)
+        return gain
+
+    def _gains_of(self, person: Any) -> "dict[tuple[int, int], list[tuple[int, float, str | None]]]":
+        return person.profile("CA").acb_pools.gains if "CA" in person.profiles else self.gains
 
     def _deny_loss(self, account: Any, change: Any, sold: float, loss: float, month: int, cad: float) -> None:
         """Deny the part of a ``loss`` on ``sold`` matched by earlier purchases still held, and keep the rest open for
         purchases to come."""
-        open_loss = _Loss(month, sold, loss / sold, account)
+        open_loss = _Loss(month, sold, loss / sold, account, account.income_owners())
         for pools, key, holder in self._affiliated(account):
             if pools is self:
                 held = self._value(account, change.value_before - change.amount) * cad
@@ -147,7 +149,7 @@ class ACBPools(PoolBasis):
             return
         loss.value -= matched
         denied = matched * loss.rate
-        self._book(loss.account, ((loss.month - 1) // 12, (loss.month - 1) % 12 + 1), denied)
+        self._book(loss.account, ((loss.month - 1) // 12, (loss.month - 1) % 12 + 1), denied, loss.owners)
         buyer.pools[key][1] += denied
 
     def pass_on(self, account: Any, heir: Any, month: tuple[int, int], *, sold: bool) -> None:

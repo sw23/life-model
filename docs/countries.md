@@ -1557,7 +1557,8 @@ of both spouses:
   `residence_years_at_claim: 40`) and a pension under a social security agreement for someone short of ten years. The months before the
   run and after the claim are taken to have been lived in Canada.
 - *First-home plans.* See "Buying a first home" below for the rules by month, the dates and the simplifications.
-- *Investments.* The superficial-loss rule counts months (the month before, of and after a sale), within one year.
+- *Investments.* A couple's joint account has its dividends, its gains and any denied loss half each on the two returns, whoever
+  it is titled to and whoever paid into it. The superficial-loss rule counts months (the month before, of and after a sale), within one year.
   The part of a loss it denies is by value, what was bought over what was sold, where the CRA counts units. The two are
   the same at a steady price or within a month. After a fall in the price since the sale too little is denied, after a rise
   too much, and the other way round for a purchase in the month before the sale.
