@@ -80,8 +80,9 @@ class Estate:
     * ``currency``: the currency ``gross_value`` and ``taxable_base`` are in (the reporting currency; None: the
       currency of whoever reads them);
     * ``marital_share`` and ``deductions``: the parts of ``taxable_base``'s reduction, in ``currency``: the value
-      passing to a surviving spouse, and the unpaid final expenses and debts (a system that allows no marital
-      deduction reads :meth:`base_without_marital_share_in`);
+      passing to a surviving spouse, net of the debts it has to pay, and the unpaid final expenses and debts (a system
+      that allows no marital deduction reads :meth:`base_without_marital_share_in`). A mortgage up to its home's value
+      is in neither: ``gross_value`` has the home's equity;
     * ``insurance`` and ``insurance_to_spouse``: the life insurance in ``gross_value``, and its part in
       ``marital_share``, in ``currency`` (:meth:`without_insurance`).
     """

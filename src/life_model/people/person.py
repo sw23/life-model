@@ -2272,25 +2272,39 @@ class Person(LifeModelAgent):
         """The estate (:class:`~life_model.death.Estate`) as it stands before anything is transferred, ``inheritor`` None
         when there is nobody."""
         gross_estate = self._gross_estate_value()
-        # End-of-life costs still owed, and unpaid bills carried as debt, are debts of the estate
-        # (deductible, IRC §2053).
-        final_expenses = self._estate_value(self._unpaid_final_expenses, self)
-        marital = self._marital_share(is_spouse)
-        deductions = final_expenses + self._estate_value(self.debt, self)
-        taxable_base = max(0.0, gross_estate - marital - final_expenses - self._estate_value(self.debt, self))
-        return self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, deductions)
+        debts = self._debts_of_estate()
+        to_spouse, residue = self._marital_share(is_spouse)
+        # A surviving spouse who takes the residue takes the debts it has to pay: only its net value is sheltered (IRC
+        # §2056(b)(4)(B)), and only the debts beyond it lower what the others get.
+        beyond = max(0.0, debts - residue)
+        taxable_base = max(0.0, gross_estate - to_spouse - residue - beyond)
+        marital = to_spouse + max(0.0, residue - debts)
+        return self._estate(inheritor, is_spouse, gross_estate, taxable_base, marital, debts)
+
+    def _debts_of_estate(self) -> float:
+        """What this person's estate owes (deductible, IRC §2053(a)), in the reporting currency: end-of-life costs still
+        to be paid, unpaid bills, every debt of theirs with the interest accrued on it, and what a mortgage is above its
+        home's value (the rest is taken off the home, :meth:`_gross_estate_value`). A debt has one borrower, so all of it
+        is theirs. One discharged by the death is gone by now (:meth:`StudentLoan.discharge_at_death
+        <life_model.debt.student_loan.StudentLoan.discharge_at_death>`)."""
+        total = self._estate_value(self._unpaid_final_expenses, self) + self._estate_value(self.debt, self)
+        total += sum(self._estate_value(debt.owed, debt) for debt in self.all_debts)
+        for home in self.homes:
+            if home.mortgage is not None:
+                total += self._estate_value(max(0.0, home.mortgage.owed - home.home_value), home)
+        return total
 
     def _estate_value(self, value: float, holder) -> float:
         """``value``, held in ``holder``'s currency (an account, a home, a trust, or the person for their own debts),
         in the currency the estate is valued in: the reporting currency, at this month's rate."""
         return self.in_reporting(value, getattr(holder, "currency", None))
 
-    def _marital_share(self, is_spouse: bool) -> float:
+    def _marital_share(self, is_spouse: bool) -> tuple[float, float]:
         """Value of the estate passing to the surviving spouse (sheltered by the unlimited
-        marital deduction), in the reporting currency.
+        marital deduction), in the reporting currency: what passes by name, and the residue before debts.
 
-        Counts spousal-designated account balances, the spouse's share of revocable-trust payouts,
-        and — when the spouse is the residual inheritor — the residual estate (everything not
+        By name pass spousal-designated account balances and the spouse's share of revocable-trust payouts. When the
+        spouse is the residual inheritor, the residue is the rest of the estate (everything not
         designated away and not passing through a trust to other beneficiaries). A revocable trust
         with no surviving beneficiaries escheats to the residual estate and is counted there.
         """
@@ -2298,9 +2312,9 @@ class Person(LifeModelAgent):
 
         spouse = self.spouse if (self.spouse is not None and not self.spouse.is_deceased) else None
         if spouse is None:
-            return 0.0
+            return 0.0, 0.0
 
-        share = 0.0
+        share = residue = 0.0
         passing_outside_residual = 0.0
         for contract, value, recipient in self._left_by_contract:
             value = self._estate_value(value, contract)
@@ -2323,9 +2337,8 @@ class Person(LifeModelAgent):
                     share += balance / len(survivors)
             # else: the corpus escheats to the residual estate (counted in the residual below).
         if is_spouse:
-            residual = self._gross_estate_value() - passing_outside_residual
-            share += max(0.0, residual)
-        return share
+            residue = max(0.0, self._gross_estate_value() - passing_outside_residual)
+        return share, residue
 
     @staticmethod
     def _designated_beneficiary(account) -> Optional["Person"]:
