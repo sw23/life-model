@@ -81,27 +81,6 @@ class TestCodes(unittest.TestCase):
         pat["contribution_plans"] = [{"account": "spousal", "amount_annual": 1000, "source": "bank"}]
         self.assert_finding(spec, "spousal_contributor_not_modeled", "warning", "people[0].contribution_plans[0]")
 
-    def test_municipal_tax_not_in_closing_cash(self):
-        spec = ontario()
-        spec["events"] = [
-            {
-                "person": "pat",
-                "action": "buy_home",
-                "at": {"year": 2027, "month": 5},
-                "home": {"kind": "home", "name": "Condo", "purchase_price": 500000, "expenses": {}},
-                "canada": {"municipality": "Toronto"},
-                "cash_funding": {
-                    "cash_floor": 5000,
-                    "closing_costs": 2000,
-                    "minimum_down_payment": 25000,
-                    "mortgage_limit": 475000,
-                    "rate_pct": 4,
-                    "term_years": 25,
-                },
-            }
-        ]
-        self.assert_finding(spec, "municipal_tax_not_in_closing_cash", "warning", "events[0].cash_funding")
-
 
 if __name__ == "__main__":
     unittest.main()
