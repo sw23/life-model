@@ -80,6 +80,11 @@ following, so a household that is saved and loaded goes on without them, and not
 - the balance due or the refund of last year's return, until it is settled in April;
 - a widow(er)'s Social Security benefit on the late spouse's record, also once it is being paid: the loaded household has
   the survivor's own benefit alone;
+- the months in which the Social Security earnings test took the benefit, which raise it from full retirement age on, and
+  what the test still has to withhold: the loaded household keeps the benefit reduced for the early claim, and is paid what
+  was to be withheld;
+- the year of each Roth conversion: the loaded household can draw all converted money without the additional tax that the first
+  five years carry before age 59½;
 - when the save is in the middle of a year: the year's income, tax withheld and contributions so far. The return of that
   year counts only what comes after the load, and yearly limits, such as a 401(k)'s, start over;
 - the offering under way of an employee stock purchase plan: a new one starts, without the pay set aside since the last
@@ -90,8 +95,9 @@ following, so a household that is saved and loaded goes on without them, and not
 - for the U.S. exclusion on a home sale: when the last gain was excluded, and since when a home is the main one. The first
   home of the loaded household counts as the main one since its purchase. That the main home was sold in the last year is
   not kept either, so a home bought after the load does not take its place;
-- the growth of costs that go by the model's own tables, which start again at their start-year level: a child's costs before
-  the age of 6, medical costs by age (`medical_costs: true`), long-term care, funeral costs, and Medicare premiums and
+- a long-term care stay under way, and what has passed of a policy's elimination period: the person is healthy after loading;
+- the growth of costs that go by the model's own tables, which start again at their start-year level: those of a child who is
+  under 6 at the save, at every later age too, college included, medical costs by age (`medical_costs: true`), long-term care, funeral costs, and Medicare premiums and
   Medicaid limits after the last published year. Amounts entered in their place keep their growth;
 - how long an insurance policy other than life insurance has run: its premium stays level for the first year after loading.
   An age-banded life insurance premium is the one at issue for that year;
