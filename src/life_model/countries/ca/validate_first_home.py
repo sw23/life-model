@@ -10,7 +10,7 @@ among the neutral checks (the CA fragment's ``SpecFragment.check_points``: :func
   the years before the run, on one opened in it;
 * ``first_home_field_repeated`` (an error): one person's history under a plan on two accounts, of which one is read;
 * ``fhsa_opened_before_plan``, ``hbp_balance_above_limit``, ``hbp_withdrawn_below_balance``,
-  ``hbp_from_spouse_above_balance`` and ``last_lived_in_own_home_in_the_future`` (errors): a value of those fields that cannot be;
+  ``hbp_from_spouse_above_balance`` (errors): a value of those fields that cannot be;
 * ``fhsa_room_above_limit`` (an error): more ``opening_room``, or a larger ``carry_forward``, than the law can give an FHSA;
 * ``fhsa_history_not_given`` (an error): an FHSA with a balance that does not say when it was opened;
 * ``fhsa_contributed_above_limits`` (a warning): more ``contributed`` than the limits of the years since then allow;
@@ -155,14 +155,10 @@ class _Checks:
         """The homes in ``person``'s ``housing``, with the month each was bought in (None: not said)."""
         from ...spec import schema as s
 
-        block = self.spec.canada
-        bought = {one.home: one.month for one in (block.home_purchases or ())} if block is not None else {}
         for home in person.housing:
             if isinstance(home, s.Home):
-                since = None if home.purchase_year is None else month_number(home.purchase_year, 1)
-                if home.id in bought:
-                    since = month_number(*map(int, bought[home.id].split("-")))
-                yield home, since
+                year, _, month = str(home.purchase_year or "").partition("-")
+                yield home, month_number(int(year), int(month or 1)) if year else None
 
     def _homes_of(self, owner: str, own: bool) -> Iterator[Owned]:
         from ...spec import schema as s
@@ -180,10 +176,10 @@ class _Checks:
                 if event.action == "sell_home" and home.id is not None and event.home == home.id
             ]
             yield Owned(since, sales[0] if sales else None, own or bool(getattr(home, "joint", False)))
-        for account in self.people[owner].accounts if owner in self.people else ():
-            last = getattr(getattr(account, "canada", None), "last_lived_in_own_home", None)
-            if last is not None:
-                yield Owned(None, month_number(last, 12), own)
+        block = self.spec.canada
+        for last in (block.last_lived_in_own_home or ()) if block is not None else ():
+            if last.person == owner:
+                yield Owned(None, month_number(last.year, 12), own)
 
     def homes(self, who: str, now: int | None = None) -> list[Owned]:
         """The homes ``who`` and their spouse have in the spec, as :func:`~life_model.countries.ca.first_home.owned_homes`
@@ -351,7 +347,7 @@ class _Checks:
             return Finding(ERROR, f"{path}.canada.{name}", message, fix, code)
 
         name, most, first = person.name, self.law.hbp.withdrawal_limit, self.law.fhsa.first_opening_year
-        owed, withdrawn, lived = block.hbp_balance, block.hbp_withdrawn, block.last_lived_in_own_home
+        owed, withdrawn = block.hbp_balance, block.hbp_withdrawn
         if block.opened is not None and block.opened < first:
             yield refuse(
                 "opened",
@@ -381,13 +377,6 @@ class _Checks:
                 "give what was withdrawn in all, or leave hbp_withdrawn out when nothing was repaid early.",
                 "hbp_withdrawn_below_balance",
             )
-        if lived is not None and lived > self.checker.start:
-            yield refuse(
-                "last_lived_in_own_home",
-                f"{name} cannot have last lived in a sold home in {lived}, after the run starts.",
-                "give the last year they lived in a home sold before the run; one sold in the run is known from its event.",
-                "last_lived_in_own_home_in_the_future",
-            )
 
     def _closed(self, person: Any, block: Any) -> bool:
         """Whether the FHSAs that ``block`` tells of had to close before the run."""
@@ -403,7 +392,7 @@ class _Checks:
     def _misplaced(self, path: str, person: Any, account: Any, block: Any) -> Iterator:
         from ...spec.validate import ERROR, Finding
 
-        fields = (*_FHSA_FIELDS, *_HBP_FIELDS, "last_lived_in_own_home")
+        fields = (*_FHSA_FIELDS, *_HBP_FIELDS)
         if path.startswith("events["):
             if given := [name for name in fields if getattr(block, name)]:
                 yield Finding(

@@ -3,8 +3,8 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The Canadian spec models: the public pension entries, the tax elections, the blocks on the household, homes, jobs and
-registered accounts, and the Canadian events.
+"""The Canadian spec models: the public pension entries, the tax elections, the blocks on the household, home purchases,
+jobs and accounts, and the Canadian events.
 
 They declare the *shape* of a Canadian household's inputs. Each field and event says which feature reads it; the
 validator refuses a spec that uses a field or event whose feature is not filled in (``country_data_incomplete``).
@@ -38,9 +38,8 @@ class CASpecModels(NamedTuple):
     FhsaDeductionElection: Any
     EarlierReturn: Any
     DesignatedYears: Any
-    HomePurchaseMonth: Any
+    LastOwnHome: Any
     CanadaHousehold: Any
-    CanadaHome: Any
     CanadaHomePurchase: Any
     CanadaJob: Any
     CanadaAccount: Any
@@ -227,18 +226,17 @@ def models() -> CASpecModels:
             "read for the person."
         )
 
-    class HomePurchaseMonth(s.SpecModel):
-        """The month a home owned at the start of the run was bought (feature housing)."""
+    class LastOwnHome(s.SpecModel):
+        """When a person last lived in a home they owned that is not in the spec: one sold before the run (features fhsa, hbp and
+        federal_tax)."""
 
-        home: s.Identifier = s.spec_field(description="The id of the home, one of people[].housing.")
-        month: s.YearMonth = s.spec_field(
-            description="The month it was bought, in the home's purchase_year when that is given.", unit="YYYY-MM"
-        )
+        person: s.Identifier = s.spec_field(description="Whose home it was. Each owner of a joint one has an entry.")
+        year: s.Year = s.spec_field(description="The last year they lived in it.", unit="year")
 
     class CanadaHousehold(s.SpecModel):
         """Canadian fields of the household (canada, at the top level)."""
 
-        _OMIT_WHEN_NONE = ("designated_years", "home_purchases")
+        _OMIT_WHEN_NONE = ("designated_years", "last_lived_in_own_home")
 
         earlier_returns: list[EarlierReturn] = s.spec_field(
             default_factory=list,
@@ -251,20 +249,11 @@ def models() -> CASpecModels:
             description="The years the principal residence exemption of homes sold before the run used: no other home can "
             "have them. Unset: none.",
         )
-        home_purchases: list[HomePurchaseMonth] | None = s.spec_field(
+        last_lived_in_own_home: list[LastOwnHome] | None = s.spec_field(
             None,
-            description="The months homes were bought in, for one bought in the twelve months before the run: a home sold "
-            "within twelve months of its purchase has no exemption. Unset: January of the home's purchase_year.",
-        )
-
-    class CanadaHome(s.SpecModel):
-        """Canadian fields of a home (housing[].canada, and a buy_home event's home.canada). They describe the home; the
-        land transfer tax on a purchase reads the municipality of the event's own canada block."""
-
-        municipality: str | None = s.spec_field(
-            None,
-            description="The municipality the home is in (a record: a buy_home event's canada.municipality is what a "
-            "municipal land transfer tax reads).",
+            description="The last year each person lived in a home they owned that was sold before the run. Read by the tests of a "
+            "first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the "
+            "person's and their spouse's. Unset: none.",
         )
 
     class CanadaHomePurchase(s.SpecModel):
@@ -294,9 +283,8 @@ def models() -> CASpecModels:
     class CanadaAccount(s.SpecModel):
         """Canadian fields of a registered account (accounts[].canada): what its owner had under a plan before the run. Give
         each on one account of the person. The fhsa fields go on an fhsa account (on the rrsp or rrif it became, once the
-        FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, taken_over_birth_year on the rrif it
-        is about, and last_lived_in_own_home on any of them. The account is one held at the start of the run, not one an
-        add_account event opens. A household saved during a run has them."""
+        FHSAs had to close), the hbp fields on an rrsp, spousal_rrsp or rrif account, and taken_over_birth_year on the rrif it
+        is about. The account is one held at the start of the run, not one an add_account event opens. A household saved during a run has them."""
 
         opened: s.Year | None = s.spec_field(
             None,
@@ -367,11 +355,6 @@ def models() -> CASpecModels:
             description="The part of hbp_balance that a spouse who died left to be repaid. It is not held to the limit of what "
             "one person can withdraw.",
             unit="money",
-        )
-        last_lived_in_own_home: s.Year | None = s.spec_field(
-            None,
-            description="The last year the owner lived in a home they owned that is not in the spec (one sold before the "
-            "run). Read by the tests of a first-time buyer, the owner's and their spouse's. Unset: none.",
         )
         taken_over_birth_year: s.Year | None = s.spec_field(
             None,
@@ -453,9 +436,8 @@ def models() -> CASpecModels:
         FhsaDeductionElection,
         EarlierReturn,
         DesignatedYears,
-        HomePurchaseMonth,
+        LastOwnHome,
         CanadaHousehold,
-        CanadaHome,
         CanadaHomePurchase,
         CanadaJob,
         CanadaAccount,
