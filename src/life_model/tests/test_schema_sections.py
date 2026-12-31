@@ -109,12 +109,24 @@ class TestSections(unittest.TestCase):
             ("rrsp", "accounts.rrsp"),
             ("people.accounts", "accounts"),
             ("people[0].accounts[2]", "accounts"),
+            ("household.meta", "meta"),
+            ("household.people", "people"),
+            ("household.people[0].accounts", "accounts"),
+            ("household.events.retire", "events.retire"),
+            ("parts.Mortgage", "Mortgage"),
             ("rothira", "RothIRA"),
             ("Home", "Home"),
             ("mortgage", "Mortgage"),
         ):
             with self.subTest(spelling=spelling):
                 self.assertEqual(schema_section(spelling), schema_section(name))
+
+    def test_every_name_of_the_index_with_its_group(self):
+        """An index is read as ``{group: {name: line}}``, so ``group.name`` names each section of it."""
+        for group, lines in SECTIONS.index.items():
+            for name in lines:
+                with self.subTest(section=f"{group}.{name}"):
+                    self.assertIn(SECTIONS.find(f"{group}.{name}"), (name, f"{group}.{name}"))
 
     def test_unknown_and_ambiguous_names(self):
         with self.assertRaises(UnknownSectionError) as caught:

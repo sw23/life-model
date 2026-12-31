@@ -198,6 +198,8 @@ prints one:
   `insurance.ltc`; the kind alone will do when no other list has it (`retire`);
 - a model by its name: `Person`, `Mortgage`, `Payroll`.
 
+The name of a section may also start with its group in the index: `household.meta`, `people.jobs`, `parts.Mortgage`.
+
 A section has `schema` (the JSON Schema of the field with the models it holds, or of the model: every field with its
 description and unit, `x-unit`) and `refers_to`: the sections that its `$ref`s to other models are in, with a line for
 each. An unknown name exits 2 and suggests the nearest ones. In Python: `life_model.spec.json_schema()`,

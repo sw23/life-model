@@ -103,10 +103,11 @@ class _Sections:
 
     def find(self, name: str) -> str:
         """The section ``name`` means: a field, ``field.kind``, a kind that is in one list only, or a model; list
-        selectors and a leading ``people.`` are passed over, as in the path of a finding."""
+        selectors and a leading ``household.``, ``people.`` or ``parts.`` (the groups of the index whose sections are
+        named without them) are passed over."""
         wanted = re.sub(r"\[[^\]]*\]", "", name.strip())
-        if wanted.startswith(f"{_PEOPLE}."):
-            wanted = wanted.removeprefix(f"{_PEOPLE}.")
+        for group in (_HOUSEHOLD, _PEOPLE, _PARTS):
+            wanted = wanted.removeprefix(f"{group}.")
         if wanted in self.fields or wanted in self.definitions:
             return wanted
         group, _, kind = wanted.partition(".")
