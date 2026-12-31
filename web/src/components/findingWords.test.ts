@@ -52,3 +52,14 @@ it("ends each sentence of the simulator's", () => {
   expect(said("a (b)", "do it")).toBe("A (b). Do it.");
   for (const done of ["Is it?", "It is.", "It is “so.”"]) expect(said(done)).toBe(done);
 });
+
+it("has a stand-in for a name that was emptied", () => {
+  const said = (code: string, details: Record<string, string>) => textOf(finding(code, "people[0]", details)).message;
+  expect(said("no_health_coverage", { name: "", gaps: "no health coverage" })).toBe("Unnamed retires before Medicare, and the household has no health coverage.");
+  expect(said("unmarried_adults", { names: ", Sam, " })).toMatch(/^Unnamed, Sam, Unnamed are not married/);
+  expect(said("default_child_costs", { child: "", parent: "", costs: "9" })).toBe("Unnamed costs what is typical, on top of Unnamed's yearly spending: 9.");
+  expect(said("opening_room_not_given", { account: "'s RRSP", known: "nothing" })).toMatch(/^Unnamed's RRSP has no room/);
+  expect(said("unmarried_adults", { names: ", " })).toMatch(/^Unnamed, Unnamed are not married/);
+  expect(said("unmarried_adults", { names: "Alex, Sam" })).toMatch(/^Alex, Sam are/);
+  expect(said("no_health_coverage", { name: "Alex" })).toBe("Raw text.");
+});

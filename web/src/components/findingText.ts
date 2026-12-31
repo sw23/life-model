@@ -34,6 +34,7 @@ export const FORM_FIXES: Record<string, string> = {
   ss_claim_too_early:
     "Enter {earliest} or more at “Social Security at”. Someone without an age there claims it when they retire.",
   claim_age_out_of_range: "Change the age at which the pension starts.",
+  no_mortgage: "Remove the event, or enter the home's mortgage under Housing. A home that an event buys has one when its price is above the down payment.",
   no_bank_account: "Add a bank account under Accounts, for pay to go into and bills to come out of.",
   only_reserve_banks: "Add another bank account under Accounts.",
   no_primary_bank: "To choose it, add “primary: true” to that account with “Edit as text”.",
@@ -99,6 +100,7 @@ export const FORM_MESSAGES: Record<string, string> = {
   ss_estimate_assumes_work:
     "The amount on {name}'s Social Security statement is for someone who works until {full}, but they retire at {retires}, so it is too high.",
   ss_claim_too_early: "Social Security starts at {earliest} at the earliest, not at {age}.",
+  no_mortgage: "An event is about the mortgage of a home that has none.",
   no_bank_account: "{name} has no bank account.",
   only_reserve_banks: "{name}'s only bank accounts are set aside for emergencies.",
   no_primary_bank: "{name} has {number} bank accounts, and the simulator pays income into only one of them.",
@@ -176,6 +178,12 @@ export const LABELS: Record<string, string> = {
   ),
 };
 
+/** The details that name people. */
+const PEOPLE = ["name", "names", "child", "parent", "whose", "account"];
+
+/** Names, or something of theirs, with a stand-in for each that was left empty. */
+const named = (names: string) => names.split(/(, | and )/).map((name) => name.replace(/^(?='s |$)/, "Unnamed")).join("");
+
 /** The code whose text fits: some fields that a household has no use for are in the form. */
 const textCode = ({ code, path }: Finding) => (code === "unused_field" && path.endsWith(".match_tiers") ? "unused_match" : code);
 
@@ -187,6 +195,7 @@ export function textOf(finding: Finding): FindingText {
   const known: Record<string, string> = { field: LABELS[name] ?? name.replace(/_pct$/, "").replaceAll("_", " "), ...details };
   for (const event of ["event", "source"]) if (known[event]) known[event] = actionName(known[event]);
   if (known.account_kind) known.account = accountName(known.account_kind);
+  for (const field of PEOPLE) if (known[field] !== undefined) known[field] = named(known[field]);
   const advice = filled(FORM_FIXES[code], known);
   return {
     message: filled(FORM_MESSAGES[code], known) ?? asSentence(message),

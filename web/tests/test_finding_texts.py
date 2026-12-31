@@ -59,6 +59,8 @@ def unfit_words(text: dict) -> str | None:
     """What is not for a visitor in what the page says of a finding."""
     if text["path"] or not text["advice"]:
         return "no advice of the page's own"
+    if re.search(r"^[\s,]|\s\s|(?:^|\s)'s\b", text["message"]):
+        return "no name"
     shown = re.sub("“[^”]*” to", "", f"{text['message']} {text['advice']}")  # what to add with “Edit as text”
     found = re.search(r"\w_\w|\[\d|\bmeta\b|\bspec\b|\bcore\b|\bNone\b", shown)
     return found and found[0]
