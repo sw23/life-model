@@ -1539,8 +1539,9 @@ of both spouses:
   employer (the same `company`) are one pay: they share its CPP and EI maximums and the month's CPP exemption, and income tax is
   withheld on the two together. Two employers each withhold on their own pay. The personal amounts are claimed at one payer, as
   Form TD1 asks: the employer or pension plan that pays the most a year, from month to month. The others withhold with a claim
-  of 0, or nothing when all the payers, CPP and OAS together pay no more than the claim (income from elsewhere, such as a RRIF
-  or investments, is not counted). Tax can still be due in April, since each withholds
+  of 0, or nothing when the year's total income is no more than the claim: what the payers, CPP and OAS pay a year, the RRIFs'
+  minimum, a year's interest, dividends and business profit at the month's amounts, and any other income from the month after
+  it. Tax can still be due in April, since each withholds
   at the rates of its own pay. The claim goes by that payer's own pay: other income does not lower the age amount in it, and an
   employer's does not have the pension income amount.
   Instalments follow the prior-year option.
