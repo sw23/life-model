@@ -74,8 +74,6 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         )
         # This year's contributions by who made them (``unique_id``), reset at the year end.
         self._contributed: dict[int, float] = {}
-        #: Whether the owner of the account died and left it to somebody other than the spouse.
-        self.left_to_heir = False
         #: The inherited account that has the money of such an IRA, None otherwise.
         self.passed_to: Any = None
         #: The heir who was paid all of its money at once, with the income entry of it; None otherwise.
@@ -113,7 +111,9 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
 
     def remaining_contribution_room(self) -> float:
         """Contribution room left this year (net of any contributions to sibling accounts that
-        share the same limit, e.g. Roth + Traditional IRA)."""
+        share the same limit, e.g. Roth + Traditional IRA). None in an account that was left to an heir (``left_to_heir``)."""
+        if self.left_to_heir:
+            return 0.0
         used = self.contributions_ytd + self.sibling_contributions_ytd()
         return max(0.0, self.annual_contribution_limit() - used)
 

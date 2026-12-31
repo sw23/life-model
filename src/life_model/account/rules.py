@@ -635,6 +635,9 @@ class KindedAccount:
     instance."""
 
     kind: "AccountKind | None" = None
+    #: Whether its owner died and left it to somebody other than the spouse, who has its money in another account or in cash:
+    #: it is empty and takes no new money, whoever has it now.
+    left_to_heir: bool = False
 
     @property
     def rules(self) -> AccountRules:

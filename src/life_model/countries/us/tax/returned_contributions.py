@@ -176,7 +176,13 @@ def _passed_on(ira: Any) -> "tuple[_IRAYear, int] | None":
         return None
     year = _IRAYear(holder)
     label = account_label(ira)
-    return year, next(entry.seq for entry in year.entries if entry.from_account == label)
+    came = next((entry.seq for entry in year.entries if entry.from_account == label), None)
+    if came is None:
+        raise RuntimeError(
+            f"the money of {label} is said to be in {year.label} (its owner died and left it to {holder.person.name}), but no "
+            f"entry of the {ira.model.year} ledger brought it there"
+        )
+    return year, came
 
 
 def _earned_since(ira: Any, since: int, coming: float = 0.0) -> float:
