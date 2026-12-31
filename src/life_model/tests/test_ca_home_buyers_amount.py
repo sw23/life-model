@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The home buyers' amount (T1 line 31270), by the CRA's page of the line and s.118.05 of the Income Tax Act.
+"""The home buyers' amount (T1 line 31270), by the CRA's page of the line (which names s.118.05 of the Income Tax Act).
 
 10,000 at the lowest rate, 1,400, for a home in Canada bought by the person or their spouse, if the person did not live "in
 another home inside or outside Canada that you (or your spouse or common-law partner) owned in the year of acquisition or in any

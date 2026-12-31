@@ -80,7 +80,8 @@ Each tax system says how it is connected to a person in each month of the year (
 - **`CITIZEN_ABROAD`**: it sees every entry, and its relief for foreign tax applies.
 - **No connection**: it sees nothing.
 
-`life_model.cross_border.entries_seen` applies the rule; `months_by_kind` gives the month counts a system prorates
+No system sees what another one's return posted on the income ledger for itself (`TaxSystem.return_sources`: a loss it netted, a
+deduction it figured). `life_model.cross_border.entries_seen` applies the rule; `months_by_kind` gives the month counts a system prorates
 a part-year return by. How it prorates its credits and deductions is the system's own rule.
 
 ## The order the systems are computed in
@@ -274,15 +275,16 @@ U.S. person for each year it is in effect.
   recognizes for the U.S. is deferred (withdrawals of earnings are income, of contributions free, except the
   contributions of a person who became a U.S. person later that the pension's country deducted: IRC §72(w)); any
   other foreign kind's growth is taxed each year and its withdrawals are free (`US_FOREIGN_ACCOUNT_DEFAULT`). A
-  foreign brokerage account's funds are PFICs: marked to market each year (§1296; a loss only up to the earlier
-  inclusions) with their dividends and gains ordinary. The exchange gain on repaying a foreign-currency loan is
+  foreign brokerage account's funds are PFICs (`countries/us/foreign_funds.py`): each lot is marked to market each year (§1296; a loss
+  only up to its earlier inclusions), with its dividends and gains ordinary, and all of it net investment income. The exchange gain on repaying a foreign-currency loan is
   ordinary income (`US_FX_GAIN_RULE`): a personal loan is outside §988 (§988(e)(1); its $200 exclusion is for
   disposing of foreign currency, §988(e)(2)), so the gain is taxed in full (§61) and a loss is not deductible
   (§165(c)).
 
 **The return.** A dual-status return has no standard deduction, no head of household status (Pub. 519) and no credit for
 the elderly (IRC §22(f)), and a
-couple with a non-resident alien spouse files separately unless they elect (the other spouse, treated as unmarried, files as head of household with a qualifying person: IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
+couple with a non-resident alien spouse files separately unless they elect, also in the year one of them dies (IRC §6013(a)(1); an election
+holds for all of that year, §6013(g)(4)(B)). The other spouse, treated as unmarried, files as head of household with a qualifying person (IRC §2(b)(2)(B)). In a month the person lives in the U.S.,
 the U.S. includes the share of foreign-source income a treaty article has the residence country include
 (`residence_inclusion`). A head who lives abroad in some months pays no state tax on those months'
 income; the states' part-year returns leave out the foreign earned income exclusion (a state follows its own rules,
@@ -349,7 +351,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | A deemed disposition | Every account in scope at its value in the move month; exemptions are predicates. | Elections to defer, security posting and property brought in by a short-term resident (the exemption covers all of their accounts). |
 | A basis reset | Each account in scope to its value in the arrival month. | Per-property elections. |
 | A system's basis of a lot in another currency | The cost at the rate of the lot's acquisition month; a lot acquired before the run at the run's first month's rate. | The rate history before the run (a statement's basis in the system's currency). |
-| The foreign-account default | Growth taxed each year (prorated by the months taxed), withdrawals untaxed. | Tracking which part of a withdrawal was taxed before arrival. |
+| The foreign-account default | Growth taxed each year (prorated by the months taxed), withdrawals untaxed. On a U.S. return the growth is net investment income, also a TFSA's, an RRSP's or an employer's plan's: the exception for qualified plans is for those of IRC §§401(a), 403(a), 403(b), 408, 408A and 457(b) (26 CFR §1.1411-8(a)), and a plan under another country's law is none of them. | Tracking which part of a withdrawal was taxed before arrival. |
 | A treaty's deferral recognition | Growth not taxed; withdrawals of earnings ordinary, of contributions free. | Contributions after arrival undoing the recognition. |
 | Totalization | The program's benefit on the combined periods times its own share. | Minimum periods for counting a program's coverage, and each agreement's own formula. |
 | Health gaps | No public premium in the waiting months; a bridge plan is a flat monthly premium. | Medical costs incurred while uncovered. |
@@ -363,7 +365,7 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | A state's part-year return after months abroad | The income of the months abroad is in the year's income but taxed by no state; the exclusion is left out; the year-end additions are spread evenly over the months. | A state that follows the federal exclusion (its year's income would be less), and when in the year a fund's value or a loan's exchange gain arose. |
 | The earned income credit abroad | A U.S. main home for more than half the year is more than six months of U.S. residence of the head. | Days, and the main home of U.S. military personnel stationed abroad (which counts as in the U.S.). |
 | Form 2555 | Foreign wages and self-employment income of the months abroad, prorated by those months; §911(f) stacking on the regular tax; the whole excluded amount added back to each modified AGI. | Day counts, the bona fide residence and physical presence tests, the housing exclusion, the AMT's stacking, and the deductions §911(d)(6) disallows netted from an add-back (§1411(d)(2)). |
-| PFIC | Mark-to-market every year as ordinary income, in dollars against a dollar basis at the rate of each lot's purchase month (the run's first month for a lot bought before the run); the first year includes the whole unrealized gain. | The §1291 excess-distribution regime, the qualified electing fund election, and the rate history before the run. |
+| PFIC | Mark-to-market every year as ordinary income (and net investment income, 26 CFR §1.1411-10(c)(2)(ii)), in dollars and lot by lot (26 CFR §1.1296-1(c)(5)): a lot's value at December's rate over its adjusted basis, which is its cost at the rate of its purchase month (the run's first month for a lot bought before the run) with what was included before. A lot below its basis is deducted up to its own earlier inclusions; a sale at a loss is an ordinary loss up to them and a capital loss beyond. The first year of somebody who was a U.S. person before the run includes the whole unrealized gain; somebody who becomes one during it starts from the value on the first day of that year, if greater (§1296(l); see below). Of a fund held jointly, each owner's half, whoever it is titled to. A gift takes its part of the basis along. Given to a charity, it is deducted at its value less the gain a sale would have as ordinary income (§170(e)(1)(A)), so at its adjusted basis if that is less, and of a joint fund only the halves of owners who are U.S. persons. A saved household has the figures in `accounts[].lots[].us`. For a death see the table below. | The §1291 excess-distribution regime, the qualified electing fund election, the rate history before the run, and the 50% limit of §170(b)(1)(A) for a gift of shares whose sale would give only ordinary income (the model keeps it under the 30% of appreciated property; what is above is carried forward). |
 | A U.S. person's foreign pension | Treaty-deferred: the engine's basis-first withdrawals; contributions are basis except a later U.S. person's that the foreign country deducted. | Pro-rata recovery, and contributions made while a U.S. person counted apart. |
 | The exchange gain on a personal loan | Each loan's year of principal repaid is one transaction (a gain taxed, a loss not deducted), at the year's average rate. | Each payment as its own transaction, and a loan for a business or an investment (§988 itself). |
 | U.S. estate tax residence | Domicile is living in the U.S. in the death month. | An intention to remain or leave, which domicile turns on. |
@@ -372,6 +374,59 @@ FBAR and Form 8938 are not modeled) and `medicare_part_b_gap` (a U.S. person abr
 | Medicare abroad | Part B is taken to be dropped while abroad; the penalty counts the full 12-month periods from leaving (or 65) to the return. | Keeping Part B abroad, the general enrollment period's wait, and Part A premiums. |
 | Totalized Social Security | The pro rata PIA of 20 CFR 404.1918 (relative earnings position, theoretical record and PIA, U.S. quarters over the coverage lifetime), with the model's wage index for years not yet published. | The agreement's own minimum of U.S. quarters, the average wages before 1951, the death and disability computations, and the other agreement's benefit formulas. |
 | Exchange gains on a loan (the stub ZY's) | The year's principal repaid (`Loan.principal_repaid_by_origination`: payments, a payoff at a sale, and the old loan's balance at a refinance, by the month each loan was borrowed), valued at the rate when borrowed less the year's average. | Each payment at its own month's rate; a home equity line's repayments. |
+
+### A fall of a foreign fund and the net investment income tax
+
+26 CFR §1.1411-10(c)(2)(ii) takes the mark-to-market deduction (§1296(a)(2)) "into account in determining net gain", which "may not be less
+than zero" (§1.1411-4(d)(2)); what is above the year's gains is then a deduction only if it is one of the "losses described in section
+165" (§1.1411-4(f)(4)(i)). §1296(c)(1)(B) treats the deduction as an ordinary loss, but it is §1296, not §165, that allows it, so by the
+regulation alone it can be read either way. The model follows the instructions of Form 8960 (line 6): "deduct from NII any amounts deducted
+from income for regular income tax purposes under section 1296(a)(2)". A deduction larger than the year's gains lowers interest and
+dividends too, and never makes the total negative. A preparer who reads the regulation strictly has more of the tax in such a year.
+
+### The foreign fund of somebody who becomes a U.S. person
+
+Whoever the U.S. taxes on worldwide income is a U.S. person here: a citizen or a green-card holder, somebody who lives in the U.S., or a
+spouse treated as a resident (`nonresident_spouse_as_resident`). In the year in which somebody becomes one, their basis in each lot they
+have owned since its first day is "the greater of its fair market value or its adjusted basis on such first day" (26 CFR
+§1.1296-1(d)(5)(i)), so what the lot had risen before is not in any yearly inclusion:
+
+- the first day is that of the calendar year, also for a citizenship or a move later in it. Its value is the lot's as the year begins (as
+  the run begins, in a first year that starts later), at the exchange rate of the year's first month in the run: the model has one rate a
+  month;
+- an election or a citizenship from the year in which the run starts counts as new in it. Give the earlier year if it was made before;
+- the greater basis is "solely for purposes of this section": when the lot is sold, the rise from before the first day is a capital gain,
+  long-term by the lot's own holding period (its (d)(5)(ii) Example). `accounts[].lots[].us.gain_before_us_person` keeps it in a saved
+  household, and whoever inherits the lot goes on from both bases.
+
+### A U.S. person's foreign fund at a death
+
+What the last U.S. return has, and the basis whoever takes the fund goes on from (`countries/us/foreign_funds.py`):
+
+| Whose fund | On the last return | The taker's U.S. basis |
+| --- | --- | --- |
+| A U.S. person's | The sales of the year, over the adjusted basis. Nothing is included at the death. | The decedent's adjusted basis, lot by lot, or the value if that is less (IRC §1296(i), 26 CFR §1.1296-1(d)(4)): the rise since the last inclusion is in the first inclusion of a taker who is a U.S. person, and what the decedent had included is no deduction of theirs. |
+| A non-resident alien's | No U.S. return. | The value at the death's exchange rate (§1014, §1291(e)(2)). |
+| A non-resident alien's half of a joint account | No U.S. return. | The decedent's cost: no step-up. |
+| The survivor's own half, when a U.S. person dies | | As before; of community property, the value (§1014(b)(6)), with the survivor's own earlier inclusions still there for a later fall. |
+
+Three of these are readings of the law that a preparer may see otherwise:
+
+- **No inclusion at the death.** §1296(a) includes the gain of stock owned "at the close of any taxable year", a decedent's year ends
+  with the death, and §1296(i) gives the taker the basis before it, which passes the gain since the last inclusion on. The statute does
+  not say it outright.
+- **The half that passes by survivorship from a non-resident alien is not stepped up.** Such property comes under §1014(b)(9), which
+  asks that it be in the U.S. gross estate, and a non-resident alien's property abroad is not (§2103): the paragraph "does not include
+  property not includible in the decedent's gross estate such as property not situated in the United States acquired from a nonresident
+  who is not a citizen of the United States" (26 CFR §1.1014-2(b)(2)). The same goes for both halves of community property
+  (§1014(b)(6) has the like condition). What passes by will or intestacy needs no such inclusion (§1014(b)(1)).
+- **The half that passes by survivorship from a U.S. person** is taken to be "acquired by bequest, devise, or inheritance" for
+  §1296(i), so its untaxed rise is not forgiven.
+
+The step-up from a non-resident alien needs that the decedent was one "at all times during his holding period in the stock"
+(§1291(e)(2)). The model asks what it knows of the years since the oldest lot was bought: a residence in the U.S. earlier in the run, or an
+election that has ended (`nonresident_spouse_as_resident`). Whoever takes such a fund goes on from the adjusted basis. Somebody who lived
+in the U.S. before the run is treated as if they never had.
 
 ## Limitations
 

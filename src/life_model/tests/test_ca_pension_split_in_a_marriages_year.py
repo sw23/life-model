@@ -6,9 +6,9 @@
 """How much of a year's pension a couple can split in the year they marry.
 
 Form T1032 (2025), line 18: the eligible pension income is multiplied by the "number of months married or living common-law"
-over the 12 months of the year (or those up to the death, for a transferring spouse who died). The Income Tax Act, s.60.03(1),
-"split-pension amount", counts each month "at any time during which the pensioner was married to" the other. Half of that is the
-most that can be split.
+over the 12 months of the year (note 1: or those "up to and including the month of death", for a transferring spouse who died).
+A month they were married in for a part counts. Half of that is the most that can be split (line 21; Income Tax Folio S2-F1-C3,
+paragraph 3.60).
 """
 
 import unittest

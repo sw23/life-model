@@ -230,9 +230,16 @@ def settle_after_remarriage(
     """The terms of a couple who married in the year a spouse of theirs ``died`` (each one's, or None), who settle their
     returns as any couple under their ``elections``, and those of the last returns.
 
-    A last return claims the care paid by the death, and what the survivor's return leaves it: the spouse amount and the
-    survivor's unused amounts unless the new spouse has them, and a home buyers' amount that neither of the couple could
-    claim. Pension is split in one marriage only (Form T1032: "only one joint election can be made for a tax year"), the
+    A last return claims the care paid by the death, the spouse amount for the survivor (on their income of the year), the
+    survivor's unused amounts unless the new spouse has them, and a home buyers' amount that neither of the couple could claim.
+    The survivor claims what lowers their tax more of the late spouse's unused amounts and the new one's (Schedule 2 takes one
+    spouse's), and the spouse amount for the late spouse when they claim it for nobody else.
+
+    That the late spouse and the new one may both claim the spouse amount for the survivor follows a CRA letter, document
+    2003-0050255 of January 9, 2004, known here from a published summary, which says that it may not be the CRA's current
+    position. The CRA's current guide (line 30300) does not address a death and a remarriage in one year. That the survivor may
+    choose between the late spouse's unused amounts and the new one's is an inference: the guide's page for the return of
+    somebody who died lets the survivor have those amounts and does not mention a remarriage. Pension is split in one marriage only (Form T1032: "only one joint election can be made for a tax year"), the
     one at the end of the year."""
     lasts: list[CoupleTerms | None] = [None, None]
     claimed = 0.0
@@ -255,15 +262,40 @@ def settle_after_remarriage(
     for i, last in enumerate(lasts):
         if last is None:
             continue
+        one = died[i]
+        assert one is not None
         mine, theirs = settled.terms[i], settled.terms[1 - i]
-        if theirs.spouse_amount_income is not None or theirs.transferred or theirs.ontario_transferred:
-            lasts[i] = replace(last, spouse_amount_income=None, transferred=0.0, ontario_transferred=0.0)
-            continue
         left = federal_return(pair[i], mine, law.federal, law.pensions)
-        unused = _unused_amounts(pair[i], left, mine.home_buyers_claim or 0.0, law)
+        unused = (0.0, 0.0)
+        if not theirs.transferred and not theirs.ontario_transferred:
+            unused = _unused_amounts(pair[i], left, mine.home_buyers_claim or 0.0, law)
         income = None if last.spouse_amount_income is None else left.net_income
         lasts[i] = replace(last, spouse_amount_income=income, transferred=unused[0], ontario_transferred=unused[1])
+        settled = _with_the_late_spouse(settled, i, (pair[0], pair[1]), one, last, law)
     return lasts, settled
+
+
+def _with_the_late_spouse(
+    settled: CoupleReturns,
+    i: int,
+    facts: "tuple[T1Facts, T1Facts]",
+    late: T1Facts,
+    last: CoupleTerms,
+    law: CATaxYear,
+) -> CoupleReturns:
+    """``settled``, the terms of a survivor (at index ``i``) and their new spouse, with what the survivor can claim for the
+    ``late`` spouse, whose return is on the terms ``last``, where that lowers the tax."""
+    figured = federal_return(late, last, law.federal, law.pensions)
+    transferred, ontario = _unused_amounts(late, figured, last.home_buyers_claim or 0.0, law)
+    mine = settled.terms[i]
+    if mine.spouse_amount_income is None and last.spouse_amount_income is None and not mine.claims_eligible_dependant:
+        mine = replace(mine, spouse_amount_income=figured.net_income)
+    for terms in (mine, replace(mine, transferred=transferred, ontario_transferred=ontario)):
+        both = [terms if k == i else settled.terms[k] for k in (0, 1)]
+        found = _figured(facts, both, law)
+        if found.tax < settled.tax - _SAME_TAX:
+            settled = found
+    return settled
 
 
 def _splits(facts, elections, law: CATaxYear) -> "Iterator[tuple[int, float]]":

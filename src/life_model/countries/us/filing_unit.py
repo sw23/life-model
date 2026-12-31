@@ -118,14 +118,28 @@ def status_alone(year: int, *, child: bool, relative: bool, spouse_death_year: i
 
 
 def unmarried_status(member: "Person") -> "FilingStatus | None":
-    """Qualifying surviving spouse or head of household for an unmarried member (:func:`status_alone`), else None (single)."""
+    """Qualifying surviving spouse or head of household for an unmarried member (:func:`status_alone`), else None (single).
+    A spouse's death counts only when the two could have made a joint return for that year (§2(a)(2)(B))."""
+    death_year = getattr(member, "spouse_death_year", None)
+    if death_year is not None and not _could_file_jointly(member, getattr(member, "late_spouse", None), death_year):
+        death_year = None
     status = status_alone(
         member.model.year,
         child=has_dependent_child(member),
         relative=any(qualifies_for_head_of_household(d) for d in getattr(member, "qualifying_relatives", ())),
-        spouse_death_year=getattr(member, "spouse_death_year", None),
+        spouse_death_year=death_year,
     )
     return None if status is FilingStatus.SINGLE else status
+
+
+def _could_file_jointly(member: "Person", spouse: "Person | None", year: int) -> bool:
+    """Whether a joint return of ``member`` and their late ``spouse`` could have been made for ``year`` (§2(a)(2)(B); None: a spouse
+    who died before the run, taken to be no non-resident alien)."""
+    if spouse is None or not member.model.multi_country:
+        return True
+    from .cross_border import joint_filing_allowed
+
+    return joint_filing_allowed(member, spouse, year)
 
 
 #: The least a smaller deduction must save to be taken, half a cent: less is floating-point residue.
@@ -214,7 +228,8 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
     * SINGLE otherwise. When the config carries no head_of_household data the deduction/brackets fall
       back to single.
 
-    A spouse who died this year while the survivor files jointly is on the survivor's return. Anyone else who died this
+    A spouse who died this year while the survivor files jointly is on the survivor's return, unless either was a non-resident alien
+    (IRC §6013(a)(1)): then each has a separate return, as two who live do. Anyone else who died this
     year files a final return of their own (IRC §6012(b)(1)): separate for one who was married, else single, since their
     children live with whoever they passed to at the year's end.
 
@@ -264,15 +279,8 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
             and spouse is not None
             and spouse in people
         ):
-            # A married couple who may not file jointly (a non-resident alien spouse) files separately; a spouse who is
-            # not a non-resident alien is unmarried for head of household status (§2(b)(2)(B)).
-            from ...tax_system import NONRESIDENT
-            from .cross_border import us_kinds
-
             members = [member]
-            status = FilingStatus.MARRIED_FILING_SEPARATELY
-            if NONRESIDENT not in us_kinds(member, year) and unmarried_status(member) is FilingStatus.HEAD_OF_HOUSEHOLD:
-                status = FilingStatus.HEAD_OF_HOUSEHOLD
+            status = _apart_from_nonresident(member, year)
         else:
             members = [member]
             status = us_profile(member).filing_status
@@ -292,10 +300,24 @@ def us_filing_units(people: "list[Person]", year: int, household=None) -> "list[
                 and us_profile(member).filing_status == FilingStatus.MARRIED_FILING_JOINTLY
                 and decedent not in members
             ):
-                members.append(decedent)
+                if _could_file_jointly(member, decedent, year):
+                    members.append(decedent)
+                else:
+                    status = _apart_from_nonresident(member, year)
         seen.update(m.unique_id for m in members)
         units.append(_with_abroad(USFilingUnit(members, status), year, multi_country).filing_unit(year))
     return units
+
+
+def _apart_from_nonresident(member: "Person", year: int) -> FilingStatus:
+    """The status of ``member`` of a married couple who may not file jointly, since one of them is a non-resident alien: separate, or
+    for a member who is none, and counts as unmarried (§2(b)(2)(B)), head of household when they qualify."""
+    from ...tax_system import NONRESIDENT
+    from .cross_border import us_kinds
+
+    if NONRESIDENT not in us_kinds(member, year) and unmarried_status(member) is FilingStatus.HEAD_OF_HOUSEHOLD:
+        return FilingStatus.HEAD_OF_HOUSEHOLD
+    return FilingStatus.MARRIED_FILING_SEPARATELY
 
 
 def _with_abroad(unit: "USFilingUnit", year: int, multi_country: bool) -> "USFilingUnit":
@@ -1976,12 +1998,12 @@ class USFilingUnit:
     )
 
     def _fold_decedent_stats(self) -> None:
-        """Someone who died this year is not reported on their own: their share of the return's stats goes to the
-        spouse or heir who settles it (whose own return is settled first)."""
+        """Someone who died this year is not reported on their own: their share of the return's stats, and the gains
+        they realized, go to the spouse or heir who settles it (whose own return is settled first)."""
         for member in self.members:
             heir = member.settled_by
             if member.is_deceased and heir is not None:
-                for name in self._TAX_STATS:
+                for name in (*self._TAX_STATS, "stat_capital_gains"):
                     setattr(heir, name, getattr(heir, name, 0) + getattr(member, name, 0))
                     setattr(member, name, 0)
 

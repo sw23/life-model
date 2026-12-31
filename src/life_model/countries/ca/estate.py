@@ -37,8 +37,9 @@ Homes that are taxed together share the years of the principal residence exempti
 A **Home Buyers' Plan** balance goes on with a spouse resident in Canada, or is the decedent's income
 (:mod:`~life_model.countries.ca.hbp`).
 
-On the final return net capital losses reduce any income, gifts are limited to the whole net income, and there is no
-minimum tax (``T1Facts.final``). A loss is not carried back to an earlier year.
+On the final return net capital losses reduce any income, gifts are limited to the whole net income (the rest is
+claimed on the year before's: :func:`~life_model.countries.ca.gifts.saved_the_year_before`), and there is no minimum tax
+(``T1Facts.final``). A loss is not carried back to an earlier year.
 
 :func:`estate_administration_tax` is Ontario's tax on the value of the estate that passes by the will
 (:func:`probate_value`): not an account with a designated beneficiary, a joint account, or a home owned with the
@@ -166,7 +167,8 @@ def leave_holdings(person: Any) -> None:
 
 def pass_funds(person: Any) -> None:
     """Pass on the RRSPs and RRIFs of ``person``, who died, that go on as their spouse's. An RRSP goes to a spouse past the age
-    for one as a RRIF (Income Tax Act, s.60(l) and 146(2)(b.4)), a new one: its minimum starts the next year, on their age. A
+    for one as a RRIF (Interpretation Bulletin IT-500R, paragraph 27, on s.60(l) of the Income Tax Act, and Information
+    Circular IC72-22, paragraph 11, on s.146(2)(b.4)), a new one: its minimum starts the next year, on their age. A
     RRIF goes on as it is. What they pay from now on is eligible pension
     income at any age, not what the spouse already has to report of them as the contributor to a spousal plan; the minimum
     stays on ``person``'s age (:func:`~life_model.countries.ca.accounts.taken_over`)."""
@@ -253,15 +255,24 @@ def _book_fhsa(receiver: Any, account: Any, amount: float) -> None:
     )
 
 
-def _end_plan(person: Any, account: Any, amount: float) -> None:
-    """Book the ``amount`` in ``person``'s registered ``account`` at their death: income (an RRSP's on line 12900, a RRIF's on
-    line 13000, which is not pension income), unless it is a TFSA's or an FHSA's."""
+def _end_plan(person: Any, account: Any, amount: float, basis: float) -> None:
+    """Book the ``amount`` in ``person``'s registered ``account`` at their death, ``basis`` of it contributions: income (an RRSP's
+    on line 12900, a RRIF's on line 13000, which is not pension income), unless it is a TFSA's or an FHSA's. It is a withdrawal
+    to a system that taxes the kind by a treatment of its own (``RegisteredAccount.distributions``)."""
+    from ...account.registered import Distribution
+
+    if amount <= 0:
+        return
     code = account.kind.code
-    if amount > 0 and code not in ("tfsa", "fhsa"):
+    source = _FUND_AT_DEATH if code == _FUND else code
+    account.distributions.append(
+        Distribution(account.model.month, amount, min(basis, amount), False, account.kind, source)
+    )
+    if code not in ("tfsa", "fhsa"):
         person.income.add(
             IncomeType.PRETAX_DISTRIBUTION,
             amount,
-            source=_FUND_AT_DEATH if code == _FUND else code,
+            source=source,
             origin=account,
             attributes={"payment": "lump_sum"},
         )
@@ -273,7 +284,7 @@ def leave_plans(person: Any, accounts: list) -> None:
     for account in accounts:
         if account.kind.code == "fhsa":
             ca_profile(person).estate_income += account.balance
-        _end_plan(person, account, account.balance)
+        _end_plan(person, account, account.balance, account.contribution_basis)
 
 
 def estate_income_tax(income: float, law: CATaxYear) -> float:
@@ -289,8 +300,9 @@ def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
     and that of an RRSP or a RRIF is income on the final return, with nothing withheld. An FHSA's is the heir's income, less the
     tax withheld from a lump sum."""
     for account in accounts:
+        basis = account.contribution_basis
         amount = account.withdraw(account.balance)
-        _end_plan(person, account, amount)
+        _end_plan(person, account, amount, basis)
         if amount > 0:
             cause = f"estate of {person.name}"
             if account.kind.code == "fhsa":
@@ -298,6 +310,7 @@ def pay_out_plans(person: Any, heir: Any, accounts: list) -> None:
             heir.receive_cash(amount, kind=FlowKind.INHERITANCE, from_account=account, cause=cause)
         account.model.registries.accounts_by_kind.unregister(account)
         account.model.registries.registered_accounts.unregister(person, account)
+        account.model.registries.ended_registered_accounts.register(person, account)
         account.remove()
 
 

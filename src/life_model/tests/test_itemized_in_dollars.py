@@ -112,9 +112,10 @@ class TestCharityInDollars(unittest.TestCase):
         self.assertAlmostEqual(charitable_deductions(self.abe), 2_000, places=6)
 
     def test_what_is_left_of_a_gift_of_zzd_shares_is_carried_in_dollars(self):
-        """400,000 ZZD of shares are $100,000. With $100,000 of income, $30,000 (30%) is deducted in 2026, less the floor
-        of $500, and $70,000 is carried, with the floor (IRC §170(b)(1)(C), (d)(1)(C))."""
-        shares = Lot(400_000, 100_000, 2015)
+        """400,000 ZZD of shares are $100,000, and they cost as much, so all of it is the gift (a U.S. person's foreign fund is
+        deducted at its basis when that is less, §170(e)(1)(A)). With $100,000 of income, $30,000 (30%) is deducted in 2026,
+        less the floor of $500, and $70,000 is carried, with the floor (IRC §170(b)(1)(C), (d)(1)(C))."""
+        shares = Lot(400_000, 400_000, 2015)
         BrokerageAccount(self.abe, company="Broker", lots=[shares], growth_pct=0, dividend_yield_pct=0, currency="ZZD")
         gift = Donation(self.abe, "Charity", 400_000, donation_type=DonationType.STOCK)
         gift.make_donation()

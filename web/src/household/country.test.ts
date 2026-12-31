@@ -15,7 +15,7 @@ describe("changing the country", () => {
       for (const to of COUNTRY_CODES) {
         const { household, lost } = setCountry(newHousehold(2026, from), to);
         expect(household, `${from} to ${to}`).toEqual(newHousehold(2026, to));
-        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false });
+        expect(lost).toEqual({ accounts: [], insurance: [], events: [], randomDeaths: false, lotFigures: false });
       }
   });
 
@@ -34,7 +34,7 @@ describe("changing the country", () => {
     const foreign = ["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => there.isAccount({ kind }));
     expect(foreign).toEqual(["401k", "rrsp"]);
     const inCanada = foreignTo(COUNTRIES.CA, [COUNTRIES.US, third]);
-    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "third"]);
+    expect(inCanada.fields).toEqual(["healthcare", "roth_conversion", "payroll", "us", "third"]);
     expect(["401k", "rrsp", "tfsa", "isa", "bank", "annuity"].filter((kind) => inCanada.isAccount({ kind }))).toEqual(["401k", "isa", "annuity"]);
   });
 
@@ -94,6 +94,16 @@ describe("changing the country", () => {
     };
     const text = JSON.stringify(setCountry(household, "US").household);
     for (const word of ["canada", "CA", "tfsa", "tax_elections"]) expect(text).not.toContain(word);
+  });
+
+  it("leaves no U.S. figures of a tax lot behind, and says so", () => {
+    const lots = [{ value: 800, cost_basis: 100, us: { included: 500 } }];
+    const household = updatePerson(newHousehold(2026, "US"), 0, { accounts: [{ kind: "brokerage", id: "fund", lots }] });
+    const { household: next, lost } = setCountry(household, "CA");
+    expect(next.people[0].accounts?.[0].lots).toEqual([{ value: 800, cost_basis: 100 }]);
+    expect(lost.lotFigures).toBe(true);
+    const plain = updatePerson(household, 0, { accounts: next.people[0].accounts });
+    expect(setCountry(plain, "CA").lost.lotFigures).toBe(false);
   });
 
   it("moves what says where it is, here and in what is planned", () => {

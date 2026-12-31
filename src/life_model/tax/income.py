@@ -199,6 +199,9 @@ class IncomeLedger:
         #: back any part over the Form 2441 exclusion), and ``"untaxed_retirement_distributions"``, the untaxed part of
         #: what IRAs paid out (the U.S. saver's credit counts it), and :data:`UNTAXED_PENSION_PAYMENTS`.
         self.memos: dict[str, float] = {}
+        #: The year's sales out of taxable accounts lot by lot (:class:`~life_model.account.brokerage.LotSale`), in a model with
+        #: more than one country. The entries have the engine's gain on them.
+        self.lot_sales: list[Any] = []
         #: What the legacy system's return sees of the entries, when a person's year crosses a border
         #: (:class:`~life_model.countries.us.cross_border.USIncomeView`): called on the entries (in the legacy
         #: currency) by :meth:`legacy_entries`, with a ``keeps(entry)`` test. None: every entry, unchanged.
@@ -225,6 +228,11 @@ class IncomeLedger:
                 amount = self.fx.convert(amount, currency, self.legacy_currency)
             self.memos[name] = self.memos.get(name, 0.0) + amount
             self.version += 1
+
+    def add_lot_sale(self, sale: Any) -> None:
+        """Keep a sale's lots (:attr:`lot_sales`)."""
+        self.lot_sales.append(sale)
+        self.version += 1
 
     @property
     def penalties(self) -> float:
@@ -392,23 +400,25 @@ class IncomeLedger:
             self.version += 1
 
     def clear(self) -> None:
-        """Empty the ledger for the next year: entries, penalties and memos."""
+        """Empty the ledger for the next year: entries, penalties, memos and sales."""
         self.entries.clear()
         self._us_taxable_shares = {}
         self._foreign = False
         self.penalties_by_source = {}
         self.memos = {}
+        self.lot_sales = []
         self.version += 1
 
     def snapshot(self) -> "IncomeLedgerSnapshot":
         """The ledger as it is now, for :meth:`restore`: its entries (and each entry's fields, which a tax
         computation may rewrite in place: the U.S. return records the taxable share of public pension benefits as
-        their ``amount``), penalties, memos, the legacy system's recorded shares
+        their ``amount``), penalties, memos, sales, the legacy system's recorded shares
         and :attr:`version`."""
         return IncomeLedgerSnapshot(
             entries=tuple((entry, dict(vars(entry))) for entry in self.entries),
             penalties_by_source=dict(self.penalties_by_source),
             memos=dict(self.memos),
+            lot_sales=tuple(self.lot_sales),
             us_taxable_shares=dict(self._us_taxable_shares),
             foreign=self._foreign,
             version=self.version,
@@ -422,6 +432,7 @@ class IncomeLedger:
             vars(entry).update(fields)
         self.penalties_by_source = dict(snapshot.penalties_by_source)
         self.memos = dict(snapshot.memos)
+        self.lot_sales = list(snapshot.lot_sales)
         self._us_taxable_shares = dict(snapshot.us_taxable_shares)
         self._foreign = snapshot.foreign
         self.version = snapshot.version
@@ -458,6 +469,7 @@ class IncomeLedgerSnapshot:
     entries: "tuple[tuple[IncomeEntry, dict[str, Any]], ...]"
     penalties_by_source: dict[str, float]
     memos: dict[str, float]
+    lot_sales: tuple[Any, ...]
     us_taxable_shares: "dict[int, tuple[IncomeEntry, float]]"
     foreign: bool
     version: int
