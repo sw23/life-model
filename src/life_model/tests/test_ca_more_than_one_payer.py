@@ -39,7 +39,7 @@ def after(spec: dict, months: int = 12):
 
 
 def withheld(spec: dict, months: int = 12) -> float:
-    return after(spec, months).household.people["pat"].profile("CA").payments[2026].withheld
+    return after(spec, months).household.people["pat"].profile("CA").payments_for(2026).withheld
 
 
 #: A year of 24,000 without a claim. CPP is (2,000 - 291.67) x 5.95% a month, 17.0833 of it enhanced, so A = 23,795.
@@ -130,6 +130,72 @@ class TestAPension(unittest.TestCase):
     def test_a_job_beside_a_larger_pension(self):
         both = withheld(self.pensioner(60000, 24000))
         self.assertAlmostEqual(both, withheld(self.pensioner(60000)) + NO_CLAIM_ON_24000, places=2)
+
+
+class TestCPPAndOAS(unittest.TestCase):
+    """The person's CPP and OAS are in "your total income from all sources" (Form TD1, page 2), which decides whether the
+    payer without the claim withholds."""
+
+    #: Somebody who is 71 has 16,452 + 9,208 + 2,000 to claim with a pension of 14,000.
+    CLAIM = 27660
+    #: A year of 10,000 of pension without a claim: 14% federal, and Ontario's 5.05% = 505 less the reduction (T4127, factor
+    #: S: 2 x 300 - 505 = 95).
+    NO_CLAIM_ON_10000 = 1400 + 505 - 95
+
+    def retiree(self, *pensions: float, cpp: float = 0.0, oas: bool = False, **more) -> dict:
+        spec = employee(birth="1955-01", age=71, retirement_age=75, jobs=[], **more)
+        (pat,) = spec["people"]
+        pat["accounts"] += [
+            {
+                "kind": "pension",
+                "id": f"pension{i}",
+                "company": f"Example {i}",
+                "benefit_annual": amount,
+                "start_age": 60,
+                "vesting_years": 0,
+            }
+            for i, amount in enumerate(pensions)
+        ]
+        pat["public_pensions"] = []
+        if cpp:
+            pat["public_pensions"].append({"program": "ca_cpp", "claim_age": 65, "pension_paid_monthly": cpp / 12})
+        if oas:
+            pat["public_pensions"].append({"program": "ca_oas", "claim_age": 65})
+            pat["prior_residence"] = [{"country": "CA", "years": 53}]
+        return spec
+
+    def test_two_small_pensions(self):
+        # 24,000 of pensions is less than the claim, and with 12,000 of CPP, or 9,000 of OAS, it is more. The smaller pension
+        # then withholds with a claim of 0.
+        self.assertEqual(withheld(self.retiree(14000, 10000)), 0)
+        for public in ({"cpp": 12000}, {"oas": True}, {"cpp": 12000, "oas": True}):
+            with self.subTest(**public):
+                self.assertAlmostEqual(withheld(self.retiree(14000, 10000, **public)), self.NO_CLAIM_ON_10000, places=2)
+
+    def test_up_to_the_claim(self):
+        for cpp, tax in ((self.CLAIM - 24000 - 12, 0), (self.CLAIM - 24000 + 12, self.NO_CLAIM_ON_10000)):
+            with self.subTest(cpp=cpp):
+                self.assertAlmostEqual(withheld(self.retiree(14000, 10000, cpp=cpp)), tax, places=2)
+
+    def test_a_survivors_pension_is_cpp(self):
+        spec = self.retiree(14000, 10000)
+        spec["people"][0]["public_pensions"] = [{"program": "ca_cpp", "survivor_pension_monthly": 600}]
+        self.assertAlmostEqual(withheld(spec), self.NO_CLAIM_ON_10000, places=2)
+
+    def test_from_the_first_month_they_are_paid(self):
+        # OAS starts in July, the month after the 65th birthday, for six months of the year.
+        spec = self.retiree(14000, 10000, oas=True)
+        spec["people"][0] |= {"birth": "1961-06", "age": 64, "prior_residence": [{"country": "CA", "years": 46}]}
+        self.assertAlmostEqual(withheld(spec, 6), 0, places=6)
+        self.assertAlmostEqual(withheld(spec, 7), self.NO_CLAIM_ON_10000 / 12, places=2)
+        self.assertAlmostEqual(withheld(spec), self.NO_CLAIM_ON_10000 / 2, places=2)
+
+    def test_one_payer_has_the_claim_whatever_cpp_and_oas_pay(self):
+        # No other Form TD1 claims the amounts.
+        for pensions in ((), (40000,)):
+            with self.subTest(pensions=pensions):
+                both = self.retiree(*pensions, cpp=12000, oas=True)
+                self.assertAlmostEqual(withheld(both), withheld(self.retiree(*pensions)), places=6)
 
 
 if __name__ == "__main__":

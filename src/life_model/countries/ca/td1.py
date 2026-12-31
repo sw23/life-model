@@ -8,17 +8,20 @@ at the same time"; Guide T4001, chapter 5).
 
 Somebody claims the amounts on one payer's form and enters 0 on the others', whose tax is then figured with no claim
 (T4127, factors TC and TCP): the credits for CPP and EI, the Canada employment credit and Ontario's reduction stay. When
-all that the payers pay in a year is no more than the claim, nobody withholds.
+all that the payers, CPP and OAS pay in a year is no more than the claim ("your total income from all sources"), nobody
+withholds.
 
 :func:`withholding_law` gives a payer the values to figure its tax with. The claim is taken to be with the payer that
 pays the most a year. It is decided for a month at a time: a raise or a new job changes it from the next month, and the
 payer that is left when another stops has it from then. The claim is what the payer would find from its own payments;
-income from elsewhere (the age amount falls with it) is not on the form.
+other income (the age amount falls with it) is not on the form, and what a RRIF or an investment pays is not counted.
 """
 
 from typing import Any
 
 from .config import CATaxYear
+from .payroll import MONTHS
+from .pensions import CA_CPP, CA_OAS
 from .t1 import SINGLE, T1Facts, federal_return
 
 __all__ = ["withholding_law", "without_a_claim"]
@@ -55,9 +58,23 @@ def _claims(person: Any, payer: Any, decided: "dict[int, bool]", law: CATaxYear)
     main, most, is_pension = max(payers, key=lambda one: one[1])  # the first of equals
     pay = {"pension" if is_pension else "employment": most}
     lines = federal_return(T1Facts(age=person.age_in(person.model.year), **pay), SINGLE, law.federal).lines
-    if sum(one[1] for one in payers) <= sum(lines.get(line, 0.0) for line in ("T1:30000", "T1:30100", "T1:31400")):
+    total = sum(one[1] for one in payers) + _cpp_and_oas(person)
+    if total <= sum(lines.get(line, 0.0) for line in ("T1:30000", "T1:30100", "T1:31400")):
         return True
     return main is payer and not any(decided.get(id(one)) for one, _, _ in payers)
+
+
+def _cpp_and_oas(person: Any) -> float:
+    """What CPP, a survivor's pension with it, and OAS pay ``person`` a year at this month's amounts, in CAD."""
+    monthly = CA_CPP.survivor_pension(person)[0]
+    for program in (CA_CPP, CA_OAS):
+        claim = person.public_pension(program.program)
+        if claim is None or not claim.is_claiming:
+            continue
+        # A claim that has not paid yet this month, its first, has not asked.
+        if claim.eligible or (claim.eligible is None and program.eligible(person, person.model.year)):
+            monthly += claim.monthly_benefit()
+    return monthly * MONTHS
 
 
 def _payers(person: Any) -> "list[tuple[Any, float, bool]]":
