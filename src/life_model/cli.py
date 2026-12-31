@@ -380,7 +380,7 @@ def _compare(args: argparse.Namespace) -> tuple[dict, str]:
     )
     if deltas["total_taxes"] is not None:
         lines.append(
-            f"total taxes: {format_money(api.total_taxes(base))} -> {format_money(api.total_taxes(changed))} "
+            f"total taxes: {format_money(base['totals']['Taxes'])} -> {format_money(changed['totals']['Taxes'])} "
             f"({format_money(deltas['total_taxes'], signed=True)})"
         )
     for column, delta in deltas["final_balances"].items():

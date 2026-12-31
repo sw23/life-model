@@ -149,8 +149,12 @@ Other systems' results are written as
 `tax_results` in `result.json` and `meta.json` only when there are any (the output-shape rule).
 `explain(year)` asks each return's tax system for its section (`TaxSystem.explain_section`): the
 U.S. return form by form, and by default a paragraph of neutral totals in the system's currency,
-with each system's settlement month from its calendar. Its amounts are in the reporting currency,
-named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD").
+with each system's settlement month from its calendar. The other amounts are in the reporting currency,
+named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD"): money that moved in
+another currency is converted at the rate of its month. A result that reports in another currency than the
+default country's is saved with `reporting_currency` in `result.json` and `meta.json`, and one that holds
+a second currency with `exchange_rates` (`{currency: {year-month: rate}}`, the reporting currency per
+unit), so a loaded result explains a year the same way.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -258,6 +262,18 @@ named by `Currency.unit_name` ("nominal dollars") or by the code ("nominal ZZD")
 | `ptc_slcsp_premiums` | `float` | Second-lowest-cost silver plan premiums for the coverage months (Form 1095-A column B). |
 | `ptc_repayment_limit` | `float` | Repayment limitation on excess advance payments (Form 8962 line 28; -1: no limit). |
 | `deduction_choice_saving` | `float` | What the deduction taken saves in total tax against the larger one (0 when it is the larger one). On separate returns, what the spouses' choice saves the two of them together, on both returns. |
+
+The keys of `itemized_components`, which add up to the itemized deductions before the §68 limit:
+
+| Key | Meaning |
+| --- | --- |
+| `mortgage_interest` | Home mortgage interest, on the debt the limit allows. |
+| `mortgage_insurance` | Mortgage insurance premiums, after their income phase-out (0 in a year that allows none). |
+| `salt` | State income tax and property tax, after the cap. |
+| `medical` | Medical costs over the income floor. |
+| `unrecovered_annuity_basis` | The after-tax money an annuity or pension had not returned when a death ended its payments. |
+| `charity` | Gifts of cash, after the 0.5% floor from 2026. |
+| `charity_noncash` | Gifts of property, after what is left of that floor. |
 
 ## Cash-flow ledger
 

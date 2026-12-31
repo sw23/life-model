@@ -3,8 +3,9 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""The taxes of a run summary and of ``compare``: the U.S. ``Taxes`` column for a U.S. household, the neutral columns
-(``Income Tax`` and ``Payroll Contributions``) for a frame that has them, and never 0 for a column that is not there."""
+"""``Taxes`` in a run summary and in ``compare``: the U.S. column for a U.S. household, the neutral columns (``Income
+Tax`` and ``Payroll Contributions``, every country's) for a frame that has them, and never 0 for a column that is not
+there."""
 
 import unittest
 import warnings
@@ -26,38 +27,36 @@ def _compare(spec, **kwargs):
 
 
 class TestSummaryTaxes(unittest.TestCase):
-    def test_a_canadian_summary_has_its_tax_columns(self):
+    def test_a_canadian_summary_has_its_taxes(self):
         result = quiet_run(ontario())
         summary = api.summarize(result)
-        frame = result.model_frame
-        for column in ("Income Tax", "Payroll Contributions"):
-            self.assertGreater(summary["totals"][column], 0)
-            self.assertAlmostEqual(summary["totals"][column], frame[column].sum(), places=6)
-            self.assertEqual([row[column] for row in summary["yearly"]], [round(v, 2) for v in frame[column]])
-        self.assertNotIn("Taxes", summary["totals"])
-        self.assertAlmostEqual(
-            api.total_taxes(summary), frame["Income Tax"].sum() + frame["Payroll Contributions"].sum(), places=6
-        )
+        self.assertNotIn("Taxes", result.model_frame)
+        # The ledger's tax payments of the same years are the independent figure.
+        paid = result.ledger[(result.ledger["kind"] == "tax") & result.ledger["to_account"].isna()]["amount"].sum()
+        self.assertGreater(paid, 60_000)
+        self.assertAlmostEqual(summary["totals"]["Taxes"], paid, places=2)
+        self.assertAlmostEqual(sum(row["Taxes"] for row in summary["yearly"]), paid, delta=0.02)
 
-    def test_taxes_in_two_countries_leave_out_the_us_part_column(self):
-        # The U.S. ``Taxes`` column is only the U.S. return's; the neutral columns count both countries'.
+    def test_taxes_in_two_countries_count_both(self):
         result = quiet_run(us_citizen())
-        summary = api.summarize(result)
-        self.assertIn("Taxes", result.model_frame)
-        self.assertNotIn("Taxes", summary["totals"])
-        self.assertNotIn("Taxes", summary["yearly"][0])
-        self.assertAlmostEqual(summary["totals"]["Income Tax"], result.model_frame["Income Tax"].sum(), places=6)
+        frame, summary = result.model_frame, api.summarize(result)
+        both = frame["Income Tax"] + frame["Payroll Contributions"]
+        self.assertGreater(both.sum(), 1.5 * frame["Taxes"].sum())  # the frame's column is the U.S. return's
+        self.assertAlmostEqual(summary["totals"]["Taxes"], both.sum(), places=6)
+        self.assertEqual([row["Taxes"] for row in summary["yearly"]], [round(v, 2) for v in both])
 
-    def test_a_us_summary_keeps_its_taxes_column(self):
-        summary = api.summarize(quiet_run(api.example_spec("single_renter"), years=2, seed=1))
-        self.assertEqual(list(summary["totals"]), ["Income", "Taxes", "Spending", "Housing", "Interest Paid"])
-        self.assertEqual(api.total_taxes(summary), summary["totals"]["Taxes"])
+    def test_every_summary_has_the_same_columns(self):
+        american = api.summarize(quiet_run(api.example_spec("single_renter"), years=2, seed=1))
+        canadian = api.summarize(quiet_run(ontario()))
+        self.assertEqual(list(american["totals"]), ["Income", "Taxes", "Spending", "Housing", "Interest Paid"])
+        self.assertEqual(list(canadian["totals"]), list(american["totals"]))
+        self.assertEqual(set(canadian["yearly"][0]), set(american["yearly"][0]))
 
     def test_a_missing_column_is_not_zero(self):
         result = RunResult(model_frame=pd.DataFrame({"Year": [2026], "Income": [10.0], "Net Worth": [5.0]}))
         summary = api.summarize(result)
         self.assertNotIn("Taxes", summary["totals"])
-        self.assertIsNone(api.total_taxes(summary))
+        self.assertIsNone(api._deltas(summary, summary)["total_taxes"])
 
 
 class TestCompareTaxes(unittest.TestCase):
@@ -100,8 +99,8 @@ class TestCommandLineTaxes(CliTestCase):
         spec = str(self.write_spec(ontario()))
         code, text, _ = invoke("run", spec)
         self.assertEqual(code, 0)
-        self.assertIn("Income Tax  Payroll Contributions", text.splitlines()[0])
-        self.assertIn("income tax CA$", text)
+        self.assertIn("Taxes", text.splitlines()[0])
+        self.assertRegex(text, r"totals: income CA\$[\d,]+, taxes CA\$[1-9]")
         _, payload = invoke_json("compare", spec, "--set", RAISE)
         code, text, _ = invoke("compare", spec, "--set", RAISE)
         self.assertEqual(code, 0)

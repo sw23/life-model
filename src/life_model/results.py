@@ -641,7 +641,7 @@ class RunResult:
             meta["reporting_currency"] = reporting
         rates = self._exchange_rates()
         if rates:
-            meta["exchange_rates"] = {}
+            meta["exchange_rates"] = {}  # {code: {"2027-03": rate}}
             for (code, year, month), rate in rates.items():
                 meta["exchange_rates"].setdefault(code, {})[f"{year}-{month:02d}"] = rate
         return meta

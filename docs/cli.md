@@ -43,13 +43,17 @@ Summaries are in the household's reporting currency. A household that reports in
 U.S. dollar (`meta.reporting_currency: CAD`) also gets a `currency` key in its `--json` summary, and the text
 formats its money in that currency (`CA$1,234`); a U.S. summary has no `currency` key.
 
+Seeds are 0 or more, `--workers` is at least 1, and the last year may not be before the first: anything else is
+invalid input (exit code 2), like a spec, change or records file that is not valid YAML or JSON. The message for such
+a file gives the line and column.
+
 ### `run`
 
 `life-model run SPEC [--out DIR] [--format json|csv|parquet] [--collect year|month]`
 
 Builds and runs the household and prints the key columns per year (Year, Income, Taxes, Spending,
-Housing, Bank Balance, Debt, Net Worth; a household that involves another country or a second currency has
-`Income Tax` and `Payroll Contributions`, which count every country's, in place of the U.S. `Taxes`) and a summary: the span (`2026-05 to 2030-12` when
+Housing, Bank Balance, Debt, Net Worth; `Taxes` is the income tax and payroll contributions of every country, which
+the model frame of a household outside the U.S. has as `Income Tax` and `Payroll Contributions`) and a summary: the span (`2026-05 to 2030-12` when
 `meta.start` is mid-year; `start` in the JSON summary), final net worth, run totals, the net-worth
 peak and the lowest year-end cash (each in nominal and start-year money, named by the reporting currency's
 unit, "dollars" or its code, and the lowest cash after
@@ -64,11 +68,13 @@ and owner as `monthly_positions` in JSON or `monthly_positions.csv` / `monthly_p
 the whole result: `--format json` (default) writes `DIR/result.json` (one document: seed,
 deflators, the spec, every tax return, the model and agent frames, the ledger, the events and the
 balance sheets); `csv` writes `model.csv`, `agents.csv`, `ledger.csv`, `events.csv`,
-`balance_sheets.csv`, `tax_returns.csv` and `meta.json`; `parquet` writes the same tables as
+`balance_sheets.csv`, `monthly_balance_sheets.csv`, `tax_returns.csv` and `meta.json`; `parquet` writes the same tables as
 Parquet (needs `pip install 'life-model[parquet]'`; `RunResult.load(DIR)` reads it back). See
-[outputs.md](outputs.md) for every column. `--out` refuses a directory inside `src/` or inside the
+[outputs.md](outputs.md) for every column. The `wrote:` line (`files` in the JSON payload) lists the files this run
+wrote. `--out` refuses a directory inside `src/` or inside the
 installed package: outputs describe a household and belong in a git-ignored place such as
-`my-models/`.
+`my-models/`. It also refuses a path that is a file or cannot be written. All of this is checked before the household
+runs.
 
 ### `validate`
 
@@ -88,10 +94,10 @@ growth, a rate that looks like a fraction) all come back with a stable `code`.
 
 `life-model explain SPEC --year Y`
 
-Runs the household and prints the markdown account of year `Y`: income by source, growth, bills by
-category, how they were paid (every forced sale and pre-tax withdrawal and its cause, and the 529
-and HSA withdrawals that paid college and medical costs), savings moves (each with its target
-account), each tax return line by line, the change in net worth, and the year's events
+Runs the household and prints the markdown account of year `Y`: income by source, growth, bills by category (money in
+another currency than the reporting one converted at the rate of its month), how they were paid (every forced sale and
+pre-tax withdrawal and its cause, and the 529 and HSA withdrawals that paid college and medical costs), savings moves
+(each with its target account), each tax return line by line, the change in net worth, and the year's events
 (`RunResult.explain`). A year outside the run exits 2.
 
 ### `reconcile`
@@ -99,7 +105,8 @@ account), each tax return line by line, the change in net worth, and the year's 
 `life-model reconcile SPEC --year Y [--actuals FILE]`
 
 Reconciliation compares U.S. forms, so it refuses a household in another jurisdiction (any residence, citizenship
-or item outside the U.S.) with a one-line `UnsupportedJurisdictionError` (`life_model.supported_tools`).
+or item outside the U.S.) with one line that names it, and exit code 2 (`UnsupportedJurisdictionError` in Python;
+`life_model.supported_tools` says what a household's countries support). It checks this before it reads any records.
 
 Runs the household through year `Y` and compares the year with the household's real documents:
 the filed Form 1040 and schedule lines (by that year's line numbers), W-2 and 1099 boxes, paystub
@@ -144,7 +151,8 @@ events+:                     # "key+" appends to the list "key"
 ```
 
 `null` deletes a key (or, in the by-id form, the list item); anything else replaces. `--change`
-may be repeated (patches merge in order). `--set PATH=VALUE` assigns one value after the patches:
+may be repeated: each file is applied to what the one before it left (`changes.patch` in the JSON payload is then the
+list of patches). A change that makes no difference is reported on a `note:` line (`note` in the payload). `--set PATH=VALUE` assigns one value after the patches:
 the path is dotted keys with list selectors (`people[0].age`, `people[jane].age` or
 `people.jane.age` for the item with that id, `events[+]` to append), and the value is read as YAML
 (`62`, `economy`, `null`, `'{action: retire, ...}'`). Examples:
@@ -162,7 +170,8 @@ unpaid bills as new debt) and the 10th/50th/90th percentile of final-year net wo
 differ when the household has random draws: a stochastic economy (`--scenario stochastic` or
 `economy.mode: stochastic`), stochastic mortality or long-term-care need; otherwise the output says
 every trial was identical. `--out DIR` writes every trial's yearly frame and events (`model.parquet`
-/ `events.parquet` with `Trial` and `Seed` columns, or `.csv`) plus `meta.json` and `summary.json`.
+/ `events.parquet` with `Trial` and `Seed` columns, or `.csv`) plus `meta.json` and `summary.json`. A trial's frame has
+the columns of `run`'s. The worker processes end with the command, however it ends.
 
 ### `migrate`
 
@@ -207,7 +216,7 @@ Failure:
 | Exit code | Meaning | `error.kind` |
 |---|---|---|
 | 0 | Success | (none) |
-| 2 | Invalid input: the spec fails the schema or the validator, an unknown example or scenario, a year outside the run, a bad change path, a refused output path, bad flags | `validation` |
+| 2 | Invalid input: the spec fails the schema or the validator, an unknown example or scenario, a year outside the run, a last year before the first, a file that is not valid YAML or JSON, a bad change path, a refused or unwritable output path, a country `reconcile` does not support, bad flags | `validation` |
 | 1 | Any other error while running | `runtime` |
 
 Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_year`,
@@ -215,7 +224,7 @@ Payloads: `run` has `summary` (`household`, `seed`, `dollars`, `years`, `final_y
 `net_worth_peak`, `lowest_cash`, `lowest_cash_retired`, `yearly`) and `files`; `validate` has
 `valid`, `error_count`, `warning_count`, `findings` and `accepted`;
 `explain` has `year` and `markdown`; `compare` has `seed`, `changes`, `base` and `changed`
-summaries (each with its `yearly` rows), `deltas` and `montecarlo`; `montecarlo` has `summary` (`trials`, `dollars`, `years`,
+summaries (each with its `yearly` rows), `deltas`, `montecarlo` and, when the change makes no difference, `note`; `montecarlo` has `summary` (`trials`, `dollars`, `years`,
 `success_rate`, `success_definition`, `final_net_worth` percentiles, `trials_differ`) and `files`;
 `schema` has `schema`; `examples` has `examples` and `scenarios`. Every success also lists the
 validator and engine `warnings` raised while running.
@@ -243,7 +252,9 @@ print(report.to_markdown())
 A spec argument may be a `HouseholdSpec`, a dict, YAML/JSON text or a path. `run`, `explain`,
 `compare` and `api.run_montecarlo` take `seed`, `years` or `end_year`, `scenario` and `checks` like
 the command line (`run`, `compare` and `api.run_montecarlo` also `real_terms`, with `real_dollars` as its alias). Errors: `SpecValidationError`
-(`.findings`) for an invalid spec, `api.InputError` for other bad input; both are `ValueError`s.
+(`.findings`) for an invalid spec, `api.InputError` for other bad input; both are `ValueError`s. `compare` and
+`api.apply_change` take one merge patch or a list of them. `compare` and `api.run_montecarlo` also take `stop`, a
+`threading.Event`: setting it from another thread ends the trials early with `montecarlo.StudyStopped`.
 `api.summarize(result)`, `api.apply_change(spec, patch, sets=[...])`, `api.merge_patch` and
 `api.set_path` are the building blocks the command line uses.
 
@@ -260,7 +271,7 @@ claude mcp add life-model -- life-model mcp       # Claude Code; or python -m li
 | Tool | Does |
 |---|---|
 | `run_household` | Run a spec; returns the `run` summary and warnings. |
-| `validate_household` | The validator's findings and `valid`. |
+| `validate_household` | The validator's findings, `valid`, and `accepted_count`: how many warnings are left out because `meta.accepted_warnings` keeps them. |
 | `compare_change` | Base vs changed run (`change` merge patch and/or `sets`), deltas, optional `montecarlo`. |
 | `explain_year` | The markdown account of one year. |
 | `reconcile_household` | A simulated year against the actual records (`actuals` / `actuals_path`, or the spec's). |
@@ -269,4 +280,17 @@ claude mcp add life-model -- life-model mcp       # Claude Code; or python -m li
 
 Each tool takes the household as exactly one of `spec` (an object or YAML/JSON text), `spec_path`
 (a file the server can read) or `example`, and returns an object with `ok`, mirroring `--json`
-(a failure carries `error.kind`, `error.message` and `findings`).
+(a failure carries `error.kind`, `error.message` and `findings`, and is not marked `isError`). The other arguments are
+those of the matching command, and each is described in the tool's schema. `real_terms` reports start-year money
+(`real_dollars` is its alias). An argument the tool does not have, or one of the wrong type, is refused with `isError`.
+
+**Several calls, and long ones.** The tools run one at a time, so a call waits for the one before it; the server
+answers pings meanwhile. `montecarlo` is at most 1,000 trials of each household, in at most 4 worker processes: use
+`life-model compare` or `life-model montecarlo` for a larger study. When the client cancels a call or disconnects, its
+Monte Carlo study ends once the trials that are running finish, usually a few seconds. A single run is not interrupted:
+it finishes unread, and the next call waits for it.
+
+**What the server can reach.** It runs as your user and reads any path you can read that a call names in `spec_path` or
+`actuals_path`; it writes no files and uses no network. It is not a way to read other files: a file that is not a spec
+is refused with an error, which can name the file's keys, and for text that is not YAML the line and column of the
+problem and sometimes the word there, but not its lines. Register it only with a client you would trust with that.
