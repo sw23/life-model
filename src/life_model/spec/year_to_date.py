@@ -22,7 +22,7 @@ from pydantic import Field
 from pydantic.fields import FieldInfo
 
 from ..tax.income import IncomeType
-from .schema import Identifier, NonNegativeMoney, SpecModel, spec_field
+from .schema import BridgeLine, Home, HomeEquityLine, Identifier, NonNegativeMoney, SpecModel, spec_field
 
 __all__ = ["BLOCKS", "IncomeSoFar", "PersonYearToDate", "add_blocks", "blocks_of"]
 
@@ -111,6 +111,18 @@ class WithheldByEmployer(YearToDate):
     state: NonNegativeMoney | None = spec_field(None, description="State income tax.", unit="money")
 
 
+class HomeSoldSoFar(YearToDate):
+    """A home sold in a month of the year before the start: its mortgage interest and property tax are on the year's return."""
+
+    month: Month = spec_field(description="The month of the sale.", unit="month", core="Home.left_in")
+    home: Home = spec_field(
+        description="The home as it stood at the sale, its mortgage still owed, each with its year_to_date."
+    )
+    lines: list[HomeEquityLine | BridgeLine] | None = spec_field(
+        None, description="The lines of credit on it that the sale repaid, as they stood."
+    )
+
+
 class PersonYearToDate(YearToDate):
     """The year so far of a person whose household starts part-way through it: their income, the taxes paid on it, and what
     counts toward the year's limits. Give an empty block ({}) for somebody who had none, so that the first year is a whole
@@ -118,6 +130,9 @@ class PersonYearToDate(YearToDate):
 
     income: list[IncomeSoFar] | None = spec_field(
         None, description="The income of the months before the start.", core="Person.income"
+    )
+    homes_sold: list[HomeSoldSoFar] | None = spec_field(
+        None, description="Homes sold in the months before the start.", core="Person.paid_on_sold_homes"
     )
     penalties: dict[str, NonNegativeMoney] | None = spec_field(
         None,
@@ -169,6 +184,13 @@ class PersonYearToDate(YearToDate):
         description="Medical costs an HSA has reimbursed so far.",
         unit="money",
         core="USProfile.hsa_medical_reimbursed",
+    )
+    education_kept_for_credit: dict[str, NonNegativeMoney] | None = spec_field(
+        None,
+        description="College costs that were not taken from 529 plans so that they earn the American opportunity credit, by the "
+        "child's name.",
+        unit="money",
+        core="StudentRecord.aotc_reserve",
     )
     qualified_charitable_distributions: NonNegativeMoney | None = spec_field(
         None,
@@ -226,6 +248,25 @@ class _Contributed(YearToDate):
 
 class ContributedYearToDate(_Contributed):
     """What has gone into an account this year before the start."""
+
+
+class IraByMonth(YearToDate):
+    """What an IRA took in and paid out in each month of the year before the start: a contribution over the year's limit is
+    returned in December with what it earned since it went in."""
+
+    contributed: dict[Month, NonNegativeMoney] | None = spec_field(None, description="Contributions.", unit="money")
+    earned: dict[Month, Money] | None = spec_field(None, description="Growth, interest and dividends.", unit="money")
+    withdrawn: dict[Month, NonNegativeMoney] | None = spec_field(
+        None, description="Withdrawals and conversions.", unit="money"
+    )
+
+
+class RothIraYearToDate(_Contributed):
+    """What has gone into a Roth IRA this year before the start."""
+
+    by_month: IraByMonth | None = spec_field(
+        None, description="Its months, for a contribution that is returned.", core="TaxAdvantagedAccount.moved_before"
+    )
 
 
 class HsaYearToDate(_Contributed):
@@ -287,6 +328,9 @@ class IraYearToDate(_Contributed, _Minimum):
         description="The part of the year's distributions and conversions that was basis (line 13).",
         unit="money",
         core="Form8606Basis.recovered",
+    )
+    by_month: IraByMonth | None = spec_field(
+        None, description="Its months, for a contribution that is returned.", core="TaxAdvantagedAccount.moved_before"
     )
 
 
@@ -429,6 +473,13 @@ class HealthcareYearToDate(YearToDate):
         unit="money",
         core="MedicalCosts.oop_ytd",
     )
+    final_medical_costs: dict[str, NonNegativeMoney] | None = spec_field(
+        None,
+        description="For somebody who died this year (relationships.final_returns): the medical costs of the end of life that "
+        "their estate paid, by currency (ISO 4217).",
+        unit="money",
+        core="MedicalCosts.final_cost",
+    )
     care_months: dict[Annotated[int, Field(ge=1)], NonNegativeMoney] | None = spec_field(
         None,
         description="What the person was charged for each long-term care month of the year, by its number over every episode "
@@ -525,7 +576,7 @@ BLOCKS: dict[str, type[YearToDate]] = {
     "SelfEmployment": JobYearToDate,
     "Job401k": EmployerPlanYearToDate,
     "TraditionalIRA": IraYearToDate,
-    "RothIRA": ContributedYearToDate,
+    "RothIRA": RothIraYearToDate,
     "HealthSavingsAccount": HsaYearToDate,
     "Plan529": ContributedYearToDate,
     "RegisteredAccount": RegisteredYearToDate,

@@ -181,6 +181,18 @@ class RothIRA(TaxAdvantagedAccount):
         self.conversions = Conversions(conversion_basis, recent_conversions)
         self.model.registries.roth_iras.register(owner, self)
 
+    def year_so_far(self) -> dict:
+        """The year's contributions, and the months of the IRA's year when there are any."""
+        from ..tax.returned_contributions import moved_so_far
+
+        moved = moved_so_far(self)
+        return {**super().year_so_far(), **({"by_month": moved} if moved else {})}
+
+    def resume_year(self, figures) -> None:
+        by_month = figures.get("by_month")
+        self.moved_before = {} if by_month is None else by_month.figures()
+        super().resume_year({name: value for name, value in figures.items() if name != "by_month"})
+
     @property
     def earnings(self) -> float:
         """Portion of the balance that is investment earnings (balance less both kinds of basis)."""

@@ -205,11 +205,13 @@ class _Extractor:
         return self.start, self.model.month
 
     def residency(self, person, default_state: str | None) -> "list[s.Residence] | None":
-        """The residence in the first month (left out where the household's defaults give it) and the moves after it."""
+        """The residence in the first month (left out where the household's defaults give it) and the moves after it; in a year
+        under way, since the year began."""
         from ..model import month_index
 
-        first = month_index(*self._first_period())
-        place = person.residence_at(*self._first_period())
+        period = (self.start, self.model.first_month_of_year) if self.year_under_way else self._first_period()
+        first = month_index(*period)
+        place = person.residence_at(*period)
         places: list[s.Residence] = []
         given = default_state if place.country == default_region_country() else None
         if place.country != self.model.default_country or place.region not in (None, given):
@@ -594,6 +596,7 @@ class _Extractor:
                     for d in person.qualifying_relatives
                 ]
             ),
+            main_home_sold_in=self.main_home_sold_in(person),
             tax_balances=self.tax_balances(person),
             **self.policies(person),
             **self.fragment_fields("person", person, job_ids=job_ids),
@@ -641,6 +644,7 @@ class _Extractor:
                 }
             )
         figures = {
+            "homes_sold": self.homes_sold(person) or None,
             "income": entries or None,
             "penalties": dict(income.penalties_by_source) or None,
             "other_amounts": {name: amount for name, amount in income.memos.items() if amount} or None,
@@ -1325,7 +1329,6 @@ class _Extractor:
         }
 
     def debts(self, person, housing: list | None = None) -> list:
-        from ..debt.bridge import DatedBridgeLine
         from ..debt.student_loan import StudentLoanRepaymentPlan
 
         out: list = []
@@ -1376,129 +1379,52 @@ class _Extractor:
                 )
             )
         for line in person.home_equity_lines:
-            if line.home.sold:
-                continue  # the sale paid it off
             home_id = getattr(line.home, "spec_id", None) or self.item_ids.get(id(line.home))
-            if home_id is None:
-                continue  # its home has no id to reference (or was sold)
-            if isinstance(line, DatedBridgeLine):
-                out.append(
-                    s.BridgeLine(
-                        kind="bridge_line",
-                        id=self.item_id(line),
-                        home=home_id,
-                        name=_none_if(line.name, f"Bridge on {line.home.name}"),
-                        credit_limit=line.credit_limit,
-                        rate_pct=line.yearly_interest_rate,
-                        interest_mode=line.interest_mode,
-                        drawn_principal=float(line.drawn_principal),
-                        capitalized_interest=float(line.capitalized_interest),
-                        accrued_interest=float(line.accrued_interest),
-                        accrued_through=line.accrued_through,
-                        # A line past its maturity is closed (no credit, nothing owed).
-                        maturity=line.maturity
-                        if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
-                        else None,
-                        **self.year_to_date(line),
-                    )
-                )
-                continue
-            out.append(
-                s.HomeEquityLine(
-                    kind="heloc",
-                    id=self.item_id(line),
-                    home=home_id,
-                    name=_none_if(line.name, f"HELOC on {line.home.name}"),
-                    credit_limit=line.credit_limit,
-                    balance=line.balance,
-                    rate_pct=line.yearly_interest_rate,
-                    improvement_balance=line.improvement_balance,
-                    payment_strategy=cast(Any, line.payment_strategy.value),
-                    payment_monthly=line.fixed_payment,
-                    **self.year_to_date(line),
-                )
-            )
+            if not line.home.sold and home_id is not None:  # a sale paid it off
+                out.append(self.home_line(line, home_id))
         if person.debt:
             out.append(s.UnpaidBills(kind="unpaid_bills_debt", balance=person.debt))
         return out
 
-    def housing(self, person) -> list:
-        out: list = []
-        for index, home in enumerate(person.homes_in_order):
-            mortgage = None
-            if home.mortgage is not None:
-                m = home.mortgage
-                terms = self.loan_terms(m)
-                if m.rate_compounding == "semiannual":
-                    terms["rate_pct"] = m.quoted_rate_pct
-                original_schedule = m.original_schedule
-                privilege = None
-                if m.prepayment_privilege is not None:
-                    cap = m.prepayment_privilege
-                    as_of = date(self.model.year, self.model.month, 1)
-                    entered = getattr(m, "spec_prepayment_privilege", None) if not self.stepped else None
-                    privilege = entered or s.MortgagePrepaymentPrivilege(
-                        anniversary=cap.anniversary,
-                        annual_limit_pct=float(cap.annual_limit_pct),
-                        basis_amount=float(cap.basis_amount),
-                        used=float(cap.used_for(as_of)),
-                    )
-                mortgage = s.Mortgage(
-                    pmi=m.pmi,
-                    pmi_monthly=m.pmi_monthly,
-                    appraised_value=m.appraised_value,
-                    escrow_monthly=m.escrow_monthly if not self.stepped else None,
-                    rate_compounding=m.rate_compounding,
-                    original_schedule=(
-                        None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
-                    ),
-                    acquisition_debt=m.acquisition_cap,
-                    grandfathered_debt=m.lien.carried_grandfathered_debt,
-                    prepayment_privilege=privilege,
-                    **self.year_to_date(m),
-                    **terms,
-                )
-            e = home.expenses
-            basis = home.cost_basis + (home.total_improvements if self.stepped else 0.0)
-            home_id = self.item_id(home)
-            if home_id is None and any(line.home is home for line in person.home_equity_lines):
-                home_id = self.item_id(home, f"{self.pid(person)}_home_{index}")
-            out.append(
-                s.Home(
-                    kind="home",
-                    id=home_id,
-                    name=home.name,
-                    purchase_price=home.purchase_price,
-                    value_growth_pct=_growth(home._value_yearly_increase_override),
-                    mortgage=mortgage,
-                    expenses=s.HomeExpenses(
-                        property_tax_pct=e.property_tax_percent,
-                        insurance_pct=e.home_insurance_percent,
-                        property_tax_annual=e.property_tax_annual,
-                        property_tax_growth_pct=_growth(e.property_tax_growth_pct),
-                        assessed_value=e.assessed_value,
-                        assessment_growth_cap_pct=e.assessment_growth_cap_pct,
-                        insurance_annual=e.insurance_annual,
-                        insurance_growth_pct=_growth(e.insurance_growth_pct),
-                        maintenance_annual=e.maintenance_amount,
-                        maintenance_growth_pct=_growth(e._maintenance_increase),
-                        improvement_annual=e.improvement_amount,
-                        improvement_growth_pct=_growth(e._improvement_increase),
-                        hoa_monthly=e.hoa_amount / 12,
-                        hoa_growth_pct=_growth(e._hoa_increase),
-                    ),
-                    current_value=_none_if(home.home_value, home.purchase_price),
-                    cost_basis=_none_if(basis, home.purchase_price),
-                    purchase_year=None
-                    if home.purchase_period is None
-                    else _year_or_month(home.purchase_period, first=True),
-                    joint=home.joint,
-                    community_property=self.community_property(home, home.joint),
-                    inherited_from=home.inherited_from,
-                    **self.situs(home),
-                    **self.item_blocks(home, "Home"),
-                )
+    def home_line(self, line, home_id: str) -> s.HomeEquityLine | s.BridgeLine:
+        """A line of credit secured by the home ``home_id``."""
+        from ..debt.bridge import DatedBridgeLine
+
+        if isinstance(line, DatedBridgeLine):
+            return s.BridgeLine(
+                kind="bridge_line",
+                id=self.item_id(line),
+                home=home_id,
+                name=_none_if(line.name, f"Bridge on {line.home.name}"),
+                credit_limit=line.credit_limit,
+                rate_pct=line.yearly_interest_rate,
+                interest_mode=line.interest_mode,
+                drawn_principal=float(line.drawn_principal),
+                capitalized_interest=float(line.capitalized_interest),
+                accrued_interest=float(line.accrued_interest),
+                accrued_through=line.accrued_through,
+                # A line past its maturity is closed (no credit, nothing owed).
+                maturity=line.maturity
+                if line.maturity is not None and line.maturity >= date(self.model.year, self.model.month, 1)
+                else None,
+                **self.year_to_date(line),
             )
+        return s.HomeEquityLine(
+            kind="heloc",
+            id=self.item_id(line),
+            home=home_id,
+            name=_none_if(line.name, f"HELOC on {line.home.name}"),
+            credit_limit=line.credit_limit,
+            balance=line.balance,
+            rate_pct=line.yearly_interest_rate,
+            improvement_balance=line.improvement_balance,
+            payment_strategy=cast(Any, line.payment_strategy.value),
+            payment_monthly=line.fixed_payment,
+            **self.year_to_date(line),
+        )
+
+    def housing(self, person) -> list:
+        out: list = [self.home(person, home, index) for index, home in enumerate(person.homes_in_order)]
         for apartment in person.apartments:
             out.append(
                 s.Rental(
@@ -1512,6 +1438,114 @@ class _Extractor:
                 )
             )
         return out
+
+    @staticmethod
+    def main_since(person, home) -> str | None:
+        """When ``home`` became the main one, for one that was not since its purchase."""
+        if not person.main_homes or person.main_homes[-1][1] is not home:
+            return None
+        since = person.main_homes[-1][0]
+        return None if since is None or since == home.purchase_period else f"{since[0]}-{since[1]:02d}"
+
+    def main_home_sold_in(self, person) -> str | None:
+        """When the person's last main home was sold, while a home they buy still takes its place."""
+        from ..model import month_index
+        from ..people.person import MOVING_MONTHS
+
+        sold = person.main_home_sold_in
+        if sold is None or month_index(self.start, self.model.month) - month_index(*sold) > MOVING_MONTHS:
+            return None
+        return f"{sold[0]}-{sold[1]:02d}"
+
+    def homes_sold(self, person) -> "list[dict[str, Any]]":
+        """The homes the person sold this year, as each stood then, with the lines of credit the sale repaid."""
+        kept, out = person.paid_on_sold_homes, []
+        for number, home in enumerate(kept.homes, start=1):
+            home_id = self.item_id(home, getattr(home, "spec_id", None) or f"{self.pid(person)}_sold_{number}")
+            assert home_id is not None
+            lines = [line for line in kept.home_equity_lines if line.home.unique_id == home.unique_id]
+            out.append(
+                {
+                    "month": home.left_in,
+                    "home": self.home(person, home, number),
+                    "lines": [self.home_line(line, home_id) for line in lines] or None,
+                }
+            )
+        return out
+
+    def home(self, person, home, index: int) -> s.Home:
+        """``home``, the ``index``-th of the person's."""
+        mortgage = None
+        if home.mortgage is not None:
+            m = home.mortgage
+            terms = self.loan_terms(m)
+            if m.rate_compounding == "semiannual":
+                terms["rate_pct"] = m.quoted_rate_pct
+            original_schedule = m.original_schedule
+            privilege = None
+            if m.prepayment_privilege is not None:
+                cap = m.prepayment_privilege
+                as_of = date(self.model.year, self.model.month, 1)
+                entered = getattr(m, "spec_prepayment_privilege", None) if not self.stepped else None
+                privilege = entered or s.MortgagePrepaymentPrivilege(
+                    anniversary=cap.anniversary,
+                    annual_limit_pct=float(cap.annual_limit_pct),
+                    basis_amount=float(cap.basis_amount),
+                    used=float(cap.used_for(as_of)),
+                )
+            mortgage = s.Mortgage(
+                pmi=m.pmi,
+                pmi_monthly=m.pmi_monthly,
+                appraised_value=m.appraised_value,
+                escrow_monthly=m.escrow_monthly if not self.stepped else None,
+                rate_compounding=m.rate_compounding,
+                original_schedule=(
+                    None if original_schedule is None else s.OriginalSchedule(**asdict(original_schedule))
+                ),
+                acquisition_debt=m.acquisition_cap,
+                grandfathered_debt=m.lien.carried_grandfathered_debt,
+                prepayment_privilege=privilege,
+                **self.year_to_date(m),
+                **terms,
+            )
+        e = home.expenses
+        basis = home.cost_basis + (home.total_improvements if self.stepped else 0.0)
+        home_id = self.item_id(home)
+        if home_id is None and any(line.home is home for line in person.home_equity_lines):
+            home_id = self.item_id(home, f"{self.pid(person)}_home_{index}")
+        return s.Home(
+            kind="home",
+            id=home_id,
+            name=home.name,
+            purchase_price=home.purchase_price,
+            value_growth_pct=_growth(home._value_yearly_increase_override),
+            mortgage=mortgage,
+            expenses=s.HomeExpenses(
+                property_tax_pct=e.property_tax_percent,
+                insurance_pct=e.home_insurance_percent,
+                property_tax_annual=e.property_tax_annual,
+                property_tax_growth_pct=_growth(e.property_tax_growth_pct),
+                assessed_value=e.assessed_value,
+                assessment_growth_cap_pct=e.assessment_growth_cap_pct,
+                insurance_annual=e.insurance_annual,
+                insurance_growth_pct=_growth(e.insurance_growth_pct),
+                maintenance_annual=e.maintenance_amount,
+                maintenance_growth_pct=_growth(e._maintenance_increase),
+                improvement_annual=e.improvement_amount,
+                improvement_growth_pct=_growth(e._improvement_increase),
+                hoa_monthly=e.hoa_amount / 12,
+                hoa_growth_pct=_growth(e._hoa_increase),
+            ),
+            current_value=_none_if(home.home_value, home.purchase_price),
+            cost_basis=_none_if(basis, home.purchase_price),
+            purchase_year=None if home.purchase_period is None else _year_or_month(home.purchase_period, first=True),
+            joint=home.joint,
+            community_property=self.community_property(home, home.joint),
+            inherited_from=home.inherited_from,
+            main_since=self.main_since(person, home),
+            **self.situs(home),
+            **self.item_blocks(home, "Home"),
+        )
 
     def insurance(self, person) -> list:
         from ..insurance.life_insurance import LifeInsuranceType, PremiumIncreaseType
@@ -1640,11 +1674,14 @@ class _Extractor:
             return {}
         care = next((agent.year_so_far() for agent in person.medical_costs), {})
         need = next((agent.year_so_far() for agent in person.long_term_care), {})
-        covered = (a for a in self.model.agents if isinstance(a, PublicHealthCoverage) and a.person is person)
+        # (Somebody who died this year is no longer among the agents.)
+        covered = [a for a in self.model.agents if isinstance(a, PublicHealthCoverage) and a.person is person]
+        covered += [a for a in person.medicare if a not in covered]
         figures = {
             "medical_costs": care.get("costs"),
             "gross_medical_costs": care.get("gross_costs"),
             "costs_under_policy": care.get("under_policy"),
+            "final_medical_costs": care.get("final_costs"),
             "care_months": need.get("charged"),
             "care_costs": need.get("costs"),
             "care_paid_by_program": need.get("program_paid"),
@@ -1709,7 +1746,7 @@ class _Extractor:
         """The people who died earlier in a year under way, whose last returns ``people`` settle."""
         if not self.year_under_way:
             return None
-        gone = ("accounts", "jobs", "debts", "housing", "insurance", "public_pensions", "children", "dependents")
+        gone = ("accounts", "jobs", "debts", "housing", "public_pensions", "children", "dependents")
         found, ids = [], {person.unique_id: self.pid(person) for person in people}
         settled = [(heir, person) for heir in people for person in heir.final_returns]
         for heir, person in settled:
@@ -1717,7 +1754,9 @@ class _Extractor:
             born = person.birth_year * 12 + person.birth_month
             nothing = {**{name: [] for name in gone}, "spending": None, "mortality": "immortal", "death_age": None}
             nothing["age"] = (self.start * 12 + self.model.month - born) // 12
-            written = self.person(person).model_copy(update=nothing)
+            written = self.person(person)
+            nothing["insurance"] = [policy for policy in written.insurance if policy.kind != "life"]  # their premiums
+            written = written.model_copy(update=nothing)
             ids[person.unique_id] = self.person_ids.pop(person.unique_id)  # nothing else names them
             self.late_ids.add(written.id)
             died = person.death_period

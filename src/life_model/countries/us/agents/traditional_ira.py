@@ -140,10 +140,17 @@ class TraditionalIRA(TaxAdvantagedAccount):
 
     def year_so_far(self) -> dict:
         """The year's contributions, required minimum and nondeductible basis (Form 8606)."""
-        return {**super().year_so_far(), **self.minimum.so_far(), **self.form_8606.so_far(self.model.year)}
+        from ..tax.returned_contributions import moved_so_far
+
+        moved = moved_so_far(self)
+        figures = {**super().year_so_far(), **self.minimum.so_far(), **self.form_8606.so_far(self.model.year)}
+        return {**figures, **({"by_month": moved} if moved else {})}
 
     def resume_year(self, figures) -> None:
         own, basis, minimum = {}, {}, {}
+        figures = dict(figures)
+        by_month = figures.pop("by_month", None)
+        self.moved_before = {} if by_month is None else by_month.figures()
         for name, value in figures.items():
             into = own if name in self.YEAR_FIGURES else basis if name.startswith("basis_") else minimum
             into[name] = value

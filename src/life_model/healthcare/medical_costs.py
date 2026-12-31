@@ -70,7 +70,15 @@ class MedicalCosts(LifeModelAgent):
         "under_policy": "oop_ytd",
     }
 
+    def year_so_far(self) -> dict:
+        """The year's costs, and at a death the final ones that the estate pays (``final_costs``, by currency)."""
+        amount, currency = self.final_cost
+        return {**super().year_so_far(), **({"final_costs": {currency: amount}} if amount and currency else {})}
+
     def resume_year(self, figures) -> None:
+        figures = dict(figures)
+        for currency, amount in figures.pop("final_costs", {}).items():
+            self.final_cost = (amount, currency)
         super().resume_year({**figures, "costs": dict(figures.get("costs", {}))})
         self.stat_medical_costs = sum(self.costs_by_currency.values())
 

@@ -578,14 +578,30 @@ class Home(LifeModelAgent):
         )
         return net_proceeds
 
+    def sold_before_the_run(self, month: int, lines: list) -> None:
+        """Take the home out of a run that goes on with a year (:meth:`LifeModel.resume_year
+        <life_model.model.LifeModel.resume_year>`) in whose earlier ``month`` its owner sold it: what was paid on it, its
+        mortgage and its equity ``lines`` until then is on the return of the year."""
+        self._keep_as_it_stands(lines, month)
+        for debt in (self.mortgage, *lines):
+            if debt is not None:
+                debt.remove()
+        self.sold = True
+        self.model.registries.homes.unregister(self.person, self)
+        for line in lines:
+            self.model.registries.home_equity_lines.unregister(self.person, line)
+
     def _keep_what_was_paid(self, lines: list) -> None:
         """Keep the home, its mortgage and its equity ``lines`` as they stand before a sale repays them: the mortgage
         interest and property tax paid on them this year are on the seller's return."""
         if self.model.current_stage is None and self.model.period == 0:
             return  # before the first month: nothing has been paid
+        self._keep_as_it_stands(lines, self.model.month)
+
+    def _keep_as_it_stands(self, lines: list, month: int) -> None:
         kept = self.person.paid_on_sold_homes
         as_it_stood = self.pass_on()
-        as_it_stood.sold = True
+        as_it_stood.sold, as_it_stood.left_in = True, month
         kept.homes.append(as_it_stood)
         kept.home_equity_lines.extend(line.pass_on() for line in lines)
 

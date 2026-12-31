@@ -2693,7 +2693,7 @@ class Home(SpecModel):
     buys one, and has what the purchase costs."""
 
     CORE_CLASS = "Home"
-    _OMIT_WHEN_NONE = ("community_property", "inherited_from")
+    _OMIT_WHEN_NONE = ("community_property", "inherited_from", "main_since")
 
     kind: Literal["home"]
     id: Identifier | None = _id_field("home")
@@ -2761,6 +2761,13 @@ class Home(SpecModel):
         "was community property; purchase_year stays the month it was bought (a joint home that was not community property "
         "leaves this unset). A household saved during a run has it. Unset: this person bought the home.",
         core="Home.inherited_from",
+    )
+    main_since: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) since when this home is the owner's main one, for one that was a second home before. In "
+        "the U.S. the exclusion of a gain needs two years of that, and leaves out the part of the time before. Unset: the "
+        "main home (the first one) has been that since it was bought.",
+        core="Person.main_homes",
     )
 
     @model_validator(mode="after")
@@ -3530,6 +3537,7 @@ class TaxHistory(SpecModel):
         "estate_exemption_used",
         "last_excluded_home_sale",
         "january_estimate",
+        "american_opportunity_years",
     )
 
     returns: list[PastReturn] | None = spec_field(None, description="The returns of the last three years.")
@@ -3585,6 +3593,13 @@ class TaxHistory(SpecModel):
         description="For a start in January: last year's fourth estimated tax installment, paid that month.",
         unit="money",
         core="USProfile.estimated_q4",
+    )
+    american_opportunity_years: dict[str, Annotated[int, Field(ge=0, le=4)]] | None = spec_field(
+        None,
+        description="In how many years the American opportunity credit was claimed for each of the person's children, by the "
+        "child's name: four at most.",
+        unit="years",
+        core="StudentRecord.aotc_years_claimed",
     )
 
 
@@ -3938,7 +3953,15 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_balances", "tax_history")
+    _OMIT_WHEN_NONE = (
+        "residency",
+        "citizenship",
+        "birth_day",
+        "prior_residence",
+        "main_home_sold_in",
+        "tax_balances",
+        "tax_history",
+    )
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -4033,6 +4056,12 @@ class Person(SpecModel):
     children: list[Child] = spec_field(default_factory=list, description="Child dependents.")
     dependents: list[Dependent] = spec_field(
         default_factory=list, description="Dependents other than children (e.g. a supported parent)."
+    )
+    main_home_sold_in: YearMonth | None = spec_field(
+        None,
+        description="The month (YYYY-MM) the person's main home was sold, in the year before the start: a home bought within a year "
+        "of it takes its place as the main one.",
+        core="Person.main_home_sold_in",
     )
     tax_balances: list[TaxBalance] | None = spec_field(
         None,
@@ -4207,7 +4236,7 @@ class FinalReturn(SpecModel):
     )
     person: "Person" = spec_field(
         description="The person, with their year_to_date and tax_history. What they had is the heir's already, so they have "
-        "no accounts, jobs or budget here; giving and healthcare hold what they gave and paid for care this year."
+        "no accounts, jobs or budget here; giving, insurance and healthcare hold what they gave and paid this year."
     )
 
 
@@ -4835,7 +4864,7 @@ WithdrawalFloorSource = Literal[
 from . import actuals as _actuals  # (imported here: the records read the unit types above)
 from . import year_to_date as _year_to_date  # (the same)
 from .actuals import ActualsByYear
-from .year_to_date import PersonYearToDate  # noqa: F401  (a country adds its block to it)
+from .year_to_date import PersonYearToDate
 
 _year_to_date.add_blocks(globals())
 Home.model_rebuild(force=True)  # (its mortgage took a block after it was built)
@@ -5050,6 +5079,8 @@ def _assemble() -> None:
         Residence,
         ChangeJobEvent,
         BuyHomeEvent,
+        _year_to_date.HomeSoldSoFar,
+        PersonYearToDate,
         Person,
         Widowed,
         FinalReturn,

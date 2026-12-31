@@ -23,7 +23,7 @@ from .family import Family
 from .types import GenderAtBirth, MortalityMode
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from ..dependents.child import Child
 
@@ -584,6 +584,15 @@ class Person(LifeModelAgent):
         for index, place in entries:
             merged[index] = place
         self._residency = sorted(merged.items())
+
+    def lived_before(self, places: "Mapping[int, Jurisdiction]") -> None:
+        """Put where the person lived in earlier months of a year under way into the timeline: each place by its first month
+        (:func:`~life_model.model.month_index`)."""
+        for place in places.values():
+            _check_residence(self.model, place)
+            self.connect_country(place.country)
+            self.model.register_country(place.country)
+        self._residency = sorted({**places, **dict(self._residency)}.items())
 
     def move_to(self, place: "Jurisdiction") -> None:
         """Live in ``place`` from the current month on (later entries of the timeline are kept).
@@ -2927,6 +2936,9 @@ class Person(LifeModelAgent):
                 for record in self._records():
                     record.on_marriage(survivor)
             survivor.deceased_spouse_this_year = self
+        for policy in list(self.model.registries.general_insurance_policies.get_items(self)):
+            policy.is_active = False
+            policy.remove()
         self._remove_from_simulation()
 
     def _remove_from_simulation(self):

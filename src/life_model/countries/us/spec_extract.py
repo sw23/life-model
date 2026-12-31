@@ -117,6 +117,12 @@ def tax_history(context: Any) -> Any:
         "estate_exemption_used": record.estate_exemption_used or None,
         "last_excluded_home_sale": _ym(record.last_excluded_home_sale),
         "january_estimate": stashed[1] if stashed is not None and stashed[0] == start - 1 else None,
+        "american_opportunity_years": {
+            child.name: student.aotc_years_claimed
+            for child in context.person.children
+            if (student := child.country_records.get("US")) is not None and student.aotc_years_claimed
+        }
+        or None,
     }
     return s.TaxHistory(**history) if any(value is not None for value in history.values()) else None
 
@@ -230,6 +236,12 @@ def year_to_date_fields(context: Any) -> dict[str, Any]:
     estimate = record.agi_estimate
     if estimate is not None and estimate[0] == context.extractor.start:
         figures["estimated_agi"] = estimate[1]
+    students = {child.name: child.country_records.get("US") for child in context.person.children}
+    figures["education_kept_for_credit"] = {
+        name: student.aotc_reserve[1]
+        for name, student in students.items()
+        if student is not None and student.aotc_reserve[0] == context.extractor.start and student.aotc_reserve[1]
+    } or None
     paid = record.tax_payments.get(context.extractor.start)
     if paid is None:
         return figures

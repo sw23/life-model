@@ -490,6 +490,9 @@ class Job(LifeModelAgent):
         for month, wages in sorted(by_month.items()):
             supplemental = figures.get("supplemental_wages", 0.0) if month == now - 1 else 0.0
             self.employer_pay.add(EmployerPayment(self, month - now, 0.0, supplemental, wages))
+        if self.stock_plan is not None:
+            plan = self.stock_plan  # its yearly figure is January's
+            plan.stat_stock_unvested = plan.unvested_value * plan.price.january / plan.price.now
 
     def pay_this_year(self) -> "Payroll":
         """:attr:`year_to_date` plus this month's paycheck when it is not booked yet (a job still paying)."""

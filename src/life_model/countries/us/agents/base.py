@@ -81,6 +81,10 @@ class TaxAdvantagedAccount(KindedAccount, Investment, ABC):
         #: Contributions still in the account, for a class whose withdrawals take them first (None otherwise).
         self.basis = basis
 
+        #: What went in and out in the months before a run that goes on with its first year, by month: ``contributed``,
+        #: ``earned`` and ``withdrawn`` (what a contribution returned at the year end earned is figured on them).
+        self.moved_before: Mapping[str, Mapping[int, float]] = {}
+
     YEAR_FIGURES: ClassVar[Mapping[str, str]] = {"contributed": "contributions_ytd"}
 
     def annual_contribution_limit(self) -> float:

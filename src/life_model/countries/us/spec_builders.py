@@ -220,7 +220,7 @@ def build_tax_history(context: Any) -> None:
     if history is None:
         return
     from ...tax_system import ReturnHousehold
-    from .profile import us_profile
+    from .profile import student_record, us_profile
     from .tax.federal import FilingStatus
 
     person, record = context.person, us_profile(context.person)
@@ -250,6 +250,9 @@ def build_tax_history(context: Any) -> None:
     record.last_excluded_home_sale = _period(history.last_excluded_home_sale)
     if history.january_estimate:
         record.estimated_q4 = (context.model.start_year - 1, history.january_estimate)
+    for child in person.children:
+        if child.name in (history.american_opportunity_years or {}):
+            student_record(child).aotc_years_claimed = history.american_opportunity_years[child.name]
 
 
 def job_arguments(context: Any) -> dict[str, Any]:
@@ -458,7 +461,7 @@ def attach_roth_conversion(context: Any) -> None:
 
 def resume_tax_year(context: Any) -> None:
     """The U.S. part of the person's ``year_to_date``: the taxes paid so far, and what counts toward the year's limits."""
-    from .profile import us_profile
+    from .profile import student_record, us_profile
     from .tax.payments import payments_for
 
     block = context.spec.year_to_date
@@ -468,6 +471,10 @@ def resume_tax_year(context: Any) -> None:
         setattr(record, attribute, figures.get(name, 0.0))
     if "estimated_agi" in figures:
         record.agi_estimate = (context.model.year, figures["estimated_agi"])
+    for child in context.person.children:
+        if child.name in figures.get("education_kept_for_credit", {}):
+            kept = figures["education_kept_for_credit"][child.name]
+            student_record(child).aotc_reserve = (context.model.year, kept)
     if not any(name in figures for name in ("withheld", "estimated_payments")):
         return
     paid = payments_for(context.person, context.model.year)
