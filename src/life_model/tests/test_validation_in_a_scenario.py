@@ -66,30 +66,37 @@ class TestTheBracketToFill(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             _run(_filling(rate, scenario), checks="off")
 
-    def test_the_brackets_of_the_filing_status(self):
-        """``high_tax`` gives brackets for single and joint returns; a head of household's stay the published ones."""
+    def _only_for(self, status: str) -> str:
+        """The name of a scenario in which one filing status has brackets of its own, of 11% and 33%."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        rows = "[[0, 50000, 11], [50001, .inf, 33]]"
+        Path(folder.name, "one_status.yaml").write_text(f"tax: {{federal: {{tax_brackets: {{{status}: {rows}}}}}}}")
+        set_scenario_directory(folder.name)
+        self.addCleanup(set_scenario_directory, None)
+        return "one_status"
 
-        def parent(rate: float, born: int, **conversion) -> dict:
-            data = _filling(rate, "high_tax")
+    def _check(self, data: dict, accepted: bool) -> None:
+        self.assertEqual(_errors(data), [] if accepted else ["unknown_bracket"])
+        if accepted:
+            _run(data)
+        else:
+            with self.assertRaisesRegex(ValueError, "bracket for this return"):
+                _run(data, checks="off")
+
+    def test_the_brackets_of_the_filing_status(self):
+        """A parent is head of household until the child is grown up."""
+        scenario = self._only_for("head_of_household")
+
+        def parent(rate: float, born: int) -> dict:
+            data = _filling(rate, scenario)
             data["people"][0]["children"] = [{"name": "Kid", "birth_year": born, "cost_override_annual": 0}]
-            data["people"][0]["roth_conversion"] |= conversion
             return data
 
-        for rate, born, conversion, refused in (
-            (22, 2015, {}, False),
-            (25, 2015, {}, True),
-            (22, 2002, {}, True),  # (grown up)
-            (25, 2002, {}, False),
-        ):
-            data = parent(rate, born, **conversion)
+        for rate, born, accepted in ((11, 2015, True), (22, 2015, False), (11, 2002, False), (22, 2002, True)):
             with self.subTest(rate=rate, born=born):
-                self.assertEqual(_errors(data), ["unknown_bracket"] if refused else [])
-                if refused:
-                    with self.assertRaisesRegex(ValueError, "bracket for this return"):
-                        _run(data, checks="off")
-                else:
-                    _run(data)
-        (finding,) = [f for f in api.validate(parent(25, 2015)) if f.level == "error"]
+                self._check(parent(rate, born), accepted)
+        (finding,) = [f for f in api.validate(parent(22, 2015)) if f.level == "error"]
         self.assertIn("(filing status: head of household)", finding.message)
 
     def test_a_couple(self):
@@ -111,32 +118,20 @@ class TestTheBracketToFill(unittest.TestCase):
     def test_a_surviving_spouse(self):
         """With a child, the two years after the death have the joint brackets (IRC §2(a)), then those of a head of household."""
 
+        scenario = self._only_for("married_filing_jointly")
+
         def widowed(rate: float, died: int, child: bool = True, start: int = 2026) -> dict:
-            data = _filling(rate, "joint_only")
+            data = _filling(rate, scenario)
             data["meta"] |= {"start_year": start, "end_year": start}
             data["relationships"] = {"widowed": [{"person": "alex", "year": died, "month": 3}]}
             if child:
                 data["people"][0]["children"] = [{"name": "Kid", "birth_year": 2015, "cost_override_annual": 0}]
             return data
 
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        rows = "[[0, 50000, 11], [50001, .inf, 33]]"
-        Path(folder.name, "joint_only.yaml").write_text(
-            f"tax: {{federal: {{tax_brackets: {{married_filing_jointly: {rows}}}}}}}"
-        )
-        set_scenario_directory(folder.name)
-        self.addCleanup(set_scenario_directory, None)
         for died, child, joint in ((2025, True, True), (2024, True, True), (2023, True, False), (2025, False, False)):
             for rate, accepted in ((11, joint), (12, not joint)):
                 with self.subTest(died=died, child=child, rate=rate):
-                    data = widowed(rate, died, child)
-                    self.assertEqual(_errors(data), [] if accepted else ["unknown_bracket"])
-                    if accepted:
-                        _run(data)
-                    else:
-                        with self.assertRaisesRegex(ValueError, "bracket for this return"):
-                            _run(data, checks="off")
+                    self._check(widowed(rate, died, child), accepted)
         (finding,) = [f for f in api.validate(widowed(12, 2025)) if f.level == "error"]
         self.assertIn("(filing status: qualifying surviving spouse)", finding.message)
 
