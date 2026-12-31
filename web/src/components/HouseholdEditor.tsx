@@ -19,6 +19,7 @@ import {
   newDebt,
   newHome,
   newRental,
+  questionToRemove,
   removeItem,
   removeMortgage,
   removePerson,
@@ -317,8 +318,8 @@ function PersonCard({
     else onChange(next);
   };
   const remove = () => {
-    if (!confirm(`Remove ${person.name}, with their jobs, accounts and events?`)) return;
-    onRemove(person.name, (notes) => removePerson(household, index, notes), Infinity);
+    if (!confirm(questionToRemove(household, index))) return;
+    onRemove(person.name || "Unnamed", (notes) => removePerson(household, index, notes), Infinity);
   };
   return (
     <section className="card" aria-label={person.name}>

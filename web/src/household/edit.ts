@@ -13,6 +13,7 @@ import {
 } from "./countries/index.ts";
 import {
   counted,
+  debtName,
   holdsPay,
   labelOf,
   listed,
@@ -196,21 +197,62 @@ export function addPerson(household: Household): Household {
   return { ...household, people: [...household.people, person] };
 }
 
+const housingName = ({ name, kind }: Housing) => name || (kind === "home" ? "Home" : "Apartment");
+
+type Belongings = Required<Pick<Person, "accounts" | "housing" | "debts">>;
+
+/** What someone has that is their spouse's as well, with the loans on it, and what is only their own. A home of someone who is
+ * married is joint unless it says otherwise. */
+function belongings(household: Household, person: Person): { heir?: Person; shared: Belongings; own: Belongings } {
+  const { accounts = [], housing = [], debts = [] } = person;
+  const spouses = spousesOf(household, person.id);
+  const heir = household.people.find(({ id }) => spouses.includes(id));
+  const none: Belongings = { accounts: [], housing: [], debts: [] };
+  if (!heir) return { shared: none, own: { accounts, housing, debts } };
+  const homes = housing.filter(({ kind, joint }) => kind === "home" && joint !== false);
+  const shared: Belongings = {
+    accounts: accounts.filter(({ joint }) => joint === true),
+    housing: homes,
+    debts: debts.filter(({ home }) => home !== undefined && homes.some(({ id }) => id === home)),
+  };
+  const rest = <T>(items: T[], without: T[]) => items.filter((item) => !without.includes(item));
+  const own = { accounts: rest(accounts, shared.accounts), housing: rest(housing, homes), debts: rest(debts, shared.debts) };
+  return { heir, shared, own };
+}
+
+/** What to ask before a person is removed: it says what goes with them, and what their spouse keeps. */
+export function questionToRemove(household: Household, index: number): string {
+  const person = household.people[index];
+  const { heir, shared, own } = belongings(household, person);
+  const events = (household.events ?? []).filter((event) => event.person === person.id);
+  const { jobs = [], children = [] } = person;
+  const goes = Object.entries({ jobs, ...own, children, events }).flatMap(([what, items]) => (items.length > 0 ? [what] : []));
+  const keeps = counted([...shared.accounts.map(labelOf), ...shared.housing.map(housingName)]);
+  return [
+    `Remove ${nameOf(person)}${goes.length > 0 ? `, with their ${listed(goes)}` : ""}?`,
+    ...(heir && keeps.length > 0 ? [`${nameOf(heir)} keeps the ${listed(keeps)}, which ${keeps.length === 1 ? "is" : "are"} joint.`] : []),
+  ].join(" ");
+}
+
 /**
  * Remove a person, and what depends on them. What they shared with their spouse is the spouse's now. `notes` gets what else
  * changed.
  */
 export function removePerson(household: Household, index: number, notes: Notes = []): Household {
   const person = household.people[index];
-  const { accounts = [], housing = [] } = person;
   const spouses = spousesOf(household, person.id);
-  const heir = household.people.find(({ id }) => spouses.includes(id));
-  const shared = accounts.filter(({ joint }) => heir !== undefined && joint === true);
-  const own = accounts.filter((account) => !shared.includes(account));
-  const gone = counted([...own.map(labelOf), ...housing.map((item) => item.name || (item.kind === "home" ? "Home" : "Apartment"))]);
+  const { heir, shared, own } = belongings(household, person);
+  const children = (person.children ?? []).map(({ name }) => `child ${name}`.trim());
+  const gone = counted([...own.accounts.map(labelOf), ...own.housing.map(housingName), ...own.debts.map(debtName), ...children]);
   if (gone.length > 0) notes.push(`${nameOf(person)}'s ${listed(gone)} went too.`);
-  const people = removeAt(household.people, index).map((other) => (other === heir ? inherited(other, shared) : other));
-  const left = withoutUsesOf({ ...household, people }, idsIn({ ...person, accounts: own }), notes);
+  const isFirst = heir !== undefined && index < household.people.indexOf(heir);
+  const people = removeAt(household.people, index).map((other) => (other === heir ? inherited(other, shared, isFirst) : other));
+  for (const home of heir ? shared.housing : []) {
+    const debts = shared.debts.filter((debt) => debt.home === home.id).map((debt) => debtName(debt).toLowerCase());
+    const owed = listed([...(home.mortgage ? ["mortgage"] : []), ...counted(debts)]);
+    notes.push(`The ${housingName(home)} is only ${nameOf(heir as Person)}'s now${owed && `, with its ${owed}`}.`);
+  }
+  const left = withoutUsesOf({ ...household, people }, idsIn({ ...person, ...own }), notes);
 
   const others = (household.events ?? []).filter((event) => event.person !== person.id && !left.events?.includes(event));
   if (others.length > 0) {
@@ -221,8 +263,19 @@ export function removePerson(household: Household, index: number, notes: Notes =
   return spouses.reduce((next, id) => onTheirOwn(next, id, notes), left);
 }
 
+/** Someone with what was a spouse's as well. `isFirst` says whether the spouse, and so their home, came first. */
+function inherited(heir: Person, { accounts, housing, debts }: Belongings, isFirst: boolean): Person {
+  const person = withAccounts(heir, accounts);
+  const { housing: homes = [], debts: owed = [] } = person;
+  return {
+    ...person,
+    ...(housing.length > 0 && { housing: isFirst ? [...housing, ...homes] : [...homes, ...housing] }),
+    ...(debts.length > 0 && { debts: [...owed, ...debts] }),
+  };
+}
+
 /** Someone with accounts that were a spouse's as well. Their own bank account goes on taking their pay. */
-function inherited(person: Person, shared: Account[]): Person {
+function withAccounts(person: Person, shared: Account[]): Person {
   const own = person.accounts ?? [];
   const [bank, ...more] = own.filter(({ kind }) => kind === "bank");
   if (bank === undefined || !shared.some(holdsPay)) return { ...person, accounts: [...shared, ...own] };

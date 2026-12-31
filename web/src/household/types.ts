@@ -138,6 +138,8 @@ export interface Housing {
   purchase_price?: number;
   current_value?: number;
   mortgage?: Mortgage;
+  /** Whether a married person's home is their spouse's as well, which it is unless this is false. */
+  joint?: boolean;
   expenses?: HomeExpenses;
   rent_monthly?: number;
   [field: string]: unknown;

@@ -1,6 +1,6 @@
 import { idsIn, merge } from "./base.ts";
 import { accountKind, accountName } from "./countries/index.ts";
-import type { Account, Household, LifeEvent, Marriage, Person } from "./types";
+import type { Account, Debt, Household, LifeEvent, Marriage, Person } from "./types";
 
 /** What a household loses with a part of it that others name: a person, a job, an account, a home or an event. */
 
@@ -43,14 +43,23 @@ export function withoutUsesOf(household: Household, ids: Set<string>, notes: Not
   };
 }
 
-const SECURED: Record<string, string> = { heloc: "home equity line", bridge_line: "bridge loan" };
+const DEBTS: Record<string, string> = {
+  car: "Car loan",
+  student: "Student loan",
+  credit_card: "Credit card",
+  heloc: "Home equity line",
+  bridge_line: "Bridge loan",
+  unpaid_bills_debt: "Unpaid bills",
+};
+/** What a debt is called when it goes, or goes to someone else. */
+export const debtName = ({ kind }: Debt) => DEBTS[kind] ?? "Loan";
 
 /** Without the loans on a home that is gone, whose ids join `gone`. */
 function withoutLoansOn(person: Person, gone: Set<string>, notes: Notes): Person {
   const lost = (person.debts ?? []).filter(({ home }) => typeof home === "string" && gone.has(home));
   if (lost.length === 0) return person;
   idsIn(lost, gone);
-  notes.push(`${nameOf(person)}'s ${listed(lost.map(({ kind }) => SECURED[kind] ?? "loan"))} on the home went with it.`);
+  notes.push(`${nameOf(person)}'s ${listed(lost.map((debt) => debtName(debt).toLowerCase()))} on the home went with it.`);
   const kept = person.debts?.filter((debt) => !lost.includes(debt));
   return merge(person, { debts: kept?.length ? kept : undefined });
 }

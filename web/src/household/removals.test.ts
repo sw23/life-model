@@ -72,7 +72,7 @@ it("says which events of others went with a person, and why", () => {
 });
 
 it("names the homes that go with a person", () => {
-  const housing = [{ kind: "home", name: "Cottage" }, { kind: "rental" }];
+  const housing = [{ kind: "home", name: "Cottage", joint: false }, { kind: "rental" }];
   expect(after((notes) => removePerson(couple({}, { accounts: [], housing }), 1, notes)).notes).toEqual(["Dana's Cottage and Apartment went too."]);
 });
 

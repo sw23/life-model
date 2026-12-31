@@ -41,8 +41,9 @@ too, or ⌘Z and ⇧⌘Z on a Mac. They cover every change to the household, ope
 reload the page.
 
 Removing something also changes what depends on it. The loans on a home go with it, for example, and a joint account is only one
-person's once the marriage ends. Removing a person leaves what was joint to their spouse, and takes the events of others that
-were timed on that person. A message says what else changed, and its **Undo** brings everything back. On a keyboard, the next Tab
+person's once the marriage ends. Removing a person leaves their spouse the joint accounts, and the couple's home with its mortgage
+and the loans on it, whoever's card they are on. It takes everything else of that person, and the events of others that were timed
+on them. The page asks before, and a message says what else changed, and its **Undo** brings everything back. On a keyboard, the next Tab
 leads to the message, and Escape closes it.
 
 **Events** are what changes along the way: buying or selling a home, a new salary, a move to another state, or a large
