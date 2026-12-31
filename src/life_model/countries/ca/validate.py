@@ -22,7 +22,7 @@ reports each one that is not filled in:
 * ``opening_room_not_given`` (a warning) for an RRSP, a TFSA or an FHSA opened before the run contributed to without its opening room, and
   ``spousal_contributor_not_modeled`` (a warning) for contributions to a spousal RRSP, which are the annuitant's;
 * ``child_benefit_recipient`` (an error) for two spouses who both elect to be paid the child benefits of a year;
-* ``designated_year`` and ``last_lived_in_own_home_year`` (errors) for what a person's history says of homes sold before the run,
+* ``designated_year`` (an error) for what a person's history says of homes sold before the run,
   of a year after the run starts;
 * ``down_payment_below_minimum`` (a warning) for a home purchase;
 * ``claim_age_out_of_range`` (an error) for a public pension entry whose claim age the program does not allow, and
@@ -378,8 +378,6 @@ def needed_features(spec, config: Any = None) -> dict[str, list[tuple[str, str]]
             need("cross_border", f"{path}.returns[{k}]", "a non-resident's Canadian return")
         if history.designated_years:
             need("cross_border", f"{path}.designated_years", "a non-resident's principal residence")
-        if history.last_lived_in_own_home is not None:
-            need("cross_border", f"{path}.last_lived_in_own_home", "a non-resident's earlier home")
     if "fhsa" in needs and "death" in needs:
         for i, person in enumerate(spec.people):
             if person.id not in residents:
@@ -713,10 +711,6 @@ def _home_history_findings(spec) -> Iterator:
             message = f"a year of {person.name}'s is after the run's first year."
             fix = "give years up to the start: those of a home sold in the run are known from its event."
             yield Finding(ERROR, f"{path}.designated_years", message, fix, "designated_year")
-        if (history.last_lived_in_own_home or first) > first:
-            message = f"{person.name}'s last year in a home sold before the run is after the run's first year."
-            fix = "give the last year they lived in a home sold before the run; one sold in the run is known from its event."
-            yield Finding(ERROR, f"{path}.last_lived_in_own_home", message, fix, "last_lived_in_own_home_year")
 
 
 def _packaged_child_end() -> int:

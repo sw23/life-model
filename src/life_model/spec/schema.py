@@ -3806,7 +3806,14 @@ class Person(SpecModel):
     """A person and everything they own."""
 
     CORE_CLASS = "Person"
-    _OMIT_WHEN_NONE = ("residency", "citizenship", "birth_day", "prior_residence", "tax_history")
+    _OMIT_WHEN_NONE = (
+        "residency",
+        "citizenship",
+        "birth_day",
+        "prior_residence",
+        "last_lived_in_own_home",
+        "tax_history",
+    )
 
     id: Identifier = spec_field(description="Unique person id (referenced by relationships, events, trusts).")
     name: str = spec_field(description="Display name.", core="Person.name")
@@ -3855,6 +3862,15 @@ class Person(SpecModel):
         None,
         description="Years lived in each country before the run, one entry a country.",
         core="Person.prior_residence",
+    )
+    last_lived_in_own_home: Year | None = spec_field(
+        None,
+        description="The last year the person lived in a home they owned that was sold before the run, and so is not in the "
+        "spec; each owner of a joint one gives it. A test of a first-time buyer looks back at it: in Canada those for opening an "
+        "FHSA, a withdrawal from one, the Home Buyers' Plan and the home buyers' amount, on the person's homes and their spouse's. "
+        "Unset: none.",
+        unit="year",
+        core="Person.last_lived_in_own_home",
     )
     citizenship: list[str | Citizenship] | None = spec_field(
         None,

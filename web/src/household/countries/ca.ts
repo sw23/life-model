@@ -45,7 +45,7 @@ export const CA: CountryForm = {
   pensions: [CPP, OAS],
   events: ["convert_rrsp_to_rrif", "hbp_withdrawal", "fhsa_withdrawal", "fhsa_transfer"],
   insurance: [],
-  fields: ["canada", "municipality", "first_time_buyer"],
+  fields: ["canada", "municipality", "first_time_buyer", "last_lived_in_own_home"],
   follow(before, after) {
     if (after.age === before.age) return after;
     const older = withAdultYears(before, after);

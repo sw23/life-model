@@ -626,6 +626,7 @@ class _SpecChecker:
         self.check_tax_elections()
         self.check_estimated_payments()
         self.check_prior_residence()
+        self.check_earlier_home()
         self.check_events()
         self.check_unmarried_adults()
         self.check_growth()
@@ -3245,6 +3246,17 @@ class _SpecChecker:
                     f"{total:g} years lived after age 18 is more than {p.name} has had at {p.age}.",
                     "count only the years after age 18 and before the run.",
                     "prior_residence_too_long",
+                )
+
+    def check_earlier_home(self) -> None:
+        """``people[].last_lived_in_own_home`` is of a home sold before the run."""
+        for i, p in enumerate(self.spec.people):
+            if (p.last_lived_in_own_home or self.start) > self.start:
+                self.error(
+                    f"people[{i}].last_lived_in_own_home",
+                    f"{p.name}'s last year in a home sold before the run is after the run's first year.",
+                    "give the last year they lived in a home sold before the run; one sold in the run is known from its event.",
+                    "last_lived_in_own_home_year",
                 )
 
     def year_at_age(self, person: s.Person, age: int) -> int:

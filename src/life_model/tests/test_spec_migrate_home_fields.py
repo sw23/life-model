@@ -104,7 +104,7 @@ people:
         expenses: {}
         municipality: Toronto
       - {kind: home, id: shed, purchase_price: 1000, expenses: {}, purchase_year: 2025-06}
-    tax_history: {canada: {last_lived_in_own_home: 2024}}
+    last_lived_in_own_home: 2024
 events:
   - action: buy_home
     person: pat
@@ -151,7 +151,7 @@ class TestAnEarlierSpellingOfFormat2(unittest.TestCase):
                 "people[0].housing[0].canada.municipality": "people[0].housing[0].municipality",
                 "canada.home_purchases[0] (home: house)": "people[0].housing[0].purchase_year (2025-11)",
                 "canada.home_purchases[1] (home: shed)": "people[0].housing[1].purchase_year (2025-06)",
-                "people[0].accounts[1].canada.last_lived_in_own_home": "people[0].tax_history.canada.last_lived_in_own_home",
+                "people[0].accounts[1].canada.last_lived_in_own_home": "people[0].last_lived_in_own_home",
                 "people[0].accounts[2].canada.last_lived_in_own_home": "dropped: people[0].accounts[1] gives a later year",
                 "events[0].home.canada.municipality": "events[0].home.municipality",
                 "events[0].cash_funding.down_payment_fraction": "events[0].cash_funding.cash_pct (35)",
@@ -203,9 +203,9 @@ class TestAnEarlierSpellingOfFormat2(unittest.TestCase):
         data = yaml.safe_load(EARLY)
         data["canada"]["designated_years"] = [{"person": "pat", "years": [2020]}]
         found, _ = migrate_data(data)
-        self.assertEqual(
-            found["people"][0]["tax_history"], {"canada": {"designated_years": [2020], "last_lived_in_own_home": 2024}}
-        )
+        (person,) = found["people"]
+        self.assertEqual(person["tax_history"], {"canada": {"designated_years": [2020]}})
+        self.assertEqual(person["last_lived_in_own_home"], 2024)
         text = EARLY.replace(
             "canada:\n  # From", "canada:\n  designated_years: [{person: pat, years: [2020]}]\n  # From"
         )
@@ -289,7 +289,8 @@ class TestFormat1(unittest.TestCase):
                 self.assertEqual(migrate_data(_purchase(cash_fraction=share))[0]["events"][0]["cash_pct"], percent)
         tfsa = {"kind": "tfsa", "country": "CA", "canada": {"last_lived_in_own_home": "2024"}}
         found, _ = migrate_data(minimal(accounts=[tfsa]))
-        self.assertEqual(found["people"][0]["tax_history"], {"canada": {"last_lived_in_own_home": 2024}})
+        self.assertEqual(found["people"][0]["last_lived_in_own_home"], 2024)
+        self.assertNotIn("tax_history", found["people"][0])
 
     def test_a_value_that_is_no_number_is_left_to_the_schema(self):
         for value in ("half", True, float("inf")):

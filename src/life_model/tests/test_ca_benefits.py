@@ -55,8 +55,8 @@ def history(spec: dict, person: str) -> dict:
 
 def last_homes(spec) -> list:
     """``(person, year)`` of each last year in a home sold before the run that the household ``spec`` gives."""
-    given = [(one.id, one.tax_history.canada) for one in spec.people if one.tax_history is not None]
-    return [(who, block.last_lived_in_own_home) for who, block in given if block.last_lived_in_own_home is not None]
+    given = [(one.id, one.last_lived_in_own_home) for one in spec.people]
+    return [(who, year) for who, year in given if year is not None]
 
 
 def add_returns(spec: dict, person: str, canada: list) -> None:

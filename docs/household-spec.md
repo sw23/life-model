@@ -131,7 +131,7 @@ Region field: `state`. Currency: USD.
 Region field: `province`. Currency: CAD.
 
 - Blocks: `canada` of [TaxHistory](#taxhistory), `canada` of [Job](#job), `canada` of [RegisteredAccount](#registeredaccount), `canada` of [BrokerageAccount](#brokerageaccount).
-- Fields that its rules read, and not every country's: `people[].housing[].municipality`, `events[].first_time_buyer`.
+- Fields that its rules read, and not every country's: `people[].housing[].municipality`, `events[].first_time_buyer`, `people[].last_lived_in_own_home`.
 - Public pensions (`people[].public_pensions`): `ca_cpp`, `ca_oas`.
 - Tax elections (`tax_elections`): `pension_split`, `rrif_spouse_age`, `hbp_repayment`, `fhsa_deduction`, `child_benefit_recipient`.
 - Events: `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal`, `fhsa_transfer`.
@@ -286,6 +286,7 @@ Builds: `Person`.
 | `retirement_age` | number | age | **required** | `Person.retirement_age` | Age at which every job stops. |
 | `residency` | list[[Residence](#residence)] (optional) |  | — | `Person.residency` | Where the person lives, in order: the residence when the run starts, then each move, such as [{state: CA}, {from: 2027-07, state: NY}]. Before the first 'from' (and without residency) the person lives in meta.default_state or meta.default_country. A year with a move files part-year state returns: wages by the months worked in each state, other income by residence when received. |
 | `prior_residence` | list[[PriorResidence](#priorresidence)] (optional) |  | — | `Person.prior_residence` | Years lived in each country before the run, one entry a country. |
+| `last_lived_in_own_home` | integer (optional) | year | — | `Person.last_lived_in_own_home` | The last year the person lived in a home they owned that was sold before the run, and so is not in the spec; each owner of a joint one gives it. A test of a first-time buyer looks back at it: in Canada those for opening an FHSA, a withdrawal from one, the Home Buyers' Plan and the home buyers' amount, on the person's homes and their spouse's. Unset: none. |
 | `citizenship` | list[string \\| [Citizenship](#citizenship)] (optional) |  | — | `Person.citizenships` | Citizenships: country codes, or {country, kind, from} entries. Unset: a citizen of the first residence country only (the validator warns when the household involves more than one country). |
 | `mortality` | `"immortal"` \\| `"stochastic"` \\| `"fixed_age"` |  | `"immortal"` | `Person.mortality_mode` | How death is decided each year. |
 | `death_age` | integer (optional) | age | — | `Person.death_age` | Age of death for mortality 'fixed_age'. |
@@ -1546,13 +1547,12 @@ What later years read of a U.S. return a person filed before the start. A couple
 
 ## CanadaTaxHistory
 
-What a person's Canadian returns from before the run leave for it, and what the rules on homes look back at (people[].tax_history.canada).
+What a person's Canadian returns from before the run leave for it, and the years that homes sold before it used (people[].tax_history.canada).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|
 | `returns` | list[[EarlierReturn](#earlierreturn)] (optional) |  | — |  | The person's returns from before the run. The Canada Child Benefit, the GST/HST credit and the Ontario benefits are paid from July of one year to June of the next on the return of the year before, a couple's on both of theirs. Without these nothing is paid until July of the second year. |
 | `designated_years` | list[integer] (optional) |  | — |  | The years the principal residence exemption of homes sold before the run used (Form T2091(IND)), the person's or, for a year they were married throughout, their spouse's: no other home can have them. Each of a couple gives theirs: the spouse's are not read for the person. Unset: none. |
-| `last_lived_in_own_home` | integer (optional) | year | — |  | The last year the person lived in a home they owned that was sold before the run, and so is not in the spec; each owner of a joint one gives it. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none. |
 
 ## EarlierReturn
 

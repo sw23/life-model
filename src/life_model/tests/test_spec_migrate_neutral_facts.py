@@ -144,5 +144,58 @@ events:
             migrate_data(data)
 
 
+class TestTheLastYearInAHomeSoldBefore(unittest.TestCase):
+    maxDiff = None
+    FIELD = "last_lived_in_own_home"
+
+    def household(self, **person) -> dict:
+        """Pat, who buys a home, and sold one before."""
+        spec = _household(purchase(500000, 100000))
+        spec["people"][0] |= {"jobs": employee()["people"][0]["jobs"], **person}
+        spec["people"][0]["accounts"].append({"kind": "tfsa", "country": "CA", "balance": 100, "opening_room": 0})
+        return spec
+
+    def setUp(self):
+        self.new = self.household(**{self.FIELD: 2024})
+        history = self.household(tax_history={"canada": {self.FIELD: 2024}})
+        listed = self.household() | {"canada": {self.FIELD: [{"person": "pat", "year": 2024}]}}
+        account = self.household()
+        account["people"][0]["accounts"][1]["canada"] = {self.FIELD: 2024}
+        self.old = {"tax_history": history, "household": listed, "account": account}
+
+    def test_every_earlier_place_goes_to_the_person(self):
+        for name, data in self.old.items():
+            with self.subTest(name):
+                found, (change,) = migrate_data(data)
+                self.assertEqual(found, self.new)
+                self.assertEqual(change.new, f"people[0].{self.FIELD}")
+                self.assertEqual(migrate_data(found), (self.new, []))
+                text = migrate_text(yaml.safe_dump(data, sort_keys=False)).text
+                self.assertEqual(yaml.safe_load(text), self.new)
+
+    def test_to_the_same_result(self):
+        expected = _paid(self.new)
+        self.assertNotEqual(expected, _paid(self.household()))  # (the home buyers' amount is lost)
+        for name, data in self.old.items():
+            with self.subTest(name):
+                self.assertEqual(_paid(migrate_data(data)[0]), expected)
+
+    def test_none_is_read_any_more(self):
+        for name, data in self.old.items():
+            with self.subTest(name):
+                self.assertIn(f": people[0].{self.FIELD}. Run 'life-model migrate", outdated(data))
+                with self.assertRaisesRegex(ValidationError, "life-model migrate"):
+                    HouseholdSpec.model_validate(data)
+
+    def test_the_rest_of_the_history_stays(self):
+        block = {"designated_years": [2020], self.FIELD: 2024}
+        found, _ = migrate_data(self.household(tax_history={"us": {"returns": []}, "canada": block}))
+        (person,) = found["people"]
+        self.assertEqual(person["tax_history"], {"us": {"returns": []}, "canada": {"designated_years": [2020]}})
+        self.assertEqual(person[self.FIELD], 2024)
+        found, _ = migrate_data(self.household(tax_history={"us": {"returns": []}, "canada": {self.FIELD: None}}))
+        self.assertEqual(found["people"][0]["tax_history"], {"us": {"returns": []}})
+
+
 if __name__ == "__main__":
     unittest.main()

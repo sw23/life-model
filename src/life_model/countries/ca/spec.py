@@ -13,7 +13,7 @@ Canada contributes:
 * the tax elections ``pension_split``, ``rrif_spouse_age``, ``hbp_repayment``, ``fhsa_deduction`` and ``child_benefit_recipient``,
   items of ``tax_elections``;
 * what a person's returns from before the run leave (``people[].tax_history.canada``, ``CanadaTaxHistory``: the returns, which
-  the benefits of the first months are figured on, and what the rules on homes need of those sold before it), recorded in the
+  the benefits of the first months are figured on, and the years that homes sold before it used), recorded in the
   person's profile (:func:`build_tax_history`) and written back from it (:func:`tax_history`);
 * the blocks on a job (``jobs[].canada``, ``CanadaJob``: the pension adjustment), on a registered account
   (``accounts[].canada``, ``CanadaAccount``: what the owner had under the first-home plans before the run, and a RRIF taken over
@@ -47,18 +47,20 @@ REGION_HELP = (
 def fields() -> tuple[Any, ...]:
     """The facts of the neutral models that Canada's rules read and not every country's do: the municipality of a home and whether
     its buyer is a first-time buyer, for the land transfer taxes
-    (:meth:`~life_model.countries.ca.hooks.CAPropertyRules.transfer_tax`)."""
+    (:meth:`~life_model.countries.ca.hooks.CAPropertyRules.transfer_tax`), and when somebody last lived in a home of theirs that was
+    sold before the run, for the tests of a first-time buyer (:mod:`~life_model.countries.ca.first_home`)."""
     from ...spec.fragments import CountryField
 
     return (
         CountryField("people[].housing[].municipality", "item", own=False),
         CountryField("events[].first_time_buyer", "item", own=False),
+        CountryField("people[].last_lived_in_own_home", "taxed", own=False),
     )
 
 
 def build_tax_history(build: Any) -> None:
     """Record what the spec person's returns from before the run leave (``tax_history.canada``), once the children are built: their
-    returns, the years designated for homes sold before it, and when they last lived in one of theirs."""
+    returns and the years designated for homes sold before it."""
     from .profile import ca_profile
 
     given = build.spec.tax_history
@@ -69,7 +71,6 @@ def build_tax_history(build: Any) -> None:
     for one in history.returns or ():
         profile.add_earlier_return(one.year, one.net_income, rent=one.rent_annual, property_tax=one.property_tax_annual)
     profile.designated_before |= frozenset(history.designated_years or ())
-    profile.last_lived_in_own_home = history.last_lived_in_own_home
 
 
 def build_funds_taken_over(build: Any) -> None:
@@ -106,15 +107,22 @@ def tax_history(extract: Any) -> dict[str, Any]:
 
     if "CA" not in extract.person.profiles:
         return {}
-    sold = _months_sold(extract.person)
     fields = {
         "returns": earlier_returns(extract) or None,
         "designated_years": sorted(years_used(extract.person)) or None,  # (those of a spouse in the marriage too)
-        "last_lived_in_own_home": max(sold) // 12 if sold else None,
     }
     if all(value is None for value in fields.values()):
         return {}
     return {"canada": models().CanadaTaxHistory(**fields)}
+
+
+def person_fields(extract: Any) -> dict[str, Any]:
+    """When the person last lived in a home of theirs that is sold by now (``people[].last_lived_in_own_home``), with those sold in
+    the run."""
+    if "CA" not in extract.person.profiles:
+        return {}
+    sold = _months_sold(extract.person)
+    return {"last_lived_in_own_home": max(sold) // 12 if sold else None}
 
 
 def _months_sold(person: Any) -> list[int]:
@@ -189,6 +197,7 @@ def fragment() -> Any:
             "account": account_fields,
             "public_pensions": public_pensions,
             "tax_history": tax_history,
+            "person": person_fields,
             "household": household_fields,
             "events": spent_events,
         },

@@ -224,10 +224,10 @@ def models() -> CASpecModels:
         )
 
     class CanadaTaxHistory(s.SpecModel):
-        """What a person's Canadian returns from before the run leave for it, and what the rules on homes look back at
+        """What a person's Canadian returns from before the run leave for it, and the years that homes sold before it used
         (people[].tax_history.canada)."""
 
-        _OMIT_WHEN_NONE = ("returns", "designated_years", "last_lived_in_own_home")
+        _OMIT_WHEN_NONE = ("returns", "designated_years")
 
         returns: list[EarlierReturn] | None = s.spec_field(
             None,
@@ -240,13 +240,6 @@ def models() -> CASpecModels:
             description="The years the principal residence exemption of homes sold before the run used (Form T2091(IND)), the "
             "person's or, for a year they were married throughout, their spouse's: no other home can have them. Each of a couple "
             "gives theirs: the spouse's are not read for the person. Unset: none.",
-        )
-        last_lived_in_own_home: s.Year | None = s.spec_field(
-            None,
-            description="The last year the person lived in a home they owned that was sold before the run, and so is not in the "
-            "spec; each owner of a joint one gives it. Read by the tests of a first-time buyer (opening an FHSA, a withdrawal from "
-            "one, the Home Buyers' Plan, the home buyers' amount), the person's and their spouse's. Unset: none.",
-            unit="year",
         )
 
     class CanadaJob(s.SpecModel):

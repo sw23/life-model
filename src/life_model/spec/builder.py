@@ -711,6 +711,7 @@ class _Builder:
             birth_day=p.birth_day,
             citizenships=_citizenships(p.citizenship),
             prior_residence={lived.country: lived.years for lived in p.prior_residence or ()},
+            last_lived_in_own_home=p.last_lived_in_own_home,
             unpaid_bills_debt=sum((debt.balance for debt in p.debts if isinstance(debt, s.UnpaidBills)), 0.0),
         )
         person.spec_id = p.id

@@ -506,14 +506,14 @@ class TestAHouseholdSavedDuringTheRun(unittest.TestCase):
         self.assertEqual(list(designated(self.saved(spec, 24))), ["pat"])
 
     def test_the_findings(self):
-        for block, code in (
-            ({"designated_years": [2027]}, "designated_year"),
+        for fields, code in (
+            ({"tax_history": {"canada": {"designated_years": [2027]}}}, "designated_year"),
             ({"last_lived_in_own_home": 2027}, "last_lived_in_own_home_year"),
         ):
-            with self.subTest(block=block):
-                self.assertIn(code, codes(household([HOUSE], tax_history={"canada": block})))
-        right = {"designated_years": [2020, 2025], "last_lived_in_own_home": 2026}
-        spec = household([HOUSE], tax_history={"canada": right})
+            with self.subTest(fields=fields):
+                self.assertIn(code, codes(household([HOUSE], **fields)))
+        right = {"designated_years": [2020, 2025]}
+        spec = household([HOUSE], tax_history={"canada": right}, last_lived_in_own_home=2026)
         self.assertFalse([f for f in validate_spec(spec) if f.level == "error"])
 
 

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""What a saved household says of the homes sold (``tax_history.canada.last_lived_in_own_home``) after a spouse died: a joint home that the
+"""What a saved household says of the homes sold (``last_lived_in_own_home``) after a spouse died: a joint home that the
 survivor still has was not sold."""
 
 import unittest

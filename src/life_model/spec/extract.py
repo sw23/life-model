@@ -569,7 +569,11 @@ class _Extractor:
             ),
             **self.policies(person),
             tax_history=self.tax_history(person),
-            **self.fragment_fields("person", person, job_ids=job_ids),
+            # (A country that keeps a record of the homes sold in the run gives the year as it is now.)
+            **{
+                "last_lived_in_own_home": person.last_lived_in_own_home,
+                **self.fragment_fields("person", person, job_ids=job_ids),
+            },
         )
 
     def tax_lots(self, account) -> list:

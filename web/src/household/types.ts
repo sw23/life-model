@@ -35,6 +35,8 @@ export interface Person {
   /** Years lived in a country after age 18 and before the simulation, which Canada's Old Age Security counts. */
   prior_residence?: { country: string; years: number }[];
   /** What their tax returns from before the simulation leave for it, in a block for each country. */
+  /** The last year they lived in a home of theirs that was sold before the simulation. */
+  last_lived_in_own_home?: number;
   tax_history?: { [country: string]: unknown };
   spending?: { amount_annual: number; [field: string]: unknown };
   jobs?: Job[];

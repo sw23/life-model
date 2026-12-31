@@ -94,18 +94,18 @@ describe("changing the country", () => {
     const { people, ...rest } = addAccount(canadian, 0, "tfsa");
     const housing = [{ kind: "home", id: "h", municipality: "Toronto" }];
     const household: Household = {
-      ...updatePerson({ people, ...rest }, 0, { housing, tax_history: { canada: { last_lived_in_own_home: 2024 } } }),
+      ...updatePerson({ people, ...rest }, 0, { housing, last_lived_in_own_home: 2024, tax_history: { canada: { designated_years: [2020] } } }),
       tax_elections: [{ election: "rrif_spouse_age", person: "person_1" }],
       events: [
         { action: "buy_home", person: "person_1", at: { year: 2030 }, home: { ...housing[0], id: "n", municipality: "Toronto" }, first_time_buyer: true },
       ],
     };
     const text = JSON.stringify(setCountry(household, "US").household);
-    for (const word of ["canada", "CA", "tfsa", "tax_history", "tax_elections", "municipality", "first_time_buyer"]) expect(text).not.toContain(word);
+    for (const word of ["canada", "CA", "tfsa", "tax_history", "tax_elections", "municipality", "first_time_buyer", "last_lived"]) expect(text).not.toContain(word);
   });
 
   it("keeps what someone's returns from before leave for the new country only", () => {
-    const tax_history = { us: { ira_deducted_after_70_half: 9000 }, canada: { last_lived_in_own_home: 2024 } };
+    const tax_history = { us: { ira_deducted_after_70_half: 9000 }, canada: { designated_years: [2020] } };
     const household = updatePerson(american, 0, { tax_history });
     expect(setCountry(household, "CA").household.people[0].tax_history).toEqual({ canada: tax_history.canada });
     expect(setCountry(household, "US").household.people[0].tax_history).toEqual({ us: tax_history.us });

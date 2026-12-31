@@ -11,7 +11,7 @@ the start of the fourth calendar year before to the one before the purchase did 
 during the marriage, owned: the spouse at the purchase, so a home that only a late spouse owned counts for one bought
 before the death and not after it (CRA document 2019-0811881C6: a widow who had lived in the home of her late husband). The
 test is by the homes of :mod:`~life_model.countries.ca.first_home`, where one that is owned is taken to be lived in, and one
-sold before the run is known only from ``tax_history.canada.last_lived_in_own_home``.
+sold before the run is known only from ``people[].last_lived_in_own_home``.
 
 The amount is for the home, so a couple who both qualify share one (s.118.05(4)): :func:`share` divides it so that it reduces
 the most tax.

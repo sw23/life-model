@@ -7,8 +7,9 @@
 (``SpecFragment.fields``, :mod:`life_model.spec.country_fields`)."""
 
 import unittest
+import warnings
 
-from ..spec import fragments
+from ..spec import HouseholdSpec, build_model, fragments, spec_from_model
 from ..spec.docs import render_markdown
 from ..spec.fragments import CountryField
 from ..spec.validate import validate_spec
@@ -60,6 +61,43 @@ class TestTheFactsOfAPurchase(unittest.TestCase):
         data = minimal()
         data["events"] = [buys("alex", {"country": "CA", "municipality": "Toronto"}, first_time_buyer=True)]
         self.assertEqual(unused(data), {})
+
+
+class TestAHomeSoldBeforeTheRun(unittest.TestCase):
+    """``people[].last_lived_in_own_home`` is a fact of the person, which Canada's tests of a first-time buyer read."""
+
+    def test_nobody_reads_it_for_somebody_in_the_united_states(self):
+        self.assertEqual(
+            unused(minimal(last_lived_in_own_home=2020)),
+            {
+                "people[0].last_lived_in_own_home": "last_lived_in_own_home is not used: only the rules of Canada (CA) read "
+                "it, and that country does not tax Alex."
+            },
+        )
+
+    def test_whoever_lives_in_canada_at_some_time(self):
+        for residency in (
+            [{"country": "CA", "province": "ON"}],
+            [{"state": "NY"}, {"from": "2028-01", "country": "CA"}],
+        ):
+            with self.subTest(residency=residency):
+                self.assertEqual(unused(minimal(last_lived_in_own_home=2020, residency=residency)), {})
+
+    def test_it_is_of_a_time_before_the_run_in_any_country(self):
+        found = [f for f in validate_spec(minimal(last_lived_in_own_home=2027)) if f.level == "error"]
+        self.assertEqual(
+            [(f.path, f.code) for f in found], [("people[0].last_lived_in_own_home", "last_lived_in_own_home_year")]
+        )
+
+    def test_it_is_built_and_written_back(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model = build_model(HouseholdSpec.model_validate(minimal(last_lived_in_own_home=2020)), seed=1)
+            for _ in range(13):
+                model.step()
+            saved = spec_from_model(model)
+        self.assertEqual(model.household.people["alex"].last_lived_in_own_home, 2020)
+        self.assertEqual(saved.people[0].last_lived_in_own_home, 2020)
 
 
 class TestAnyCountryCanReadThem(unittest.TestCase):

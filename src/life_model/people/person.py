@@ -162,6 +162,7 @@ class Person(LifeModelAgent):
         unpaid_bills_debt: float = 0.0,
         birth_day: int | None = None,
         prior_residence: "dict[str, float] | None" = None,
+        last_lived_in_own_home: int | None = None,
     ):
         """Person
 
@@ -216,6 +217,8 @@ class Person(LifeModelAgent):
             unpaid_bills_debt (float, optional): Opening balance of unpaid bills due in the first month.
             prior_residence (dict, optional): Years lived in each country after age 18 and before the run, by
                 country code (keyword-only).
+            last_lived_in_own_home (int, optional): The last year the person lived in a home of theirs that was sold
+                before the run (keyword-only), which a country's test of a first-time buyer can look back at.
             birth_day (int, optional): Day of the month of birth (keyword-only; needs ``birth``). A person attains an
                 age the day before the birthday, which the U.S. rules on Social Security, Medicare and the age of 65 on a
                 return read (``countries.us.ages``). None: unknown, and such a rule takes its general case.
@@ -293,6 +296,8 @@ class Person(LifeModelAgent):
         #: Years lived in each country after age 18 and before the run, by country code (a residence-based pension
         #: counts them, :class:`~life_model.public_pension.ResidenceRecord`'s ``prior_years``).
         self.prior_residence: dict[str, float] = dict(prior_residence or {})
+        #: The last year the person lived in a home of theirs that was sold before the run (None: none is given).
+        self.last_lived_in_own_home: int | None = last_lived_in_own_home
         #: The currency of the person's own pseudo-accounts (cash outside a bank, unpaid-bills debt, a return's
         #: balance due or refund): the currency of the residence at construction, fixed after.
         self.currency: str = get_country(self.residence.country).currency.code

@@ -101,9 +101,9 @@ def upgraded() -> dict:
         "canada": {
             "returns": [{"year": 2025, "net_income": 88000}],
             "designated_years": [2022, 2023],
-            "last_lived_in_own_home": 2024,
         }
     }
+    person["last_lived_in_own_home"] = 2024
     del found["canada"]
     found["tax_elections"] = [{"election": "child_benefit_recipient", "person": "pat"}]
     purchase, prepayment = found["events"]
@@ -138,6 +138,13 @@ class TestSavedHouseholds(unittest.TestCase):
         expected = upgraded()
         expected["events"][0]["first_time_buyer"] = False
         self.assertEqual(self.call("upgrade", saved), expected)
+
+    def test_the_last_year_in_a_home_that_was_in_the_tax_history(self):
+        # Where format 2 had it after the accounts and the household's list.
+        saved = upgraded()
+        (person,) = saved["people"]
+        person["tax_history"]["canada"]["last_lived_in_own_home"] = person.pop("last_lived_in_own_home")
+        self.assertEqual(self.call("upgrade", saved), upgraded())
 
     def test_it_can_be_simulated(self):
         outcome = self.call("run", self.call("upgrade", SAVED))

@@ -571,8 +571,9 @@ household, from a file or as it was saved in the browser.
 | `canada.home_purchases[]` with `home` and `month` | The month in that home's `purchase_year` |
 | `canada.earlier_returns[]` with `person` | `returns[]` in that person's `tax_history.canada` |
 | `canada.designated_years[]` with `person` and `years` | `designated_years`, a list of years, in that person's `tax_history.canada` |
-| `canada.last_lived_in_own_home[]` with `person` and `year` | `last_lived_in_own_home`, a year, in that person's `tax_history.canada` |
+| `canada.last_lived_in_own_home[]` with `person` and `year` | `last_lived_in_own_home`, a year, of that person |
 | `accounts[].canada.last_lived_in_own_home` | The same field of the account's owner |
+| `people[].tax_history.canada.last_lived_in_own_home` | The same field of the person |
 | `canada.child_benefit_recipients[]` with `person` | `tax_elections[]` with `election: child_benefit_recipient` and the `person` |
 | `people[].tax_history.ira_deducted_after_70_half` | The same field in `people[].tax_history.us` |
 | `estimated_payments[].prior_year_tax`, `prior_year_agi` | `tax` and `agi` of an item of the person's `tax_history.us.returns[]`, as for [format 1](#a-business-its-tax-payments-and-a-spouse-who-died) |
@@ -607,14 +608,15 @@ people:
     housing:
       - {kind: home, id: house, purchase_price: 400000, purchase_year: 2025-11, expenses: {property_tax_pct: 1}}
     tax_history:
-      canada: {returns: [{year: 2025, net_income: 47000}], last_lived_in_own_home: 2023}
+      canada: {returns: [{year: 2025, net_income: 47000}]}
+    last_lived_in_own_home: 2023
 tax_elections:
   - {election: child_benefit_recipient, person: alex}
 ```
 
 The household has no `canada` block any more. What a person's returns from before the run leave for it is in their `tax_history`,
-under `us` or `canada`. Everybody who owned a home that was sold before the run gives its year there, with or without a registered
-account. The script stops at an entry of the old block for a `person` who is not in the household: correct the id, or
+under `us` or `canada`. Everybody who owned a home that was sold before the run gives its year in `last_lived_in_own_home`, a field of
+the person in every country, with or without a registered account. The script stops at an entry of the old block for a `person` who is not in the household: correct the id, or
 remove the entry.
 
 ## What to update by hand

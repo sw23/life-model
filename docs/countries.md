@@ -277,7 +277,7 @@ is empty by default.
 | `documents` | Tax document models with a `form` literal, items of `actuals.<year>.documents`, which the country's `reconciler` reads. |
 | `after` | `{kind or action: the kind or action it follows}`: where the fragment's models go in the assembled unions. Unnamed ones follow everything assembled before them. |
 | `legacy_fields` | Spec paths of the country's fields at the top level or on a neutral model (`people[].residency[].state`, `people[].healthcare.medicare`), shown in its docs section. A path another registered fragment keeps refuses the registration, so `spec.residence.legacy_owner(path)` names one country. |
-| `fields` | The fields of the neutral models that the country's rules read and not every country's do, each a `CountryField` with its spec path, the values it is about (all, when none is given), whether it is a term of the country's own law (then it is one of the `legacy_fields` without being listed there) and for whom or what it is read (`FIELD_READ_FOR`): an `item` in the country, a `resident` of it, somebody it has `taxed`, or somebody `tied` to it. Where no country that reads a field is concerned, the validator warns that the field is not used (`unused_field`), or refuses it with the code in `refused`: a term of one country's law is never silently ignored, or applied, in a household of another. Canada's: `housing[].municipality` and a purchase's `first_time_buyer`. |
+| `fields` | The fields of the neutral models that the country's rules read and not every country's do, each a `CountryField` with its spec path, the values it is about (all, when none is given), whether it is a term of the country's own law (then it is one of the `legacy_fields` without being listed there) and for whom or what it is read (`FIELD_READ_FOR`): an `item` in the country, a `resident` of it, somebody it has `taxed`, or somebody `tied` to it. Where no country that reads a field is concerned, the validator warns that the field is not used (`unused_field`), or refuses it with the code in `refused`: a term of one country's law is never silently ignored, or applied, in a household of another. Canada's: `housing[].municipality`, a purchase's `first_time_buyer` and `people[].last_lived_in_own_home`. |
 | `person_builders` | `{stage: (PersonBuild) -> keyword arguments or None}`, by `BUILD_STAGES`: `person`, `job`, `work`, `insurance`, `plans`, `healthcare`, `public_pensions`, `policies`, `marriage` (whose `item` is the spec's marriage entry or `marry` event). |
 | `extractors` | `{stage: (PersonExtract) -> fields, entries or None}`, by `EXTRACT_STAGES`: `meta`, `policy_accounts`, `job`, `work` (a business in `jobs`), `accounts`, `account` (each registered account, for a country's block as it is now), `insurance`, `healthcare`, `public_pensions` (without one, the entries the profile holds are written back), `tax_history` (the country's block of the person's), `person`, `marriage`, `household` (household-level fields such as `estimated_payments`), `events` (last, for a household saved during a run: the events of `household.events` that do nothing by now, which are left out). |
 | `checks` | Validator checks `(spec, config) -> findings`, run after the neutral ones. |
@@ -1481,8 +1481,8 @@ What is real today:
   `rrif_spouse_age`, `fhsa_deduction`, `hbp_repayment` and `child_benefit_recipient`, the registered account kinds
   `rrsp`, `spousal_rrsp`, `rrif`, `tfsa`, `fhsa`, `lira` and `rpp_dc` (`{kind: <code>, country: CA}`),
   the events `convert_rrsp_to_rrif`, `hbp_withdrawal`, `fhsa_withdrawal` and `fhsa_transfer`, and a person's
-  `tax_history.canada` with their returns from before the run (`returns`) and what the rules on homes need of those sold
-  before it (`designated_years`, `last_lived_in_own_home`). What an owner did with a first-home plan
+  `tax_history.canada` with their returns from before the run (`returns`) and the years that homes sold before it used
+  (`designated_years`). What an owner did with a first-home plan
   before the run is in the account's `canada` block, which a household saved during a run has too. See "Canada (CA)" under Countries in
   [the spec reference](household-spec.md#countries).
 - **The config** (`CAConfigModel`, `countries/ca/data/financial_defaults.yaml`): the year-keyed `tax_years` table
@@ -1673,8 +1673,8 @@ both can pay for the same one.
   together still counts, since it was the survivor's too, also when they marry again; one that only the late spouse owned does
   not (the CRA asks about the spouse at the time of the withdrawal or the opening). For the land transfer tax refund: never to have owned a home anywhere, which the
   spec cannot tell, so the purchase says it (`first_time_buyer: true` on the event). The validator warns when it is not said beside a first-home
-  withdrawal, or when the spec contradicts it. A home sold before the run is a field of
-  its owner's `tax_history.canada`, with or without a registered account: `last_lived_in_own_home: 2023`, the last year
+  withdrawal, or when the spec contradicts it. A home sold before the run is told by
+  its owner, with or without a registered account: `people[].last_lived_in_own_home: 2023`, the last year
   they lived in it, for each owner of a joint home.
 - *Which home.* It must be in Canada, and the person who withdraws must own a share of it: they buy it, or they are married by
   the purchase and it is `joint`. A couple who buy a joint home can each withdraw from their own plans. The validator refuses
@@ -1706,7 +1706,7 @@ both can pay for the same one.
 - *The home buyers' amount* (line 31270, 10,000 at the lowest rate) is claimed for a home bought in the run by somebody who, and
   whose spouse, owned none that year before the purchase nor in the four years before. The spouse is the one at the purchase, so a
   home that only a late spouse owned counts for a purchase before the death, not after it. A couple who both qualify divide it so that
-  it saves the most. A home sold before the run counts when it is given in `tax_history.canada.last_lived_in_own_home`.
+  it saves the most. A home sold before the run counts when it is given in `people[].last_lived_in_own_home`.
 - *A death.* A spouse who could open an FHSA becomes its successor holder, and any other spouse receives it as an RRSP or a RRIF;
   neither is taxed. Any other heir has what they receive as income, with tax withheld, and with no heir the estate is taxed at
   the rates of a graduated rate estate: an FHSA is never income of the person who died. A surviving spouse is taken to

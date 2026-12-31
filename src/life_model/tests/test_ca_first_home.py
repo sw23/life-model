@@ -638,7 +638,7 @@ class TestTheHomeQualifies(unittest.TestCase):
     def test_a_spouses_home_from_before_the_run_counts(self):
         # Robin sold their own home in 2024: that counts for Pat's Home Buyers' Plan, but not for Pat's FHSA.
         spec = self.couple(True)
-        spec["people"][1]["tax_history"] = {"canada": {"last_lived_in_own_home": 2024}}
+        spec["people"][1]["last_lived_in_own_home"] = 2024
         self.assertEqual([one.path for one in self.refused(spec)], ["events[0]"])
         self.assertEqual(self.income(spec), (60000, 0))
 
@@ -665,7 +665,7 @@ class TestTheValidator(unittest.TestCase):
         young = saver(FHSA, birth="2009-06")
         self.assertIn("under 18", self.found(young)["fhsa_cannot_open"].message)
         for year, refused in ((2022, True), (2021, False)):
-            sold = saver(FHSA, tax_history={"canada": {"last_lived_in_own_home": year}})
+            sold = saver(FHSA, last_lived_in_own_home=year)
             self.assertEqual("fhsa_cannot_open" in codes(sold), refused)
 
     def test_a_withdrawal_that_does_not_qualify(self):

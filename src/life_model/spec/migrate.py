@@ -73,8 +73,9 @@ An earlier spelling of format 2                          Now
 =======================================================  ======================================================
 ``canada.earlier_returns[]``, by person                  ``people[].tax_history.canada.returns[]``
 ``canada.designated_years[]``, by person                 ``people[].tax_history.canada.designated_years``
-``canada.last_lived_in_own_home[]``, by person           ``people[].tax_history.canada.last_lived_in_own_home``
+``canada.last_lived_in_own_home[]``, by person           ``people[].last_lived_in_own_home``
 ``accounts[].canada.last_lived_in_own_home``             the same, on the account's owner
+``people[].tax_history.canada.last_lived_in_own_home``   the same, on the person
 ``canada.child_benefit_recipients[]``                    ``tax_elections[]``, ``child_benefit_recipient``
 ``people[].tax_history.ira_deducted_after_70_half``      the same field of ``people[].tax_history.us``
 ``canada.home_purchases[]``                              the month in the home's ``purchase_year``
@@ -912,6 +913,30 @@ def _history_steps(
             yield _Add((*path, block), name, value, () if k else sources)
 
 
+def _plan_earlier_home(data: Mapping) -> "Iterator[_Move]":
+    """When somebody last lived in a home of theirs that was sold before the run: a fact of the person, which the ``canada`` block of
+    their ``tax_history`` had (where the earlier stages put it too)."""
+    field_name = "last_lived_in_own_home"
+    for i, person in _items(data, "people"):
+        path: _Path = ("people", i)
+        history = person.get("tax_history")
+        block = history.get("canada") if isinstance(history, Mapping) else None
+        if not isinstance(block, Mapping) or field_name not in block:
+            continue
+        # The outermost block that held nothing else goes with it.
+        holder: _Path = path if len(history) == len(block) == 1 else (*path, "tax_history")
+        key = "tax_history" if holder == path else "canada"
+        if len(block) > 1:
+            holder, key = (*holder, "canada"), field_name
+        source, unset = (*path, "tax_history", "canada", field_name), block[field_name] is None
+        remove = _Remove(holder, key, dropped=unset)
+        if unset:
+            yield _Move(_text(source), "dropped: it is unset", (remove,))
+            continue
+        add = _Add(path, field_name, block[field_name], ((*holder, key),))
+        yield _Move(_text(source), _text((*path, field_name)), (add, remove))
+
+
 #: What an ``estimated_payments`` entry said of last year's return, with the field of an item of ``tax_history.us.returns``.
 _LAST_RETURN = {"prior_year_tax": "tax", "prior_year_agi": "agi"}
 
@@ -1594,6 +1619,7 @@ _STAGES: "tuple[Callable[[Mapping], Iterator[_Move]], ...]" = (
     _plan_purchase_months,
     _plan_us_history,
     _plan_household_block,
+    _plan_earlier_home,
     _plan_moves,
     _plan,
     _plan_last_returns,
