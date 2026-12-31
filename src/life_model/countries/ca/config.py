@@ -75,6 +75,7 @@ class CAFederalYear(StrictModel):
     top_up_rate_pct: float | None = _field(
         "The rate the top-up tax credit keeps for the credits on amounts above the first bracket (None: no credit)."
     )
+    top_up_last_year: int | None = _field("The last tax year with the top-up tax credit.")
     basic_personal_amount: float | None = _field(
         "The basic personal amount at its maximum. It is also the spouse or common-law partner amount before the "
         "partner's net income is taken off."
@@ -684,6 +685,9 @@ class CAConfigModel(CountryConfigModel):
         entry = self.tax_years.get(year)
         if published and year > published[-1]:
             entry = self._projected(self.tax_years[published[-1]], inflation_factor)
+            federal = entry.federal
+            if federal is not None and federal.top_up_last_year is not None and year > federal.top_up_last_year:
+                entry = entry.model_copy(update={"federal": federal.model_copy(update={"top_up_rate_pct": None})})
         return self.model_copy(update={"year": year, "this_year": entry})
 
     def _projected(self, last: CATaxYear, factor: float) -> CATaxYear:

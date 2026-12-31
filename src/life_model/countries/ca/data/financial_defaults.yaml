@@ -172,6 +172,7 @@ tax_years:
       lowest_rate_pct: 14.0
       # Budget 2025, Tax Measures: Supplementary Information, "Top-Up Tax Credit": tax years 2025 to 2030.
       top_up_rate_pct: 15.0
+      top_up_last_year: 2030
       basic_personal_amount: 16452
       basic_personal_amount_minimum: 14829
       # The phase-down runs over the fourth bracket (T1 line 30000).
@@ -498,6 +499,7 @@ tax_years:
       lowest_rate_pct: 14.0
       # Budget 2025, Tax Measures: Supplementary Information, "Top-Up Tax Credit": tax years 2025 to 2030.
       top_up_rate_pct: 15.0
+      top_up_last_year: 2030
       basic_personal_amount: 16879
       basic_personal_amount_minimum: 15214
       # The phase-down runs over the fourth bracket (T1 line 30000).
