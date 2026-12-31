@@ -124,6 +124,20 @@ class TestWhatAnEventAddsLater(unittest.TestCase):
         alive = _household(dies, _open(IRA, 2029), {**change, "at": "2027-05"})
         self.assertEqual(_errors(alive), [("event_order", "events[2].account")])
 
+    def test_a_die_event_replaces_the_fixed_age(self):
+        """They live past the age, so the events before the death act."""
+        early = _event("change_job", "2028-02", job="new", salary_annual=70000)
+        for died, codes in (("2029-05", [("event_order", "events[2].job")]), ("2027-05", [])):
+            data = _household(
+                _event("die", died),
+                _event("change_job", "2028-06", new_job=JOB),
+                early,
+                mortality="fixed_age",
+                death_age=41,
+            )
+            with self.subTest(died=died):
+                self.assertEqual(_errors(data), codes)
+
     def test_an_event_after_it_runs(self):
         events = [
             _open(IRA),

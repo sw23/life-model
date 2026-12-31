@@ -2889,12 +2889,12 @@ class _SpecChecker:
                 )
 
     def dies_by(self, person_id: str, month: tuple, by_id: Mapping[str, s.EventBase]) -> bool:
-        """Whether the person has died by the events of ``month`` (year, month), by a ``die`` event or at a fixed age."""
-        for event in self.spec.events:
-            if isinstance(event, s.DieEvent) and event.person == person_id:
-                order = self.firing_order(event)
-                if order is not None and order[:2] <= month:
-                    return True
+        """Whether the person has died by the events of ``month`` (year, month), by a ``die`` event or, without one, at a
+        fixed age."""
+        deaths = [e for e in self.spec.events if isinstance(e, s.DieEvent) and e.person == person_id]
+        if deaths:
+            orders = [self.firing_order(event) for event in deaths]
+            return any(order is not None and order[:2] <= month for order in orders)
         person = self.people.get(person_id)
         if person is None or person.mortality != "fixed_age" or person.death_age is None:
             return False
