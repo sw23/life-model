@@ -20,6 +20,7 @@ joint return from 230,000 to 240,000.
 import unittest
 
 from ..account.bank import BankAccount
+from ..account.pension import Pension
 from ..countries.us.agents.job401k import Job401kAccount
 from ..countries.us.agents.traditional_ira import TraditionalIRA
 from ..countries.us.profile import us_profile
@@ -111,6 +112,36 @@ class TestAPlanOfACurrentJob(_Case):
                 kim, lee = self.person("Kim", 125_000), self.person("Lee", 125_000, plan_pct=lees_pct)
                 kim.get_married(lee)
                 self.assertEqual(self.deducted(kim), deducted)
+
+
+class TestAPension(_Case):
+    """Pub. 590-A, "Defined benefit plan": "If you are eligible to participate in your employer's defined benefit plan for
+    the plan year that ends within your tax year, you are covered", whether or not anything is vested."""
+
+    def pension(self, person: Person, company: str) -> Pension:
+        return Pension(
+            person,
+            company=company,
+            vesting_years=5,
+            benefit_multiplier_pct=2,
+            years_of_service=3,
+            final_salary_annual=100_000,
+        )
+
+    def test_a_pension_that_accrues_at_the_job_covers_the_worker(self):
+        alex = self.person("Alex", 100_000)
+        self.pension(alex, "Alex's employer")
+        self.assertEqual(self.deducted(alex), 0)
+
+    def test_also_beside_a_plan_that_nobody_pays_into(self):
+        alex = self.person("Alex", 100_000, plan_pct=0)
+        self.pension(alex, "Alex's employer")
+        self.assertEqual(self.deducted(alex), 0)
+
+    def test_a_pension_of_an_earlier_employer_covers_nobody(self):
+        alex = self.person("Alex", 100_000)
+        self.pension(alex, "Earlier employer")
+        self.assertEqual(self.deducted(alex), 7_000)
 
 
 class TestABusiness(_Case):

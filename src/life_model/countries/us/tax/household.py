@@ -681,10 +681,20 @@ def _round_ira_limit(amount: float, *, floor_200: bool = True) -> float:
 
 
 def active_participant(member: "Person") -> bool:
-    """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5)): a job
-    or business, also one that has ended in it, that put money in its 401(k) or self-employed plan. A plan that takes
-    nothing in the year covers nobody (Pub. 590-A, "For Which Year(s) Are You Covered?", defined contribution plans)."""
-    return any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in member.jobs))
+    """Whether ``member`` was an active participant in a workplace plan for any part of this year (IRC §219(g)(5); Pub.
+    590-A, "For Which Year(s) Are You Covered?").
+
+    * Defined contribution plans: a job or business, also one that has ended in the year, that put money in its 401(k)
+      or self-employed plan. A plan that takes nothing in the year covers nobody.
+    * Defined benefit plans: a pension whose job paid them in the year, vested or not, since whoever is eligible to
+      participate is covered."""
+    if any(sum(paid.contributions()) + paid.after_tax > 0 for paid in (job.year_to_date for job in member.jobs)):
+        return True
+    year = member.model.year
+    return any(
+        pension.accrues_service and getattr(pension.sponsoring_job(), "_booked_year", None) == year
+        for pension in member.pensions
+    )
 
 
 def _ira_contributions(member: "Person", kind: str) -> float:
