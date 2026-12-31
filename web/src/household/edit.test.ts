@@ -34,6 +34,10 @@ import {
   contributionTo,
   EVENT_ACTIONS,
   eventChoices,
+  downPayment,
+  eventYear,
+  financed,
+  followPay,
   type EventAction,
   freeId,
   homeRegion,
@@ -47,10 +51,12 @@ import {
   newHousehold,
   newJob,
   newRental,
+  owedOn,
   ownRate,
   removeEvent,
   removeItem,
   removePerson,
+  salaryAt,
   savingsChoices,
   setAge,
   setBirthMonth,
@@ -62,9 +68,12 @@ import {
   setRetirementAge,
   setSavings,
   setYears,
+  updateEvent,
+  updateItem,
   updatePerson,
 } from "./edit";
-import type { Household, Residence } from "./types";
+import { setCountry } from "./country";
+import type { Household, Housing, LifeEvent, Mortgage, Residence } from "./types";
 
 const REGIONS = { US: ["CA", "NY"], CA: ["ON"] };
 
@@ -305,6 +314,108 @@ describe("household edits", () => {
     expect(sale?.home).toBeTypeOf("string");
   });
 
+  describe("a new salary", () => {
+    const rates = { wage_growth: 3 };
+    const start = newHousehold(2026);
+    const add = (household: Household) => addEvent(household, "change_job", REGIONS, rates) as Household;
+    const salaries = (household: Household) => household.events?.map(({ salary_annual }) => salary_annual);
+    /** `household` after an edit, as the form makes it. */
+    const edited = (household: Household, edit: (household: Household) => Household) =>
+      followPay(household, edit(household), rates);
+    const change = (household: Household, position: number, fields: Partial<LifeEvent>) =>
+      edited(household, (h) => updateEvent(h, position, fields));
+    const pay = (household: Household, salary_annual: number) =>
+      edited(household, (h) => updateItem(h, 0, "jobs", 0, { salary_annual }));
+
+    it("starts from what the job pays by then, with its raises", () => {
+      expect(salaries(add(start))).toEqual([81149]); // 70,000 with five raises of 3%
+      expect(salaries(add(setRate(start, "wage_growth", 0)))).toEqual([70000]);
+      expect(salaries(add(updateItem(start, 0, "jobs", 0, { raise_pct: 1 })))).toEqual([73571]);
+      expect(salaries(add(updateItem(start, 0, "jobs", 0, { raise_pct: undefined, raises: [[2030, 10]] })))).toEqual([77000]);
+    });
+
+    it("follows the event to another year until it is changed", () => {
+      const later = change(add(start), 0, { at: { year: 2045 } });
+      expect(salaries(later)).toEqual([122745]);
+      expect(salaries(change(later, 0, { at: { age: 36 } }))).toEqual([72100]);
+      const own = change(later, 0, { salary_annual: 90000 });
+      expect(salaries(change(own, 0, { at: { year: 2031 } }))).toEqual([90000]);
+    });
+
+    it("follows whatever else changes what the job pays by then", () => {
+      const added = add(start);
+      expect(salaries(pay(added, 120000))).toEqual([139113]);
+      expect(salaries(edited(added, (h) => updateItem(h, 0, "jobs", 0, { raise_pct: 1 })))).toEqual([73571]);
+      expect(salaries(edited(added, (h) => setRate(h, "wage_growth", 5)))).toEqual([89340]);
+      expect(salaries(edited(added, (h) => setYears(h, { start_year: 2027 })))).toEqual([78786]);
+      const byAge = change(added, 0, { at: { age: 40 } });
+      expect(salaries(byAge)).toEqual([81149]);
+      expect(salaries(edited(byAge, (h) => setAge(h, 0, 38)))).toEqual([74263]);
+      expect(salaries(change(pay(added, 120000), 0, { at: { year: 2040 } }))).toEqual([181511]);
+    });
+
+    it("follows the event to another job, and goes with its job", () => {
+      const two = addItem(start, 0, "jobs", { id: "second", company: "B", salary_annual: 20000 });
+      const moved = change(add(two), 0, { job: "second" });
+      expect(salaries(moved)).toEqual([20000]);
+      expect(salaries(edited(moved, (h) => updateItem(h, 0, "jobs", 1, { salary_annual: 30000 })))).toEqual([30000]);
+      expect(edited(moved, (h) => removeItem(h, 0, "jobs", 1)).events).toBeUndefined();
+      expect(salaries(edited(moved, (h) => removeItem(h, 0, "jobs", 0)))).toEqual([20000]);
+    });
+
+    it("keeps its number, as the job does, in another country", () => {
+      const { household } = setCountry(add(start), "CA");
+      expect(salaries(followPay(add(start), household, rates))).toEqual([81149]);
+    });
+
+    it("starts from an earlier event's salary", () => {
+      const promoted = change(add(start), 0, { salary_annual: 100000 });
+      const both = change(add(promoted), 1, { at: { year: 2033 } });
+      expect(salaries(both)).toEqual([100000, 106090]);
+      expect(salaries(change(both, 0, { salary_annual: 110000 }))).toEqual([110000, 116699]);
+      expect(salaries(pay(both, 120000))).toEqual([100000, 106090]);
+    });
+
+    it("follows an earlier event that follows the job, in whatever order they are listed", () => {
+      const both = change(add(add(start)), 0, { at: { year: 2036 } });
+      expect(salaries(both)).toEqual([94074, 81149]);
+      expect(salaries(pay(both, 140000))).toEqual([188148, 162298]);
+    });
+
+    it("stays when it was entered", () => {
+      const own = change(add(start), 0, { salary_annual: 90000 });
+      expect(salaries(pay(own, 120000))).toEqual([90000]);
+      expect(salaries(edited(own, (h) => setRate(h, "wage_growth", 5)))).toEqual([90000]);
+      expect(salaries(followPay(add(start), pay(own, 120000), rates))).toEqual([90000]);
+    });
+
+    it("stays when an edit says so, though it is what the job would pay", () => {
+      const next = updateItem(add(start), 0, "jobs", 0, { salary_annual: 120000 });
+      expect(salaries(followPay(add(start), next, rates, () => true))).toEqual([81149]);
+    });
+
+    it("is found by its place without an id", () => {
+      const added = add(start);
+      const nameless = { ...added, events: added.events?.map(({ id: _, ...event }) => event) };
+      expect(salaries(pay(nameless, 120000))).toEqual([139113]);
+    });
+
+    it("comes back when the job no longer ends", () => {
+      const ends = change(add(start), 0, { stop: true, salary_annual: undefined });
+      expect(salaryAt(ends, ends.events?.[0] as LifeEvent, rates)).toBe(81149);
+      expect(salaries(pay(ends, 120000))).toEqual([undefined]);
+    });
+  });
+
+  it("knows the year someone reaches an age", () => {
+    const at40 = (household: Household) =>
+      eventYear(household, { action: "one_time_expense", person: "person_1", at: { age: 40 } });
+    const start = newHousehold(2026); // 35 in January 2026
+    expect(at40(start)).toBe(2031);
+    expect(at40(setBirthMonth(start, 0, 6))).toBe(2030); // born in June 1990
+    expect(at40(updatePerson(start, 0, { birth: undefined }))).toBe(2031);
+  });
+
   it("explains why an event cannot be added", () => {
     expect(addEvent(newHousehold(2026), "sell_home", REGIONS)).toBe("Add a home first.");
   });
@@ -315,6 +426,57 @@ describe("household edits", () => {
     expect(bought.events?.[0].down_payment).toBe(60000);
     const sold = addEvent(bought, "sell_home", REGIONS) as Household;
     expect(removeEvent(sold, 0)).toEqual(newHousehold(2026));
+  });
+
+  describe("the purchase of a home", () => {
+    const cash = { id: "e", person: "john", action: "buy_home", at: { year: 2031 }, home: { kind: "home", id: "h", purchase_price: 300000 } };
+    const loan = { original_amount: 240000, rate_pct: 5, term_years: 15 };
+    const buys = (more: Partial<LifeEvent>, mortgage?: Mortgage): LifeEvent => ({
+      ...cash,
+      ...more,
+      home: { ...cash.home, ...(mortgage && { mortgage }) },
+    });
+    const usual = { rate_pct: 6, term_years: 30 };
+
+    it("is paid with what the loan leaves when nobody says how much", () => {
+      expect(downPayment(buys({}))).toBe(300000);
+      expect(downPayment(buys({}, loan))).toBe(60000);
+      expect(downPayment(buys({}, { balance: 200000, rate_pct: 5, remaining_months: 120 }))).toBe(100000);
+      expect(downPayment(buys({ down_payment: 0 }, loan))).toBe(0);
+      expect(downPayment(buys({}, { ...loan, origination: "2025-01" }))).toBeUndefined(); // partly paid back
+      expect(downPayment(buys({ cash_funding: { rate_pct: 5 } }))).toBeUndefined(); // the bank balance decides
+    });
+
+    it("has a loan for what the down payment does not cover", () => {
+      const home = { ...cash.home, purchase_price: 400000, mortgage: { ...loan, original_amount: 340000 } };
+      expect(financed(buys({}, loan), { purchase_price: 400000 }, usual)).toEqual({ down_payment: 60000, home });
+      expect(financed(buys({ down_payment: 60000 }, loan), { purchase_price: 400000 }, usual)).toEqual({ down_payment: 60000, home });
+      expect(financed(buys({}, loan), { down_payment: 300000 }, usual)).toEqual({ down_payment: 300000, home: cash.home });
+      expect(financed(buys({}), { down_payment: 200000 }, usual)).toEqual({
+        down_payment: 200000,
+        home: { ...cash.home, mortgage: { ...usual, original_amount: 100000 } },
+      });
+    });
+
+    it("stays without a loan at another price when it has none and nobody says how much is paid", () => {
+      const home = { ...cash.home, purchase_price: 350000 };
+      expect(financed(buys({}), { purchase_price: 350000 }, usual)).toEqual({ down_payment: 350000, home });
+    });
+
+    it("drops the terms that another amount contradicts, and keeps how long the loan takes", () => {
+      const given = { balance: 200000, rate_pct: 5, remaining_months: 120, payment_monthly: 2121 };
+      expect(financed(buys({}, given), { purchase_price: 350000 }, usual).home).toMatchObject({
+        mortgage: { original_amount: 250000, rate_pct: 5, term_months: 120 },
+      });
+      const { home } = financed(buys({}, given), { purchase_price: 350000 }, usual);
+      expect(Object.keys((home as Housing).mortgage ?? {}).sort()).toEqual(["original_amount", "rate_pct", "term_months"]);
+    });
+
+    it("changes only the price when the form cannot tell what is paid", () => {
+      const begun = { ...loan, origination: "2025-01" };
+      const home = { ...cash.home, purchase_price: 350000, mortgage: begun };
+      expect(financed(buys({}, begun), { purchase_price: 350000 }, usual)).toEqual({ home });
+    });
   });
 
   it("does not change its argument", () => {
@@ -474,6 +636,14 @@ describe("debts", () => {
       rate_pct: 6.9,
       payment_monthly: 553.11,
     });
+  });
+
+  it("knows what is owed on a mortgage, unless only the simulator can work it out", () => {
+    const mortgage = { original_amount: 300000, rate_pct: 4, term_years: 30 };
+    expect(owedOn(mortgage)).toBe(300000);
+    expect(owedOn({ ...mortgage, balance: 212000, origination: "2014-01" })).toBe(212000);
+    expect(owedOn({ ...mortgage, origination: "2014-01" })).toBeUndefined();
+    expect(owedOn({ ...mortgage, payments_made: 144 })).toBeUndefined();
   });
 
   it("works out a payment from the months left, also without interest", () => {

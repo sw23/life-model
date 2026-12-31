@@ -1,14 +1,23 @@
-// Reads {examples: {name: household}, regions: {country: codes}}, and prints what each edit the form offers makes of each
-// example and of a new household in each country, as {"household: edit": household}.
+// Reads {examples: {name: household}, regions: {country: codes}, rates: {name: percent}}, and prints what each edit the
+// form offers makes of each example and of a new household in each country, as {"household: edit": household}.
 // test_form_edits.py gives the results to the simulator.
 import * as ca from "../src/household/countries/ca.ts";
-import { accountChoices, accountKind, COUNTRY_CODES, countryOf, householdCountry } from "../src/household/countries/index.ts";
+import { accountChoices, accountKind, COUNTRIES, COUNTRY_CODES, countryOf, householdCountry } from "../src/household/countries/index.ts";
 import * as us from "../src/household/countries/us.ts";
 import { setCountry } from "../src/household/country.ts";
 import * as edit from "../src/household/edit.ts";
 
-const { examples, regions } = JSON.parse(await new Response(process.stdin).text());
+const { examples, regions, rates } = JSON.parse(await new Response(process.stdin).text());
 const results = {};
+
+/** `household` with a country and a currency on everything that can have them. */
+function withPlaces(household, country) {
+  const place = { country, currency: COUNTRIES[country].currency.code };
+  const lists = ["accounts", "jobs", "debts", "housing", "insurance"];
+  const placed = (person) =>
+    lists.flatMap((list) => (person[list] ? [[list, person[list].map((item) => ({ ...item, ...place }))]] : []));
+  return { ...household, people: household.people.map((person) => ({ ...person, ...Object.fromEntries(placed(person)) })) };
+}
 
 /** Someone's edits that only one country's fields make: [label, household] each. */
 const countryEdits = {
@@ -63,6 +72,7 @@ for (const [name, start] of Object.entries({
     const abroad = setCountry(start, other).household;
     add(`move to ${other}`, abroad);
     add(`move to ${other} and back`, setCountry(abroad, country).household);
+    if (country !== undefined) add(`items say where they are: move to ${other}`, setCountry(withPlaces(start, country), other).household);
   }
   // Canada's tax rules start in 2026.
   if (country !== "CA") add("starts a year earlier", edit.setYears(start, { start_year: start.meta.start_year - 1 }));
@@ -75,7 +85,7 @@ for (const [name, start] of Object.entries({
       for (const percent of [0, 2.5, 20]) add(`${rate} ${percent}%`, edit.setRate(start, rate, percent));
       add(`usual ${rate}`, edit.setRate(start, rate, undefined));
     }
-  for (const action of Object.keys(edit.eventChoices(start, regions))) add(`add ${action}`, edit.addEvent(start, action, regions));
+  for (const action of Object.keys(edit.eventChoices(start, regions))) add(`add ${action}`, edit.addEvent(start, action, regions, rates));
 
   start.people.forEach((person, p) => {
     const addTo = (label, household) => add(`${person.name}: ${label}`, household);
@@ -129,6 +139,53 @@ for (const [name, start] of Object.entries({
           addTo(`remove ${list} ${i}`, edit.removeItem(start, p, list, i));
       });
   });
+
+  // A purchase from a file need not say what is paid down.
+  const buys = edit.addEvent(start, "buy_home", regions, rates);
+  const bought = buys.events.length - 1;
+  const { down_payment: _, home: planned, ...purchase } = buys.events[bought];
+  for (const [how, home] of [["with a loan", planned], ["without a loan", edit.merge(planned, { mortgage: undefined })]]) {
+    const event = { ...purchase, home };
+    const unsaid = { ...start, events: [...(start.events ?? []), event] };
+    const label = `buy_home ${how}, not saying what is paid`;
+    const change = (what, amounts) =>
+      add(`${label}, then ${what}`, edit.updateEvent(unsaid, bought, edit.financed(event, amounts, { rate_pct: 6, term_years: 30 })));
+    add(label, unsaid);
+    change("the price", { purchase_price: 320000 });
+    change("what is paid", { down_payment: 90000 });
+  }
+
+  const raised = edit.addEvent(start, "change_job", regions, rates);
+  if (typeof raised !== "string") {
+    const last = raised.events.length - 1;
+    const { job, person } = raised.events[last];
+    const p = start.people.findIndex(({ id }) => id === person);
+    const j = raised.people[p].jobs.findIndex(({ id }) => id === job);
+    /** Another edit, as `HouseholdEditor` makes each. */
+    const then = (label, before, make) => {
+      const next = edit.followPay(before, make(before), rates);
+      add(`change_job added, ${label}`, next);
+      return next;
+    };
+    const changed = (change) => (household) => edit.updateEvent(household, last, change);
+    then("two years later", raised, changed({ at: { year: start.meta.start_year + 7 } }));
+    const ended = then("the job ends", raised, changed({ stop: true, salary_annual: undefined }));
+    then("the job goes on", ended, changed({ stop: undefined, salary_annual: edit.salaryAt(ended, ended.events[last], rates) }));
+    const paid = then("then the salary", raised, (h) => edit.updateItem(h, p, "jobs", j, { salary_annual: 120000 }));
+    then("then the salary, two years later", paid, changed({ at: { year: start.meta.start_year + 7 } }));
+    then("then the raise", raised, (h) => edit.updateItem(h, p, "jobs", j, { raise_pct: 1 }));
+    if (edit.canEditRates(start)) then("then growth of pay", raised, (h) => edit.setRate(h, "wage_growth", 5));
+    then("then the first year", raised, (h) => edit.setYears(h, { start_year: start.meta.start_year + 1 }));
+    const atAge = then("at an age", raised, changed({ at: { age: raised.people[p].age + 5 } }));
+    then("at an age, then the age", atAge, (h) => edit.setAge(h, p, h.people[p].age - 2));
+    const another = edit.addItem(raised, p, "jobs", { ...edit.newJob("another_job"), salary_annual: 30000 });
+    then("for another job", another, changed({ job: "another_job" }));
+    const again = edit.addEvent(raised, "change_job", regions, rates);
+    const twice = edit.updateEvent(again, last + 1, { at: { year: start.meta.start_year + 8 } });
+    then("twice, then the salary", edit.followPay(again, twice, rates), (h) => edit.updateItem(h, p, "jobs", j, { salary_annual: 120000 }));
+    then("then no job", raised, (h) => edit.removeItem(h, p, "jobs", j));
+    for (const other of COUNTRY_CODES.filter((code) => code !== country)) then(`then ${other}`, raised, (h) => setCountry(h, other).household);
+  }
 
   (start.events ?? []).forEach((event, i) => {
     add(`remove event ${i}`, edit.removeEvent(start, i));

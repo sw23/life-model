@@ -5,6 +5,7 @@
 
 """The web app's Python bridge: ``python -m pytest web/tests``."""
 
+import ast
 import importlib.util
 import json
 import unittest
@@ -127,9 +128,64 @@ class TestBridge(unittest.TestCase):
     def test_a_canadian_household_has_its_pensions_and_currency(self):
         household = json.loads(json.dumps(CANADIAN))
         outcome = self.call("run", household)["value"]
-        self.assertEqual(outcome["findings"], [])
+        self.assertEqual([finding["code"] for finding in outcome["findings"]], ["supplement_not_paid"])
         self.assertEqual(outcome["real"]["currency"], "CAD")
         self.assertGreater(outcome["real"]["yearly"][-1]["Benefits"], 12 * 900)
+
+    def test_what_the_simulator_warns_of_while_it_runs_is_a_finding(self):
+        (finding,) = self.call("run", CANADIAN)["value"]["findings"]
+        self.assertEqual(finding["level"], "warning")
+        self.assertIn("Pat's income is low enough in at least one year for the Guaranteed Income", finding["message"])
+        benefit = "the Guaranteed Income Supplement or the Allowance"
+        self.assertEqual(finding["details"], {"names": "Pat", "benefit": benefit})
+        well_off = json.loads(json.dumps(CANADIAN))
+        well_off["people"][0]["public_pensions"][0]["pension_paid_monthly"] = 3000
+        self.assertEqual(self.call("run", well_off)["value"]["findings"], [])
+
+    def test_a_warning_from_the_validator_is_a_finding_once(self):
+        household = json.loads(json.dumps(CANADIAN))
+        household["people"][0]["accounts"].append({"kind": "bank", "balance": 1})
+        messages = [finding["message"] for finding in self.call("run", household)["value"]["findings"]]
+        self.assertEqual(sum("2 bank accounts" in message for message in messages), 1)
+
+    def test_spouses_in_different_states_are_a_finding_with_the_state_that_taxes_them(self):
+        household = self.call("example", "married_homeowners")["value"]
+        household["meta"]["end_year"] = household["meta"]["start_year"] + 1
+        for first, taxed_in in (({"residency": [{"state": "NY"}]}, "NY"), ({"residency": None}, "Other")):
+            with self.subTest(taxed_in):
+                household["people"][0] |= first
+                household["people"][1]["residency"] = [{"state": "CA"}]
+                findings = self.call("run", household)["value"]["findings"]
+                (finding,) = [each for each in findings if each["code"] == "spouses_in_different_regions"]
+                self.assertEqual(finding["details"], {"region": taxed_in})
+
+    def test_an_event_after_the_last_year_is_a_finding_once(self):
+        household = self.call("example", "single_renter")["value"]
+        household["events"] = [
+            {"person": household["people"][0]["id"], "action": "one_time_expense", "at": {"year": 2150}, "amount": 1}
+        ]
+        (finding,) = self.call("run", household)["value"]["findings"]
+        self.assertEqual((finding["code"], finding["path"]), ("event_after_end", "events[0].at"))
+        self.assertEqual(finding["details"], {"year": "2150", "end": str(household["meta"]["end_year"])})
+
+    def test_every_warning_of_a_run_has_a_code(self):
+        # For one more, add its code to _CODES in bridge.py and its text to FORM_MESSAGES in Findings.tsx.
+        package = Path(api.__file__).parent
+        warned = set()
+        for path in package.rglob("*.py"):
+            if "tests" in path.relative_to(package).parts:
+                continue
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Call) and ast.unparse(node.func) in ("warnings.warn", "warn"):
+                    given = [*node.args[1:2], *(word.value for word in node.keywords if word.arg == "category")]
+                    if not given or ast.unparse(given[0]) == "UserWarning":
+                        warned.add(path.relative_to(package).as_posix())
+        coded = {
+            "lifeevents.py",  # event_out_of_run
+            "countries/us/regions.py",  # spouses_in_different_regions
+            "countries/ca/supplements.py",  # supplement_not_paid
+        }
+        self.assertEqual(warned, coded)
 
     def test_canadian_taxes_are_those_of_the_golden_household(self):
         golden = BRIDGE.parents[3] / "src/life_model/tests/goldens/households/ca_employee_2026"
@@ -174,7 +230,7 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(outcome["findings"][-1]["path"], "meta.end_year")
 
     def test_unreadable_text(self):
-        for text in ("a: [1", "just words", "", "people: 3"):
+        for text in ("a: [1", "just words", "", "people: 3", "meta: text", "meta: [1]\npeople: []"):
             with self.subTest(text):
                 parsed = self.call("parse", text)["value"]
                 self.assertIsNone(parsed["household"])

@@ -22,6 +22,7 @@ import type {
   LifeEvent,
   Marriage,
   Meta,
+  Mortgage,
   Person,
   PersonLists,
 } from "./types";
@@ -94,6 +95,8 @@ export function newChild(household: Household, country: string = DEFAULT_COUNTRY
 
 /** Debts the form can add, and the only kinds it edits. */
 export const NEW_DEBTS = { car: "Car loan", student: "Student loan", credit_card: "Credit card" } as const;
+
+export const isEditableDebt = (kind: string): kind is keyof typeof NEW_DEBTS => Object.hasOwn(NEW_DEBTS, kind);
 
 export function newDebt(household: Household, kind: keyof typeof NEW_DEBTS): Debt {
   const id = freeId(household, "debt");
@@ -302,14 +305,60 @@ function paymentFor(amount: number, rate_pct: number, months: number): number {
   return Math.round(payment * 100) / 100;
 }
 
+/** What is owed on a loan or a mortgage; undefined when it is partly paid back, by an amount that only the simulator
+ * works out. */
+export function owedOn({ balance, original_amount, origination, payments_made }: Debt | Mortgage): number | undefined {
+  const begun = origination !== undefined || payments_made !== undefined;
+  return balance ?? (begun ? undefined : original_amount);
+}
+
+const homeIn = ({ home }: LifeEvent): Partial<Housing> => (typeof home === "object" ? home : {});
+
+/** Whether a purchase takes its down payment and loan from what the bank holds by then, which only text can edit. */
+export const paidFromBank = ({ cash_funding }: LifeEvent) => cash_funding !== undefined;
+
+/** What is paid down on the home that an event buys: the price less the loan when the event does not say. Undefined when only
+ * the simulator can work it out. */
+export function downPayment(event: LifeEvent): number | undefined {
+  const { purchase_price = 0, mortgage } = homeIn(event);
+  if (event.down_payment !== undefined || paidFromBank(event)) return event.down_payment;
+  const owed = mortgage ? owedOn(mortgage) : 0;
+  return owed === undefined ? undefined : Math.max(0, purchase_price - owed);
+}
+
+/**
+ * The change to a purchase that a new price or down payment makes. The loan is whatever the down payment does not cover, on
+ * `terms` when there was none. A home bought without a loan, by an event that does not say what is paid, stays without.
+ */
+export function financed(
+  event: LifeEvent,
+  change: { purchase_price?: number; down_payment?: number },
+  terms: Mortgage,
+): Partial<LifeEvent> {
+  const home = homeIn(event) as Housing;
+  const { purchase_price: price = 0 } = { ...home, ...change };
+  const inFull = event.down_payment === undefined && !paidFromBank(event) && home.mortgage === undefined;
+  const down_payment = change.down_payment ?? (inFull ? price : downPayment(event));
+  if (down_payment === undefined) return { home: { ...home, purchase_price: price } };
+  const loan = Math.max(0, price - down_payment);
+  const mortgage = loan > 0 ? newLoan(home.mortgage ?? terms, loan) : undefined;
+  return { down_payment, home: merge(home, { purchase_price: price, mortgage }) };
+}
+
+/** A loan of `original_amount` on the terms of another, without those that another amount contradicts. */
+function newLoan(terms: Mortgage, original_amount: number): Mortgage {
+  const { balance: _b, origination: _o, payments_made: _m, payment_monthly, remaining_months, ...rest } = terms;
+  const hasTerm = rest.term_years !== undefined || rest.term_months !== undefined;
+  const term = remaining_months !== undefined ? { term_months: remaining_months } : { payment_monthly };
+  return merge(rest as Mortgage, { original_amount, ...(!hasTerm && term) });
+}
+
 /** What is owed on a loan and paid each month; undefined when only text can say how it is paid back. */
 export function loanTerms(debt: Debt): { balance: number; payment_monthly: number } | undefined {
   const { original_amount: borrowed, rate_pct = 0, term_years, remaining_months } = debt;
-  const { term_months = term_years && term_years * 12, origination, payments_made } = debt;
+  const { term_months = term_years && term_years * 12 } = debt;
   const special = debt.in_deferment || (debt.repayment_plan ?? "standard") !== "standard" || debt.schedule === "statement";
-  // Partly paid back, by an amount that only the simulator works out.
-  const begun = origination !== undefined || payments_made !== undefined;
-  const balance = debt.balance ?? (begun ? undefined : borrowed);
+  const balance = owedOn(debt);
   if (!isLoan(debt) || special || balance === undefined) return undefined;
   const payment_monthly =
     debt.payment_monthly ??
@@ -361,6 +410,9 @@ export type Rate = keyof typeof RATES;
 
 const averageOf = (rate: Rate) => `${rate === "equity_return" ? "equity" : rate}_mean_pct`;
 
+/** The usual growth rates, in percent a year. */
+export type UsualRates = Partial<Record<Rate, number>>;
+
 const varies = (economy: Economy | undefined) => economy?.mode === "stochastic";
 
 /** Whether the rates change from year to year, around the ones in the form. */
@@ -373,6 +425,16 @@ export const canEditRates = ({ economy, meta }: Household) => !meta.scenario && 
 export function ownRate({ economy }: Household, rate: Rate): number | undefined {
   const value = varies(economy) ? economy?.stochastic?.[averageOf(rate)] : economy?.[`${rate}_pct`];
   return typeof value === "number" ? value : undefined;
+}
+
+/**
+ * How many times as high prices are in `year` as at the start; undefined when they do not grow by one rate that the form
+ * knows.
+ */
+export function priceGrowth(household: Household, year: number, usual: UsualRates): number | undefined {
+  const rate = ownRate(household, "inflation") ?? usual.inflation;
+  if (!canEditRates(household) || rate === undefined) return undefined;
+  return (1 + rate / 100) ** Math.max(0, year - household.meta.start_year);
 }
 
 /** Set a growth rate, or go back to the usual one. */
@@ -554,12 +616,14 @@ export function eventChoices(household: Household, regions: Regions): Partial<Re
 }
 
 /** The year an event happens; undefined when that cannot be told. */
-function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
+export function eventYear(household: Household, event: LifeEvent, seen: LifeEvent[] = []): number | undefined {
   const { year, age, relative } = event.at;
   if (year !== undefined) return year;
   if (age !== undefined) {
-    const person = household.people.find(({ id }) => id === event.person);
-    return person && household.meta.start_year + Math.ceil(age - person.age);
+    const person = household.people.find(({ id }) => id === (event.at.person ?? event.person));
+    if (!person) return undefined;
+    const born = Number(person.birth?.slice(0, 4) ?? household.meta.start_year - person.age);
+    return born + Math.ceil(age);
   }
   const other = household.events?.find(({ id }) => id !== undefined && id === relative?.after);
   if (!other || seen.includes(other)) return undefined;
@@ -575,8 +639,32 @@ function yearToEnd(household: Household, id: string): number {
   return ((source && eventYear(household, source)) ?? household.meta.start_year) + 5;
 }
 
+/**
+ * What the job that `event` changes would pay in that year without it: today's salary, or that of an event in between,
+ * with each year's raise. Where the household's growth of pay is not one rate, the raises are the usual ones.
+ */
+export function salaryAt(household: Household, event: LifeEvent, usual: UsualRates): number {
+  const { people, events = [], meta } = household;
+  const job = people.flatMap(({ jobs = [] }) => jobs).find(({ id }) => id !== undefined && id === event.job);
+  const yearly = job?.raise_pct === "economy" ? (ownRate(household, "wage_growth") ?? usual.wage_growth) : job?.raise_pct;
+  const raises = new Map((job?.raises ?? []) as [number, number][]);
+  const changes = events.filter((other) => other !== event && other.job === event.job && other.salary_annual !== undefined);
+  const last = eventYear(household, event) ?? meta.start_year;
+  let salary = job?.salary_annual ?? 0;
+  for (let year = meta.start_year; year < last; year++) {
+    salary = changes.find((change) => eventYear(household, change) === year)?.salary_annual ?? salary;
+    salary *= 1 + (raises.get(year + 1) ?? Number(yearly ?? 0)) / 100;
+  }
+  return Math.round(salary);
+}
+
 /** The household with a new event, or the reason there cannot be one. */
-export function addEvent(original: Household, action: EventAction, regions: Regions): Household | string {
+export function addEvent(
+  original: Household,
+  action: EventAction,
+  regions: Regions,
+  usual: UsualRates = {},
+): Household | string {
   const household = withIds(original);
   const { people, meta } = household;
   const worker = people.find((person) => jobChoices(person).length > 0);
@@ -590,11 +678,7 @@ export function addEvent(original: Household, action: EventAction, regions: Regi
     one_time_expense: () => ({ amount: 10000 }),
     recurring_expense: () => ({ amount_annual: 5000 }),
     change_spending: () => ({ change_pct: -10 }),
-    change_job: () => {
-      const job = jobChoices(worker)[0].id;
-      const { salary_annual = 0 } = worker?.jobs?.find(({ id }) => id === job) ?? {};
-      return { person: worker?.id, job, salary_annual };
-    },
+    change_job: () => ({ person: worker?.id, job: jobChoices(worker)[0].id }),
     buy_home: () => ({
       home: {
         kind: "home",
@@ -622,12 +706,47 @@ export function addEvent(original: Household, action: EventAction, regions: Regi
     action,
     ...details[action](),
   };
+  if (action === "change_job") event.salary_annual = salaryAt(household, event, usual);
   return { ...household, events: [...(household.events ?? []), event] };
 }
 
 export function updateEvent(household: Household, position: number, change: Partial<LifeEvent>): Household {
   const events = household.events ?? [];
   return { ...household, events: replaceAt(events, position, merge(events[position], change)) };
+}
+
+/**
+ * `next`, an edit of `before`, with each new salary that nobody has entered kept at what the job would pay: one that was
+ * that before the edit, and that the edit leaves alone. `isSet` tells an event whose salary the edit gives, though it is
+ * the same as before.
+ */
+export function followPay(
+  before: Household,
+  next: Household,
+  usual: UsualRates,
+  isSet: (event: LifeEvent) => boolean = () => false,
+): Household {
+  const [earlier = [], events = []] = [before.events, next.events];
+  const sameEvent = (event: LifeEvent, position: number) =>
+    event.id !== undefined
+      ? earlier.find(({ id }) => id === event.id)
+      : earlier.length === events.length
+        ? earlier[position]
+        : undefined;
+  const follows = events.flatMap((event, position) => {
+    const was = sameEvent(event, position);
+    const unchanged = event.salary_annual !== undefined && was?.salary_annual === event.salary_annual && !isSet(event);
+    return unchanged && event.action === "change_job" && was.salary_annual === salaryAt(before, was, usual) ? [position] : [];
+  });
+  const yearOf = (position: number) => eventYear(next, events[position]) ?? Infinity;
+  let household = next;
+  // What a job pays depends on the events before.
+  for (const position of follows.sort((one, other) => yearOf(one) - yearOf(other))) {
+    const event = household.events?.[position] as LifeEvent;
+    const salary_annual = salaryAt(household, event, usual);
+    if (salary_annual !== event.salary_annual) household = updateEvent(household, position, { salary_annual });
+  }
+  return household;
 }
 
 /** Remove an event and the events that depend on it: timed after it, or about a home it buys. */
