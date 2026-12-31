@@ -51,6 +51,8 @@ every country shares. A pack describes its own part of the spec as a :class:`Spe
   back into a spec, and returns the fields of the country's parts it writes (extra fields of the ``Meta``, ``Job``,
   ``GeneralInsurance``, ``BrokerageAccount``, ``RegisteredAccount``, ``Healthcare``, ``Person`` or ``Marriage`` being written, the person's account entries of
   the country's kinds, or the events that have nothing left to do), so the neutral extractor never names a country's fields;
+* ``pay_items``: the names of the items its pay parts give a paycheck (``PayPart.ITEMS``), for a pay stub
+  (``jobs[].year_to_date.items``), with ``employer_pay_items``, those of them that the employer adds;
 * ``checks``: the country's own validator checks, each ``(spec, config) -> findings``, run by
   :func:`life_model.spec.validate.validate_spec` after the neutral checks;
 * ``check_points``: its validator checks that run among the neutral ones, by check point (:data:`CHECK_POINTS`), so
@@ -262,6 +264,10 @@ class SpecFragment:
     #: Extractors of the parts of a household the country owns, by extraction stage (:data:`EXTRACT_STAGES`):
     #: ``(PersonExtract) -> extra fields, account entries or None``.
     extractors: Mapping[str, Callable[[Any], Any]] = field(default_factory=dict, hash=False)
+    #: The names of the items the country's pay parts give a paycheck (``PayPart.ITEMS``), which a pay stub's
+    #: ``jobs[].year_to_date.items`` can have, and those of them that the employer pays beside the wages.
+    pay_items: tuple[str, ...] = ()
+    employer_pay_items: tuple[str, ...] = ()
     #: The country's own validator checks: each is called with the spec and its ``FinancialConfig`` and returns
     #: ``life_model.spec.validate.Finding`` objects (it should return none for a spec that does not involve the
     #: country, and be cheap then).
@@ -285,6 +291,8 @@ class SpecFragment:
             "public_pensions",
             "documents",
             "legacy_fields",
+            "pay_items",
+            "employer_pay_items",
             "checks",
         ):
             object.__setattr__(self, name, tuple(getattr(self, name)))
@@ -356,7 +364,8 @@ def owner_of(model: type[BaseModel], slot: str) -> "SpecFragment | None":
 def item_block_description(fragment: SpecFragment, model_name: str) -> str:
     """The description of the fragment's block on items of the schema model ``model_name``."""
     country = get_country(fragment.country)
-    what = "purchase" if model_name == "BuyHomeEvent" else model_name.lower()
+    names = {"BuyHomeEvent": "purchase", "PersonYearToDate": "year so far"}
+    what = names.get(model_name, model_name.lower())
     return f"{country.name} ({country.code}) fields of this {what}."
 
 

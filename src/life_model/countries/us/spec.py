@@ -122,6 +122,8 @@ def fragment() -> Any:
     from ...spec import schema as s
     from ...spec.fragments import SpecFragment
     from .checks import CHECK_POINTS
+    from .employer_plans import US401kPlan
+    from .payroll_deductions import USPayrollBenefits
     from .reconcile.actuals import models as documents
     from .spec_builders import ACCOUNT_BUILDERS, EVENT_BUILDERS, PERSON_BUILDERS
     from .spec_extract import EXTRACTORS
@@ -151,6 +153,8 @@ def fragment() -> Any:
         elections=elections(),
         public_pensions=(s.SocialSecurity,),
         documents=tuple(documents()),
+        pay_items=(*US401kPlan.ITEMS, *USPayrollBenefits.ITEMS),
+        employer_pay_items=("match", "hsa_employer"),
         checks=(_check_spec,),
         check_points=CHECK_POINTS,
     )

@@ -88,6 +88,14 @@ def check_states(checker: Any) -> None:
             check(event.state, f"events[{i}].state")
 
 
+def check_run(checker: Any) -> None:
+    """The states named, and what the household says of the time before the start."""
+    from .validate_year import check_before_the_start
+
+    check_states(checker)
+    check_before_the_start(checker)
+
+
 # --- person:retirement_age -----------------------------------------------------------------------
 
 
@@ -723,7 +731,7 @@ def check_model_job(model: Any, job: Any, path: str, add: Any) -> None:
 
 #: The U.S. checks by check point (``SpecFragment.check_points``).
 CHECK_POINTS = {
-    "run:countries": check_states,
+    "run:countries": check_run,
     "person:retirement_age": check_claim_age,
     "person:policies": check_policies,
     "person:pensions": check_pensions_and_benefits,

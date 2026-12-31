@@ -1855,8 +1855,8 @@ The year so far of a person whose household starts part-way through it: their in
 | `homes_sold` | list[[HomeSoldSoFar](#homesoldsofar)] (optional) |  | — | `Person.paid_on_sold_homes` | Homes sold in the months before the start. |
 | `penalties` | map[string → number] (optional) | money | — | `IncomeLedger.penalties_by_source` | Additional taxes incurred, by what for (early_withdrawal, hsa_non_medical). |
 | `other_amounts` | map[string → number] (optional) | money | — | `IncomeLedger.memos` | Amounts that are not income but that the return reads, by name (dependent_care_benefits, iso_spread, untaxed_retirement_distributions, ...). |
-| `us` | [USYearToDate](#usyeartodate) (optional) |  | — |  | United States (US) fields of this personyeartodate. |
-| `canada` | [CanadaYearToDate](#canadayeartodate) (optional) |  | — |  | Canada (CA) fields of this personyeartodate. |
+| `us` | [USYearToDate](#usyeartodate) (optional) |  | — |  | United States (US) fields of this year so far. |
+| `canada` | [CanadaYearToDate](#canadayeartodate) (optional) |  | — |  | Canada (CA) fields of this year so far. |
 
 ## IncomeSoFar
 

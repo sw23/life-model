@@ -66,7 +66,7 @@ from .residence import (
     residences,
 )
 from .text import DuplicateKeyError, read_text
-from .year_to_date import blocks_of
+from .validate_year import check_before_the_start, check_final_returns, check_year_to_date
 
 if TYPE_CHECKING:
     from ..debt.terms import LoanTerms
@@ -397,7 +397,8 @@ class _SpecChecker:
         self.check_opening_rooms()
         self.check_foreign_accounts()
         self.check_economy_blocks()
-        self.check_year_to_date()
+        check_year_to_date(self)
+        check_before_the_start(self)
         self.check_correlations()
         self.check_fx_series()
         self.check_markets()
@@ -1404,6 +1405,9 @@ class _SpecChecker:
                 add(destination, f"events[{i}]")
         for path, item, owner_country in self._situs_items():
             add(item.country or owner_country, path, item.currency)
+        for i, p in enumerate(self.spec.people):
+            for k, balance in enumerate(p.tax_balances or ()):
+                add(balance.country, f"people[{i}].tax_balances[{k}].country")
         return currencies, countries
 
     def _projected_past(self, country: str) -> int | None:
@@ -2756,63 +2760,6 @@ class _SpecChecker:
                 out.setdefault(b, a)
         return out
 
-    def check_year_to_date(self) -> None:
-        """The ``year_to_date`` blocks are for a start after January, cover months before it, and name what the person has."""
-        meta, start = self.spec.meta, self.start_month
-        first = meta.year_to_date_from or 1
-        if not blocks_of(self.spec):
-            if meta.year_to_date_from is not None:
-                self.error(
-                    "meta.year_to_date_from", "there is no year_to_date block it could be about.", "leave it out."
-                )
-            return
-        if first >= start:
-            self.error(
-                "meta.start",
-                f"a year_to_date block says what happened before the start in the start's own year, and the run starts in "
-                f"{self.start}-{start:02d}" + (f", its figures in month {first}." if first > 1 else "."),
-                "set meta.start to the first month to simulate (YYYY-MM), or remove the year_to_date blocks.",
-                "year_to_date_without_months",
-            )
-            return
-        written = {
-            item.id
-            for p in self.spec.people
-            for items in (
-                *(p.jobs, p.accounts, p.insurance, p.housing, p.debts),
-                (None if p.year_to_date is None else p.year_to_date.homes_sold) or (),
-            )
-            for item in items
-            if getattr(item, "id", None) is not None
-        }
-        for i, p in enumerate(self.spec.people):
-            path = f"people[{i}].year_to_date"
-            if p.year_to_date is None:
-                self.warn(
-                    path,
-                    f"{p.name} has none, while somebody or something in the household has: the first year is taken as a whole "
-                    f"one, in which {p.name} had no income before {self.start}-{start:02d}.",
-                    "give the person's income of the year so far, or {} when there was none.",
-                    "year_to_date_missing",
-                )
-                continue
-            for k, entry in enumerate(p.year_to_date.income or ()):
-                if entry.month is not None and not first <= entry.month < start:
-                    self.error(
-                        f"{path}.income[{k}].month",
-                        f"month {entry.month} is not one of the year's months before the start"
-                        + (": the run pays it." if entry.month >= start else "."),
-                        f"use a month from {first} to {start - 1}, or leave it out for income paid evenly over them.",
-                        "year_to_date_month",
-                    )
-                if entry.item is not None and entry.item not in written:
-                    self.error(
-                        f"{path}.income[{k}].item",
-                        f"unknown item {entry.item!r} (the id of a job, an account or a policy)",
-                        "leave it out for something the household no longer has.",
-                        "unknown_reference",
-                    )
-
     def check_marriages(self) -> None:
         married: dict[str, str] = {}
         for i, marriage in enumerate(self.spec.relationships.marriages):
@@ -2852,36 +2799,7 @@ class _SpecChecker:
                         "late_spouse_program",
                     )
 
-        self.check_final_returns()
-
-    def check_final_returns(self) -> None:
-        """The people whose last returns are still to be settled died in the first year before the start, and are nobody else's
-        id."""
-        seen = {person.id for person in self.spec.people}
-        for i, final in enumerate(self.spec.relationships.final_returns or ()):
-            path = f"relationships.final_returns[{i}]"
-            self.check_person_ref(final.settled_by, f"{path}.settled_by")
-            year, month = (int(part) for part in final.died.split("-"))
-            first = self.spec.meta.year_to_date_from or 1
-            if year != self.start or not first <= month < self.start_month or not blocks_of(self.spec):
-                self.error(
-                    f"{path}.died",
-                    f"a last return is settled in the year of the death, and {final.died} is not one of the months that the "
-                    f"household's year_to_date blocks cover before {self.start}-{self.start_month:02d}.",
-                    "leave the entry out; a spouse who died earlier is a relationships.widowed entry.",
-                    "final_return_not_of_the_year",
-                )
-            if final.person.id in seen:
-                self.error(f"{path}.person.id", f"duplicate person id {final.person.id!r}", "give another id.")
-            seen.add(final.person.id)
-        for i, final in enumerate(self.spec.relationships.final_returns or ()):
-            if final.spouse is not None and (final.spouse not in seen or final.spouse == final.person.id):
-                self.error(
-                    f"relationships.final_returns[{i}].spouse",
-                    f"unknown person {final.spouse!r}",
-                    "name a person of the household, or of another of the final_returns.",
-                    "unknown_reference",
-                )
+        check_final_returns(self)
 
     def check_marriage_month(self, marriage: Any, path: str) -> None:
         """Error on the ``month`` of a marriage without a year, or after the run's first month."""

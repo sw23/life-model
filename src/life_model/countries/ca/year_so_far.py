@@ -64,7 +64,8 @@ def year_to_date(extract: Any) -> dict[str, Any]:
     payments = profile.payments.get(year)
     found: dict[str, Any] = {} if payments is None else _paid(extract, payments)
     found["capital_gains"] = [
-        {"month": month, "amount": amount, "country": None if country == CA else country}
+        # (A sale made between two months, in Python code, is before the month the household starts in.)
+        {"month": min(month, person.model.month - 1), "amount": amount, "country": None if country == CA else country}
         for month, amount, country in profile.acb_pools.gains.get((person.unique_id, year), ())
     ]
     housing = housing_paid((person,), year)

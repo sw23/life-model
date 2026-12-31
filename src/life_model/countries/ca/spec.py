@@ -165,6 +165,7 @@ def earlier_returns(extract: Any) -> dict[str, Any]:
 def fragment() -> Any:
     """The Canadian :class:`~life_model.spec.fragments.SpecFragment`."""
     from ...spec.fragments import SpecFragment
+    from .employer_plans import CAGroupPlan
     from .events import EVENT_BUILDERS
     from .spec_builders import PERSON_BUILDERS
     from .spec_extract import account_fields, public_pensions
@@ -204,6 +205,8 @@ def fragment() -> Any:
         event_builders=EVENT_BUILDERS,
         elections=(m.PensionSplitElection, m.RrifSpouseAgeElection, m.HbpRepaymentElection, m.FhsaDeductionElection),
         public_pensions=(m.CanadaCPP, m.CanadaOAS),
+        pay_items=CAGroupPlan.ITEMS,
+        employer_pay_items=("ca_employer",),
         checks=(check_spec,),
         check_points={"run:countries": check_run},
     )

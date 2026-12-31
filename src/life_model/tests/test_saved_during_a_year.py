@@ -297,6 +297,7 @@ class TestAStartInJuly(SavedHouseholdCase):
         contributed = [{"kind": "roth_ira", "id": "roth", "balance": 9_000, "year_to_date": {"contributed": 3_000}}]
         spec = self.worker(year_to_date={"us": {"withheld": [{"employer": "Example Analytics", "federal": 9_000}]}})
         spec["people"][0]["accounts"] += contributed
+        spec["people"][0]["jobs"][0]["year_to_date"] = {"gross_pay": 60_000}
         given = canonical(HouseholdSpec.model_validate(spec))
         self.assertEqual(dumps(spec_from_model(build_model(given))), dumps(loads(dumps(given))))
 
