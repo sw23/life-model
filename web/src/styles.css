@@ -66,6 +66,15 @@ main.crash { grid-template-columns: minmax(0, 640px); justify-content: center; }
 .output { transition: opacity 0.15s; }
 .stale { opacity: 0.55; }
 footer { max-width: 1360px; margin: 0 auto; padding: 0 20px 24px; font-size: 13px; color: var(--ink-2); }
+/* The text of index.html under the app: below the window until the app is there, so that it does not jump. */
+#root:empty { min-height: 100vh; }
+.about { max-width: 1360px; margin: 0 auto; padding: 24px 20px 40px; border-top: 1px solid var(--rule); }
+.about > * { max-width: 70ch; }
+.about h2 { font-size: 18px; }
+.about h3 { font-size: 15px; margin-top: 20px; }
+.about p, .about ol { margin: 8px 0 0; }
+.about ol { padding-left: 22px; }
+.about li + li { margin-top: 6px; }
 
 .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
 .editor .card { display: grid; gap: 10px; }

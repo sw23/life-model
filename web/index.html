@@ -3,11 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Build a household and simulate its finances, privately, in your browser." />
+    <meta name="description" content="Simulate your household's finances year by year: jobs, savings, taxes, housing, children and retirement. Free, no account, and private: it runs in your browser." />
+    <link rel="canonical" href="https://sw23.github.io/life-model/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="life-model: free household finance and retirement simulator" />
+    <meta property="og:description" content="See how a job, a home, children or an earlier retirement changes your finances. Runs privately in your browser." />
+    <meta property="og:url" content="https://sw23.github.io/life-model/" />
+    <meta property="og:image" content="https://sw23.github.io/life-model/social-preview.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <!-- Chrome's WebMCP origin trial, for every page on https://sw23.github.io. Expires March 30, 2027. -->
     <meta http-equiv="origin-trial" content="ApVdfx59EjQLRzDPIZ0s7XkbsQtn4iTECbJVxeq/jcqFO7qcQ/jx9CXu1D/h/J1VZYVx9P4Dn9yfmgbNBpKbUwQAAABOeyJvcmlnaW4iOiJodHRwczovL3N3MjMuZ2l0aHViLmlvOjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MDYzNjQ4MDB9" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-    <title>life-model</title>
+    <title>life-model: free household finance and retirement simulator</title>
     <script>
       // Before the first paint, so that a dark page does not flash light. See src/theme.ts.
       try {
@@ -19,6 +26,52 @@
   </head>
   <body>
     <div id="root"></div>
+    <!-- In the page as served, for search engines too. It goes with the form, as docs/web-app.md does. -->
+    <section class="about" aria-labelledby="about">
+      <h2 id="about">Simulate your household's finances</h2>
+      <p>
+        life-model is a free, open-source simulator for personal finances. Describe your household, and it works out pay, taxes,
+        bills, savings and debt month by month, through retirement. Use it to see whether your money lasts, and what a decision such
+        as retiring early, buying a home or having a child would change.
+      </p>
+
+      <h3>How to use it</h3>
+      <ol>
+        <li><strong>Describe your household.</strong> Replace the numbers in the form with yours: people, jobs, spending, accounts,
+          loans and housing. Or open an example under "Start from…" to look around first.</li>
+        <li><strong>Add what will change.</strong> Under Events, add a home, a new salary, a move or a large expense, in the year
+          or at the age when it happens.</li>
+        <li><strong>Read the results.</strong> Look first at the years with unpaid bills: 0 means that the household can pay for
+          everything under these assumptions. Click any year in the charts to see its income, bills and taxes.</li>
+        <li><strong>Try a change.</strong> Choose "Compare a change", then edit one thing, such as the age when someone retires, to
+          see the difference it makes.</li>
+      </ol>
+
+      <h3>What it covers</h3>
+      <p>
+        For the U.S.: federal and payroll taxes, income tax for many states, Social Security, Medicare, 401(k)s, IRAs, HSAs and 529
+        plans. For Ontario, Canada: income tax, CPP, Old Age Security, RRSPs and TFSAs. Everywhere: mortgages and rent, student and
+        car loans, credit cards, and the cost of children.
+        <a href="https://life-model.readthedocs.io/en/latest/features.html">See everything it covers</a>.
+      </p>
+
+      <h3>Is it private?</h3>
+      <p>
+        Yes. There is no account, and the simulation runs in your browser, so your household is never uploaded. To keep a copy or
+        move it to another computer, save it to a file.
+      </p>
+
+      <h3>How far can you trust it?</h3>
+      <p>
+        Treat the results as a way to compare choices, not as a forecast. Investments grow at the same rate every year unless you
+        say otherwise, which real markets do not. Small changes to the growth rates make a large difference over decades.
+      </p>
+
+      <p>
+        <a href="https://life-model.readthedocs.io/en/latest/web-app.html">Read the full guide</a>, or run the same model
+        <a href="https://github.com/sw23/life-model">from Python or the command line</a>.
+      </p>
+    </section>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
