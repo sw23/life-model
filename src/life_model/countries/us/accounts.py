@@ -12,9 +12,6 @@ distributions and successors come from these rules; their penalties from the U.S
 (:mod:`life_model.countries.us.treatment`). The kind codes are the spec's ``kind`` literals. Each kind's
 ``account_class`` (``"pension"`` for the 401(k), the IRAs and the inherited accounts, ``"education"`` for the
 529 plan; the HSA has none) is what another country's treaty can recognize as deferred.
-
-The functions here are the old ``life_model.countries.us.accounts`` and the IRA limit of ``account.traditional_IRA``, which keep
-re-exporting them under their legacy names.
 """
 
 from typing import TYPE_CHECKING

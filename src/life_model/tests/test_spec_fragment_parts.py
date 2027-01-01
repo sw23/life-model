@@ -14,8 +14,7 @@
 * **Check points.** A fragment's check runs where its point is, among the neutral findings of the same person, and a
   model point runs in ``validate_model``.
 * **The U.S.** Its Medicare-gap warning is for a U.S.-connected person only; its findings name a field given in the
-  ``us`` block by that spelling; extracting a model that does not involve the U.S. loads no U.S. config; the Roth
-  conversion names are the pack's, through their legacy import path.
+  ``us`` block by that spelling; extracting a model that does not involve the U.S. loads no U.S. config.
 """
 
 import unittest
@@ -24,7 +23,6 @@ from typing import ClassVar, Literal
 from unittest import mock
 
 from ..countries import default_country_as
-from ..countries.us import policies as us_policies
 from ..spec import fragments
 from ..spec import schema as s
 from ..spec.builder import build_model
@@ -291,14 +289,6 @@ class TestUSPaths(unittest.TestCase):
 
 
 class TestUSPackParts(unittest.TestCase):
-    def test_the_roth_conversion_names_are_the_packs(self):
-        from .. import policies
-
-        for name in ("RothConversionPolicy", "convert_to_roth", "bracket_top", "conversion_room"):
-            self.assertIs(getattr(policies, name), getattr(us_policies, name))
-        with self.assertRaises(AttributeError):
-            policies.no_such_name  # noqa: B018
-
     def test_extracting_a_model_without_the_us_loads_no_us_config(self):
         from .test_equal_footing import _build, household
 

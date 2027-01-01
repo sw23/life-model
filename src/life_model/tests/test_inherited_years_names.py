@@ -7,7 +7,6 @@
 
 import importlib
 import unittest
-import warnings
 
 
 class TestInheritedPretaxYears(unittest.TestCase):
@@ -15,11 +14,8 @@ class TestInheritedPretaxYears(unittest.TestCase):
         for path in (
             "life_model.countries.us.accounts",
             "life_model.countries.us.agents.inherited",
-            "life_model.account.inherited",
-            "life_model.limits",
         ):
-            with self.subTest(path=path), warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
+            with self.subTest(path=path):
                 self.assertEqual(importlib.import_module(path).INHERITED_PRETAX_YEARS, 10)
 
 

@@ -6,8 +6,7 @@
 """The U.S. income groupings and region packs behind the U.S. tax system.
 
 The groupings of the shared income vocabulary (``PREFERENTIAL_TYPES``, ``NON_TAXABLE_TYPES``,
-``NET_INVESTMENT_TYPES``, the state Treasury-interest exemption) live in ``countries/us/income_rules.py`` and
-stay importable from ``tax/income.py``; the ledger properties that apply them delegate to the U.S. rules, and
+``NET_INVESTMENT_TYPES``, the state Treasury-interest exemption) live in ``countries/us/income_rules.py``; the ledger properties that apply them delegate to the U.S. rules, and
 ``IncomeLedger.totals_by_type`` (optionally in another currency) and the raw entries are the neutral API. The
 states are the U.S. system's region packs (``countries/us/regions.py``), which the neutral layer only asks for.
 """
@@ -23,7 +22,6 @@ from ..model import LifeModel
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
-from ..tax import income as income_module
 from ..tax.income import IncomeLedger, IncomeType
 from ..tax_system import FilingUnit, RegionPack, TaxSystemDefaults
 from .stub_currency_household import stub_config
@@ -45,10 +43,7 @@ def _ledger() -> IncomeLedger:
 
 
 class TestIncomeRules(unittest.TestCase):
-    def test_the_groupings_are_re_exported(self):
-        for name in ("PREFERENTIAL_TYPES", "NON_TAXABLE_TYPES", "NET_INVESTMENT_TYPES"):
-            with self.subTest(name=name):
-                self.assertIs(getattr(income_module, name), getattr(income_rules, name))
+    def test_the_state_rules_are_the_region_packs(self):
         self.assertIs(state_module._STATUS_KEYS, regions.STATE_STATUS_KEYS)
         self.assertEqual(income_rules.STATE_EXEMPT_TYPES, (IncomeType.TREASURY_INTEREST,))
 

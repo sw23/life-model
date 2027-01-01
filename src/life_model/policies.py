@@ -28,15 +28,13 @@ changed or removed, so a running model can change it between months:
 * A standing conversion policy (``person.roth_conversion_policy``): every December before the year's taxes the
   runner calls its ``on_year_end(person)``, after what somebody did during the month and that needs the whole year's income
   (:meth:`PolicyRunner.at_year_end`). The U.S. pack's :class:`~life_model.countries.us.policies.RothConversionPolicy`
-  converts traditional IRA money to a Roth IRA. This module answers ``RothConversionPolicy``, ``convert_to_roth``,
-  ``bracket_top`` and ``conversion_room`` from the U.S. pack (their legacy import path).
+  converts traditional IRA money to a Roth IRA.
 """
 
 import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING, ClassVar
 
-from ._aliases import warn_moved_name
 from .ledger import FlowKind
 from .model import Event, LifeModelAgent
 
@@ -51,19 +49,6 @@ CONTRIBUTION_SOURCES = ("bank", "payroll")
 BUCKETS_401K = ("pretax", "roth", "after_tax")
 #: ``ContributionPlan(amount_annual=MAX)``: the account's annual limit.
 MAX = "max"
-
-#: The U.S. pack's names this module answers (their legacy import path).
-_US_POLICIES = frozenset({"RothConversionPolicy", "bracket_top", "conversion_room", "convert_to_roth"})
-
-
-def __getattr__(name: str):
-    """The U.S. Roth conversion names, from the U.S. pack (:mod:`life_model.countries.us.policies`)."""
-    if name in _US_POLICIES:
-        from .countries.us import policies
-
-        warn_moved_name(__name__, name, "life_model.countries.us.policies")
-        return getattr(policies, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _period(value, *, end: bool) -> "tuple[int, int] | None":

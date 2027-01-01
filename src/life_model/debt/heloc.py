@@ -27,7 +27,7 @@ class HomeEquityLine(RevolvingDebt):
     only on the part of the balance used to buy, build or substantially improve the home that secures
     it (acquisition debt, within the mortgage debt limit); interest on the rest (home-equity debt) is
     not deductible for years after 2017 (IRC §163(h)(3)(F)(i)(I); see
-    :func:`~life_model.housing.home.qualified_residence_interest`). Draws for improvements
+    :func:`~life_model.countries.us.person_rules.qualified_residence_interest`). Draws for improvements
     (:meth:`draw` with ``for_improvements=True``, or ``improvement_balance`` at construction) are
     tracked by its :class:`~life_model.debt.lien.EquityLien`, which is paid off from the proceeds when the home is sold.
     """

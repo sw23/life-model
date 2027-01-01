@@ -11,8 +11,6 @@
   The neutral policy runner carries it out (:meth:`RothConversionPolicy.on_year_end`).
 * :func:`convert_to_roth` is the one-off conversion (IRC §408A(d)(3)) the policy and the spec's ``convert_to_roth``
   event use; :func:`bracket_top` and :func:`conversion_room` size a bracket-filling conversion.
-
-``life_model.policies`` answers these names too (their legacy import path).
 """
 
 import math

@@ -3,7 +3,7 @@
 # Use of this source code is governed by an MIT license:
 # https://github.com/sw23/life-model/blob/main/LICENSE
 
-"""Every module and every legacy import path imports on its own, in a fresh interpreter.
+"""Every module, and every name a module looks up when asked, imports on its own, in a fresh interpreter.
 
 The modules are split into batches, one subprocess each. For each module the subprocess forgets every ``life_model``
 module it has loaded and imports that one module afresh, so each import starts from an interpreter in which nothing
@@ -26,22 +26,9 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
 
-#: Import paths kept for callers that are not module files of their own: ``module:name`` imports ``name`` from
-#: ``module``.
-LEGACY_PATHS = (
+#: Names a module imports only when they are read: ``module:name`` imports ``name`` from ``module``.
+LAZY_NAMES = (
     "life_model:FilingStatus",
-    "life_model.healthcare:Medicare",
-    "life_model.dependents:Plan529",
-    "life_model.policies:RothConversionPolicy",
-    "life_model.policies:convert_to_roth",
-    "life_model.policies:bracket_top",
-    "life_model.policies:conversion_room",
-    "life_model.config.models:USConfigModel",
-    "life_model.config.models:UnknownStateError",
-    "life_model.config.models:US_STATE_CODES",
-    "life_model.base_classes:TaxAdvantagedAccount",
-    "life_model.base_classes:RetirementAccount",
-    "life_model.people.tax_unit:TaxUnit",
     "life_model.countries:DEFAULT_COUNTRY",
     "life_model.countries:_SIMULATED",
     "life_model.countries.us:US",
@@ -163,7 +150,7 @@ def _probe(items: list[str]) -> dict:
 class TestImportIsolation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        items = modules() + list(LEGACY_PATHS)
+        items = modules() + list(LAZY_NAMES)
         batches = [items[i::BATCHES] for i in range(BATCHES)]
         with ThreadPoolExecutor(BATCHES) as pool:
             results = list(pool.map(_probe, batches))
@@ -171,7 +158,7 @@ class TestImportIsolation(unittest.TestCase):
         cls.edges = {tuple(edge) for result in results for edge in result["edges"]}
         cls.cycles = {tuple(edge) for result in results for edge in result["cycles"]}
 
-    def test_every_module_and_legacy_path_imports_afresh(self):
+    def test_every_module_and_lazy_name_imports_afresh(self):
         self.assertEqual(self.errors, {}, "\n".join(self.errors.values()))
 
     def test_no_new_import_cycle(self):

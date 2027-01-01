@@ -35,7 +35,7 @@ from ..spec import schema as s
 from ..spec import validate_spec
 from ..tools import supported_tools
 from .stub_countries import register_stub_countries, zy_country, zz_country
-from .test_neutral_audit import is_us_located
+from .test_neutral_audit import is_pack_module
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -254,7 +254,7 @@ class TestGeneratedDocs(unittest.TestCase):
         for row in _rows(sections["Silent defaults"])[1:]:
             name = re.match(r"`(\w+)\(", row[0])
             module = modules.get(name[1]) if name else None
-            if module and not is_us_located(module) and "$" in " ".join(row):
+            if module and not is_pack_module(module) and "$" in " ".join(row):
                 dollars.append(name[1])
         self.assertTrue(modules)
         self.assertEqual(dollars, [])

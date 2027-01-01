@@ -21,8 +21,7 @@ read a person's :class:`~life_model.tax.income.IncomeLedger` the way the U.S. re
 :meth:`~life_model.tax.income.IncomeLedger.legacy_entries`, in dollars); the U.S. alias table installs them on the
 ledger under their legacy names (``ordinary_taxable``, ``preferential_income``, ``net_investment_income``,
 ``fica_wages``, ``retirement_income``, ...). ``IncomeLedger.totals_by_type()`` and the raw entries are the neutral API
-another tax system reads. ``life_model.tax.income`` keeps the grouping names, :data:`US_TAX_CURRENCY` and
-:func:`entry_in_usd` importable.
+another tax system reads.
 """
 
 from collections.abc import Iterable, Mapping

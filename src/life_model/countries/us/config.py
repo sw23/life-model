@@ -12,8 +12,7 @@ Simplified Method, the student loan, PMI and §121, Medicare, Medicaid's long-te
 dependents and the ``tax_years`` table with its projection rules. Its packaged data is the base's (``config/data/base_defaults.yaml``) merged with the pack's
 ``data/financial_defaults.yaml``.
 
-The neutral sections and the models every country uses stay in :mod:`life_model.config.models`, which also answers
-every name here under its legacy import path.
+The neutral sections and the models every country uses are in :mod:`life_model.config.models`.
 """
 
 import math
