@@ -12,7 +12,7 @@ tax system (through the country registry) to group the members into filing units
 For a U.S. household the payment unit and its U.S. filing unit
 (:class:`~life_model.countries.us.filing_unit.USFilingUnit`) hold the same people.
 
-``TaxUnit`` (``people/tax_unit.py``) is an alias of this class. The U.S. return methods it is known by (``agi``,
+``TaxUnit`` (:mod:`life_model.countries.us.tax_unit`) is an alias of this class. The U.S. return methods it is known by (``agi``,
 ``get_income_taxes_due``, ``federal_deductions``, ...) are the U.S. pack's aliases: each reads the unit's U.S. filing
 unit (:mod:`life_model.people.country_profile`'s alias tables).
 """

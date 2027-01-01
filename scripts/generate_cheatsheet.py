@@ -71,7 +71,7 @@ CORE_CLASSES = (
     ("life_model.charity.donation", "Donation"),
     ("life_model.policies", "ContributionPlan"),
     ("life_model.policies", "SavingsPolicy"),
-    ("life_model.policies", "RothConversionPolicy"),
+    ("life_model.countries.us.policies", "RothConversionPolicy"),
     ("life_model.dependents.child", "Child"),
 )
 

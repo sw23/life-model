@@ -94,7 +94,7 @@ match looks harmless, ask the owner.
 - **Account kinds.** An account's product rules are its kind's (`account/rules.py`: `AccountKind(code, country,
   rules)`, `AccountRules` with a room model, eligibility, required withdrawals, conversions, successor and
   currencies); how it is taxed is each tax system's `treatment(kind, person, year)` (an `AccountTreatment`, with the
-  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (`limits.py` is its alias module; the HSA limit a person's
+  penalty). The U.S. kinds and limits are `countries/us/accounts.py` (the HSA limit a person's
   HSAs and a couple share is `countries/us/hsa_limit.py`), their treatments
   `countries/us/treatment.py`; the U.S. classes carry `kind` and `rules` and read their limits, RMDs and penalties
   from them. A new country's kind is a `RegisteredAccount(owner, kind)` (`account/registered.py`; spec `{kind,
@@ -167,18 +167,16 @@ match looks harmless, ask the owner.
   (`PayrollDeductions`, `start_year` / `end_year`, `Bonus`, `raises`, existing RSU grants, `ESPP`).
   Recurring contributions, the yearly surplus sweep and Roth conversions are standing policies on the
   person (`life_model/policies.py`: `ContributionPlan`, `SavingsPolicy`; the U.S. `RothConversionPolicy` and
-  `convert_to_roth` are in `countries/us/policies.py`, also importable from `policies`), changeable between months; a `ContributionPlan` has a `start`/`end` window, and two spouses whose cash is short divide
+  `convert_to_roth` are in `countries/us/policies.py`), changeable between months; a `ContributionPlan` has a `start`/`end` window, and two spouses whose cash is short divide
   it by what each still wants (`policies._share_cash`), whoever is listed first. Bank
   and brokerage accounts can be joint between spouses (`joint_owner=`; registered under the titled
   owner, usable by both, income split 50/50, passed to the survivor at a death). Constructors take canonical keyword names (`owner=`,
   `*_pct`, `*_annual`) and are keyword-only past the owner. A future rename keeps the old name for one
   release with a `DeprecationWarning` (`life_model/deprecated_names.py`); library code uses the canonical
-  names. A module that moves keeps its old import path as an *alias module* (`life_model/_aliases.py`: the file
-  holds only `alias_module(__name__, "<new path>")`, so the old path is the same module object;
-  `tests/test_alias_modules.py` lists every one). `_aliases.DEPRECATED_IN` turns their warnings on: silent in
-  the release that moves a module, a `DeprecationWarning` from the next minor release, removed one release after
-  that. `docs/migrating-python.md` lists each: a module or name that moves goes in its tables, and a module in its rewrite
-  rules (a test checks).
+  names. A module or a name that moves keeps its old import path for two minor releases: silent in the one that moves it, a
+  `DeprecationWarning` that names the new path in the next, and removed in the one after (`life_model/_aliases.py` in v0.7.0
+  did this for the U.S. modules). `docs/migrating-python.md` lists each: what moves goes in its tables, and a module in its
+  rewrite rules (`tests/test_moved_paths.py` checks them).
 - **Construction.** The recommended path is the household spec (`life_model.spec`):
   `build_model(load(path))` validates, canonicalizes list order and constructs agents in a fixed
   order (`spec/builder.py` docstring). Direct constructors remain the low-level API; keep their
@@ -369,10 +367,7 @@ notes go in the git-ignored `CLAUDE.local.md`.
   return engine `countries/us/tax/`, the account classes, the 529, Social Security, Medicare and the marketplace
   `countries/us/agents/`, the config models and data `countries/us/config.py` and `countries/us/data/`, the
   reconciler `countries/us/reconcile/`, and the policies, services, spec builders, extractors, checks, frame columns
-  and invariants beside them. **Edit only those paths.** The old paths (`tax/federal.py`, `account/job401k.py`,
-  `limits.py`, ... `MOVED` in `tests/test_alias_modules.py`) are alias modules that hold a docstring and an
-  `alias_module` call, nothing else; a few moved names are lazy re-exports (a module `__getattr__`) in neutral
-  modules. The U.S. names on neutral classes (`person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`,
+  and invariants beside them. The U.S. names on neutral classes (`person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`,
   `model.config`) are the pack's alias table (`countries/us/aliases.py`): permanent, but code in the pack reads
   `us_profile(person)`, the filing unit and the pack's functions, and neutral code uses the neutral API
   (`model.financial_config`, `model.base_config`, `model.country_config(cc)`, `model.year_config_for(cc, year)`).
@@ -392,14 +387,13 @@ notes go in the git-ignored `CLAUDE.local.md`.
   without a `country`, `meta.default_state` and `Person(state=)` name the country whose spec fragment keeps the field
   (`spec.residence.region_owner`), and two fragments may not keep the same legacy field.
 - **The neutral audit and the acceptance tests.** `tests/test_neutral_audit.py` scans the source of every module
-  outside the packs and the tests for three kinds of violation: `import` (a pack, U.S. code at a legacy path, an
-  alias module's target, a dynamic import whose name folds to a constant: `importlib.import_module`,
-  `import_module`, `__import__`, and a `getattr`-family call whose constant name is a pack's subpackage), `literal`
+  outside the packs and the tests for three kinds of violation: `import` (a pack, a dynamic
+  import whose name folds to a constant: `importlib.import_module`, `import_module`, `__import__`, and a `getattr`-family call whose constant name is a pack's subpackage), `literal`
   (a country or currency code, or a string expression that folds to one, `"U" + "S"`) and `config` (`model.config`,
   `year_config`, `config_for_year`, `tax_params_for_year`, the `tax_years` table, a country-only section; spelled
   directly, with a `getattr`-family call and a constant name, or off a plain name assigned the model in the same
   scope). The findings must match `ALLOWLIST` in `tests/neutral_audit_allowlist.py`, which only shrinks and holds
-  only the final exception list (alias modules, lazy legacy re-exports, the student loan's Repayment Assistance Plan;
+  only the final exception list (the top-level `FilingStatus`, the student loan's Repayment Assistance Plan;
   see "What neutral code may name" in docs/countries.md): a new violation fails, and so does a stale line. A second,
   Tier B, scan flags neutral code using a registered pack's legacy spelling (a name in its `AliasTable`:
   `person.filing_status`, `unit.agi()`); a name a neutral class defines itself goes in `TIER_B_SHARED` with its
@@ -408,9 +402,9 @@ notes go in the git-ignored `CLAUDE.local.md`.
   another scope, a renamed `getattr` or `import_module`, or `exec`/`eval`: review neutral code for those. `tests/test_equal_footing.py` holds
   the acceptance tests (a stub default country with nothing from the U.S., an interpreter without the U.S. pack,
   neutral generated docs, capability parity between the U.S. and the stubs, discovery by pattern); keep them
-  passing. `tests/test_import_isolation.py` imports every module and legacy path in a fresh interpreter (update its
-  `KNOWN_CYCLES` when imports change), and `tests/test_pack_discovery.py` and `tests/test_alias_modules.py` guard
-  discovery and the alias modules.
+  passing. `tests/test_import_isolation.py` imports every module in a fresh interpreter (update its
+  `KNOWN_CYCLES` when imports change), and `tests/test_pack_discovery.py` guards
+  discovery.
 - **Output shape.** A new output field follows the output-shape rule: written only when the model uses
   it (another country or currency), so a U.S. household's `result.json`, CSV, Parquet and `explain` stay
   byte-identical (`plans/_baseline/COMPARE.md` locally). Test a pack with the stub countries ZZ and ZY and a

@@ -12,7 +12,6 @@ from datetime import date
 from decimal import ROUND_CEILING, ROUND_DOWN, Decimal
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
-from .._aliases import warn_moved_name
 from ..base_classes import Loan
 from ..countries import get_country
 from ..currency import format_amount
@@ -1450,17 +1449,6 @@ class Mortgage(Loan):
         """Approximate cash due this year (a year of scheduled payments, capped at payoff)."""
         yearly_payment = self.monthly_payment * 12
         return min(yearly_payment, self.principal + self.get_interest_amount("year"))
-
-
-def __getattr__(name: str):
-    """``qualified_residence_interest`` under its legacy import path (the U.S. rule,
-    :func:`life_model.countries.us.person_rules.qualified_residence_interest`)."""
-    if name == "qualified_residence_interest":
-        from ..countries.us.person_rules import qualified_residence_interest
-
-        warn_moved_name(__name__, name, "life_model.countries.us.person_rules")
-        return qualified_residence_interest
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 accepts_aliases(Mortgage)

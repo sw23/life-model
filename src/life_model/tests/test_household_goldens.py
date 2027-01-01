@@ -22,7 +22,7 @@ import re
 import unittest
 from pathlib import Path
 
-from ..reconciliation import RED, reconcile
+from ..countries.us.reconcile.reconciliation import RED, reconcile
 from ..spec import load
 from ..spec.actuals import ActualRecords
 

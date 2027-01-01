@@ -2,6 +2,17 @@
 
 What to change in your code when a release moves, renames or removes something.
 
+## Upgrading to 0.8.0
+
+### Old import paths are removed
+
+The U.S. modules and names that moved to `life_model.countries.us` in 0.6.0 no longer answer at their old paths, such as
+`life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. They raised a `DeprecationWarning` in 0.7.0, and now
+the import fails with a `ModuleNotFoundError` or an `ImportError`. [Migrating Python code](migrating-python.md#import-paths)
+lists each old path with its new one, and has commands that rewrite your imports. `life_model.FilingStatus` stays.
+
+Household specs, the command line and the MCP server are not affected.
+
 ## Upgrading to 0.7.0
 
 ### Household specs are in format 2
@@ -158,8 +169,8 @@ earned about 0.7%. Three-month Treasury bills averaged 3.4% from 1934 to Novembe
 ### Old import paths warn
 
 The U.S. modules and names that moved in 0.6.0 raise a `DeprecationWarning` when they are imported by their old path,
-such as `life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. They still work, and will be removed in
-the next minor release. The warning names the new path. [Migrating Python code](migrating-python.md#import-paths) lists them
+such as `life_model.tax.federal` or `life_model.policies.RothConversionPolicy`. They still work in 0.7.0, and
+0.8.0 removes them. The warning names the new path. [Migrating Python code](migrating-python.md#import-paths) lists them
 all, with commands that find and rewrite them in your code. `life_model.FilingStatus` stays.
 
 ### Four ignored configuration keys are removed

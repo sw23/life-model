@@ -888,7 +888,7 @@ class TestEngineGaps(unittest.TestCase):
         data["relationships"] = {"marriages": [{"spouses": ["rae", "sam"]}]}
         model = build(yaml.safe_dump(data), seed=1, checks="strict")
         model.step()
-        from ..people.tax_unit import TaxUnit
+        from ..countries.us.tax_unit import TaxUnit
 
         seen.clear()
         TaxUnit.for_member(model.household.people["rae"]).expected_unpaid_tax()

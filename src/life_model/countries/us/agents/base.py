@@ -8,7 +8,6 @@
 :class:`TaxAdvantagedAccount` (the IRAs and the HSA) and :class:`RetirementAccount` (the 401(k)) are kinded
 investments (:class:`~life_model.account.rules.KindedAccount`): their limits come from their kind's rules and whether
 they can be drawn without a penalty (``is_useable``) from their kind's U.S. treatment.
-``life_model.base_classes`` re-exports both under their legacy import path.
 """
 
 from abc import ABC

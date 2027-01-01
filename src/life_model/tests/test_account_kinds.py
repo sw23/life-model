@@ -24,7 +24,6 @@ import unittest
 import warnings
 from typing import get_args
 
-from .. import base_classes
 from ..account.bank import BankAccount
 from ..account.registered import RegisteredAccount
 from ..account.rules import (
@@ -38,7 +37,6 @@ from ..account.rules import (
 from ..countries import get_country
 from ..countries.us import accounts as us_accounts
 from ..countries.us import treatment as us_treatment
-from ..countries.us.agents import base as us_bases
 from ..countries.us.agents import traditional_ira
 from ..countries.us.agents.base import TaxAdvantagedAccount
 from ..countries.us.agents.hsa import HealthSavingsAccount, HSAType
@@ -75,13 +73,6 @@ class TestLimitsReexports(unittest.TestCase):
     def test_the_ira_module_answers_the_ira_limits(self):
         self.assertIs(traditional_ira.ira_contribution_limit, us_accounts.ira_contribution_limit)
         self.assertIs(traditional_ira.IRA_CATCH_UP_AGE, us_accounts.IRA_CATCH_UP_AGE)
-
-    def test_the_account_bases_keep_their_legacy_import_path(self):
-        for name in ("TaxAdvantagedAccount", "RetirementAccount"):
-            with self.subTest(name=name):
-                self.assertIs(getattr(base_classes, name), getattr(us_bases, name))
-        with self.assertRaisesRegex(AttributeError, "has no attribute 'NoSuchBase'"):
-            base_classes.NoSuchBase  # noqa: B018
 
 
 class TestUSKinds(unittest.TestCase):

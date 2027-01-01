@@ -431,8 +431,7 @@ through households with hand-worked worksheets.
 - **The neutral audit** (`tests/test_neutral_audit.py`) scans the source of every module under `life_model` except
   the packs and the tests for three kinds of violation, keyed by module, scope (the module-level function or class),
   kind and target:
-  - `import`: an import of a pack, or of U.S. code at a legacy path outside the pack (an alias module's target
-    included); a dynamic import whose name folds to a constant (`importlib.import_module(...)`,
+  - `import`: an import of a pack; a dynamic import whose name folds to a constant (`importlib.import_module(...)`,
     `import_module(...)`, `__import__(...)`); and a `getattr`, `hasattr`, `setattr` or `delattr` whose constant name
     is a pack's subpackage (`getattr(countries, "u" + "s")`);
   - `literal`: a string equal to a registered country or currency code, or a string expression that folds to one
@@ -460,9 +459,8 @@ through households with hand-worked worksheets.
   from the U.S. (no U.S. config, profile, column, currency or wording); an interpreter without the U.S. pack imports
   and runs it; the generated docs label neutral fields, constructors and columns neutrally; every slot and hook the
   U.S. pack fills, a stub pack fills too; and packs are discovered and shipped by pattern.
-- **Discovery** (`tests/test_pack_discovery.py`), **import isolation** (`tests/test_import_isolation.py`: every
-  module and legacy path imported first in a fresh interpreter, with the known import cycles listed) and **alias
-  modules** (`tests/test_alias_modules.py`).
+- **Discovery** (`tests/test_pack_discovery.py`) and **import isolation** (`tests/test_import_isolation.py`: every
+  module imported first in a fresh interpreter, with the known import cycles listed).
 
 ## The protocols and who owns which rule
 
@@ -500,8 +498,7 @@ Paying and filing are separate.
 
 - A **payment unit** (`PaymentUnit`, `people/payment_unit.py`) is a single person, or a married couple who pool
   their money. It pays the month's bills and, at the year's end, every system's tax, through one household
-  waterfall. `TaxUnit` is its U.S. name (`countries/us/tax_unit.py`, also importable from
-  `life_model.people.tax_unit`). Grouping is the household's rule, not any tax
+  waterfall. `TaxUnit` is its U.S. name (`countries/us/tax_unit.py`). Grouping is the household's rule, not any tax
   system's: `Family(shared_waterfall=)` is True (a couple always shares one waterfall), False (each member pays
   alone) or None, the default: a couple shares one unless an election of a system covering them keeps their money
   apart (`TaxSystem.pays_separately`; the U.S. married-filing-separately election, for spouses the U.S. taxes as
@@ -684,9 +681,9 @@ from `penalty_free_age_rule`): an account of any kind is `is_useable` once its o
 `traditional_ira`, `roth_ira`, `hsa`, `529`, `inherited_pretax` and `inherited_roth`. Their classes (`Job401kAccount`,
 `TraditionalIRA`, ...) keep their constructors and carry `kind` and `rules`: their limits, RMDs and successors come
 from the rules and their penalties from the U.S. treatment. Their bases (`TaxAdvantagedAccount`,
-`RetirementAccount`) are in `countries/us/agents/base.py`, also importable from `life_model.base_classes`. The
+`RetirementAccount`) are in `countries/us/agents/base.py`. The
 classes live in `countries/us/agents/` (`job401k.py`, `traditional_ira.py`, `roth_ira.py`, `hsa.py`, `inherited.py`,
-`plan529.py`), and `life_model.limits` is the legacy import path of `countries/us/accounts.py`.
+`plan529.py`).
 
 **A new country's kinds** need no classes: `RegisteredAccount(owner, kind)` (`account/registered.py`) takes its
 room, eligibility and required minimum from the kind's rules and holds one of its currencies, at the kind's country.
@@ -756,8 +753,7 @@ attributes: `paycheck.pretax`) and the taxes withheld: its taxable wages are the
 `countries/us/employer_plans.py`, and `USPayrollBenefits` (`countries/us/payroll_deductions.py`): the
 `PayrollDeductions` items (§125 premiums and FSAs, HSA money, the commuter benefit) and planned HSA contributions
 through payroll. The `401k` kind is elective with the buckets `pretax`, `roth` and `after_tax`; the `hsa` kind's part
-is the payroll benefits. SIMPLE IRAs are not modeled. `life_model.work.payroll` is the legacy import path of
-`countries/us/payroll_deductions.py` (`PayrollDeductions`). **Canada**'s `CAGroupPlan` (`countries/ca/employer_plans.py`) is a group RRSP or a DC RPP on a
+is the payroll benefits. SIMPLE IRAs are not modeled. **Canada**'s `CAGroupPlan` (`countries/ca/employer_plans.py`) is a group RRSP or a DC RPP on a
 job (an `rrsp` or `rpp_dc` account); its contributions are part of the `rrsp` feature. The stub country ZZ's
 `ZZGroupPlan` (in the tests) is a group plan on a `zz_rsp`, attached with `add_plan`.
 
@@ -1030,8 +1026,7 @@ long-term care co-payment), part of the `health` feature.
 the year's `q` (`OTHER` blends the sexes). A person's stochastic mortality reads the table of the country they live in
 that month; a country without one gives `q = 0`, and the month's draw is taken anyway, so the random stream does not
 depend on where anyone lives. `PeriodLifeTable(name, rows)` is a table of `[age, male, female]` rows. The U.S. table
-is the SSA period life table (`countries/us/mortality.py`, with the functions that read it by age and gender);
-`life_model.people.mortality` is their legacy import path.
+is the SSA period life table (`countries/us/mortality.py`, with the functions that read it by age and gender).
 
 Annuity pricing reads the same tables: an annuity's payout and a pension's computed lump sum and actuarial survivor
 reduction are priced on the table of the country each life lives in when the payout is fixed
@@ -1384,11 +1379,8 @@ lacks.
   `grandfathered_cap_for("US")`, and its setter, `set_grandfathered_cap("US", value)`). The alias table lists every
   name by class. Constructor arguments keep their names
   too (`Person(state=)`, `LongTermCare(medicaid=)`).
-- **Import paths** (kept through the deprecation schedule): the modules that moved into the pack keep their old
-  paths as alias modules (`life_model.tax.federal`, `life_model.account.job401k`, `life_model.limits`, ...), and
-  moved names stay importable from the modules that remain (`life_model.healthcare.Medicare`,
-  `life_model.config.models.USConfigModel`, ...). [Migrating Python code](migrating-python.md) lists each with its
-  new path.
+- **Import paths** are not kept: those that moved into the pack in 0.6.0 were removed in 0.8.0. [Migrating Python
+  code](migrating-python.md) lists each with its new path.
 
 ## Compatibility: the alias tiers
 
@@ -1396,51 +1388,24 @@ lacks.
 |---|---|---|---|
 | A: user data and outputs | Spec keys (by `spec_version`), CLI flags, `life_model.*` top-level names, frame column titles, `tax_returns[(year, unit_id)]`, `result.json` fields, event and ledger kinds. | Permanent, without a warning; a spec key moves only with a new `spec_version`, which `life-model migrate` applies to a file. | `life-model migrate` (`spec/migrate.py`) for spec keys, `Country.frame_replaces_neutral`, `Country.legacy_return_keys`. |
 | B: Python names on neutral classes | `person.filing_status`, `unit.agi()`, `ledger.ordinary_taxable`, `model.config`, `withdraw_from_pretax_accounts`, `TaxUnit` and every other name in the alias table (`countries/us/aliases.py`). | Permanent, without a warning. | The pack's `AliasTable` (`Country.aliases`), installed on the classes that accept aliases. |
-| C: import paths of moved modules and names | `life_model.tax.federal` and the other moved modules, and the moved names of `config.models`, `policies`, `healthcare`, `dependents`, `base_classes`, ... | Silent in the release that moves them; a `DeprecationWarning` from the next minor release; removed one release after that. [Migrating Python code](migrating-python.md) lists each and has commands that rewrite them. | Alias modules (`life_model/_aliases.py`) and lazy re-exports (a module `__getattr__`). |
+| C: import paths of moved modules and names | None now. Those that moved to `life_model.countries.us` in 0.6.0 were removed in 0.8.0. | The release after a move warns with a `DeprecationWarning`, and the one after that removes the old path. [Migrating Python code](migrating-python.md) lists each and has commands that rewrite them. | A module at the old path that stands for the new one, or a module `__getattr__` for a name, until it is removed. |
 
 Tier B is for code written against the U.S. names. The U.S. pack's own code calls its functions, the profile and
 the filing unit directly, and code outside the pack is written against the neutral API.
 
-An **alias module** is a file at the old path that holds only its license header, a docstring and
-`alias_module(__name__, "<new path>")`, which puts the new module object into `sys.modules` under the old name: `old
-is new`, private names, `mock.patch` through the old path and module state all hold, in either import order.
-`tests/test_alias_modules.py` lists every one (`MOVED`), and checks each file's shape and that the guide lists it.
-`_aliases.DEPRECATED_IN` is the one switch for their warnings and those of the lazy re-exports (`warn_moved_name`),
-on since 0.7.0; the Sphinx API reference documents each module once, at its new path. A **lazy re-export** is a
-module-level `__getattr__` in a neutral module that imports the pack only when one of its listed names is read, so
-importing the neutral module never imports the pack. `life_model.FilingStatus` is a top-level name, and so in tier
-A.
+`life_model.FilingStatus` is a top-level name, and so in tier A: the `__getattr__` of `life_model/__init__.py` imports it
+from the pack when it is read.
 
 ## What neutral code may name
 
 The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only these exceptions, by reason:
 
 1. **The registry** (`countries/__init__.py`): it discovers the packs and names none. It has no allowlist line.
-2. **Alias modules** (tier C): each holds nothing but the alias call, and its target counts as an import of the
-   pack. 28 lines: `account/hsa.py`, `account/inherited.py`, `account/job401k.py`, `account/roth_IRA.py`,
-   `account/traditional_IRA.py`, `dependents/plan529.py`, `healthcare/medicare.py`, `insurance/social_security.py`,
-   `limits.py`, `people/mortality.py`, `people/tax_unit.py`, `reconciliation.py`, `services/payment_service.py`,
-   `services/tax_calculation_service.py`, `work/payroll.py`, and the 13 modules of the U.S. return engine in `tax/`
-   (`amt`, `credits`, `deductions`, `federal`, `fica`, `household`, `payments`, `ptc`, `qbi`, `return_record`,
-   `self_employment`, `state`, `tax`).
-3. **Lazy legacy re-exports**: a module-level `__getattr__` that imports the pack only for its listed names. 9
-   lines:
-
-   | Module | Names |
-   |---|---|
-   | `life_model/__init__.py` | `FilingStatus` |
-   | `base_classes.py` | `TaxAdvantagedAccount`, `RetirementAccount` |
-   | `config/financial_config.py` | `YEAR_ONLY_FEDERAL_FIELDS` |
-   | `config/models.py` | The U.S. config models: the names in `countries/us/config.py`'s `__all__` (`USConfigModel`, `FinancialConfigModel`, `US_STATE_CODES`, `UnknownStateError`, `StateTaxPack`, ...) |
-   | `dependents/__init__.py` | `Plan529` |
-   | `healthcare/__init__.py` | `Medicare` |
-   | `housing/home.py` | `qualified_residence_interest` |
-   | `policies.py` | `RothConversionPolicy`, `bracket_top`, `conversion_room`, `convert_to_roth` |
-   | `tax/income.py` | `PREFERENTIAL_TYPES`, `NON_TAXABLE_TYPES`, `NET_INVESTMENT_TYPES`, `US_TAX_CURRENCY`, `entry_in_usd` |
-
-4. **The U.S. legacy-placement spec models**: `spec/schema.py`. They describe U.S. concepts with no
+2. **The top-level `FilingStatus`** (tier A): the `__getattr__` of `life_model/__init__.py` imports it from the pack. One
+   line.
+3. **The U.S. legacy-placement spec models**: `spec/schema.py`. They describe U.S. concepts with no
    country-code literal and no pack import, so they have no allowlist line.
-5. **Product rules the U.S. tax system reads**, kept with the product: the Repayment Assistance Plan in
+4. **Product rules the U.S. tax system reads**, kept with the product: the Repayment Assistance Plan in
    `debt/student_loan.py` (its one line: `StudentLoan` reads `model.config` once, for the plan's parameters; the
    borrower's income is its country's `adjusted_income`, and who shares it the `return_household`), and, with no line (no pack import, no country-code
    literal), the §72 gains-first and exclusion-ratio rules of `insurance/annuity.py` (its early-withdrawal tax is
@@ -1450,7 +1415,7 @@ The neutral audit's allowlist (`tests/neutral_audit_allowlist.py`) holds only th
    withdrawal penalty is booked as negative ordinary income in the holding's currency, a fund's step-up), the FIFO default and step-up
    of `account/brokerage.py`, the ESPP and ISO rules of `work/stock.py`, the U.S.-flavored `IncomeType` members of
    `tax/income.py`.
-6. **Outside the audit's scope**: the tests, and `scripts/`, which is
+5. **Outside the audit's scope**: the tests, and `scripts/`, which is
    outside the package. `scripts/household_goldens.py` refuses a non-U.S. golden itself.
 
 The Tier B scan's lists (same file) hold the legacy spellings neutral code may still use:

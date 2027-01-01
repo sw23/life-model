@@ -1,9 +1,9 @@
 # Migrating Python code
 
-This page is for anyone with Python code written for life-model 0.6.0 or earlier. It covers two things:
+This page is for anyone with Python code written for life-model 0.7.0 or earlier. It covers two things:
 
-- [Import paths](#import-paths): the U.S. code is in `life_model.countries.us`. The old paths still work, with a warning, and
-  the commands below rewrite them.
+- [Import paths](#import-paths): the U.S. code is in `life_model.countries.us`, and the old paths are gone since 0.8.0. The
+  commands below rewrite them.
 - [Classes and arguments](#classes-and-arguments): what 0.7.0 renamed or removed. Code that uses an old name has to
   change before it runs on 0.7.0.
 
@@ -13,33 +13,32 @@ computes are in [Upgrading](upgrading.md).
 ## Import paths
 
 In 0.6.0 the U.S. code moved out of the general modules into the U.S. pack, `life_model.countries.us`. Only the place
-changed: an old path gives the same module object as the new one, so results and `isinstance` checks are the same
-whichever you import.
+changed: the classes and functions are the same at the new path, so your results are too. The old paths worked in 0.6.0
+and 0.7.0, where 0.7.0 warned of them, and 0.8.0 removed them.
 
-The old paths still work in 0.7.0, but importing one raises a `DeprecationWarning` that names the new path. Switch now, for
-two reasons:
-
-- The next minor release removes them.
-- A type checker or an editor reads the source without running it, and sees no names in an old path. It reports
-  `from life_model.account.job401k import Job401kAccount` as an error although it runs.
+The new paths work in all three releases, so you can change your code before you upgrade.
 
 ### Find the old paths
 
-Python hides most of these warnings: it shows one only when the script you run does the import itself, not when a module it
-imports does. To stop at each old path instead, turn life-model's warnings into errors:
+In 0.8.0 an import of an old path fails:
+
+```text
+ModuleNotFoundError: No module named 'life_model.tax.federal'
+ImportError: cannot import name 'RothConversionPolicy' from 'life_model.policies'
+```
+
+With 0.7.0 installed, the error names the new path too, if you turn life-model's warnings into errors:
 
 ```bash
 python -W "error:life_model:DeprecationWarning" your_script.py
 pytest -W "error:life_model:DeprecationWarning"
 ```
 
-The error names the old path and the new one:
-
 ```text
 DeprecationWarning: life_model.tax.federal is deprecated since 0.7.0; import life_model.countries.us.tax.federal instead
 ```
 
-It stops at the first one. The next two sections change them all, and running the same command again then checks your work.
+Either way, Python stops at the first one. The next two sections change them all. Then run your code again to check.
 
 ### Rewrite the module paths
 

@@ -18,7 +18,7 @@
 
 The tax side is the U.S. system's :meth:`~life_model.countries.us.tax_system.USTaxSystem.housing_items`
 (:func:`us_housing_items`): the qualified residence interest of IRC §163(h)(3)
-(:func:`~life_model.housing.home.qualified_residence_interest`), the deduction of the PMI premiums from 2026
+(:func:`~life_model.countries.us.person_rules.qualified_residence_interest`), the deduction of the PMI premiums from 2026
 (:func:`~life_model.countries.us.person_rules.mortgage_insurance_deduction`, with :func:`upfront_insurance_premium` for
 what was paid at once) and the §121 exclusion on the main home
 (:func:`home_sale_exclusion`).

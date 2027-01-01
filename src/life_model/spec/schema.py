@@ -4410,7 +4410,7 @@ class ChangeContributionEvent(EventBase):
 
 
 class ConvertToRothEvent(EventBase):
-    """Convert pre-tax money to a Roth IRA (``life_model.policies.convert_to_roth``): pro rata to the traditional
+    """Convert pre-tax money to a Roth IRA (``life_model.countries.us.policies.convert_to_roth``): pro rata to the traditional
     IRAs' Form 8606 basis, the taxable part is ordinary income this year (no 10% additional tax). A
     ``fill_bracket_pct`` conversion happens in December of the event's year (it needs the year's income)."""
 

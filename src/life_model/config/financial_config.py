@@ -9,7 +9,6 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
-from .._aliases import warn_moved_name
 from ..people.country_profile import accepts_aliases
 from .models import (
     BaseDebtConfig,
@@ -26,22 +25,10 @@ from .models import (
 )
 
 __all__ = [
-    "YEAR_ONLY_FEDERAL_FIELDS",  # noqa: F822 - from the module __getattr__
     "FinancialConfig",
     "default_financial_config",
     "resolve_financial_config",
 ]
-
-
-def __getattr__(name: str) -> Any:
-    """``YEAR_ONLY_FEDERAL_FIELDS`` under its legacy import path, from the U.S. pack's config (imported on first
-    use)."""
-    if name == "YEAR_ONLY_FEDERAL_FIELDS":
-        from ..countries.us.config import YEAR_ONLY_FEDERAL_FIELDS
-
-        warn_moved_name(__name__, name, "life_model.countries.us.config")
-        return YEAR_ONLY_FEDERAL_FIELDS
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def tree_model() -> type[BaseFinancialConfigModel]:

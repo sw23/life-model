@@ -5,7 +5,6 @@
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, ClassVar, Optional
 
-from ._aliases import warn_moved_name
 from .debt.base import Debt
 from .debt.interest import MonthlyInterest
 from .debt.repayment import Amortizing
@@ -19,20 +18,6 @@ from .situs import assign_situs
 if TYPE_CHECKING:
     from .jurisdiction import Jurisdiction
     from .people.person import Person
-
-#: The U.S. account bases this module re-exports under their legacy import path.
-_US_BASES = ("RetirementAccount", "TaxAdvantagedAccount")
-
-
-def __getattr__(name: str):
-    """The U.S. account bases (``TaxAdvantagedAccount``, ``RetirementAccount``), imported from the U.S. pack
-    (:mod:`life_model.countries.us.agents.base`) on first use."""
-    if name in _US_BASES:
-        from .countries.us.agents import base
-
-        warn_moved_name(__name__, name, "life_model.countries.us.agents.base")
-        return getattr(base, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class FinancialAccount(LifeModelAgent, ABC):

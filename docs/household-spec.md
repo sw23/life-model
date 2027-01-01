@@ -1987,7 +1987,7 @@ Change (or start) the person's recurring contribution into an account from this 
 
 ## ConvertToRothEvent
 
-Convert pre-tax money to a Roth IRA (``life_model.policies.convert_to_roth``): pro rata to the traditional IRAs' Form 8606 basis, the taxable part is ordinary income this year (no 10% additional tax). A ``fill_bracket_pct`` conversion happens in December of the event's year (it needs the year's income).
+Convert pre-tax money to a Roth IRA (``life_model.countries.us.policies.convert_to_roth``): pro rata to the traditional IRAs' Form 8606 basis, the taxable part is ordinary income this year (no 10% additional tax). A ``fill_bracket_pct`` conversion happens in December of the event's year (it needs the year's income).
 
 | Field | Type | Unit | Default | Maps to | Description |
 |---|---|---|---|---|---|

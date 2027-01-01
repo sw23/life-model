@@ -9,9 +9,7 @@ Every module under ``life_model`` except the packs (``countries/<cc>/``) and the
 violation, each keyed by its module, the module-level function or class it sits in (``<module>`` for module-level
 code), its kind and its target:
 
-* ``import``: an import of a pack, or of U.S. code that lives outside the U.S. pack (:func:`is_us_located`),
-  including an alias module's target (``alias_module(__name__, "<new path>")``, :mod:`life_model._aliases`), a
-  dynamic import whose name the scanner can fold (``importlib.import_module(...)``, ``import_module(...)``,
+* ``import``: an import of a pack (:func:`is_pack_module`), a dynamic import whose name the scanner can fold (``importlib.import_module(...)``, ``import_module(...)``,
   ``__import__(...)``; :func:`fold`), and a ``getattr``-family call whose name folds to a pack's subpackage name
   (``getattr(countries, "u" + "s")``);
 * ``literal``: a code literal equal to a registered country or currency code, or a string expression that folds to
@@ -75,28 +73,12 @@ CONTAINER_READS = frozenset(
     {"base", "scenario", "country_models", "loaded", "config_file", "apply_scenario", "reset_to_defaults"}
 )
 
-_US_LOCATED = re.compile(
-    r"^life_model\.(?:"
-    r"tax\.(?!income$|brackets$)\w+"
-    r"|account\.(?:job401k|traditional_IRA|roth_IRA|hsa|inherited)"
-    r"|dependents\.plan529|insurance\.social_security|healthcare\.medicare|limits"
-    r"|people\.(?:tax_unit|mortality)|reconciliation|work\.payroll"
-    r"|services\.(?:payment_service|tax_calculation_service)"
-    r"|countries\.(?!treaties\b)[a-z]{2}(?:\.[\w.]+)?"
-    r")$"
-)
+_PACK_MODULE = re.compile(r"^life_model\.countries\.[a-z]{2}(?:\.[\w.]+)?$")
 
 
-def is_us_located(module: str) -> bool:
-    """Whether ``module`` (a dotted name) is a pack, or U.S. code that lives outside the U.S. pack.
-
-    The U.S. code outside the pack: the U.S. return engine in ``life_model.tax`` (all of it except the shared
-    ``income`` and ``brackets``), the U.S. account classes, the 529 plan, Social Security, Medicare, ``limits``,
-    ``people.tax_unit``, ``people.mortality``, reconciliation with the filed forms (``reconciliation``), the U.S.
-    single-person services (``services.payment_service``, ``services.tax_calculation_service``) and the U.S. payroll
-    deductions (``work.payroll``).
-    """
-    return bool(_US_LOCATED.match(module))
+def is_pack_module(module: str) -> bool:
+    """Whether ``module`` (a dotted name) is a country's pack or a module in one."""
+    return bool(_PACK_MODULE.match(module))
 
 
 def country_codes() -> frozenset[str]:
@@ -142,18 +124,6 @@ def _imported(node: ast.Import | ast.ImportFrom, rel: str, root: Path) -> list[s
         path = root.joinpath(*sub.split(".")[1:])
         names.append(sub if path.with_suffix(".py").exists() or (path / "__init__.py").exists() else base)
     return names
-
-
-def _alias_target(node: ast.AST) -> ast.Constant | None:
-    """The new path of an ``alias_module(__name__, "<new path>")`` call (the module it imports), else None."""
-    if not isinstance(node, ast.Call) or len(node.args) < 2:
-        return None
-    func = node.func
-    name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
-    target = node.args[1]
-    if name == "alias_module" and isinstance(target, ast.Constant) and isinstance(target.value, str):
-        return target
-    return None
 
 
 def _config_name(node: ast.expr) -> str:
@@ -341,18 +311,11 @@ def scan_source(
         inner_reads = set()  # the config expression under a country-only section, counted once as the section
         nodes = list(ast.walk(top))
         models, containers = _model_aliases(nodes)
-        aliased = set()  # an alias module's target, counted as an import and not as a literal
         folded = set()  # the parts of a folded string expression, counted once as the expression
-        for node in nodes:
-            target = _alias_target(node)
-            if target is not None:
-                aliased.add(id(node.args[1]))
-                if is_us_located(target.value):
-                    found[(rel, scope, "import", target.value)] += 1
         for node in nodes:
             if isinstance(node, ast.Call):
                 module = _dynamic_import(node, rel)
-                if module is not None and is_us_located(module):
+                if module is not None and is_pack_module(module):
                     found[(rel, scope, "import", module)] += 1
                 attribute = _attribute_call(node)
                 if attribute is not None:
@@ -365,9 +328,9 @@ def scan_source(
                             found[(rel, scope, "config", read)] += 1
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 for module in sorted(set(_imported(node, rel, root))):
-                    if is_us_located(module):
+                    if is_pack_module(module):
                         found[(rel, scope, "import", module)] += 1
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in aliased:
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if node.value in codes and id(node) not in prose and id(node) not in folded:
                     found[(rel, scope, "literal", node.value)] += 1
             elif isinstance(node, (ast.BinOp, ast.JoinedStr, ast.Call)) and id(node) not in folded:
@@ -619,7 +582,7 @@ class TestScanner(unittest.TestCase):
             "    import_module('.us', 'life_model.countries')\n"
             "    __import__('life_model.' + 'countries.us')\n"
             "    importlib.import_module('..countries.us.agents', __package__)\n"
-            "    __import__('tax.federal', globals(), locals(), [], 2)\n"
+            "    __import__('countries.us.tax.federal', globals(), locals(), [], 2)\n"
             "    importlib.import_module(name)\n"
             "    importlib.import_module('life_model.countries.treaties')\n"
         )
@@ -629,7 +592,7 @@ class TestScanner(unittest.TestCase):
                 ("people/sample.py", "f", "import", "life_model.countries.us.tax"): 1,
                 ("people/sample.py", "f", "import", "life_model.countries.us"): 2,
                 ("people/sample.py", "f", "import", "life_model.countries.us.agents"): 1,
-                ("people/sample.py", "f", "import", "life_model.tax.federal"): 1,
+                ("people/sample.py", "f", "import", "life_model.countries.us.tax.federal"): 1,
             },
         )
 
@@ -690,35 +653,24 @@ class TestScanner(unittest.TestCase):
             self.assertIn(rel, modules)
         self.assertFalse([rel for rel in modules if rel.startswith(("tests/", "countries/us/", "countries/ca/"))])
 
-    def test_imports_of_packs_and_us_located_code(self):
+    def test_imports_of_packs(self):
         found = self._scan(
             "from ..countries.us import filing_unit\n"
             "from ..countries import get_country\n"
             "from ..countries.treaties import Treaty\n"
-            "from ..tax.federal import FilingStatus\n"
             "from ..tax.income import IncomeType\n"
-            "import life_model.reconciliation\n"
+            "import life_model.countries.ca.features\n"
             "def f():\n"
-            "    from ..services import payment_service\n"
+            "    from ..countries.us.tax.federal import FilingStatus\n"
         )
         self.assertEqual(
             found,
             {
                 ("people/sample.py", "<module>", "import", "life_model.countries.us.filing_unit"): 1,
-                ("people/sample.py", "<module>", "import", "life_model.tax.federal"): 1,
-                ("people/sample.py", "<module>", "import", "life_model.reconciliation"): 1,
-                ("people/sample.py", "f", "import", "life_model.services.payment_service"): 1,
+                ("people/sample.py", "<module>", "import", "life_model.countries.ca.features"): 1,
+                ("people/sample.py", "f", "import", "life_model.countries.us.tax.federal"): 1,
             },
         )
-
-    def test_an_alias_modules_target_is_an_import(self):
-        found = self._scan(
-            '"""``life_model.people.sample`` is the U.S. module."""\n'
-            "from .._aliases import alias_module\n"
-            "alias_module(__name__, 'life_model.countries.us.sample')\n"
-            "alias_module(__name__, 'life_model.people.other')\n"
-        )
-        self.assertEqual(found, {("people/sample.py", "<module>", "import", "life_model.countries.us.sample"): 1})
 
     def test_relative_imports_resolve_from_a_package(self):
         found = self._scan("from ..us import accounts\nfrom . import ca\n", rel="countries/sample/__init__.py")
@@ -797,35 +749,21 @@ class TestScanner(unittest.TestCase):
             {("model.py", "LifeModel", "config", "model.config"): 1},
         )
 
-    def test_us_located_modules(self):
+    def test_pack_modules(self):
         for module in (
-            "life_model.tax.federal",
-            "life_model.account.job401k",
-            "life_model.dependents.plan529",
-            "life_model.insurance.social_security",
-            "life_model.healthcare.medicare",
-            "life_model.limits",
-            "life_model.people.tax_unit",
-            "life_model.people.mortality",
-            "life_model.reconciliation",
-            "life_model.services.tax_calculation_service",
-            "life_model.services.payment_service",
             "life_model.countries.us",
+            "life_model.countries.us.tax.federal",
             "life_model.countries.ca.features",
         ):
-            self.assertTrue(is_us_located(module), module)
+            self.assertTrue(is_pack_module(module), module)
         for module in (
-            "life_model.tax",
-            "life_model.tax.income",
-            "life_model.tax.brackets",
             "life_model.countries",
             "life_model.countries.treaties",
-            "life_model.account.registered",
+            "life_model.tax.income",
             "life_model.people.person",
-            "life_model.services.debt_service",
             "life_model.spec.actuals",
         ):
-            self.assertFalse(is_us_located(module), module)
+            self.assertFalse(is_pack_module(module), module)
 
     def test_codes_are_the_registered_countries_and_currencies(self):
         codes = country_codes()

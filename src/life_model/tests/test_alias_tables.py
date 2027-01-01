@@ -43,7 +43,6 @@ from ..people.country_profile import Alias, AliasTable, CountryProfile, installe
 from ..people.family import Family
 from ..people.payment_unit import PaymentUnit
 from ..people.person import Person, Spending
-from ..tax import income
 from ..tax.income import IncomeLedger, IncomeType
 from .stub_countries import register_stub_countries, stub_fx_config, zy_country, zz_country
 from .stub_currency_household import stub_config
@@ -155,15 +154,6 @@ class TestTheUSTable(unittest.TestCase):
         self.assertEqual(ledger.wages, 40_000.0)
         self.assertEqual(ledger.tax_exempt_interest, 200.0)
         self.assertEqual(ledger.usd_entries(), ledger.entries)
-
-    def test_the_legacy_import_names_still_work(self):
-        self.assertIs(income.PREFERENTIAL_TYPES, income_rules.PREFERENTIAL_TYPES)
-        self.assertIs(income.NET_INVESTMENT_TYPES, income_rules.NET_INVESTMENT_TYPES)
-        self.assertIs(income.NON_TAXABLE_TYPES, income_rules.NON_TAXABLE_TYPES)
-        self.assertEqual(income.US_TAX_CURRENCY, "USD")
-        self.assertIs(income.entry_in_usd, income_rules.entry_in_usd)
-        with self.assertRaises(AttributeError):
-            income.NOT_A_NAME  # noqa: B018
 
     def test_the_ledger_s_legacy_currency_is_the_legacy_systems(self):
         self.assertEqual(IncomeLedger().legacy_currency, "USD")
@@ -369,13 +359,6 @@ class TestTheRulesOffThePerson(unittest.TestCase):
         self.assertEqual(care.program_paid_this_year, 1_200.0)
         self.assertEqual(care.medicaid_paid_this_year, 1_200.0)
         self.assertEqual(care.medicaid_eligible(), care.program_eligible())
-
-    def test_the_legacy_import_of_the_mortgage_interest_rule(self):
-        from ..housing import home
-
-        self.assertIs(home.qualified_residence_interest, person_rules.qualified_residence_interest)
-        with self.assertRaises(AttributeError):
-            home.not_a_name  # noqa: B018
 
 
 class TestTheRetirementAgeEvent(unittest.TestCase):

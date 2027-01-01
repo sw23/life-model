@@ -12,8 +12,7 @@ model (``Country.config_model``), and :class:`CostLevels` a country's cost level
 every config model.
 
 The U.S. config models (the U.S. tree, ``USConfigModel``, and its sections, ``US_STATE_CODES``,
-``UnknownStateError``...) are the U.S. pack's (:mod:`life_model.countries.us.config`); this module answers their names
-too, under their legacy import path, importing the pack on first use.
+``UnknownStateError``...) are the U.S. pack's (:mod:`life_model.countries.us.config`).
 """
 
 import pickle
@@ -24,98 +23,7 @@ from typing import Any, ClassVar, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .._aliases import warn_moved_name
 from ..correlation import CORRELATION_NAMES, correlation_problem
-
-#: The U.S. config models this module answers under their legacy import path (:mod:`life_model.countries.us.config`).
-_US_MODELS = frozenset(
-    {
-        "DEFAULT_STATE_KEY",
-        "STATE_BRACKET_STATUSES",
-        "US_STATE_CODES",
-        "YEAR_ONLY_FEDERAL_FIELDS",
-        "AMTYear",
-        "AccountsConfig",
-        "AdditionalStandardDeduction",
-        "CTCPhaseoutStartConfig",
-        "CharitableConfig",
-        "CreditStatuteConfig",
-        "DebtConfig",
-        "DependentCareYear",
-        "DependentsConfig",
-        "EITCYear",
-        "EarningsTestConfig",
-        "EducationCreditsConfig",
-        "ElderlyCreditConfig",
-        "EstateConfig",
-        "EstimatedTaxConfig",
-        "FICATaxConfig",
-        "FederalTaxConfig",
-        "FinancialConfigModel",
-        "HSAAccountConfig",
-        "HealthcareConfig",
-        "HousingConfig",
-        "IRAConfig",
-        "IRAPhaseoutsYear",
-        "InsuranceConfig",
-        "Job401kContribLimitConfig",
-        "KiddieTaxYear",
-        "LTCPremiumLimit",
-        "MedicaidLTCConfig",
-        "MedicalCostBandConfig",
-        "MedicareConfig",
-        "MedicareIRMAATierConfig",
-        "MedicareYear",
-        "MedicareThresholdConfig",
-        "MortgageInsuranceConfig",
-        "NIITConfig",
-        "PensionConfig",
-        "Phaseout",
-        "Plan529Config",
-        "PovertyLine",
-        "PremiumTaxCreditYear",
-        "QBIYear",
-        "RepaymentAssistancePlanConfig",
-        "RetirementConfig",
-        "SaltCapStatuteConfig",
-        "SaltCapYear",
-        "SaversCreditYear",
-        "Section121ExclusionConfig",
-        "SelfEmploymentTaxConfig",
-        "SeniorDeductionConfig",
-        "SocialSecurityBenefitTaxationConfig",
-        "SocialSecurityConfig",
-        "StandardDeductionConfig",
-        "StateCreditPhaseout",
-        "StateFilerAge",
-        "StateRetirementExclusion",
-        "StateSeniorDeduction",
-        "StateStandardDeductionConfig",
-        "StateTaxConfig",
-        "StateTaxPack",
-        "StudentLoanConfig",
-        "StudentLoanPhaseoutYear",
-        "TaxBracketsConfig",
-        "TaxConfig",
-        "USConfigModel",
-        "USLongTermCareConfig",
-        "UnknownStateError",
-        "WithholdingTable",
-        "WithholdingYear",
-        "YearlyTaxParameters",
-    }
-)
-
-
-def __getattr__(name: str) -> Any:
-    """The U.S. config models (``USConfigModel``, ``US_STATE_CODES``, ``UnknownStateError``...), imported from the U.S.
-    pack (:mod:`life_model.countries.us.config`) on first use."""
-    if name in _US_MODELS:
-        from ..countries.us import config
-
-        warn_moved_name(__name__, name, "life_model.countries.us.config")
-        return getattr(config, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class StrictModel(BaseModel):

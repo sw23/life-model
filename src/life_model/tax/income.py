@@ -21,7 +21,7 @@ Each tax system reads the entries by its own rules, so income tax and payroll ta
 exemption) is U.S. law and lives in :mod:`life_model.countries.us.income_rules`. The raw
 :attr:`IncomeLedger.entries` and :meth:`IncomeLedger.totals_by_type` are the neutral API. The ledger properties
 named after the U.S. groupings (``ordinary_taxable``, ``fica_wages``, ...) are the U.S. pack's aliases
-(:mod:`life_model.people.country_profile`'s alias tables), and the grouping names stay importable from here.
+(:mod:`life_model.people.country_profile`'s alias tables).
 
 **The legacy currency.** The system whose returns answer to the two-part ``tax_returns`` keys (the U.S.) reads the
 ledger in its own currency (:attr:`IncomeLedger.legacy_currency`, dollars): :meth:`IncomeLedger.legacy_entries` are the
@@ -34,7 +34,6 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
 
-from .._aliases import warn_moved_name
 from ..people.country_profile import accepts_aliases
 
 
@@ -521,23 +520,6 @@ def preserved_income(people: "Iterable[Any]") -> Iterator[None]:
     finally:
         for ledger, snapshot in saved:
             ledger.restore(snapshot)
-
-
-#: The U.S. pack's income-rule names importable from here too (read lazily, so this module imports no pack).
-_LEGACY_NAMES = frozenset(
-    {"NET_INVESTMENT_TYPES", "NON_TAXABLE_TYPES", "PREFERENTIAL_TYPES", "US_TAX_CURRENCY", "entry_in_usd"}
-)
-
-
-def __getattr__(name: str) -> Any:
-    """The U.S. groupings and dollar helpers under their legacy import path
-    (:mod:`life_model.countries.us.income_rules`)."""
-    if name in _LEGACY_NAMES:
-        from ..countries.us import income_rules
-
-        warn_moved_name(__name__, name, "life_model.countries.us.income_rules")
-        return getattr(income_rules, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 # A pack's legacy spellings on IncomeLedger (the U.S. ``ordinary_taxable``, ``fica_wages``, ...): its alias table.
